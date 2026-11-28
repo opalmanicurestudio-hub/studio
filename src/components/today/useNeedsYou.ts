@@ -172,7 +172,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   // Where the day stands against the opening hours (design board H, lib/day-shape), and Close the night once it's near
   // its end or over, for a manager where the business closes its nights (/close), until it's closed.
   const zone = tenantTimeZone(selectedTenant);
-  const shape = useMemo(() => dayShape(houseWeek((scheduleProfiles || []) as any[]), zone, now), [scheduleProfiles, zone, now]);
+  const week = useMemo(() => houseWeek((scheduleProfiles || []) as any[]), [scheduleProfiles]);
+  const shape = useMemo(() => dayShape(week, zone, now), [week, zone, now]);
   // (Tonight's in its last hour and after close; before opening and on a closed day, the last night, until it's closed.)
   const closeDay = isManager && fullAccount && !screen && navShown(selectedTenant, '/close') ? closeDayOf(shape, now) : null;
   const [night, setNight] = useState<{ day: string; closed: boolean; left?: number; openTills?: number } | null>(null);
@@ -313,5 +314,5 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     return { ok: true, said, warn: r.via === 'none' };
   }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData]);
 
-  return { shape, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
+  return { shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
 }

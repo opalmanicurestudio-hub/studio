@@ -52,6 +52,8 @@ export function greetingFor(now: Date): string { const h = now.getHours(); retur
  *  books them) and sales so far (for whoever sees money). Before opening, just what's booked. */
 export function dayRest(phase: 'before' | 'open' | 'late', left: number, sales: number | null, books: boolean): string {
   if (phase === 'before') return books && left > 0 ? `${count(left)} ${left === 1 ? 'visit' : 'visits'} booked.` : '';
+  // (Past midnight: the night's sales, not tomorrow's visits.)
+  if (phase === 'late') return sales === null ? '' : sales < 0 ? `${$(-sales)} more refunded than sold so far.` : `${$(sales)} in so far.`;
   const visits = books ? (left > 0 ? `${count(left)} ${left === 1 ? 'visit' : 'visits'} left` : 'No more visits today') : '';
   const money = sales === null ? '' : sales < 0 ? `${$(-sales)} more refunded than sold so far` : `${$(sales)} in so far`;
   if (!visits && !money) return '';

@@ -55,7 +55,7 @@ export function shapeLine(s: DayShape, now: number, tz: string, rest = ''): stri
   switch (s.phase) {
     case 'before': return `${dateOf(now, tz)}. You open at ${timeOf(w!.open, tz)}.${tail}`;
     case 'open': return `${dateOf(now, tz)}. You’re open until ${timeOf(w!.close, tz)}${todayIn(tz, new Date(w!.close)) !== todayIn(tz, new Date(now)) ? ' tonight' : ''}.${tail}`;
-    case 'late': return `It’s ${timeOf(now, tz)} on ${weekdayOf(now, tz)}, and you’re open until ${timeOf(w!.close, tz)}.${tail}`;
+    case 'late': return `It’s ${timeOf(now, tz)} on ${weekdayOf(now, tz)}, and you’re open until ${timeOf(w!.close, tz)}. Today’s numbers count toward ${weekdayOf(w!.open, tz)} until you close.${tail}`;
     case 'after': return `You closed at ${timeOf(w!.close, tz)}.${s.next ? ` You open again ${whenNext(s.next, now, tz)}.` : ''}`;
     case 'closed': return `${dateOf(now, tz)}. ${s.ended ? 'You’ve closed for the day.' : 'You’re closed today.'}${s.next ? ` You open again ${whenNext(s.next, now, tz)}.` : ''}`;
     default: return '';
@@ -98,4 +98,19 @@ export function closeNightItem(night: { day: string; closed: boolean; left?: num
     title: `Close ${day}’s night`,
     sub: parts.length ? `${parts.join(', and ')}. Count the drawer, share the tips and close the night, in one list.` : 'Everything on the list is done. Close it to keep the night’s report.',
     action: { kind: 'link', label: 'Close the night', href: '/close' } }];
+}
+
+/** The business day Today's numbers count (design board H): the calendar day on the business's clock, except while
+ *  last night's hours still run past midnight or have just ended, when it's that night's day (`lastNight`). It starts
+ *  at its midnight, or when the night before closed if that ran past midnight (so no hour counts in two days), and runs
+ *  to its own closing when that's after midnight. */
+export function salesDay(s: DayShape, week: Record<string, any> | null | undefined, tz: string, now: number): { start: Date; end: Date; lastNight: boolean; day: string } {
+  const today = todayIn(tz, new Date(now));
+  const lastNight = (s.phase === 'late' || s.phase === 'after') && !!s.dayOf && s.dayOf === addDays(today, -1);
+  const day = lastNight ? s.dayOf! : today;
+  const mid = wallToUtc(day, 0, 0, tz).getTime(); const nextMid = wallToUtc(addDays(day, 1), 0, 0, tz).getTime();
+  const own = week ? windowOn(week, day, tz) : null; const prev = week ? windowOn(week, addDays(day, -1), tz) : null;
+  const start = prev && prev.close > mid ? prev.close : mid;
+  const end = own && own.close > nextMid ? own.close : nextMid;
+  return { start: new Date(start), end: new Date(end), lastNight, day };
 }

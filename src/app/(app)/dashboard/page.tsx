@@ -46,7 +46,8 @@ import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
 import { salesSplit } from '@/lib/today-sales';
-import { shapeLine, dayBar } from '@/lib/day-shape';
+import { shapeLine, dayBar, salesDay } from '@/lib/day-shape';
+import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
 import { TodayStyle, Greeting, DayBar, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
@@ -232,7 +233,7 @@ export default function DashboardPage() {
   // Who you are here, today's visits, everything that waits on you and what its buttons do: the same as on the Front
   // desk (components/today/useNeedsYou). The whole calendar (a manager or the front desk) also gets the day by provider
   // and the quick actions; the team, rent and money stay with managers.
-  const { shape, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
+  const { shape, week: hoursWeek, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
   // Someone who opens on the Front desk goes there once a visit, as a food job's home does (hooks/use-my-job): as this
   // device last knew it (so the page needn't wait on the server), else the server's first answer. Only for people who
   // see the choice. Changing it later never moves you mid-page; it applies next time.
@@ -251,11 +252,16 @@ export default function DashboardPage() {
   const [motionPref, setMotionPref] = useMotionPref();
   const [pick, setPick] = useState<Stream | 'all'>('all');
 
-  // Sales: today, the same day last week, and this week so far (from Monday).
-  const weekStart = useMemo(() => { const d = new Date(dayStart); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); return d; }, [dayStart]);
-  const lastWeekDay = useMemo(() => { const d = new Date(dayStart); d.setDate(d.getDate() - 7); return d; }, [dayStart]);
-  const { transactions: weekTx } = useTransactionsInRange(showMoney ? weekStart : null, showMoney ? dayEnd : null);
-  const lastWeekEnd = useMemo(() => addDays(lastWeekDay, 1), [lastWeekDay]);   // a calendar day, whatever the clock change
+  // Sales: the business day, the same day last week, and this week so far (from Monday). The business day (design board
+  // H, lib/day-shape salesDay) is the calendar day, except while last night's hours still run past midnight or have just
+  // ended (then it's that night's day), and it runs to its closing when that's after midnight.
+  const todayKey = todayIn(zone, new Date(now));
+  const bd = useMemo(() => salesDay(shape, hoursWeek, zone, now), [shape.phase, shape.dayOf, todayKey, hoursWeek, zone]); // eslint-disable-line react-hooks/exhaustive-deps
+  const weekStart = useMemo(() => { const d = new Date(bd.start); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); return d; }, [bd.start]);
+  const lastWeekDay = useMemo(() => addDays(bd.start, -7), [bd.start]);   // calendar days, whatever the clock change
+  const lastWeekEnd = useMemo(() => addDays(bd.end, -7), [bd.end]);
+  const weekTo = useMemo(() => new Date(Math.max(dayEnd.getTime(), bd.end.getTime())), [dayEnd, bd.end]);
+  const { transactions: weekTx } = useTransactionsInRange(showMoney ? weekStart : null, showMoney ? weekTo : null);
   const { transactions: lastTx } = useTransactionsInRange(showMoney ? lastWeekDay : null, showMoney ? lastWeekEnd : null);
 
   const today = useMemo(() => startOfDay(dayStart), [dayStart]);   // moves to the new day at midnight on a screen left open
@@ -351,7 +357,7 @@ export default function DashboardPage() {
 
 
   const view = useMemo(() => {
-    const nowD = new Date(now); const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
+    const nowD = new Date(now); const t0 = bd.start.getTime(); const t1 = bd.end.getTime();
     const { all, todays } = visits;
     // Net sales, as the Money page reads them (lib/today-sales): never sales tax collected or tips. Today's split by
     // stream (design board F), shown when more than one stream sold something.
@@ -363,7 +369,7 @@ export default function DashboardPage() {
     const owed = (clients || []).reduce((acc: number, c: any) => acc + safeNumber(c.outstandingBalance), 0);
     const diff = salesToday - lastSame; const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long' });
     const cells: { label: string; value: string; tone?: 'good' | 'warn' }[] = showMoney
-      ? [{ label: 'Sales today', value: money(salesToday) }, { label: `Against last ${weekday}`, value: `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}`, tone: diff > 0 ? 'good' : undefined }, { label: 'This week so far', value: money(week) }, { label: 'Owed to you', value: money(owed), tone: owed > 0 ? 'warn' : undefined }]
+      ? [{ label: bd.lastNight ? `Sales ${new Date(`${bd.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}` : 'Sales today', value: money(salesToday) }, { label: `Against last ${weekday}`, value: `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}`, tone: diff > 0 ? 'good' : undefined }, { label: 'This week so far', value: money(week) }, { label: 'Owed to you', value: money(owed), tone: owed > 0 ? 'warn' : undefined }]
       : [{ label: seesAll ? 'Visits today' : 'Your visits today', value: String(todays.filter(isBooked).length) }, { label: 'Done', value: String(todays.filter(isDone).length) }, { label: 'Left', value: String(visitsLeft(todays, now)) }, { label: 'Working now', value: String((staff || []).filter((s: any) => s.active && !s.onBreak).length) }];
     const w = waitingData;
     const low = (inventory || []).filter((i: any) => i.reorderPoint && i.totalStock <= i.reorderPoint);
@@ -377,9 +383,10 @@ export default function DashboardPage() {
     const quick = seesAll ? quickActions(todays, now, lanes, formsLeft, freeForWalkIn) : null;
     return { cells, split, todays, lanes, quick, rows: dayRows(todays, now), line: shape.phase === 'unset' ? dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null)
       // (Past midnight, Today's numbers start again at midnight, so the late line says nothing about the night's sales.)
-      : shapeLine(shape, now, zone, shape.phase === 'before' || shape.phase === 'open' ? dayRest(shape.phase, visitsLeft(todays, now), showMoney ? salesToday : null, takesBookings(selectedTenant)) : ''),
+      : shapeLine(shape, now, zone, shape.phase === 'before' || shape.phase === 'open' ? dayRest(shape.phase, visitsLeft(todays, now), showMoney ? salesToday : null, takesBookings(selectedTenant))
+        : shape.phase === 'late' ? dayRest('late', 0, showMoney ? salesToday : null, false) : ''),
       bar: dayBar(shape, now, zone), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
-  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments, shape, zone, selectedTenant]);
+  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments, shape, zone, selectedTenant, bd]);
 
 
   // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from

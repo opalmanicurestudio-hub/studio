@@ -24,7 +24,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('hours past midnight belong to the day they opened on', late.dayOf === FRI && after.dayOf === FRI);
   check('the line under the greeting says it', D.shapeLine(before, at(FRI, 6, 20), tz, 'Six visits booked.') === 'Friday, November 27. You open at 7:00 AM. Six visits booked.'
     && D.shapeLine(open, at(FRI, 17, 12), tz) === 'Friday, November 27. You’re open until 1:00 AM tonight.'
-    && D.shapeLine(late, at(SAT, 0, 40), tz) === 'It’s 12:40 AM on Saturday, and you’re open until 1:00 AM.'
+    && D.shapeLine(late, at(SAT, 0, 40), tz, '$1,284.50 in so far.') === 'It’s 12:40 AM on Saturday, and you’re open until 1:00 AM. Today’s numbers count toward Friday until you close. $1,284.50 in so far.'
     && D.shapeLine(after, at(SAT, 1, 30), tz) === 'You closed at 1:00 AM. You open again today at 7:00 AM.'
     && D.shapeLine(D.dayShape(week, tz, at(MON, 12)), at(MON, 12), tz) === 'Monday, November 30. You’re closed today. You open again tomorrow at 7:00 AM.');
   check('a day that closes the same evening says so without “tonight”', D.shapeLine(D.dayShape(week, tz, at('2026-12-01', 12)), at('2026-12-01', 12), tz) === 'Tuesday, December 1. You’re open until 7:00 PM.');
@@ -53,7 +53,16 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
 
   console.log('On Today');
   const page = src('app/(app)/dashboard/page.tsx');
-  check('past midnight the line says nothing about the night’s sales (Today’s numbers start at midnight)', /shape\.phase === 'before' \|\| shape\.phase === 'open' \? dayRest\(/.test(page));
+  check('past midnight the line gives the night’s sales, not tomorrow’s visits', /shape\.phase === 'late' \? dayRest\('late', 0, showMoney \? salesToday : null, false\)/.test(page) && I.dayRest('late', 4, 1284.5, true) === '$1,284.50 in so far.');
+
+  console.log('The business day’s numbers');
+  const sdLate = D.salesDay(late, week, tz, at(SAT, 0, 40)); const sdOpen = D.salesDay(open, week, tz, at(FRI, 17, 12)); const sdTue = D.salesDay(D.dayShape(week, tz, at('2026-12-01', 12)), week, tz, at('2026-12-01', 12));
+  check('past midnight and just after close, last night’s day, to its closing', sdLate.lastNight && sdLate.day === FRI && sdLate.start.getTime() === at(FRI, 0) && sdLate.end.getTime() === at(SAT, 1) && D.salesDay(after, week, tz, at(SAT, 1, 30)).lastNight);
+  check('an open day that closes after midnight runs to its closing; one that closes in the evening is its calendar day', !sdOpen.lastNight && sdOpen.end.getTime() === at(SAT, 1) && sdTue.end.getTime() === at('2026-12-02', 0));
+  const sdSatMorning = D.salesDay(D.dayShape(week, tz, at(SAT, 10)), week, tz, at(SAT, 10));
+  check('no hour counts in two days: the morning after, the day starts when last night closed', sdSatMorning.start.getTime() === at(SAT, 1) && !sdSatMorning.lastNight && sdOpen.start.getTime() === at(FRI, 0));
+  check('without hours, the calendar day on the business’s clock', D.salesDay(unset, null, tz, at(FRI, 12)).start.getTime() === at(FRI, 0) && D.salesDay(unset, null, tz, at(FRI, 12)).end.getTime() === at(SAT, 0));
+  check('Today counts the business day: today, last week’s same day and the week; the cell names the night’s day', /const bd = useMemo\(\(\) => salesDay\(shape, hoursWeek, zone, now\)/.test(page) && /const t0 = bd\.start\.getTime\(\); const t1 = bd\.end\.getTime\(\);/.test(page) && /addDays\(bd\.start, -7\)/.test(page) && /addDays\(bd\.end, -7\)/.test(page) && /bd\.lastNight \? `Sales \$\{new Date\(`\$\{bd\.day\}T12:00:00Z`\)/.test(page));
   check('the greeting’s line and the bar follow the hours; without hours Today reads as before', /shape\.phase === 'unset' \? dayLine\(/.test(page) && /shapeLine\(shape, now, zone,/.test(page) && /bar: dayBar\(shape, now, zone\)/.test(page) && /\{!soloView && view\.bar && <DayBar/.test(page));
   check('in plain words', ![D.shapeLine(before, at(FRI, 6, 20), tz), D.shapeLine(late, at(SAT, 0, 40), tz), D.shapeLine(after, at(SAT, 1, 30), tz)].some((l) => / · |—| min\b/.test(l)));
 
