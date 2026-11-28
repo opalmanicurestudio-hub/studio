@@ -293,6 +293,10 @@ export async function POST(req: NextRequest) {
       // ── Giving a place to a friend ──
       if (!name || !EMAIL.test(email)) return out({ ok: false, error: 'Add your friend’s name and email.' }, 400);
       if (!(await bump(`event-give_${hash(`${tenantId}|${eventId}|${partyId}`)}_${Math.floor(Date.now() / 86400000)}`, 6, 2 * 86400000))) return out({ ok: false, error: 'That’s a lot of changes for one day. Please try again tomorrow.' }, 429);
+      // A place given to someone the business doesn't book, when the restriction covers event tickets: said the same way
+      // as any address we can't use, so it tells nobody anything (lib/restriction-scope). The person it was meant for
+      // didn't try anything, so no note goes to the team.
+      { const { restrictedFor } = await import('@/lib/restriction-scope'); if (await restrictedFor(db, tenantId, { email, phone }, 'tickets').catch(() => null)) return out({ ok: false, error: 'We couldn’t give the place to that email. Check it, or give it to someone else.' }, 409); }
       const friendParty = newPartyId();
       const r: any = await db.runTransaction(async (tx: any) => {
         const docs = (await tx.get(guests.where('eventId', '==', eventId))).docs.map((d: any) => ({ ref: d.ref, id: d.id, ...(d.data() || {}) }));
@@ -345,6 +349,11 @@ export async function POST(req: NextRequest) {
     // Reserving, ordering and buying all need a private event's PIN.
     const pin = await pinCheck(db, req, tenantId, eventId, ev, b.pin);
     if (pin === 'needed' || pin === 'wrong' || pin === 'locked') return out({ ok: false, error: PIN_REPLY[pin].error, needsPin: true }, PIN_REPLY[pin].status);
+    // A client the business doesn't book, when the restriction also covers event tickets and sign-ups (lib/restriction-scope).
+    if (action === 'buy' || action === 'reserve' || action === 'waitlist') {
+      const { declineIfRestricted } = await import('@/lib/restriction-scope');
+      const no = await declineIfRestricted(db, tenantId, tenant, { email, phone, name }, 'tickets'); if (no) return out({ ok: false, error: no }, 403);
+    }
 
     // ── Tickets: the places are held and a checkout opens on the business's account (lib/event-tickets) ──
     if (action === 'buy') {

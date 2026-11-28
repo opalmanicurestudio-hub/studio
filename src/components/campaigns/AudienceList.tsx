@@ -17,6 +17,7 @@ const REASON: Record<string, string> = {
   monthly_cap: 'already had 4 marketing texts this month',
   not_booked: 'not to be booked',
   stopped: 'promotional messages are paused for them',
+  shop: 'the online shop marked them Can’t check out online',
   owes: 'has a balance to settle first',
   policy: 'more missed or canceled visits than you allow',
 };

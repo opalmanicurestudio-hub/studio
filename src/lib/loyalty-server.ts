@@ -149,8 +149,9 @@ export async function automationSweep(db: any, t: string, tenant: any, now = Dat
   const { budgetLeft, spendBudget } = await import('@/lib/text-budget');
   const snap = await db.collection(`tenants/${t}/clients`).where('loyalty.balance', '>', 0).get().catch(() => ({ docs: [] }));
   let sent = 0;
+  const { shopStoppedEmails } = await import('@/lib/shop-flags'); const shopStopped = await shopStoppedEmails(db, t).catch(() => new Set<string>());
   for (const d of snap.docs) { if (used >= S.auto.monthlyTexts) break;
-    const c: any = d.data() || {}; const lo = c.loyalty || {}; const phone = String(c.phone || '').trim();
+    const c0: any = d.data() || {}; const c: any = !c0.ownerRenterId && shopStopped.has(String(c0.email || '').trim().toLowerCase()) ? { ...c0, shopStopped: true } : c0; const lo = c.loyalty || {}; const phone = String(c.phone || '').trim();
     if (!phone || c.smsOptOut || c.marketingOptOut || c.smsMarketingOptIn !== true || c.loyaltyOptOut === true) continue;
     if (outreachHold(c, tenant, 'invite')) continue;   // not booked anymore, a balance owed, or too many missed visits
     if (lo.lastToldAt && now - Date.parse(lo.lastToldAt) < 30 * 864e5) continue;

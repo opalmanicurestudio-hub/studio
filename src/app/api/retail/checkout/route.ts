@@ -286,6 +286,10 @@ async function handleCheckout(req: NextRequest) {
   const tenantSnap = await db.collection('tenants').doc(tenantId).get();
   if (!tenantSnap.exists) return NextResponse.json({ error: 'Tenant not found' }, { status: 404 });
   const tenant = tenantSnap.data() as any;
+  // A client the business doesn't book, when the restriction also covers the online shop (lib/restriction-scope).
+  { const { declineIfRestricted } = await import('@/lib/restriction-scope');
+    const no = await declineIfRestricted(db, tenantId, tenant, { email: customerEmail, phone: body.customer?.phone, name: customerName }, 'shop');
+    if (no) return NextResponse.json({ error: no }, { status: 403 }); }
   const stripeAccountId: string | undefined = tenant.stripeAccountId;
   if (!stripeAccountId) {
     return NextResponse.json({ error: 'This shop is not accepting online payments yet' }, { status: 400 });

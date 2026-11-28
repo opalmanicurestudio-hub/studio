@@ -61,7 +61,7 @@ export interface AudienceMember { id: string; name: string; first: string; email
 export type SkipReason = 'no_consent' | 'no_contact' | 'unsubscribed' | 'monthly_cap' | OutreachHold;
 export interface AudienceResult { members: AudienceMember[]; matched: number; skippedNoConsent: number; skippedNoContact: number; skippedUnsubscribed: number; skippedMonthlyCap: number;
   /** Left out by the outreach rules: not booked anymore, a balance owed, a record over the limit. */
-  skippedNotBooked: number; skippedStopped: number; skippedOwes: number; skippedPolicy: number;
+  skippedNotBooked: number; skippedStopped: number; skippedShop: number; skippedOwes: number; skippedPolicy: number;
   /** WHO was left out and why — so the owner sees names, not just a number. */
   skipped: { id: string; name: string; reason: SkipReason }[] }
 
@@ -103,6 +103,8 @@ export async function resolveAudience(db: any, tenantId: string, audience: Audie
       ? (await col('clients').where('ownerRenterId', '==', owner.renterId).get())
       : (await col('clients').get())).docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }))
     .filter((c: any) => (owner ? c.ownerRenterId === owner.renterId : !c.ownerRenterId) && !c.archived && c.status !== 'archived');
+  // The shop's own "can't check out online" flags, by email (lib/shop-flags), for the business's own offers.
+  if (!owner) { const { shopStoppedEmails, markShopStopped } = await import('@/lib/shop-flags'); const stop = await shopStoppedEmails(db, tenantId); if (stop.size) clients.splice(0, clients.length, ...markShopStopped(clients, stop)); }
   const ownerStaff = new Set(owner?.staffIds || []);
 
   const need = !['all', 'specific', 'birthday', 'members'].includes(audience);
@@ -170,7 +172,7 @@ export async function resolveAudience(db: any, tenantId: string, audience: Audie
     }
   };
 
-  const out: AudienceResult = { members: [], matched: 0, skippedNoConsent: 0, skippedNoContact: 0, skippedUnsubscribed: 0, skippedMonthlyCap: 0, skippedNotBooked: 0, skippedStopped: 0, skippedOwes: 0, skippedPolicy: 0, skipped: [] };
+  const out: AudienceResult = { members: [], matched: 0, skippedNoConsent: 0, skippedNoContact: 0, skippedUnsubscribed: 0, skippedMonthlyCap: 0, skippedNotBooked: 0, skippedStopped: 0, skippedShop: 0, skippedOwes: 0, skippedPolicy: 0, skipped: [] };
   const skip = (c: any, reason: SkipReason) => out.skipped.push({ id: c.id, name: String(c.name || 'Client').trim(), reason });
   const recent = channel === 'sms' ? await recentMarketingTexts(db, tenantId, now) : new Map<string, number>();
   const tenant = params.tenant || (await db.doc(`tenants/${tenantId}`).get().then((x: any) => x.data() || {}).catch(() => ({})));
@@ -183,6 +185,7 @@ export async function resolveAudience(db: any, tenantId: string, audience: Audie
     const hold = outreachHold(c, tenant, kind);
     if (hold === 'not_booked') { out.skippedNotBooked++; skip(c, hold); continue; }
     if (hold === 'stopped') { out.skippedStopped++; skip(c, hold); continue; }
+    if (hold === 'shop') { out.skippedShop++; skip(c, hold); continue; }
     if (c.marketingOptOut === true) { out.skippedUnsubscribed++; skip(c, 'unsubscribed'); continue; }
     if (hold === 'owes') { out.skippedOwes++; skip(c, hold); continue; }
     if (hold === 'policy') { out.skippedPolicy++; skip(c, hold); continue; }

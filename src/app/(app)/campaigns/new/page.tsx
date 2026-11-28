@@ -461,6 +461,7 @@ function Editor() {
                     {reach.summary.skippedUnsubscribed > 0 && <p className="text-muted-foreground">{reach.summary.skippedUnsubscribed} left out — unsubscribed</p>}
                     {reach.summary.skippedNotBooked > 0 && <p className="text-muted-foreground">{reach.summary.skippedNotBooked} left out because they are not to be booked</p>}
                     {reach.summary.skippedStopped > 0 && <p className="text-muted-foreground">{reach.summary.skippedStopped} left out because promotional messages are paused for them</p>}
+                    {reach.summary.skippedShop > 0 && <p className="text-muted-foreground">{reach.summary.skippedShop} left out because the online shop marked them Can’t check out online</p>}
                     {reach.summary.skippedOwes > 0 && <p className="text-muted-foreground">{reach.summary.skippedOwes} left out until they settle a balance</p>}
                     {reach.summary.skippedPolicy > 0 && <p className="text-muted-foreground">{reach.summary.skippedPolicy} left out for more missed or canceled visits than you allow</p>}
                     {(reach.summary.skippedOwes > 0 || reach.summary.skippedPolicy > 0) && <p className="text-xs text-muted-foreground">You can change who offers leave out in <Link href="/settings/policies#outreach" className="underline underline-offset-2">Booking policies</Link>.</p>}

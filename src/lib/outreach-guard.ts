@@ -3,6 +3,9 @@
 //
 //   not_booked  a client the business no longer sees (status banned or blocked). Left out of everything optional.
 //   stopped     a manager stopped offers to them (lib/offboard), or paused them. Left out of everything optional too.
+//   shop        the online shop stopped their email from checking out (its customer flag). Campaigns, opportunities,
+//               win-back reminders and loyalty texts mark the client as shopStopped when they load them
+//               (lib/shop-flags markShopStopped), so those invitations leave them out.
 //   owes        an unpaid balance. Left out of invitations until it is settled. The owner can turn this off.
 //   policy      a record that counts against them: more missed or canceled visits than the strikes the owner
 //               allows (deposit-policy isPoorHistory, the same rule that asks them for a deposit). Left out of
@@ -14,7 +17,7 @@
 
 import { isPoorHistory } from '@/lib/deposit-policy';
 
-export type OutreachHold = 'not_booked' | 'stopped' | 'owes' | 'policy';
+export type OutreachHold = 'not_booked' | 'stopped' | 'shop' | 'owes' | 'policy';
 export type OutreachKind = 'invite' | 'service';
 
 export interface OutreachRules { skipOwing: boolean; skipPoorHistory: boolean }
@@ -47,6 +50,7 @@ export function outreachHold(client: any, tenant: any, kind: OutreachKind = 'inv
   if (notBooked(client)) return 'not_booked';
   if (offersStopped(client)) return 'stopped';
   if (kind === 'service') return null;
+  if (client.shopStopped === true) return 'shop';
   const r = outreachRules(tenant);
   if (r.skipOwing && owesBalance(client)) return 'owes';
   if (r.skipPoorHistory && isPoorHistory(client, tenant)) return 'policy';
@@ -57,6 +61,7 @@ export function outreachHold(client: any, tenant: any, kind: OutreachKind = 'inv
 export const HOLD_WORDS: Record<OutreachHold, string> = {
   not_booked: 'not to be booked',
   stopped: 'promotional messages are paused for them',
+  shop: 'the online shop marked them Can’t check out online',
   owes: 'has a balance to settle first',
   policy: 'more missed or canceled visits than you allow',
 };

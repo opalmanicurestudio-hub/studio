@@ -3,19 +3,20 @@
 // the owner only; lib/offboard does it, lib/offboard-words has the words; design board R). Three levels, a reason for
 // managers, what happens to each appointment and account item, the notice to the client (shown exactly as it is sent),
 // and a review before anything changes. Once restricted, the card shows since when, why and the history, with
-// restoring bookings.
+// restoring bookings. Not to be booked can also cover the online shop, ordering ahead, table reservations, event tickets
+// and the academy (lib/restriction-scope), chosen here; and the online shop's own note on their email shows here too.
 import { useEffect, useState } from 'react';
 import { staffAuthHeader } from '@/lib/staff-fetch';
-import { LEVEL_LABEL, LEVEL_SUB, LEVEL_NOW, LEVEL_TAG, LEVEL_CONFIRM, OFF_LEVELS, OFF_REASONS, whatHappens, noteFor, summaryFor, mustTell, canTell, type OffLevel, type OffFacts } from '@/lib/offboard-words';
+import { LEVEL_LABEL, LEVEL_SUB, LEVEL_NOW, LEVEL_TAG, LEVEL_CONFIRM, OFF_LEVELS, OFF_REASONS, SCOPE_LABEL, whatHappens, noteFor, summaryFor, mustTell, canTell, scopeList, type OffLevel, type OffFacts, type OffScope } from '@/lib/offboard-words';
 
-type View = { level: OffLevel | null; offersPaused: boolean; since: string | null; by: string | null; reasons: string[]; note: string; history: any[]; hasEmail: boolean; hasPhone: boolean; facts: OffFacts };
+type View = { also: OffScope[]; scopes: OffScope[]; shopFlag: 'banned' | 'watch' | null; level: OffLevel | null; offersPaused: boolean; since: string | null; by: string | null; reasons: string[]; note: string; history: any[]; hasEmail: boolean; hasPhone: boolean; facts: OffFacts };
 const pill = 'inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] disabled:opacity-50';
 const btn = `${pill} font-semibold`;
 const solid = `${btn} bg-[#16171a] text-white`;
 const plain = `${btn} border border-[#ececee] bg-white text-[#16171a]`;
 const day = (v: any) => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? new Date(n).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : ''; };
 const short = (v: any) => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? new Date(n).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
-const KIND: Record<string, string> = { stopped: 'Restricted', back: 'Restriction removed', offers_on: 'Promotional messages resumed' };
+const KIND: Record<string, string> = { stopped: 'Restricted', back: 'Restriction removed', offers_on: 'Promotional messages resumed', scope: 'Where it applies changed' };
 
 export function StopBookingCard({ tenantId, client }: { tenantId: string; client: any }) {
   const [v, setV] = useState<View | null>(null);
@@ -29,6 +30,8 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
   const [phase, setPhase] = useState<'edit' | 'check' | 'busy'>('edit');
   const [undoAsk, setUndoAsk] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [also, setAlso] = useState<OffScope[]>([]);
+  const [scopeEdit, setScopeEdit] = useState<OffScope[] | null>(null);
   const first = String(client?.firstName || client?.name || 'them').trim().split(/\s+/)[0] || 'them';
 
   const post = async (body: any) => {
@@ -42,7 +45,7 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
 
   if (err && !v) return <p className="text-[14px] text-[#6d7075]">{err}</p>;
   if (!v) return null;
-  const f = v.facts; const choice = { level, balance: bal, letter };
+  const f = v.facts; const alsoNow = level === 'not_booked' ? also.filter((k) => v.scopes.includes(k)) : []; const choice = { level, balance: bal, letter, also: alsoNow };
   const must = mustTell(f, level); const tell = must || (letter && canTell(level));
   const msg = tell ? noteFor(f, choice) : null;
   const reasons = OFF_REASONS.filter(([k]) => why[k]).map(([k]) => k);
@@ -51,18 +54,22 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
 
   const apply = async () => {
     setPhase('busy');
-    const r = await post({ action: 'apply', level, reasons, note, balance: bal, letter });
+    const r = await post({ action: 'apply', level, reasons, note, balance: bal, letter, also: alsoNow });
     if (!r?.ok) { setErr(r?.error || 'The request could not be completed. Please try again.'); setPhase('check'); return; }
     setDone(`Restriction saved: ${LEVEL_TAG[level as OffLevel]}.${r.canceled ? ` ${r.canceled} appointment${r.canceled === 1 ? '' : 's'} canceled.` : ''}${r.refundsQueued ? ' Deposits added to Refunds to process.' : ''}${r.membershipEnded ? ' Membership canceled.' : ''}${r.told ? ` Notice sent by ${r.told}.` : tell ? ` The notice could not be sent, so please contact ${first} directly.` : ''}`);
     setOpen(false); setPhase('edit'); setErr(null); await load();
   };
   const undo = async () => { setPhase('busy'); const r = await post({ action: 'undo' }); setPhase('edit'); setUndoAsk(false); if (!r?.ok) { setErr(r?.error || 'The request could not be completed. Please try again.'); return; } setDone(v.level === 'not_booked' ? `Bookings restored for ${first}.` : `Restriction removed for ${first}.`); await load(); };
-  const offersOn = async () => { const r = await post({ action: 'offers_on' }); if (!r?.ok) { setErr(r?.error || 'The request could not be completed. Please try again.'); return; } setDone(`Promotional messages resumed for ${first}.`); await load(); };
+  const saveScope = async () => { if (!scopeEdit) return; setPhase('busy'); const r = await post({ action: 'scope', also: scopeEdit }); setPhase('edit'); if (!r?.ok) { setErr(r?.error || 'The request could not be completed. Please try again.'); return; }
+    setScopeEdit(null); setDone(r.also?.length ? `Now also applies to ${scopeList(r.also)}.` : 'Now applies to bookings only.'); await load(); };
+  const toggle = (xs: OffScope[], k: OffScope) => (xs.includes(k) ? xs.filter((x) => x !== k) : [...xs, k]);
+  const shopLine = v.shopFlag && (v.shopFlag === 'banned' ? `The online shop has marked ${first}’s email address Can’t check out online.` : `The online shop has a note on ${first}’s email address.`);
+  const offers = async () => { const r = await post({ action: 'offers_on' }); if (!r?.ok) { setErr(r?.error || 'The request could not be completed. Please try again.'); return; } setDone(`Promotional messages resumed for ${first}.`); await load(); };
 
   const history = (v.history || []).slice().reverse().map((h: any, i: number) => (
     <li key={i} className="grid grid-cols-[104px_minmax(0,1fr)] gap-3 border-t border-[#ececee] py-2.5 text-[14px]">
       <span className="font-semibold">{short(h.at)}</span>
-      <span>{KIND[h.kind] || h.kind}{h.level && h.kind === 'stopped' ? `: ${LEVEL_TAG[h.level as OffLevel] || h.level}` : ''}{h.by ? `, by ${h.by}` : ''}{h.told ? `. Notified by ${h.told}.` : ''}</span>
+      <span>{KIND[h.kind] || h.kind}{h.level && h.kind === 'stopped' ? `: ${LEVEL_TAG[h.level as OffLevel] || h.level}` : ''}{h.kind === 'scope' ? `: ${Array.isArray(h.also) && h.also.length ? scopeList(h.also) : 'bookings only'}` : ''}{h.by ? `, by ${h.by}` : ''}{h.told ? `. Notified by ${h.told}.` : ''}</span>
     </li>));
 
   return (
@@ -72,14 +79,26 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
 
       {v.level && !open ? (<>
         <h2 id="stop-h" className="text-[17px] font-semibold">{LEVEL_TAG[v.level]}</h2>
+        {shopLine && <p className={`text-[14px] ${v.shopFlag === 'banned' ? 'text-[#b45309]' : 'text-[#6d7075]'}`}>{shopLine} You can see it on their orders.</p>}
         <p className="text-[14px] text-[#6d7075]">{v.since ? `Restricted on ${day(v.since)}${v.by ? ` by ${v.by}` : ''}. ` : ''}{LEVEL_NOW[v.level]}</p>
         {(v.reasons.length > 0 || v.note) && <div className="rounded-2xl bg-[#f5f5f7] px-4 py-3 text-[14px]">
           <p className="font-semibold">Reason (managers only)</p>
           {v.reasons.length > 0 && <p className="text-[#6d7075]">{OFF_REASONS.filter(([k]) => v.reasons.includes(k)).map(([, l]) => l).join(', ')}</p>}
           {v.note && <p className="mt-1 whitespace-pre-line">{v.note}</p>}
         </div>}
+        {v.level === 'not_booked' && v.scopes.length > 0 && <div className="rounded-2xl border border-[#ececee] px-4 py-3 text-[14px]">
+          <p className="font-semibold">Where it applies</p>
+          {!scopeEdit ? <>
+            <p className="text-[#6d7075]">{v.also.length ? `Bookings, and also ${scopeList(v.also)}, from their email address or phone number.` : 'Bookings only. Online orders and sign-ups elsewhere are not affected.'}</p>
+            <button type="button" className="inline-flex min-h-[44px] items-center font-semibold underline underline-offset-2" onClick={() => { setScopeEdit(v.also); setDone(null); }}>Change where it applies</button>
+          </> : <>
+            <div className="mt-2 flex flex-wrap gap-2">{v.scopes.map((k) => <button key={k} type="button" aria-pressed={scopeEdit.includes(k)} onClick={() => setScopeEdit((xs) => toggle(xs || [], k))}
+              className={`${pill} border ${scopeEdit.includes(k) ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#e2e2e6] bg-white text-[#16171a]'}`}>{SCOPE_LABEL[k]}</button>)}</div>
+            <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={solid} disabled={phase === 'busy'} onClick={saveScope}>Save</button><button type="button" className={plain} onClick={() => setScopeEdit(null)}>Cancel</button></div>
+          </>}
+        </div>}
         {!undoAsk ? <div className="flex flex-wrap gap-2 pt-1">
-          <button type="button" className={plain} onClick={() => { setLevel(v.level as OffLevel); setWhy(Object.fromEntries(v.reasons.map((k) => [k, true]))); setNote(v.note); setOpen(true); setDone(null); }}>Change level</button>
+          <button type="button" className={plain} onClick={() => { setLevel(v.level as OffLevel); setWhy(Object.fromEntries(v.reasons.map((k) => [k, true]))); setNote(v.note); setAlso(v.also); setOpen(true); setDone(null); }}>Change level</button>
           <button type="button" className={plain} onClick={() => { setUndoAsk(true); setDone(null); }}>{v.level === 'not_booked' ? 'Restore bookings' : 'Remove restriction'}</button>
         </div> : <div role="group" aria-label="Please review before confirming" className="space-y-2 border-t border-[#ececee] pt-3 text-[14px]">
           <p className="font-semibold">Please review before confirming</p>
@@ -89,10 +108,11 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
         {history.length > 0 && <ul className="pt-1">{history}</ul>}
       </>) : !open ? (<>
         <h2 id="stop-h" className="text-[17px] font-semibold">{v.offersPaused ? `Promotional messages are paused for ${first}` : 'Booking and messaging restrictions'}</h2>
+        {shopLine && <p className={`text-[14px] ${v.shopFlag === 'banned' ? 'text-[#b45309]' : 'text-[#6d7075]'}`}>{shopLine} You can see it on their orders.</p>}
         <p className="text-[14px] text-[#6d7075]">{v.offersPaused ? 'Since bookings were restored. Appointments, reminders and receipts continue as usual.' : 'Use this when a client should no longer be booked, should book only through the front desk, or should stop receiving promotional messages.'}</p>
         <div className="flex flex-wrap gap-2 pt-1">
-          {v.offersPaused && <button type="button" className={solid} onClick={offersOn}>Resume promotional messages</button>}
-          <button type="button" className={plain} onClick={() => { setOpen(true); setDone(null); }}>Add a restriction</button>
+          {v.offersPaused && <button type="button" className={solid} onClick={offers}>Resume promotional messages</button>}
+          <button type="button" className={plain} onClick={() => { setAlso([]); setOpen(true); setDone(null); }}>Add a restriction</button>
         </div>
         {history.length > 0 && <ul className="pt-1">{history}</ul>}
       </>) : (<>
@@ -105,6 +125,13 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
             className={`block w-full rounded-[18px] border bg-white px-4 py-3 text-left ${level === l ? 'border-[#16171a] shadow-[inset_0_0_0_1px_#16171a]' : 'border-[#e2e2e6]'}`}>
             <span className="block text-[15px] font-semibold">{LEVEL_LABEL[l]}</span><span className="block text-[13.5px] text-[#6d7075]">{LEVEL_SUB[l]}</span>
           </button>))}</div>
+
+        {level === 'not_booked' && v.scopes.length > 0 && <>
+          <p className="pt-3 text-[15px] font-semibold">Also applies to</p>
+          <p className="text-[13.5px] text-[#6d7075]">Off unless you choose. When chosen, these are declined online from their email address or phone number in the same way as a booking, and you are told.</p>
+          <div className="flex flex-wrap gap-2">{v.scopes.map((k) => <button key={k} type="button" aria-pressed={also.includes(k)} onClick={() => setAlso((xs) => toggle(xs, k))}
+            className={`${pill} border ${also.includes(k) ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#e2e2e6] bg-white text-[#16171a]'}`}>{SCOPE_LABEL[k]}</button>)}</div>
+        </>}
 
         <p className="pt-3 text-[15px] font-semibold">Reason (managers only)</p>
         <div className="flex flex-wrap gap-2">{OFF_REASONS.map(([k, l]) => (

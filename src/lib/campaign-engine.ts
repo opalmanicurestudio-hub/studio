@@ -118,7 +118,7 @@ export async function previewCampaign(db: any, tenantId: string, c: any, fallbac
   const sampleSubject = channel === 'email' ? fillTokens(c.subject || c.name || '', { first: 'Alexandra', business: who.name, offer: offer?.line || null, link: null }) : '';
   return {
     channel, aud, offer, who, segments, sampleText, sampleSubject,
-    summary: { matched: aud.matched, willReceive: aud.members.length, skippedNoConsent: aud.skippedNoConsent, skippedNoContact: aud.skippedNoContact, skippedUnsubscribed: aud.skippedUnsubscribed, skippedMonthlyCap: aud.skippedMonthlyCap, skippedNotBooked: aud.skippedNotBooked, skippedStopped: aud.skippedStopped, skippedOwes: aud.skippedOwes, skippedPolicy: aud.skippedPolicy },
+    summary: { matched: aud.matched, willReceive: aud.members.length, skippedNoConsent: aud.skippedNoConsent, skippedNoContact: aud.skippedNoContact, skippedUnsubscribed: aud.skippedUnsubscribed, skippedMonthlyCap: aud.skippedMonthlyCap, skippedNotBooked: aud.skippedNotBooked, skippedStopped: aud.skippedStopped, skippedShop: aud.skippedShop, skippedOwes: aud.skippedOwes, skippedPolicy: aud.skippedPolicy },
   };
 }
 

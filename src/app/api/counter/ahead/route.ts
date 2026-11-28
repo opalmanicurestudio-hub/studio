@@ -67,7 +67,11 @@ export async function POST(req: NextRequest) {
       const question = String(b.question ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_QUESTION); if (!question) return reply({ ok: false, error: 'Ask about a dish.' }, 400);
       return reply({ ok: true, answer: await answerGuest(db, tenantId, question, 'team'), name: K.name });
     }
-    if (action === 'place') { const r: any = await placeAhead(db, tenantId, tenant, b); return reply(r, r.ok ? 200 : r.status); }
+    if (action === 'place') {
+      // A client the business doesn't book, when the restriction also covers ordering ahead (lib/restriction-scope).
+      if (b?.phone) { const { declineIfRestricted } = await import('@/lib/restriction-scope'); const no = await declineIfRestricted(db, tenantId, tenant, { phone: b.phone, name: b.name }, 'ahead'); if (no) return reply({ ok: false, error: no, code: 'contact_us' }, 403); }
+      const r: any = await placeAhead(db, tenantId, tenant, b); return reply(r, r.ok ? 200 : r.status);
+    }
     if (action === 'deliveryCheck') { const r: any = await deliveryCheck(db, tenantId, tenant, b); return reply(r, r.ok ? 200 : r.status); }
     if (action === 'track') {
       // Still waiting on its payment: asked of the card company too (the page may have stopped asking before it went through).

@@ -32,6 +32,24 @@ export const LEVEL_CONFIRM: Record<OffLevel, string> = { no_offers: 'Pause promo
 export const OFF_REASONS: [string, string][] = [['missed_visits', 'Missed appointments'], ['unpaid_balance', 'Unpaid balance'], ['conduct', 'Conduct toward staff'], ['other', 'Other']];
 export const isOffReason = (v: unknown) => OFF_REASONS.some(([k]) => k === v);
 
+/** Where else "Not to be booked" holds, when a manager chooses (the client records audit, round 2). Off unless chosen:
+ *  a services restriction doesn't stop a coffee order on its own. */
+export type OffScope = 'shop' | 'ahead' | 'tables' | 'tickets' | 'academy';
+export const OFF_SCOPES: OffScope[] = ['shop', 'ahead', 'tables', 'tickets', 'academy'];
+export const isOffScope = (v: unknown): v is OffScope => OFF_SCOPES.includes(v as OffScope);
+export const SCOPE_LABEL: Record<OffScope, string> = { shop: 'Online shop orders', ahead: 'Ordering ahead', tables: 'Table reservations', tickets: 'Event tickets and sign-ups', academy: 'Academy applications and courses' };
+/** What they tried, for the team's note ("tried to … online"). */
+export const SCOPE_DO: Record<OffScope, string> = { shop: 'order from the shop', ahead: 'order ahead', tables: 'reserve a table', tickets: 'get event tickets', academy: 'apply to the academy or buy a course' };
+/** What the customer sees: the same neutral words as a declined booking, never the reason. */
+export function scopeDecline(scope: OffScope, phone: string | null): string {
+  const what = scope === 'shop' || scope === 'ahead' ? 'this order' : scope === 'tables' ? 'this reservation' : scope === 'tickets' ? 'this ticket request' : 'this request';
+  return `We’re sorry, we’re unable to complete ${what} online. Please contact us directly${phone ? ` at ${phone}` : ''}.`;
+}
+/** The scopes on a client's restriction (only while they are not to be booked). */
+export const scopesOf = (c: any): OffScope[] => (c?.offboard?.level === 'not_booked' && Array.isArray(c.offboard.also) ? c.offboard.also.filter(isOffScope) : []);
+/** "Online shop orders and table reservations", for a sentence. */
+export const scopeList = (xs: OffScope[]) => { const l = xs.map((x) => SCOPE_LABEL[x].toLowerCase()); return l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`; };
+
 export type OffVisit = { id: string; when: string; service: string; staffName: string; depositCents: number };
 export type OffFacts = {
   first: string; business: string; phone: string | null;
@@ -41,8 +59,11 @@ export type OffFacts = {
   membership?: { name: string; price: string; paid?: boolean } | null;
   /** Packages with visits left. */
   packages?: { name: string; left: number }[];
+  /** What they have elsewhere in the app (tuition, an event invoice, gift cards, reservations, tickets): information
+   *  only, with where to manage it. A restriction never changes these. */
+  elsewhere?: { what: string; then: string }[];
 };
-export type OffChoice = { level: OffLevel; balance: 'statement' | 'writeoff'; letter: boolean };
+export type OffChoice = { level: OffLevel; balance: 'statement' | 'writeoff'; letter: boolean; also?: OffScope[] };
 
 const $ = (n: number) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
 const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : xs.length === 2 ? `${xs[0]} and ${xs[1]}` : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
@@ -73,6 +94,7 @@ export function whatHappens(f: OffFacts, c: OffChoice): { what: string; then: st
   if (f.storeCredit > 0) rows.push({ what: `${$(f.storeCredit)} store credit`, then: gone ? 'Remains on their record. If it was purchased, you can refund it from the original sale in Books.' : 'Remains available to use.' });
   if (f.points > 0) rows.push({ what: `${f.points} loyalty points`, then: gone ? 'Kept on their record and restored if bookings resume.' : 'Kept. Loyalty messages stop.' });
   if (f.waitlist > 0) rows.push({ what: f.waitlist === 1 ? 'On the waitlist' : `On the waitlist ${f.waitlist} times`, then: c.level === 'no_offers' ? 'No openings are offered to them.' : 'Removed.' });
+  for (const e of f.elsewhere || []) rows.push({ what: e.what, then: e.then });
   rows.push({ what: 'Promotional, win-back and loyalty messages, and review requests', then: 'Not sent.' });
   return rows;
 }
@@ -120,6 +142,7 @@ export function summaryFor(f: OffFacts, c: OffChoice, first: string): string[] {
     if (f.membership) out.push(`Cancel their ${f.membership.name} membership so it is not charged again.`);
     if (f.waitlist) out.push('Remove them from the waitlist.');
     out.push('Block bookings online, by phone and at the front desk.');
+    if (c.also?.length) out.push(`Also decline ${scopeList(c.also)} from their email address or phone number.`);
   } else if (c.level === 'desk_only') {
     out.push('Require a deposit for every booking.', 'Direct online and phone assistant bookings to the front desk.');
     if (f.waitlist) out.push('Remove them from the waitlist.');

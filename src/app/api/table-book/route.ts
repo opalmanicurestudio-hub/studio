@@ -76,6 +76,8 @@ export async function POST(req: NextRequest) {
       // number or email can only have a few to come (lib/table-booking-server).
       if (tooMany(`book|${ip}|${tenantId}`, 4) || tooHourly(`book|${ip}|${tenantId}`, 8)) return bad('That’s a lot of bookings at once. Try again a little later.', 429);
       const slow = await limitPublic(req, 'table_book', tenantId, { perHour: 30, perDay: 2000 }); if (slow) return slow;
+      // A client the business doesn't book, when the restriction also covers table reservations (lib/restriction-scope).
+      { const { declineIfRestricted } = await import('@/lib/restriction-scope'); const no = await declineIfRestricted(db, tenantId, tenant, { email: b.email, phone: b.phone, name: b.name }, 'tables'); if (no) return bad(no, 403); }
       const r = await makeBooking(db, T, tenant, tenantId, { day: b.day, time: b.time, size: b.size, name: b.name, phone: b.phone, email: b.email, asks: b.asks, note: b.note, agree: b.agree === true }, { origin });
       return ok(r);
     }

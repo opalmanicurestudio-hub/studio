@@ -5,7 +5,7 @@
 // server only (firestore.rules), so nobody can make or close one except through these checks.
 import { PLAYBOOKS, playbookFor, checkWording, OUTCOMES, FINDER_KINDS, oppSettingsOf, findCandidates, filterCandidates, gapAskList, isSolo, soloAdjust, renterOppOf, renterSettings, RENTER_KINDS, toolOn, bizCandidates, BIZ_KINDS, type Purchase, type Biz, isHoldout, assignee, pickVersion, fill, outcomeEffects, cameBack, historyOf, heldForRoom, creditFor, resultState, TOOL_OF, isYes, pickedNumber, ms, dollars, type OppKind, type OutcomeId, type OppSettings, type Candidate, type Pace, type Mode } from '@/lib/opportunities';
 import type { RequestActor } from '@/lib/request-actor';
-import { RENTER_RULES, noneOptional } from '@/lib/outreach-guard';
+import { RENTER_RULES, noneOptional, type OutreachHold } from '@/lib/outreach-guard';
 
 const T = (t: string) => `tenants/${t}`;
 const DAY = 864e5;
@@ -32,7 +32,10 @@ async function loadAll(db: any, t: string, now: number) {
     safe(db.collection(`${T(t)}/reconnectNudges`).where('sentAt', '>=', nowIso(now - 14 * DAY)).get()),
     safe(db.collection(`${T(t)}/opportunities`).where('createdAt', '>=', since).get()),
   ]);
-  return { appointments: rows(ap), clients: rows(cl), quotes: rows(qu), giftCards: rows(gc), cases: rows(cs), nudges: rows(rn), opps: rows(op) };
+  // The shop's own "can't check out online" flags hold invitations back too (lib/outreach-guard 'shop').
+  const { shopStoppedEmails, markShopStopped } = await import('@/lib/shop-flags');
+  const clients = markShopStopped(rows(cl), await shopStoppedEmails(db, t).catch(() => new Set<string>()));
+  return { appointments: rows(ap), clients, quotes: rows(qu), giftCards: rows(gc), cases: rows(cs), nudges: rows(rn), opps: rows(op) };
 }
 /** What clients have bought, from the online shop and at checkout, for "time for more". Only when the shop is on. */
 async function loadPurchases(db: any, t: string, tenant: any, clients: any[], now: number): Promise<Purchase[]> {
@@ -111,7 +114,7 @@ export async function opportunitySweep(db: any, t: string, tenant: any, now = Da
   const purchases = S.finders.shop_reorder ? await loadPurchases(db, t, tenant, x.clients, now).catch(() => []) : [];
   const biz = BIZ_KINDS.some((k) => S.finders[k]) ? await loadBiz(db, t, tenant, S, now).catch(() => ({})) : {};
   const bizKeys = new Set(bizCandidates(biz, S, now, zone).map((c) => c.key));   // still true today (closes the ones that aren't)
-  const heldOut: Partial<Record<'not_booked' | 'owes' | 'policy', number>> = {};   // the outreach rules' count, for "Left out"
+  const heldOut: Partial<Record<OutreachHold, number>> = {};   // the outreach rules' count, for "Left out"
   const cand = filterCandidates(findCandidates({ clients: x.clients, appointments: x.appointments, quotes: x.quotes, giftCards: x.giftCards, services: await loadServices(db, t).catch(() => []), memberships: S.finders.membership_fit ? await db.collection(`${T(t)}/memberships`).get().then(rows).catch(() => []) : [], purchases, biz, settings: S, now, tz: zone, renterStaffIds: renterIds }), {
     existing: x.opps, clients, now, tenant, held: heldOut,
     openCaseClients: new Set(x.cases.filter((c: any) => c.clientId && !CLOSED_CASE.includes(String(c.status || ''))).map((c: any) => String(c.clientId))),

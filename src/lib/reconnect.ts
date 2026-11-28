@@ -123,7 +123,9 @@ export async function runReconnect(db: any, opts: {
   const clientSnap = opts.renterId
     ? await col('clients').where('ownerRenterId', '==', opts.renterId).get()
     : await col('clients').get();
-  const clients = clientSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }))
+  const { shopStoppedEmails, markShopStopped } = await import('@/lib/shop-flags');   // the shop's "can't check out online"
+  const stopped = opts.renterId ? new Set<string>() : await shopStoppedEmails(db, opts.tenantId).catch(() => new Set<string>());
+  const clients = markShopStopped(clientSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) })), stopped)
     .filter((c: any) => (opts.renterId ? true : !c.ownerRenterId) && !c.archived && c.status !== 'archived')
     .filter((c: any) => !outreachHold(c, opts.tenant, 'invite'));   // not booked anymore, a balance owed, or too many missed visits
   if (!clients.length) return out;

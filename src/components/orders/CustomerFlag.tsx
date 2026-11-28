@@ -6,7 +6,7 @@
 // Internal only: the customer never sees any of it, and reply drafts are told about it but never mention it. Shown on
 // the order and in Problems.
 import * as React from 'react';
-import { arrayUnion, collection, doc, limit, onSnapshot, query, setDoc, updateDoc, where, type Firestore } from 'firebase/firestore';
+import { arrayUnion, collection, doc, getDocs, limit, onSnapshot, query, setDoc, updateDoc, where, type Firestore } from 'firebase/firestore';
 import { Btn, C, Sheet, feel, muted } from './ui';
 
 type Kind = 'fraud' | 'abuse' | 'chargeback' | 'other';
@@ -29,8 +29,30 @@ export function useCustomerFlag(fs: Firestore | null, tenantId: string, email: s
   return flag;
 }
 
+/** The business's own client with this email, when they are restricted on their record (lib/offboard): one picture
+ *  across the shop and bookings. Read once; renters' clients are theirs. */
+export function useClientRestriction(fs: Firestore | null, tenantId: string, email: string): { name: string; level: 'not_booked' | 'desk_only'; shop: boolean } | null {
+  const [hit, setHit] = React.useState<{ name: string; level: 'not_booked' | 'desk_only'; shop: boolean } | null>(null);
+  const e = String(email || '').toLowerCase().trim();
+  React.useEffect(() => {
+    let live = true; setHit(null);
+    if (!fs || !tenantId || !e.includes('@')) return;
+    const key = e.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').slice(0, 40);
+    const col = collection(fs, `tenants/${tenantId}/clients`);
+    Promise.all([getDocs(query(col, where('email', '==', e), limit(5))), getDocs(query(col, where('searchKeys', 'array-contains', key), limit(10)))]).then(([a, b]) => {
+      if (!live) return;
+      const all = [...a.docs, ...b.docs].map((d) => ({ ...(d.data() as any), id: d.id })).filter((c) => !c.ownerRenterId && String(c.email || '').trim().toLowerCase() === e);
+      const c = all.find((x) => x.status === 'banned' || x.status === 'blocked' || x.offboard?.level === 'not_booked') || all.find((x) => x.offboard?.level === 'desk_only');
+      if (c) setHit({ name: String(c.name || 'This customer'), level: c.offboard?.level === 'desk_only' ? 'desk_only' : 'not_booked', shop: Array.isArray(c.offboard?.also) && c.offboard.also.includes('shop') });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [fs, tenantId, e]);
+  return hit;
+}
+
 export function CustomerFlag({ fs, tenantId, email, name, orderId, by, isManager, onToast }: { fs: Firestore; tenantId: string; email: string; name: string; orderId: string; by: string; isManager: boolean; onToast: (m: string) => void }) {
   const flag = useCustomerFlag(fs, tenantId, email);
+  const client = useClientRestriction(fs, tenantId, email);
   const [open, setOpen] = React.useState(false); const [kind, setKind] = React.useState<Kind>('other'); const [note, setNote] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const e = String(email || '').toLowerCase().trim();
@@ -62,6 +84,9 @@ export function CustomerFlag({ fs, tenantId, email, name, orderId, by, isManager
   if (!e) return null;
   return (
     <>
+      {client && <p className="m-0 mt-3 rounded-2xl px-4 py-3 text-[14px]" style={{ background: C.soft, color: C.ink }}>{client.level === 'desk_only'
+        ? `${client.name} is a client who books through the front desk only.`
+        : `${client.name} is a client marked Not to be booked${client.shop ? ', which includes online shop orders' : ''}. A manager can change this on their client record.`}</p>}
       {flag ? (
         <div className="mt-3 rounded-2xl px-4 py-3" style={{ background: C.warnSoft, color: C.warn }}>
           <p className="m-0 text-[15px] font-semibold">{stopped ? 'Can’t check out online' : 'Watch'}{latest?.kind ? ` · ${KINDS.find((k) => k.id === latest.kind)?.label || 'Other'}` : ''}</p>

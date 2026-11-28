@@ -99,6 +99,8 @@ export async function POST(req: NextRequest) {
   const brand = { name: ident.displayName || t.name || 'Academy', color: t.bookingPageSettings?.primaryColor || '#1c1917', logoUrl: ident.logoUrl };
   const origin = linkOrigin(t, req.nextUrl.origin);
   const student = await studentFromToken(tenantId, b.token);
+  // A client the business doesn't book, when the restriction also covers the academy (lib/restriction-scope).
+  const academyDecline = async (email: unknown, name: unknown, phone?: unknown) => { const { declineIfRestricted } = await import('@/lib/restriction-scope'); return declineIfRestricted(db, tenantId, t, { email, phone, name }, 'academy'); };
 
   try {
     if (b.action === 'catalog') {
@@ -125,6 +127,7 @@ export async function POST(req: NextRequest) {
       const email = String(b.email || student?.email || '').trim().toLowerCase();
       const name = String(b.name || student?.name || '').trim().slice(0, 80) || null;
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return NextResponse.json({ ok: false, error: 'Enter your email.' }, { status: 400 });
+      { const no = await academyDecline(email, name); if (no) return NextResponse.json({ ok: false, error: no }, { status: 403 }); }
       const cSnap = await db.doc(`tenants/${tenantId}/courses/${String(b.courseId || '')}`).get();
       const c = cSnap.exists ? ({ id: cSnap.id, ...(cSnap.data() as any) }) : null;
       if (!c || c.status !== 'published') return NextResponse.json({ ok: false, error: 'Course not found.' }, { status: 404 });
@@ -417,6 +420,7 @@ export async function POST(req: NextRequest) {
     if (b.action === 'apply') {
       const name = String(b.name || '').trim().slice(0, 80), mail = String(b.email || '').trim().toLowerCase();
       if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) return NextResponse.json({ ok: false, error: 'Add your name and email.' }, { status: 400 });
+      { const no = await academyDecline(mail, name, b.phone); if (no) return NextResponse.json({ ok: false, error: no }, { status: 403 }); }
       const p = ((await db.doc(`tenants/${tenantId}/programs/${String(b.programId || '')}`).get()).data() as any) || null;
       if (!p || p.status === 'archived') return NextResponse.json({ ok: false, error: 'Choose a program.' }, { status: 400 });
       const qs: any[] = p.admission?.questions || [];
