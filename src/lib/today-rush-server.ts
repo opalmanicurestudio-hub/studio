@@ -46,11 +46,12 @@ function kitchenOf(order: any, tix: any[]): KitchenState {
 }
 
 /** Rush mode now, at one location (`here`) or the whole business. Null where it doesn't belong (lib/today-rush
- *  rushPlaces). `brief`: only how busy it is, for Today's card (the counter's guests and their orders aren't read). */
-export async function rushNow(db: any, tenantId: string, tenant: any, here: string | null, o: { nowMs?: number; brief?: boolean } = {}): Promise<RushNow | null> {
+ *  rushPlaces). `brief`: only how busy it is, for Today's card (the counter's guests and their orders aren't read);
+ *  `pace: false`: not how busy it is (the wall screen, which never shows it). */
+export async function rushNow(db: any, tenantId: string, tenant: any, here: string | null, o: { nowMs?: number; brief?: boolean; pace?: boolean } = {}): Promise<RushNow | null> {
   const { counter: counterOn, drive: driveOn } = rushPlaces(tenant);
   if (!counterOn && !driveOn) return null;
-  const nowMs = o.nowMs ?? Date.now(); const T = `tenants/${tenantId}`; const key = `${tenantId}|${here || ''}`; const ck = `${key}|${o.brief ? 'b' : 'f'}`;
+  const nowMs = o.nowMs ?? Date.now(); const T = `tenants/${tenantId}`; const key = `${tenantId}|${here || ''}`; const ck = `${key}|${o.brief ? 'b' : 'f'}${o.pace === false ? 'n' : ''}`;
   const hit = cache.get(ck); if (hit && nowMs - hit.at < 3000) return hit.v;
   const p = paceCache.get(key);
   // Everyone at the counter and in the lane now (one read, as Drive-thru live reads it), at this location, from the
@@ -59,7 +60,7 @@ export async function rushNow(db: any, tenantId: string, tenant: any, here: stri
     .filter((c: any) => atHere(c, here) && inLineNow([c], nowMs) === 1);
   const atCounter = live.filter((c: any) => counterSide(c.channel) && AT_PICKUP.includes(String(c.stage))).sort((a: any, b: any) => String(a.arrivedAt || '').localeCompare(String(b.arrivedAt || '')));
   const [pace, counter, drive] = await Promise.all([
-    p && nowMs - p.at < 30000 ? Promise.resolve(p.v) : paceOf(db, T, here, nowMs).then((v) => { paceCache.set(key, { at: nowMs, v }); if (paceCache.size > 500) paceCache.delete(paceCache.keys().next().value as string); return v; }).catch(() => ({ last15: 0, usual15: null })),
+    o.pace === false ? Promise.resolve({ last15: 0, usual15: null }) : p && nowMs - p.at < 30000 ? Promise.resolve(p.v) : paceOf(db, T, here, nowMs).then((v) => { paceCache.set(key, { at: nowMs, v }); if (paceCache.size > 500) paceCache.delete(paceCache.keys().next().value as string); return v; }).catch(() => ({ last15: 0, usual15: null })),
     counterOn && !o.brief ? withOrders(db, T, atCounter.slice(0, 24), nowMs) : Promise.resolve(null),
     driveOn ? (async () => {
       // The drive-thru's line (lib/lane-entry-server): its cars, those counted waiting to order, and its rush.

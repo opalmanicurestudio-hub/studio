@@ -21,9 +21,9 @@ const btn = `inline-flex min-h-[44px] items-center justify-center whitespace-now
 const dark = { background: INK, color: '#fff' } as const;
 const quiet = { background: '#fff', border: `1px solid ${LINE}`, color: INK } as const;
 
-type SetUp = { id: string; name: string; kind: string; lastSeenAt: string | null; locationId?: string | null };
+type SetUp = { id: string; name: string; kind: string; lastSeenAt: string | null; locationId?: string | null; sales?: boolean };
 // What each tablet was set up as (lib/screen-keys ScreenKind). The boards and the window screen share one kind: they only show.
-const KIND_WORD: Record<string, string> = { kitchen: 'Kitchen, dish or barback screen', floor: 'Floor staff', 'drive-thru': 'Drive-thru lane or speaker', 'drive-thru-board': 'A board or the window screen', host: 'Host stand tablet', kiosk: 'Kiosk' };
+const KIND_WORD: Record<string, string> = { kitchen: 'Kitchen, dish or barback screen', floor: 'Floor staff', 'drive-thru': 'Drive-thru lane or speaker', 'drive-thru-board': 'A board or the window screen', wall: 'Wall screen', host: 'Host stand tablet', kiosk: 'Kiosk' };
 
 /** When it was last used (seen-at is kept at most every few minutes, so anything under that is "a few minutes ago"). */
 function lastUsed(iso: string | null, now: number): string {
@@ -138,6 +138,16 @@ function SetUpList({ tenantId }: { tenantId: string }) {
     } catch { setErr('No connection. Try again.'); }
     setBusy(null);
   };
+  // A wall screen's sales: off unless a manager turns them on (api/kitchen 'screenSales').
+  const salesOn = async (x: SetUp, on: boolean) => {
+    setBusy(x.id); setErr(''); setSaid('');
+    try {
+      const { d } = await call('/api/kitchen', { tenantId, action: 'screenSales', id: x.id, on });
+      if (d.ok) { setList((l) => (l || []).map((y) => (y.id === x.id ? { ...y, sales: d.sales === true } : y))); setSaid(d.sales ? `${x.name} shows today’s sales now.` : `${x.name} doesn’t show sales now.`); }
+      else setErr(d.error || 'That didn’t change. Try again.');
+    } catch { setErr('No connection. Try again.'); }
+    setBusy(null);
+  };
   if (hidden) return null;
   return (
     <section aria-labelledby="set-up-head" className="space-y-3">
@@ -163,6 +173,9 @@ function SetUpList({ tenantId }: { tenantId: string }) {
                       <option value="">Every location</option>
                       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                     </select></label>}
+                  {x.kind === 'wall' && <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-3 text-[14px]" style={{ border: `1px solid ${LINE}` }}>
+                    <input type="checkbox" checked={x.sales === true} disabled={busy === x.id} onChange={(e) => void salesOn(x, e.target.checked)} className="h-5 w-5 accent-[#16171a]" />
+                    Show today’s sales</label>}
                   {asking !== x.id && <button id={`stop-${x.id}`} type="button" onClick={() => ask(x.id)} className={btn} style={{ ...quiet, color: 'var(--bad-ink)' }} aria-label={`Stop ${x.name}`}>Stop</button>}
                 </div>
                 {asking === x.id && (

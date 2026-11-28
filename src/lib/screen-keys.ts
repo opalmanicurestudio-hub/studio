@@ -10,13 +10,14 @@ export const screenHash = (k: string) => createHash('sha256').update(String(k)).
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
 
 /** What a screen was set up as: the kitchen screen, a floor board, a drive-thru lane, the drive-thru's outdoor order
- *  board (which only ever shows the order at the speaker), the host stand's tablet (which only signs itself in), or a
- *  kiosk guests order and pay at (only its own orders, on its own card reader: lib/kiosk). A screen set up before kinds
- *  existed is a kitchen screen. */
-export type ScreenKind = 'kitchen' | 'floor' | 'drive-thru' | 'drive-thru-board' | 'host' | 'kiosk';
+ *  board (which only ever shows the order at the speaker), the host stand's tablet (which only signs itself in), a
+ *  kiosk guests order and pay at (only its own orders, on its own card reader: lib/kiosk), or the wall screen in the back
+ *  (which only shows itself: api/wall; `sales`: today's sales on it, when a manager turned them on). A screen set up
+ *  before kinds existed is a kitchen screen. */
+export type ScreenKind = 'kitchen' | 'floor' | 'drive-thru' | 'drive-thru-board' | 'host' | 'kiosk' | 'wall';
 /** `readerId`: a kiosk's card reader, picked by a manager (api/kiosk 'setReader'); `kioskOrder`: the order it's being paid for now. */
 /** `locationId`: the location it's set up for, with more than one (lib/here-server); none shows every location's. */
-export type Screen = { ref: any; name: string; kind: ScreenKind; passes: Record<string, { id: string; name: string; exp: number }>; readerId?: string | null; readerTest?: boolean; kioskOrder?: string | null; locationId?: string | null; guest?: boolean };
+export type Screen = { ref: any; name: string; kind: ScreenKind; passes: Record<string, { id: string; name: string; exp: number }>; readerId?: string | null; readerTest?: boolean; kioskOrder?: string | null; locationId?: string | null; guest?: boolean; sales?: boolean };
 
 /** The screen this key belongs to (for this business only), or null. Seen-at is kept, at most every few minutes. */
 export async function screenOf(db: any, tenantId: string, key: unknown): Promise<Screen | null> {
@@ -26,9 +27,10 @@ export async function screenOf(db: any, tenantId: string, key: unknown): Promise
   const s: any = (await ref.get()).data();
   if (!s || s.revokedAt || s.tenantId !== tenantId) return null;
   if (!s.lastSeenAt || Date.now() - Date.parse(s.lastSeenAt) > 5 * 60000) await ref.set({ lastSeenAt: new Date().toISOString() }, { merge: true }).catch(() => {});
-  const kind: ScreenKind = ['floor', 'drive-thru', 'drive-thru-board', 'host', 'kiosk'].includes(s.kind) ? s.kind : 'kitchen';
+  const kind: ScreenKind = ['floor', 'drive-thru', 'drive-thru-board', 'host', 'kiosk', 'wall'].includes(s.kind) ? s.kind : 'kitchen';
   return { ref, name: String(s.name || 'Kitchen'), kind, passes: (s.passes && typeof s.passes === 'object' ? s.passes : {}) as Screen['passes'], locationId: ID.test(String(s.locationId || '')) ? String(s.locationId) : null,
     ...(kind === 'drive-thru-board' && s.guest === true ? { guest: true } : {}),
+    ...(kind === 'wall' ? { sales: s.sales === true } : {}),
     ...(kind === 'kiosk' ? { readerId: /^tmr_[A-Za-z0-9]{4,60}$/.test(String(s.readerId || '')) ? String(s.readerId) : null, readerTest: s.readerTest === true, kioskOrder: ID.test(String(s.kioskOrder || '')) ? String(s.kioskOrder) : null } : {}) };
 }
 

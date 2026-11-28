@@ -5,9 +5,10 @@
 // drive-thru (lib/counter-orders pickupOnlyOf) has nobody ordering at the speaker, so no speaker and no order board.
 import { pageVisible } from '@/lib/modules';
 import { pickupOnlyOf } from '@/lib/counter-orders';
+import { rushOn } from '@/lib/today-rush';
 
 export type ScreenId = 'lane' | 'menu-board' | 'speaker' | 'order-board' | 'window' | 'kiosk' | 'ready'
-  | 'kds' | 'dish' | 'barback' | 'host-stand' | 'floor'
+  | 'kds' | 'dish' | 'barback' | 'host-stand' | 'floor' | 'wall'
   | 'walk-in' | 'check-in' | 'lobby' | 'client-screen' | 'concierge'
   | 'timeclock' | 'staff-portal';
 
@@ -34,6 +35,7 @@ export const SCREEN_AREAS: ScreenArea[] = [
     { id: 'barback', page: '/barback', label: 'Barback', line: 'The barback’s phone, or a tablet behind the bar: what the bartenders called for.' },
     { id: 'host-stand', page: '/host-stand', label: 'Host stand tablet', line: 'The host stand’s own tablet: who’s waiting, who’s booked and which tables are free.' },
     { id: 'floor', page: '/floor', label: 'Floor staff', line: 'A board for an event night: what the seats asked for, food ready for the room, every table at a glance.' },
+    { id: 'wall', page: '/drive-thru', sub: 'wall', label: 'Wall screen', line: 'A TV in the back for the team: who’s waiting at the counter, the drive-thru, what’s coming up and the day’s orders. Sales stay off it unless you turn them on.', when: rushOn },
   ] },
   { id: 'front', label: 'Front desk and waiting', screens: [
     { id: 'walk-in', page: '/walk-in', label: 'Walk-in kiosk', line: 'A tablet by the door where walk-in guests add themselves to the line.' },

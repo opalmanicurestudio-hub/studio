@@ -279,23 +279,34 @@ export async function POST(req: NextRequest) {
       // The host stand's tablet (app/host-stand) gets a key that only signs it in as the host stand ('hostToken').
       // A kiosk (app/drive-thru/[tenantId]/kiosk) gets a key that only takes its own guests' orders and payments on its
       // own card reader (api/kiosk), and does nothing anywhere else.
-      const kind = b.kind === 'floor' ? 'floor' : b.kind === 'drive-thru' ? 'drive-thru' : b.kind === 'drive-thru-board' ? 'drive-thru-board' : b.kind === 'host' ? 'host' : b.kind === 'kiosk' ? 'kiosk' : 'kitchen';
-      const name = String(b.name || '').trim().slice(0, 40) || (kind === 'floor' ? 'Floor' : kind === 'drive-thru' ? 'Drive-thru' : kind === 'drive-thru-board' ? 'Order board' : kind === 'host' ? 'Host stand' : kind === 'kiosk' ? 'Kiosk' : 'Kitchen');
+      // The wall screen in the back (app/drive-thru/[tenantId]/wall) gets a key that only shows it (api/wall), with today's
+      // sales on it only when the manager turns them on.
+      const kind = b.kind === 'floor' ? 'floor' : b.kind === 'drive-thru' ? 'drive-thru' : b.kind === 'drive-thru-board' ? 'drive-thru-board' : b.kind === 'host' ? 'host' : b.kind === 'kiosk' ? 'kiosk' : b.kind === 'wall' ? 'wall' : 'kitchen';
+      const name = String(b.name || '').trim().slice(0, 40) || (kind === 'floor' ? 'Floor' : kind === 'drive-thru' ? 'Drive-thru' : kind === 'drive-thru-board' ? 'Order board' : kind === 'host' ? 'Host stand' : kind === 'kiosk' ? 'Kiosk' : kind === 'wall' ? 'Wall screen' : 'Kitchen');
       // With more than one location (lib/here-server): the one it's set up for, so it shows only that location's orders.
       const placeAt = await hereOf(db, tenantId, b.locationId);
       if (!placeAt && await severalLocations(db, tenantId)) return bad('Pick where this tablet is.');
       // (The guest screen at the counter, app/drive-thru/[tenantId]/guest: a showing key that also shows the counter's
       // order and takes the tip the guest picks there, and nothing more. api/counter 'guest'.)
       const guestScreen = kind === 'drive-thru-board' && b.guest === true;
-      await db.doc(`kitchenScreens/${hash(key)}`).set({ tenantId, name, kind, ...(guestScreen ? { guest: true } : {}), createdAt: new Date().toISOString(), createdBy: g.actor?.name || g.actor?.uid || 'manager', lastSeenAt: new Date().toISOString(), ...(placeAt ? { locationId: placeAt } : {}) });
+      await db.doc(`kitchenScreens/${hash(key)}`).set({ tenantId, name, kind, ...(guestScreen ? { guest: true } : {}), ...(kind === 'wall' ? { sales: b.sales === true } : {}), createdAt: new Date().toISOString(), createdBy: g.actor?.name || g.actor?.uid || 'manager', lastSeenAt: new Date().toISOString(), ...(placeAt ? { locationId: placeAt } : {}) });
       // The first kitchen screen takes over the lounge's orders, unless the business already chose the desk. A floor
       // tablet doesn't: nobody would be making them.
       const tRef = db.doc(`tenants/${tenantId}`); const t0: any = (await tRef.get()).data() || {};
       if (kind === 'kitchen' && !t0.kitchenSettings?.loungeOrdersMadeBy) await tRef.set({ kitchenSettings: { loungeOrdersMadeBy: 'kitchen' } }, { merge: true });
       return ok({ key, name, maker: t0.kitchenSettings?.loungeOrdersMadeBy || (kind === 'kitchen' ? 'kitchen' : 'desk') });
     }
-    if (action === 'screens' || action === 'revoke' || action === 'maker' || action === 'screenPlace') {
+    if (action === 'screens' || action === 'revoke' || action === 'maker' || action === 'screenPlace' || action === 'screenSales') {
       const g: any = await requireRole(req, tenantId, 'manager'); if (g.deny) return g.deny;
+      if (action === 'screenSales') {
+        // Today's sales on a wall screen, or off it (a manager's; off is how it starts).
+        const id = String(b.id || ''); if (!/^[0-9a-f]{64}$/.test(id)) return bad('Which screen?');
+        const ref = db.doc(`kitchenScreens/${id}`); const sc: any = (await ref.get()).data();
+        if (!sc || sc.tenantId !== tenantId || sc.revokedAt) return bad('That screen isn’t here.', 404);
+        if (sc.kind !== 'wall') return bad('Only the wall screen shows sales.');
+        await ref.set({ sales: b.on === true }, { merge: true });
+        return ok({ id, sales: b.on === true });
+      }
       if (action === 'screenPlace') {
         // Which location a screen is at (lib/here-server), changed by a manager: it shows only that location's from now on.
         const id = String(b.id || ''); if (!/^[0-9a-f]{64}$/.test(id)) return bad('Which screen?');
@@ -329,7 +340,7 @@ export async function POST(req: NextRequest) {
         return ok();
       }
       const snap = await db.collection('kitchenScreens').where('tenantId', '==', tenantId).limit(50).get();
-      const screens = snap.docs.map((d: any) => { const x: any = d.data() || {}; return { id: d.id, name: String(x.name || 'Kitchen'), kind: String(x.kind || 'kitchen'), createdAt: x.createdAt || null, createdBy: x.createdBy || null, lastSeenAt: x.lastSeenAt || null, locationId: x.locationId || null }; })
+      const screens = snap.docs.map((d: any) => { const x: any = d.data() || {}; return { id: d.id, name: String(x.name || 'Kitchen'), kind: String(x.kind || 'kitchen'), createdAt: x.createdAt || null, createdBy: x.createdBy || null, lastSeenAt: x.lastSeenAt || null, locationId: x.locationId || null, ...(x.kind === 'wall' ? { sales: x.sales === true } : {}) }; })
         .filter((_: any, i: number) => !(snap.docs[i].data() || {}).revokedAt).sort((a: any, b2: any) => String(b2.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
       // (With more than one location, which each is at: lib/here-server.)
       const locs = await bizLocationsOf(db, tenantId);
@@ -393,7 +404,9 @@ export async function POST(req: NextRequest) {
     }
     // A drive-thru screen's key is for the lane (api/counter): here it can only check a PIN (the lane's "Who's working?").
     // The order board's can do nothing here at all.
-    if (screen.kind === 'drive-thru-board' || screen.kind === 'host' || screen.kind === 'kiosk' || (screen.kind === 'drive-thru' && action !== 'pin')) return bad('This screen isn’t set up for the kitchen. A manager can set it up here.', 401);
+    // (Only the kitchen's own kinds work here: a kitchen screen or a floor tablet; a drive-thru lane only for a PIN. Any
+    // other kind, including one added later, is refused. A team member signed in has no screen kind.)
+    if (screen.ref && !(screen.kind === 'kitchen' || screen.kind === 'floor' || (screen.kind === 'drive-thru' && action === 'pin'))) return bad('This screen isn’t set up for the kitchen. A manager can set it up here.', 401);
 
     // A paused or closed business has its kitchen screen closed too (as the page itself is, app/kds layout).
     const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
