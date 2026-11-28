@@ -7,6 +7,7 @@
 //   snooze { itemId, until, title }         → Later, for you only
 //   unsnooze { itemId }                     → Bring it back now
 //   log { kind, what }                      → a line in Done today, worded here from what was done
+//   start { page }                          → where you open when you sign in: 'today' or 'front-desk'
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';

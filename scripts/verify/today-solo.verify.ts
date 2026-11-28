@@ -80,7 +80,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   console.log('The page');
   const view = src('components/today/SoloToday.tsx');
   check('the three moments, the next visit and the day', /export function SoloNowCard/.test(view) && /That’s the day/.test(view) && /Between clients/.test(view) && /export function SoloNextCard/.test(view) && /export function SoloDayList/.test(view));
-  const page = src('app/(app)/dashboard/page.tsx');
+  const page = (src('app/(app)/dashboard/page.tsx') + src('components/today/useNeedsYou.ts'));
   check('Today shows it for a business run by one person, in place of the numbers, quick actions and who is working', /const solo = isManager && isSolo\(/.test(page) && /\{!soloView && <Numbers /.test(page) && /\{view\.quick && !soloView && <QuickActions/.test(page) && /\{isManager && !soloView && <WorkingNow/.test(page) && /<SoloNowCard v=\{soloView\} run=\{run\} \/>/.test(page) && /<SoloDayList v=\{soloView\} \/>/.test(page));
   check('running over is told as the business set it, and money only for who may see it', /over: \{ clientMessages: d\.clientMessages, marginMin: d\.marginMin, autoMaxMin: d\.autoMaxMin \}, money: showMoney/.test(page));
   check('each card has a heading', (view.match(/<h2 /g) || []).length >= 5);

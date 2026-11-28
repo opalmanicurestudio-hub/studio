@@ -15,6 +15,11 @@ export type DoneKind = 'checked_in' | 'told' | 'not_told' | 'done' | 'took' | 'l
 const ms = (v: any) => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : 0; };
 const timeOf = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
+/** Where someone opens when they sign in (design board L): Today, or the Front desk. Each person picks their own. */
+export type StartPage = 'today' | 'front-desk';
+export const isStartPage = (v: unknown): v is StartPage => v === 'today' || v === 'front-desk';
+export const START_PATH: Record<StartPage, string> = { today: '/dashboard', 'front-desk': '/pos' };
+
 /** A safe item id (what lib/today-items gives each item) and a short line of text. */
 export const cleanId = (v: unknown) => { const s = String(v ?? '').trim(); return /^[A-Za-z0-9_:.-]{1,120}$/.test(s) ? s : ''; };
 export const cleanText = (v: unknown, max = 120) => String(v ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);

@@ -515,6 +515,17 @@ export function SideCard({ title, children, delay = 0.3 }: { title: string; chil
   return <Glass className="p-5 md:p-6" delay={delay} label={title}><h2 className="m-0 mb-2 text-[17px] font-semibold" style={{ color: ink }}>{title}</h2>{children}</Glass>;
 }
 
+/** Where you open when you sign in: Today or the Front desk (yours only). */
+export function StartChoice({ value, onChange }: { value: 'today' | 'front-desk'; onChange: (v: 'today' | 'front-desk') => void }) {
+  const opt: ['today' | 'front-desk', string][] = [['today', 'Today'], ['front-desk', 'Front desk']];
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-1 text-[13px]" style={{ color: muted }} role="group" aria-label="Open first when you sign in">
+      <span>Open first when you sign in</span>
+      {opt.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} onClick={() => onChange(k)} className="inline-flex min-h-[44px] items-center rounded-full px-3 font-semibold" style={value === k ? { background: ink, color: '#fff' } : { color: ink }}>{l}</button>)}
+    </div>
+  );
+}
+
 export function MotionChoice({ value, onChange }: { value: Motion; onChange: (m: Motion) => void }) {
   const opt: [Motion, string][] = [['lively', 'Lively'], ['calm', 'Calm'], ['off', 'Off']];
   return (

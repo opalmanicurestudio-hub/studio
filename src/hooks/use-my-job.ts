@@ -37,6 +37,15 @@ export function useNoteMoves(pathname: string | null) {
   useEffect(() => { if (!pathname) return; if (first.current === null) first.current = pathname; else if (pathname !== first.current) ss.set(MOVED); }, [pathname]);
 }
 
+/** Go to someone's start screen once a visit, unless they have already moved around (then the dashboard is somewhere
+ *  they chose to go). Shared by a food job's home and the start page a person picks on Today. */
+export function goHomeOnce(tenantId: string | null, home: string | null, replace: (path: string) => void) {
+  if (!home || !tenantId || home === '/dashboard') return;
+  const k = `cf.home.${tenantId}`;
+  if (ss.get(k) || ss.get(MOVED)) return;
+  ss.set(k); replace(home);
+}
+
 /** On the dashboard: someone with a job who has just signed in goes to the screen they work from, once a visit. A
  *  dashboard they went to themselves stays put. */
 export function useOpenJobHome() {
@@ -44,10 +53,5 @@ export function useOpenJobHome() {
   const { selectedTenant } = useTenant();
   const router = useRouter();
   const home = myJob?.home || null; const tenantId = selectedTenant?.id || null;
-  useEffect(() => {
-    if (!home || !tenantId || home === '/dashboard') return;
-    const k = `cf.home.${tenantId}`;
-    if (ss.get(k) || ss.get(MOVED)) return;
-    ss.set(k); router.replace(home);
-  }, [home, tenantId, router]);
+  useEffect(() => { goHomeOnce(tenantId, home, (p) => router.replace(p)); }, [home, tenantId, router]);
 }

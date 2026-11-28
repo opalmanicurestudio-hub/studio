@@ -56,15 +56,24 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('taking a card is in the list', forLee.some((d) => d.text === 'took on “2 booking requests”' && d.by === 'lee'));
   check('Just me', M.marksFor({ claims: [], snoozes: [], done: forLee, me: 'lee', dayStart: day.getTime(), now: now + 400000, justMe: true }).done.every((d) => d.by === 'lee'));
 
+  console.log('Where you open');
+  check('each person picks Today or the Front desk; it starts as Today', (await S.listMarks(db, T, jo as any, day.toISOString(), now)).startPage === 'today' && (await S.actOnMarks(db, T, lee as any, { action: 'start', page: 'front-desk' }, now)).ok && (await S.listMarks(db, T, lee as any, day.toISOString(), now)).startPage === 'front-desk' && (await S.listMarks(db, T, jo as any, day.toISOString(), now)).startPage === 'today');
+  check('anything else is refused, and it is kept apart from the team record', !(await S.actOnMarks(db, T, lee as any, { action: 'start', page: '/admin' }, now)).ok && !db._store.has(`tenants/${T}/staff/lee`) && db._store.has(`tenants/${T}/private/today/people/lee`));
+
   console.log('The page');
-  const page = src('app/(app)/dashboard/page.tsx'); const view = src('components/today/TodayView.tsx'); const route = src('app/api/today/route.ts'); const items = src('lib/today-items.ts');
+  const page = (src('app/(app)/dashboard/page.tsx') + src('components/today/useNeedsYou.ts')); const view = src('components/today/TodayView.tsx'); const route = src('app/api/today/route.ts'); const items = src('lib/today-items.ts');
   check('kept by the server, in the business’s server-only records', /tenants\/\$\{t\}\/private\/today/.test(src('lib/today-marks-server.ts')) && /requestActor\(db, req\.headers\.get\('authorization'\), tenantId\)/.test(route) && /a\.role === 'renter'/.test(route));
   check('the team’s cards can be taken; a person’s own notes and opportunities can’t', /id: rolled\('requests', req\.map\(\(v\) => v\.id\)\), stream: 'bookings', soon: true, share: true/.test(items) && /id: rolled\('cases', open\.map\(\(c\) => c\.id\)\), stream: 'bookings', soon: true, share: true/.test(items) && /return out\.map\(\(x\) => \(\{ \.\.\.x, share: true \}\)\)/.test(items) && !/id: `note_\$\{n\.id\}`[^\n]*share: true/.test(items));
-  check('cards put off with Later leave the page for you, and come back with Bring it back now', /const items = useMemo\(\(\) => view\.items\.filter\(\(it\) => !marks\.hiddenIds\.has\(it\.id\)\)/.test(page) && /<SnoozedForYou /.test(page) && /Bring it back now/.test(view));
+  check('cards put off with Later leave the page for you, and come back with Bring it back now', /const items = useMemo\(\(\) => rawItems\.filter\(\(it\) => !marks\.hiddenIds\.has\(it\.id\)\)/.test(page) && /<SnoozedForYou /.test(page) && /Bring it back now/.test(view));
   check('what was done on Today goes in Done today', /logDone\('checked_in', name\)/.test(page) && /logDone\('not_told', who\)/.test(page) && /if \(r\.via !== 'none'\) logDone\('told', who\)/.test(page) && /logDone\('done'/.test(page) && /<DoneToday /.test(page));
   check('I’ll take it, Let it go, Take it over (managers) and Later on the cards', /I’ll take it/.test(view) && /Let it go/.test(view) && /m\.canTakeOver \?/.test(view) && />Later</.test(view) && /canTakeOver: isManager/.test(page));
   check('each change is judged on the asker’s own day, and Bring it back now says if it didn’t go', /since: dayStart\.toISOString\(\), \.\.\.body/.test(page) && /That card is still snoozed/.test(page) && /const live = cur && Date\.parse\(String\(cur\.at \|\| ''\)\) >= dayStart;/.test(src('lib/today-marks-server.ts')));
   check('someone else’s cards aren’t counted as waiting on you, and Later works on any card; focus moves on when one is put off', /!\(m && m\.theirs\(x\.id\)\)/.test(view) && /focusDay\(root\.current\); void go\(\(\) => m\.snooze/.test(view));
+  const desk = src('components/pos/desk/DeskPOS.tsx') + src('components/pos/desk/DeskNeedsYou.tsx'); const job = src('hooks/use-my-job.ts');
+  check('the Front desk shows the same Needs you list as Today, from the same hook', /useNeedsYou\('front desk'\)/.test(desk) && /<NeedsYou items=\{items\}/.test(desk) && /\{mode === 'desk' && <DeskNeedsYou \/>\}/.test(desk) && /useNeedsYou\('today'\)/.test(page));
+  check('a later start to tell stays in the desk’s running-behind strip, not twice', /!it\.id\.startsWith\('delay_'\)/.test(desk));
+  check('someone who opens on the Front desk goes there once a visit, unless they have moved around', /if \(!seesAll \|\| solo\) \{ startTried\.current = true; return; \}/.test(page) && /if \(startPage\) \{ startTried\.current = true; if \(startPage === 'front-desk'\) go\(\); \}/.test(page) && /if \(isInventoryLoading \|\| startTried\.current \|\| !tid\) return;/.test(page) && /if \(ss\.get\(k\) \|\| ss\.get\(MOVED\)\) return;/.test(job) && /<StartChoice value=\{startPage\}/.test(page));
+  check('checking in from the desk is logged as the desk', /checked in from \$\{via === 'today' \? 'Today' : 'the front desk'\}/.test(page));
   check('no symbols, shorthand or old house style', !/[\u{1F300}-\u{1FAFF}]/u.test(view + page) && !/ · |&middot;/.test(view) && !/\{\/\*/.test(view + page) && !/\buppercase\b|font-black/.test(view));
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');

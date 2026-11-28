@@ -12,23 +12,26 @@
 // Whose it is (design board G; lib/today-marks, api/today): I'll take it on the team's cards, Later for you only, and
 // Done today with who did what.
 
-import { useToday, useTransactionsInRange } from '@/hooks/use-transactions';
+import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
 import { useClientsOwing, useClientsByIds } from '@/hooks/use-clients';
 import { kitchenStep } from '@/lib/kitchen-client';
 import { loungeMaker } from '@/lib/kitchen';
 import { ReadyToRun, useReadyToRun } from '@/components/kitchen/ReadyToRun';
 import { moduleEnabled } from '@/lib/modules';
-import { useOpenJobHome } from '@/hooks/use-my-job';
+import { useOpenJobHome, goHomeOnce } from '@/hooks/use-my-job';
+import { useRouter } from 'next/navigation';
+import { START_PATH } from '@/lib/today-marks';
 import React, { useMemo, useState } from 'react';
 import { AppHeader } from '@/components/shared/AppHeader';
 import { MovingInCard } from '@/components/import/MovingInCard';
+import { useNeedsYou } from '@/components/today/useNeedsYou';
 import { TidyPanel } from '@/components/tidy/TidyPanel';
 import { Coffee, Star, ArrowRight, XCircle, Eye, Loader, MapPin, User as UserIcon } from 'lucide-react';
 import { type RefreshmentRequest } from '@/lib/data';
 import { Button } from '@/components/ui/button';
-import { useFirebase, useCollection, useMemoFirebase, updateDocumentNonBlocking } from '@/firebase';
-import { collection, query, where, doc, limit, writeBatch } from 'firebase/firestore';
+import { useFirebase, updateDocumentNonBlocking } from '@/firebase';
+import { doc } from 'firebase/firestore';
 import { startOfDay, parseISO, format, addDays } from 'date-fns';
 import { useInventory } from '@/context/InventoryContext';
 import { useTenant } from '@/context/TenantContext';
@@ -40,22 +43,12 @@ import { useToast } from '@/hooks/use-toast';
 import Image from 'next/image';
 import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
-import { isManagerRole, can } from '@/lib/permissions';
-import { PLAYBOOKS } from '@/lib/opportunities';
-import { payPost } from '@/components/pay/pay-client';
 import { MotionConfig } from 'framer-motion';
-import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, delayItems, gapItems, providerLanes, visitPanel, quickActions, quickRows, type Stream, type TodayItem, type TodayOp, type QuickKey, type DelayWords } from '@/lib/today-items';
-import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, glass, type Run, type Marks } from '@/components/today/TodayView';
+import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
+import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
-import { stageOf } from '@/lib/visit';
 import { delaySettings } from '@/lib/delay';
-import { tenantTimeZone } from '@/lib/tenant-time';
-import { arrivalFields } from '@/lib/check-in';
-import { arrivalCall } from '@/lib/arrival-client';
-import { publicVisitCopy } from '@/lib/public-visit-copy';
-import { logAuditClient } from '@/lib/audit-client';
-import { isSolo, soloDay } from '@/lib/today-solo';
-import { marksFor, type Claim, type Snooze, type DoneEntry, type DoneKind } from '@/lib/today-marks';
+import { soloDay } from '@/lib/today-solo';
 import { SoloNowCard, SoloNextCard, SoloDayList } from '@/components/today/SoloToday';
 
 const safeDate = (val: any): Date => {
@@ -68,37 +61,6 @@ const safeDate = (val: any): Date => {
 const money = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const income = (list: any[], from: number, to: number) => (list || []).filter((t) => t.type === 'income').filter((t) => { const d = safeDate(t.date).getTime(); return d >= from && d < to; }).reduce((n, t) => n + safeNumber(t.amount), 0);
 
-/** What a manager's Today reads besides visits: the team, rentals and tasks, notes for them, cases and opportunities. */
-function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean, seesAll = false) {
-  const { firestore } = useFirebase();
-  const col = (name: string, ...q: any[]) => (firestore && tenantId ? (q.length ? query(collection(firestore, `tenants/${tenantId}/${name}`), ...q) : collection(firestore, `tenants/${tenantId}/${name}`)) : null);
-  const m = isManager;
-  const { data: applications } = useCollection<any>(useMemoFirebase(() => (m ? col('applications', where('status', '==', 'new'), limit(50)) : null), [firestore, tenantId, m]));
-  const { data: invites } = useCollection<any>(useMemoFirebase(() => (m ? col('interviewInvites', where('status', 'in', ['countered', 'needs_new_times', 'accepted']), limit(100)) : null), [firestore, tenantId, m]));
-  const { data: tasks } = useCollection<any>(useMemoFirebase(() => (m ? col('tasks', limit(500)) : null), [firestore, tenantId, m]));
-  const { data: rentInvoices } = useCollection<any>(useMemoFirebase(() => (m ? col('rentInvoices', where('status', 'in', ['due', 'late'])) : null), [firestore, tenantId, m]));
-  const { data: leases } = useCollection<any>(useMemoFirebase(() => (m ? col('leases', where('status', '==', 'active')) : null), [firestore, tenantId, m]));
-  const { data: renters } = useCollection<any>(useMemoFirebase(() => (m ? col('renters') : null), [firestore, tenantId, m]));
-  const { data: pendingRent } = useCollection<any>(useMemoFirebase(() => (m ? col('rentLedger', where('status', '==', 'pending')) : null), [firestore, tenantId, m]));
-  const { data: cases } = useCollection<any>(useMemoFirebase(() => (m ? col('cases', where('status', 'in', ['heard', 'owned']), limit(50)) : null), [firestore, tenantId, m]));
-  const { data: notes } = useCollection<any>(useMemoFirebase(() => (staffId ? col('notifications', where('userId', '==', staffId), where('read', '==', false), limit(30)) : null), [firestore, tenantId, staffId]));
-  // Opportunities are read by the server only (api/opportunities, which already shows each person theirs).
-  const [opps, setOpps] = React.useState<any[]>([]);
-  React.useEffect(() => {
-    if (!tenantId) return; let live = true;
-    const load = () => payPost('/api/opportunities', { tenantId, action: 'list' }).then((r: any) => { if (live && r?.ok) setOpps((r.items || []).filter((o: any) => o.status === 'open')); }).catch(() => {});
-    void load(); const id = setInterval(load, 5 * 60000); return () => { live = false; clearInterval(id); };
-  }, [tenantId]);
-  // Openings a cancellation left (Tidy my day, api/tidy): every provider's, for a manager (who can tidy anyone's day).
-  const [gaps, setGaps] = React.useState<any[]>([]); const [gapsTick, setGapsTick] = React.useState(0);
-  React.useEffect(() => {
-    if (!tenantId || !seesAll) { setGaps([]); return; } let live = true;
-    const load = () => payPost('/api/tidy', { tenantId, action: 'asks' }).then((r: any) => { if (live && r?.ok) setGaps(r.gaps || []); }).catch(() => {});
-    void load(); const id = setInterval(load, 60000); return () => { live = false; clearInterval(id); };
-  }, [tenantId, seesAll, gapsTick]);
-  const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
-  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps]);
-}
 
 const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBringing, staff }: any) => {
     // One tick a second so every guest's wait counts up on its own. The same
@@ -255,7 +217,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
 
 export default function DashboardPage() {
   const { firestore, user } = useFirebase();
-  const { selectedTenant, role: tenantRole, roleId, staffId } = useTenant() as any;
+  const { selectedTenant, role: tenantRole, roleId } = useTenant() as any;
   const { inventory, staff, services, consentForms, refreshmentRequests, isLoading: ctxLoading } = useInventory();
   const { clients } = useClientsOwing();   // only clients with a balance, for what's owed
   const { appointments, isLoading: apptLoading } = useAppointmentWindow();   // today's world and the year ahead, shared with the planner and desk
@@ -265,27 +227,35 @@ export default function DashboardPage() {
   // Someone with a job at a food business who has just signed in opens on the screen they work from (lib/jobs).
   useOpenJobHome();
 
-  const role = String(roleId || tenantRole || '');
-  const isManager = tenantRole === 'owner' || isManagerRole(selectedTenant, role);
-  // The whole calendar: a manager, or the front desk (Bookings: everyone's). They get everyone's visits, the day by
-  // provider and the quick actions; the team, rent and money stay with managers.
-  const seesAll = isManager || can(selectedTenant, { role }, 'bookings.all');
+  // Who you are here, today's visits, everything that waits on you and what its buttons do: the same as on the Front
+  // desk (components/today/useNeedsYou). The whole calendar (a manager or the front desk) also gets the day by provider
+  // and the quick actions; the team, rent and money stay with managers.
+  const { role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
+  // Someone who opens on the Front desk goes there once a visit, as a food job's home does (hooks/use-my-job): as this
+  // device last knew it (so the page needn't wait on the server), else the server's first answer. Only for people who
+  // see the choice. Changing it later never moves you mid-page; it applies next time.
+  const router = useRouter(); const tid: string | null = selectedTenant?.id || null; const startKey = tid ? `cf.start.${tid}` : '';
+  const startTried = React.useRef(false);
+  React.useEffect(() => {
+    if (isInventoryLoading || startTried.current || !tid) return;
+    if (!seesAll || solo) { startTried.current = true; return; }
+    let kept: string | null = null; try { kept = window.localStorage.getItem(startKey); } catch { /* the server's answer */ }
+    const go = () => goHomeOnce(tid, START_PATH['front-desk'], (p) => router.replace(p));
+    if (kept === 'front-desk') { startTried.current = true; go(); return; }
+    if (startPage) { startTried.current = true; if (startPage === 'front-desk') go(); }
+  }, [isInventoryLoading, seesAll, solo, startPage, tid, startKey, router]);
+  React.useEffect(() => { if (startPage && startKey) { try { window.localStorage.setItem(startKey, startPage); } catch { /* this visit only */ } } }, [startPage, startKey]);
   const showMoney = canSeeFinancials(selectedTenant, role);
   const [motionPref, setMotionPref] = useMotionPref();
   const [pick, setPick] = useState<Stream | 'all'>('all');
-  const [now, setNow] = useState(() => Date.now());
-  React.useEffect(() => { const id = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(id); }, []);
 
   // Sales: today, the same day last week, and this week so far (from Monday).
-  const [dayStart, dayEnd] = useToday();
   const weekStart = useMemo(() => { const d = new Date(dayStart); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); return d; }, [dayStart]);
   const lastWeekDay = useMemo(() => { const d = new Date(dayStart); d.setDate(d.getDate() - 7); return d; }, [dayStart]);
   const { transactions: weekTx } = useTransactionsInRange(showMoney ? weekStart : null, showMoney ? dayEnd : null);
   const lastWeekEnd = useMemo(() => addDays(lastWeekDay, 1), [lastWeekDay]);   // a calendar day, whatever the clock change
   const { transactions: lastTx } = useTransactionsInRange(showMoney ? lastWeekDay : null, showMoney ? lastWeekEnd : null);
 
-  const solo = isManager && isSolo((staff || []) as any[]);
-  const waitingData = useWaiting(tenantId, staffId || null, isManager, isManager && !solo);
   const today = useMemo(() => startOfDay(dayStart), [dayStart]);   // moves to the new day at midnight on a screen left open
 
   const readyToRun = useReadyToRun(firestore, tenantId || null);   // "Order up": ready on the kitchen screen, to carry out
@@ -363,16 +333,6 @@ export default function DashboardPage() {
   };
 
 
-  // Today's visits and the week ahead: all this page draws from the year the window holds. A renter's are the renter's.
-  const visits = useMemo(() => {
-    const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
-    const mine = (a: any) => seesAll || (staffId && a.staffId === staffId);
-    const names = new Map<string, string>((staff || []).map((s: any) => [String(s.id), String(s.name || '')]));
-    const until = addDays(dayStart, 8).getTime();
-    const all = ((appointments || []) as any[]).filter((a) => { if (a.isRenterBooking === true || !mine(a)) return false; const t = safeDate(a.startTime).getTime(); return t >= t0 && t < until; })
-      .map((a) => (a.staffName ? a : { ...a, staffName: names.get(String(a.staffId || '')) || undefined }));
-    return { all, todays: all.filter((a) => { const t = safeDate(a.startTime).getTime(); return t >= t0 && t < t1; }) };
-  }, [appointments, dayStart, dayEnd, staff, seesAll, staffId]);
 
   // Forms still to fill in for today's visits (a manager's lanes and quick actions): counted once the clients are read,
   // since a form on file with the client counts.
@@ -387,11 +347,6 @@ export default function DashboardPage() {
     return out;
   }, [seesAll, clientsLoading, visits.todays, services, clientsById, consentForms, selectedTenant]);
 
-  // Telling a client their visit starts late: named and worded exactly as the server sends it (lib/delay delayMessage).
-  const words: DelayWords = useMemo(() => ({
-    providerFirst: (id?: string) => { const n = (staff || []).find((m: any) => m.id === id)?.name; return n ? String(n).split(' ')[0] : null; },
-    choiceFromMin: delaySettings(selectedTenant).choiceFromMin, credit: Number((selectedTenant as any)?.bookingPolicies?.providerDelayCredit) || 0, timeZone: tenantTimeZone(selectedTenant),
-  }), [staff, selectedTenant]);
 
   const view = useMemo(() => {
     const nowD = new Date(now); const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
@@ -405,17 +360,6 @@ export default function DashboardPage() {
       ? [{ label: 'Sales today', value: money(salesToday) }, { label: `Against last ${weekday}`, value: `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}`, tone: diff > 0 ? 'good' : undefined }, { label: 'This week so far', value: money(week) }, { label: 'Owed to you', value: money(owed), tone: owed > 0 ? 'warn' : undefined }]
       : [{ label: seesAll ? 'Visits today' : 'Your visits today', value: String(todays.filter(isBooked).length) }, { label: 'Done', value: String(todays.filter(isDone).length) }, { label: 'Left', value: String(visitsLeft(todays, now)) }, { label: 'Working now', value: String((staff || []).filter((s: any) => s.active && !s.onBreak).length) }];
     const w = waitingData;
-    const oppList = ((w.opps || []) as any[]).map((o) => ({ ...o, label: (PLAYBOOKS as any)[o.kind]?.label, reason: o.subject }));
-    const items: TodayItem[] = [
-      ...delayItems(todays, now, words),
-      ...gapItems((w.gaps || []) as any[]),
-      // Requests from the whole window (they can be weeks ahead), not only the week this page draws.
-      ...(seesAll ? requestItems(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && String(a.status || '').toLowerCase() === 'requested'), now) : []),
-      ...noteItems((w.notes || []) as any[]),
-      ...(isManager ? caseItems((w.cases || []) as any[]) : []),
-      ...opportunityItems(oppList, staffId || null, isManager),
-      ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
-    ];
     const low = (inventory || []).filter((i: any) => i.reorderPoint && i.totalStock <= i.reorderPoint);
     const working = (staff || []).filter((s: any) => s.active).map((s: any) => ({ id: String(s.id), name: String(s.name || 'Team member'), note: s.onBreak ? 'on a break' : 'working' }));
     const lanes = seesAll ? providerLanes(todays, (staff || []) as any[], now, formsLeft) : null;
@@ -425,43 +369,9 @@ export default function DashboardPage() {
     const clocks = (staff || []).some((m: any) => m.active === true);
     const freeForWalkIn = clocks ? (staff || []).filter((m: any) => m.active === true && !m.onBreak && !m.isStudent && sees.has(String(m.id))).map((m: any) => ({ id: String(m.id), name: String(m.name || '') })) : null;
     const quick = seesAll ? quickActions(todays, now, lanes, formsLeft, freeForWalkIn) : null;
-    return { cells, items, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
-  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, staffId, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, words, formsLeft, appointments]);
+    return { cells, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
+  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments]);
 
-  // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
-  const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean } | null>(null);
-  const loadMarks = React.useCallback(async () => {
-    if (!tenantId) return; const r: any = await payPost('/api/today', { tenantId, action: 'list', since: dayStart.toISOString() });
-    if (r?.ok) setMarksData({ claims: r.claims || [], snoozes: r.snoozes || [], done: r.done || [], me: String(r.me || ''), seesAll: !!r.seesAll });
-  }, [tenantId, dayStart]);
-  React.useEffect(() => { void loadMarks(); const id = setInterval(() => void loadMarks(), 60000); return () => clearInterval(id); }, [loadMarks]);
-  const markAct = React.useCallback(async (body: any): Promise<string | null> => {
-    if (!tenantId) return 'Choose a business first.';
-    const r: any = await payPost('/api/today', { tenantId, since: dayStart.toISOString(), ...body }); void loadMarks();
-    return r?.ok ? null : String(r?.error || 'That didn’t go through. Try again.');
-  }, [tenantId, loadMarks, dayStart]);
-  const logDone = React.useCallback((kind: DoneKind, what: string) => { void markAct({ action: 'log', kind, what }); }, [markAct]);
-  const [justMe, setJustMe] = useState(false);
-  const marks = useMemo(() => marksFor({ claims: marksData?.claims || [], snoozes: marksData?.snoozes || [], done: marksData?.done || [], me: marksData?.me || '', dayStart: dayStart.getTime(), now, justMe }), [marksData, dayStart, now, justMe]);
-  const marksCtx: Marks | null = useMemo(() => (!marksData ? null : {
-    me: marksData.me, now, canTakeOver: isManager, claimOf: marks.claimOf, theirs: marks.theirs,
-    claim: (it) => markAct({ action: 'claim', itemId: it.id, title: it.title }),
-    letGo: (it) => markAct({ action: 'letgo', itemId: it.id }),
-    // Hidden at once; if it doesn't save, the next read brings it back and says so.
-    snooze: async (it, until) => {
-      setMarksData((d) => (d ? { ...d, snoozes: [...d.snoozes.filter((z) => z.itemId !== it.id), { itemId: it.id, until, title: it.title }] } : d));
-      const e = await markAct({ action: 'snooze', itemId: it.id, until, title: it.title });
-      if (e) toast({ title: 'That card is back', description: e });
-      return e;
-    },
-  }), [marksData, now, isManager, marks.claimOf, marks.theirs, markAct, toast]);
-  const bringBack = React.useCallback(async (z: Snooze) => {
-    setMarksData((d) => (d ? { ...d, snoozes: d.snoozes.filter((x) => x.itemId !== z.itemId) } : d));
-    const e = await markAct({ action: 'unsnooze', itemId: z.itemId });
-    if (e) toast({ title: 'That card is still snoozed', description: e });
-  }, [markAct, toast]);
-  // What waits on you, less what you’ve put off with Later.
-  const items = useMemo(() => view.items.filter((it) => !marks.hiddenIds.has(it.id)), [view.items, marks.hiddenIds]);
 
   // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from
   // what is booked after now, in the window the page already holds.
@@ -475,49 +385,6 @@ export default function DashboardPage() {
   // A chosen stream that has nothing left goes back to everything, so nothing waiting is ever hidden.
   React.useEffect(() => { if (pick !== 'all' && !items.some((x) => x.stream === pick)) setPick('all'); }, [pick, items]);
 
-  // What the buttons do once they go ahead (lib/today-items TodayOp).
-  const checkIn = React.useCallback(async (id: string) => {
-    const apt: any = ((appointments || []) as any[]).find((a: any) => a.id === id);
-    if (!firestore || !tenantId || !apt) return { ok: false, error: 'That visit wasn’t found. Open it from the calendar.' };
-    const name = String(apt.clientName || 'The client').trim(); const first = name.split(/\s+/)[0];
-    if (stageOf(apt) !== 'booked') return { ok: true, said: `${first} is already checked in` };
-    const at = new Date().toISOString(); const fields = arrivalFields(apt, 'front desk', at);
-    try {
-      const b = writeBatch(firestore);
-      b.update(doc(firestore, 'tenants', tenantId, 'appointments', id), fields);
-      if (apt.checkInToken) b.set(doc(firestore, 'appointmentCheckIns', apt.checkInToken), publicVisitCopy({ ...fields, tenantId }), { merge: true });
-      await b.commit();
-    } catch { return { ok: false, error: 'The check-in didn’t save. Try again.' }; }
-    // Their provider: one nudge they can answer (lib/arrival-nudge), unless they checked the client in themselves.
-    const told = await arrivalCall({ tenantId, appointmentId: id, action: 'tell', via: 'front desk' }).catch(() => null);
-    void logAuditClient(firestore, tenantId, { action: 'checkin.front_desk', targetType: 'appointment', targetId: id, summary: `${name} checked in from Today`, actor: { type: 'user', id: user?.uid || null, name: user?.displayName || 'Front desk', role: role || 'staff', via: 'today' } } as any);
-    const prov = String((staff || []).find((m: any) => m.id === apt.staffId)?.name || '').split(' ')[0];
-    const said = `${first} is checked in${told?.told && prov ? `. ${prov} has been told` : ''}`;
-    toast({ title: 'Checked in', description: `${said}.` });
-    logDone('checked_in', name);
-    return { ok: true, said };
-  }, [appointments, firestore, tenantId, user, role, staff, toast, logDone]);
-  const run: Run = React.useCallback(async (op: TodayOp) => {
-    if (!tenantId) return { ok: false, error: 'Choose a business first.' };
-    if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() });
-      logDone('done', view.items.find((x) => x.id === `note_${op.key}`)?.title || 'a note'); return { ok: true }; }
-    if (op.type === 'check-in') return checkIn(op.visitId);
-    if (op.type === 'gap-leave') {
-      const r: any = await payPost('/api/tidy', { tenantId, action: 'decide', openingId: op.openingId, choice: 'leave' }); waitingData.reloadGaps();
-      if (!r?.ok) { toast({ title: 'That didn’t go through', description: r?.error || 'Try again from Tidy my day.' }); return { ok: false, error: r?.error }; }
-      logDone('left_free', op.what); return { ok: true };
-    }
-    const skip = op.type === 'delay-skip';
-    const r: any = await payPost('/api/appointments/delay-tell', { tenantId, appointmentId: op.visitId, ...(skip ? { skip: true } : { expectedStartAt: op.expectedStartAt }) });
-    if (!r?.ok) { if (skip) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from the calendar.' }); return { ok: false, error: r?.error || 'That didn’t send. Try again.' }; }
-    const who = String(((appointments || []) as any[]).find((a: any) => a.id === op.visitId)?.clientName || 'the client').trim();
-    if (skip) { logDone('not_told', who); return { ok: true }; }
-    if (r.via !== 'none') logDone('told', who);
-    // Nothing went (no phone or email, or both failed): said in amber, and the visit stays not told.
-    const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}`;
-    toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
-    return { ok: true, said, warn: r.via === 'none' };
-  }, [tenantId, firestore, checkIn, toast, logDone, view.items, appointments, waitingData]);
 
   // The quick action open, and the visit open on the day by provider.
   const [quickOpen, setQuickOpen] = useState<QuickKey | null>(null);
@@ -619,6 +486,7 @@ export default function DashboardPage() {
           </div>
         </div>
         <MotionChoice value={motionPref} onChange={setMotionPref} />
+        {seesAll && !solo && startPage && <StartChoice value={startPage} onChange={(v) => void setStartPage(v)} />}
       </main>
       </MarksContext.Provider>
     </div>
