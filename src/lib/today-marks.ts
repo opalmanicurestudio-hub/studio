@@ -10,7 +10,7 @@
 export type Claim = { itemId: string; by: string; byName: string; at: string };
 export type Snooze = { itemId: string; until: string; title: string };
 export type DoneEntry = { id: string; at: string; by: string; byName: string; text: string };
-export type DoneKind = 'checked_in' | 'told' | 'not_told' | 'done' | 'took';
+export type DoneKind = 'checked_in' | 'told' | 'not_told' | 'done' | 'took' | 'left_free';
 
 const ms = (v: any) => { const n = Date.parse(String(v || '')); return Number.isFinite(n) ? n : 0; };
 const timeOf = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -27,10 +27,11 @@ export function doneText(kind: DoneKind, what: string): string {
     case 'told': return `told ${w} about the later start`;
     case 'not_told': return `chose not to tell ${w} about the later start`;
     case 'took': return `took on “${w}”`;
+    case 'left_free': return `left ${w} free`;
     default: return `finished “${w}”`;
   }
 }
-export const isDoneKind = (v: unknown): v is DoneKind => ['checked_in', 'told', 'not_told', 'done', 'took'].includes(String(v));
+export const isDoneKind = (v: unknown): v is DoneKind => ['checked_in', 'told', 'not_told', 'done', 'took', 'left_free'].includes(String(v));
 
 /** The times Later offers: in 15 minutes, in an hour, and tomorrow at 9:00 AM. */
 export function snoozeChoices(now: number): { label: string; until: string }[] {

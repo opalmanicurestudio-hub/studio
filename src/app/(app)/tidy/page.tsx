@@ -8,13 +8,16 @@ import { AppHeader } from '@/components/shared/AppHeader';
 import { TidyPanel } from '@/components/tidy/TidyPanel';
 import { payPost } from '@/components/pay/pay-client';
 
-const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', GREEN = '#1f7a4d', RED = '#b42318';
+const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', GREEN = '#1f7a4d', AMBER = '#b45309';
 const MODES: [string, string, string][] = [['ask', 'Ask the provider each time', 'They get a card with both choices; the waitlist waits up to 30 minutes'], ['tidy', 'Tidy their day first', 'The waitlist only if nobody can move up without leaving a gap'], ['waitlist', 'Offer it to the waitlist', 'Fill it with someone new, straight away']];
 
 export default function TidyPage() {
   const { selectedTenant } = useTenant() as any; const tenantId = selectedTenant?.id || '';
   const [s, setS] = React.useState<any>(null); const [staffId, setStaffId] = React.useState(''); const [date, setDate] = React.useState(() => new Date().toLocaleDateString('en-CA'));
   const [msg, setMsg] = React.useState<{ ok: boolean; t: string } | null>(null);
+  // Opened from Today for one provider's opening: /tidy?staff=<id>&date=<yyyy-mm-dd>.
+  React.useEffect(() => { try { const q = new URLSearchParams(window.location.search); const st = q.get('staff'); const dt = q.get('date');
+    if (st && /^[A-Za-z0-9_-]{1,120}$/.test(st)) setStaffId(st); if (dt && /^\d{4}-\d{2}-\d{2}$/.test(dt)) setDate(dt); } catch { /* the defaults */ } }, []);
   React.useEffect(() => { if (tenantId) payPost('/api/tidy', { tenantId, action: 'settings' }).then((r) => { setS(r); if (r.ok) setStaffId((cur) => cur || (r.staff.some((m: any) => m.id === r.me) ? r.me : r.staff[0]?.id || '')); }); }, [tenantId]);
   const save = async (patch: any) => { setMsg(null); const r = await payPost('/api/tidy', { tenantId, action: 'save_settings', ...patch }); if (r.ok) { setS({ ...s, settings: r.settings, byStaff: r.byStaff }); setMsg({ ok: true, t: 'Saved.' }); } else setMsg({ ok: false, t: r.error }); };
   return (
@@ -41,7 +44,7 @@ export default function TidyPage() {
               {[['maxEarlierMin', 'Never ask anyone to come more than', [[60, '1 hour'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours'], [360, '6 hours']], 'earlier'], ['minNoticeMin', 'or with less than', [[60, '1 hour'], [90, '90 minutes'], [120, '2 hours'], [180, '3 hours']], 'notice'], ['lightMax', 'A “light day” has at most', [[1, '1 visit'], [2, '2 visits'], [3, '3 visits']], '']].map(([k, l, opts, after]: any) =>
                 <label key={k} className="mt-2 flex flex-wrap items-center gap-2"><span>{l}</span><select aria-label={l} disabled={!s.boss} value={s.settings[k]} onChange={(e) => save({ [k]: Number(e.target.value) })} className="h-9 rounded-full border bg-card px-3 text-[13px]" style={{ borderColor: LINE }}>{opts.map(([v, t]: any) => <option key={v} value={v}>{t}</option>)}</select><span>{after}</span></label>)}
             </div>
-            {msg && <p className="text-[13px] font-semibold" style={{ color: msg.ok ? GREEN : RED }}>{msg.t}</p>}
+            {msg && <p className="text-[13px] font-semibold" style={{ color: msg.ok ? GREEN : AMBER }}>{msg.t}</p>}
           </div>}
         </div>
       </div>

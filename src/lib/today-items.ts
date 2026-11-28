@@ -17,7 +17,8 @@ export const STREAM_LABEL: Record<Stream, string> = { bookings: 'Bookings', shop
 export const STREAMS: Stream[] = ['bookings', 'shop', 'academy', 'rentals', 'money', 'team'];
 
 /** What a button does once it goes ahead (the page carries it out). */
-export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tell'; visitId: string; expectedStartAt: string } | { type: 'delay-skip'; visitId: string } | { type: 'note-read'; key: string };
+export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tell'; visitId: string; expectedStartAt: string } | { type: 'delay-skip'; visitId: string } | { type: 'note-read'; key: string }
+  | { type: 'gap-leave'; openingId: string; what: string };
 export type TodayAction =
   | { kind: 'link'; label: string; href: string }
   /** `pending` shows for the six seconds, with Undo; `done` once it has happened. */
@@ -438,6 +439,20 @@ export function quickRows(key: QuickKey, ids: string[], visits: DayVisit[], now:
     }
     if (key === 'forms') { const n = Number(formsLeft[x.id]) || 0; return { id: x.id, title: titleOf(x), sub: `${at} ${n === 1 ? 'A form is' : `${n} forms are`} not filled in yet.`, tone: 'warn' as Tone, actions: [open] }; }
     return { id: x.id, title: titleOf(x), sub: `${at} ${Number(x.depositAmount) > 0 ? `The ${$(Number(x.depositAmount))} deposit is` : 'The deposit is'} not paid yet.`, tone: 'warn' as Tone, actions: [open] };
+  });
+}
+
+/** Tidy my day (lib/tidy-server awaiting): an opening a cancellation left, waiting on a choice before it goes to the
+ *  waitlist on its own. For whoever sees the whole calendar; a provider sees their own in Tidy my day on Today. */
+export function gapItems(gaps: { id: string; staffId?: string; staffName?: string; when?: string; date?: string; minutes?: number; until?: string; plans?: number; finish?: string | null }[]): TodayItem[] {
+  return gaps.filter((g) => g && g.id).map((g) => {
+    const who = String(g.staffName || 'a provider'); const w = String(g.when || ''); const at = / at /.test(w) ? ` ${w}` : ` at ${w}`;
+    const t = Date.parse(String(g.date || '')); const day = Number.isFinite(t) ? new Date(t).toLocaleDateString('en-CA') : '';   // the day on this screen's calendar
+    return { id: `gap_${g.id}`, stream: 'bookings' as Stream, soon: true, share: true, forStaffId: g.staffId || null,
+      title: `An opening with ${who}${w ? at : ''}`,
+      sub: `A cancellation left ${span(Number(g.minutes) || 0)} free. It goes to the waitlist at ${g.until || 'its set time'} unless someone chooses.${g.plans && g.finish ? ` ${who} could tidy the day and finish at ${g.finish}.` : ''}`,
+      action: { kind: 'link' as const, label: 'Tidy the day', href: `/tidy?staff=${encodeURIComponent(String(g.staffId || ''))}${/^\d{4}-\d{2}-\d{2}$/.test(day) ? `&date=${day}` : ''}` },
+      dismiss: { label: 'Leave it free', pending: 'Leaving it free', op: { type: 'gap-leave' as const, openingId: g.id, what: `${who}’s opening${w ? at : ''}` } } };
   });
 }
 

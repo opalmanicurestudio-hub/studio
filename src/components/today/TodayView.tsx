@@ -42,7 +42,7 @@ export function TodayStyle() {
 `}</style>;
 }
 
-const glass = { background: 'rgba(255,255,255,.78)', border: '1px solid rgba(255,255,255,.9)', boxShadow: '0 24px 60px -34px rgba(28,25,23,.32)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as React.CSSProperties;
+export const glass = { background: 'rgba(255,255,255,.78)', border: '1px solid rgba(255,255,255,.9)', boxShadow: '0 24px 60px -34px rgba(28,25,23,.32)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' } as React.CSSProperties;
 export const Glass = ({ children, className = '', delay = 0, label }: { children: React.ReactNode; className?: string; delay?: number; label?: string }) => (
   <section aria-label={label} className={`td-rise rounded-[26px] ${className}`} style={{ ...glass, animationDelay: `${delay}s` }}>{children}</section>
 );

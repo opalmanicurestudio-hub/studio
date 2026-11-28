@@ -23,6 +23,7 @@ import { useOpenJobHome } from '@/hooks/use-my-job';
 import React, { useMemo, useState } from 'react';
 import { AppHeader } from '@/components/shared/AppHeader';
 import { MovingInCard } from '@/components/import/MovingInCard';
+import { TidyPanel } from '@/components/tidy/TidyPanel';
 import { Coffee, Star, ArrowRight, XCircle, Eye, Loader, MapPin, User as UserIcon } from 'lucide-react';
 import { type RefreshmentRequest } from '@/lib/data';
 import { Button } from '@/components/ui/button';
@@ -43,8 +44,8 @@ import { isManagerRole, can } from '@/lib/permissions';
 import { PLAYBOOKS } from '@/lib/opportunities';
 import { payPost } from '@/components/pay/pay-client';
 import { MotionConfig } from 'framer-motion';
-import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, delayItems, providerLanes, visitPanel, quickActions, quickRows, type Stream, type TodayItem, type TodayOp, type QuickKey, type DelayWords } from '@/lib/today-items';
-import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, type Run, type Marks } from '@/components/today/TodayView';
+import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, delayItems, gapItems, providerLanes, visitPanel, quickActions, quickRows, type Stream, type TodayItem, type TodayOp, type QuickKey, type DelayWords } from '@/lib/today-items';
+import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, glass, type Run, type Marks } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
 import { stageOf } from '@/lib/visit';
 import { delaySettings } from '@/lib/delay';
@@ -68,7 +69,7 @@ const money = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-
 const income = (list: any[], from: number, to: number) => (list || []).filter((t) => t.type === 'income').filter((t) => { const d = safeDate(t.date).getTime(); return d >= from && d < to; }).reduce((n, t) => n + safeNumber(t.amount), 0);
 
 /** What a manager's Today reads besides visits: the team, rentals and tasks, notes for them, cases and opportunities. */
-function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean) {
+function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean, seesAll = false) {
   const { firestore } = useFirebase();
   const col = (name: string, ...q: any[]) => (firestore && tenantId ? (q.length ? query(collection(firestore, `tenants/${tenantId}/${name}`), ...q) : collection(firestore, `tenants/${tenantId}/${name}`)) : null);
   const m = isManager;
@@ -88,7 +89,15 @@ function useWaiting(tenantId: string | undefined, staffId: string | null, isMana
     const load = () => payPost('/api/opportunities', { tenantId, action: 'list' }).then((r: any) => { if (live && r?.ok) setOpps((r.items || []).filter((o: any) => o.status === 'open')); }).catch(() => {});
     void load(); const id = setInterval(load, 5 * 60000); return () => { live = false; clearInterval(id); };
   }, [tenantId]);
-  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps]);
+  // Openings a cancellation left (Tidy my day, api/tidy): every provider's, for a manager (who can tidy anyone's day).
+  const [gaps, setGaps] = React.useState<any[]>([]); const [gapsTick, setGapsTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!tenantId || !seesAll) { setGaps([]); return; } let live = true;
+    const load = () => payPost('/api/tidy', { tenantId, action: 'asks' }).then((r: any) => { if (live && r?.ok) setGaps(r.gaps || []); }).catch(() => {});
+    void load(); const id = setInterval(load, 60000); return () => { live = false; clearInterval(id); };
+  }, [tenantId, seesAll, gapsTick]);
+  const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
+  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps]);
 }
 
 const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBringing, staff }: any) => {
@@ -275,7 +284,8 @@ export default function DashboardPage() {
   const lastWeekEnd = useMemo(() => addDays(lastWeekDay, 1), [lastWeekDay]);   // a calendar day, whatever the clock change
   const { transactions: lastTx } = useTransactionsInRange(showMoney ? lastWeekDay : null, showMoney ? lastWeekEnd : null);
 
-  const waitingData = useWaiting(tenantId, staffId || null, isManager);
+  const solo = isManager && isSolo((staff || []) as any[]);
+  const waitingData = useWaiting(tenantId, staffId || null, isManager, isManager && !solo);
   const today = useMemo(() => startOfDay(dayStart), [dayStart]);   // moves to the new day at midnight on a screen left open
 
   const readyToRun = useReadyToRun(firestore, tenantId || null);   // "Order up": ready on the kitchen screen, to carry out
@@ -398,6 +408,7 @@ export default function DashboardPage() {
     const oppList = ((w.opps || []) as any[]).map((o) => ({ ...o, label: (PLAYBOOKS as any)[o.kind]?.label, reason: o.subject }));
     const items: TodayItem[] = [
       ...delayItems(todays, now, words),
+      ...gapItems((w.gaps || []) as any[]),
       // Requests from the whole window (they can be weeks ahead), not only the week this page draws.
       ...(seesAll ? requestItems(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && String(a.status || '').toLowerCase() === 'requested'), now) : []),
       ...noteItems((w.notes || []) as any[]),
@@ -454,7 +465,6 @@ export default function DashboardPage() {
 
   // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from
   // what is booked after now, in the window the page already holds.
-  const solo = isManager && isSolo((staff || []) as any[]);
   const soloView = useMemo(() => {
     if (!solo) return null;
     const ahead = ((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && safeDate(a.startTime).getTime() > now);
@@ -492,6 +502,11 @@ export default function DashboardPage() {
     if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() });
       logDone('done', view.items.find((x) => x.id === `note_${op.key}`)?.title || 'a note'); return { ok: true }; }
     if (op.type === 'check-in') return checkIn(op.visitId);
+    if (op.type === 'gap-leave') {
+      const r: any = await payPost('/api/tidy', { tenantId, action: 'decide', openingId: op.openingId, choice: 'leave' }); waitingData.reloadGaps();
+      if (!r?.ok) { toast({ title: 'That didn’t go through', description: r?.error || 'Try again from Tidy my day.' }); return { ok: false, error: r?.error }; }
+      logDone('left_free', op.what); return { ok: true };
+    }
     const skip = op.type === 'delay-skip';
     const r: any = await payPost('/api/appointments/delay-tell', { tenantId, appointmentId: op.visitId, ...(skip ? { skip: true } : { expectedStartAt: op.expectedStartAt }) });
     if (!r?.ok) { if (skip) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from the calendar.' }); return { ok: false, error: r?.error || 'That didn’t send. Try again.' }; }
@@ -502,7 +517,7 @@ export default function DashboardPage() {
     const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}`;
     toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
     return { ok: true, said, warn: r.via === 'none' };
-  }, [tenantId, firestore, checkIn, toast, logDone, view.items, appointments]);
+  }, [tenantId, firestore, checkIn, toast, logDone, view.items, appointments, waitingData]);
 
   // The quick action open, and the visit open on the day by provider.
   const [quickOpen, setQuickOpen] = useState<QuickKey | null>(null);
@@ -531,6 +546,10 @@ export default function DashboardPage() {
     const pop: Record<string, number> = {}; for (const r of todays as any[]) pop[r.itemName] = (pop[r.itemName] || 0) + 1;
     return { wait: waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : null, count: todays.length, top: Object.entries(pop).sort((a, b) => b[1] - a[1])[0]?.[0] || null };
   })();
+
+  // Tidy my day (components/tidy/TidyPanel) for your own day: a provider, or one person running the business. It shows
+  // only when a gap is waiting on you, something is being asked, or a light day could be cleared.
+  const tidyFrame = 'rounded-[26px] p-5 md:p-6';
 
   // The soft color behind sits in its own clipped layer, so the page never scrolls sideways and the header still sticks.
   return (
@@ -563,9 +582,11 @@ export default function DashboardPage() {
                 <RefreshmentQueue requests={pendingRequests || []} inventory={inventory} user={user} onDeliver={handleDeliverRefreshment} onCancel={handleCancelRefreshment} onBringing={handleBringingRefreshment} staff={staff} />
               </SideCard>
             )}
+            {tenantId && !seesAll && <TidyPanel tenantId={tenantId} compact frameClassName={tidyFrame} frameStyle={glass} />}
             {soloView ? (<>
               <SoloNowCard v={soloView} run={run} />
               <SoloNextCard v={soloView} run={run} />
+              {tenantId && <TidyPanel tenantId={tenantId} compact frameClassName={tidyFrame} frameStyle={glass} />}
               <NeedsYou items={items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
             </>) : view.lanes ? (
               <NeedsYou items={items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
