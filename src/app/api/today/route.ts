@@ -8,6 +8,7 @@
 //   unsnooze { itemId }                     → Bring it back now
 //   log { kind, what }                      → a line in Done today, worded here from what was done
 //   start { page }                          → where you open when you sign in: 'today' or 'front-desk'
+//   arrange { arrange }                     → how you arranged your Today page (lib/today-arrange), or null: the usual way
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';

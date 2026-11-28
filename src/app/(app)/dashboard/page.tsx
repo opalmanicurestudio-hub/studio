@@ -51,6 +51,8 @@ import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
 import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, OpenHereContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { RushMode } from '@/components/today/RushMode';
+import { ArrangeToday } from '@/components/today/ArrangeToday';
+import { arranged, hiddenCount, cleanArrange, type Arrange, type PartId } from '@/lib/today-arrange';
 import { RUSH_HREF } from '@/lib/today-rush';
 import { formsToSign } from '@/lib/visit-requests';
 import { delaySettings } from '@/lib/delay';
@@ -235,7 +237,7 @@ export default function DashboardPage() {
   // Who you are here, today's visits, everything that waits on you and what its buttons do: the same as on the Front
   // desk (components/today/useNeedsYou). The whole calendar (a manager or the front desk) also gets the day by provider
   // and the quick actions; the team, rent and money stay with managers.
-  const { rush, shape, week: hoursWeek, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
+  const { rush, shape, week: hoursWeek, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage, arrange: savedArrange, arrangeLoaded, setArrange, staffId: meId } = useNeedsYou('today');
   // Someone who opens on the Front desk goes there once a visit, as a food job's home does (hooks/use-my-job): as this
   // device last knew it (so the page needn't wait on the server), else the server's first answer. Only for people who
   // see the choice. Changing it later never moves you mid-page; it applies next time.
@@ -265,6 +267,15 @@ export default function DashboardPage() {
   const openHere = React.useCallback((href: string) => { if (href === RUSH_HREF && startRush) { startRush(); window.scrollTo({ top: 0 }); return true; } return false; }, [startRush]);
   const showMoney = canSeeFinancials(selectedTenant, role);
   const [motionPref, setMotionPref] = useMotionPref();
+  const [arranging, setArranging] = useState(false); const arrangeBtn = React.useRef<HTMLButtonElement>(null);
+  // Your arrangement as this device last knew it, so the page is drawn that way at once; the server's, once it's read
+  // (and kept here for next time).
+  // (Kept per person, so on a shared computer nobody sees someone else's for a moment.)
+  const arrangeKey = tid && meId ? `cf.arrange.${tid}.${meId}` : '';
+  const [keptArrange, setKeptArrange] = useState<Arrange | null>(null);
+  React.useEffect(() => { if (!arrangeKey) return; try { setKeptArrange(cleanArrange(JSON.parse(window.localStorage.getItem(arrangeKey) || 'null'))); } catch { setKeptArrange(null); } }, [arrangeKey]);
+  React.useEffect(() => { if (!arrangeLoaded || !arrangeKey) return; try { if (savedArrange) window.localStorage.setItem(arrangeKey, JSON.stringify(savedArrange)); else window.localStorage.removeItem(arrangeKey); } catch { /* this visit only */ } }, [arrangeLoaded, savedArrange, arrangeKey]);
+  const arrange = arrangeLoaded ? savedArrange : keptArrange;
   const [pick, setPick] = useState<Stream | 'all'>('all');
 
   // Sales: the business day, the same day last week, and this week so far (from Monday). The business day (design board
@@ -478,6 +489,49 @@ export default function DashboardPage() {
   // only when a gap is waiting on you, something is being asked, or a light day could be cleared.
   const tidyFrame = 'rounded-[26px] p-5 md:p-6';
 
+  // Arrange your Today page (design board I, lib/today-arrange): each part across the top and beside the list, in the
+  // order you put them, less the ones you hid. Only the parts that apply to you here are offered. What waits on you is
+  // never one of them.
+  const applies: PartId[] = [
+    ...(!soloView ? ['day', 'numbers'] as PartId[] : []), ...(view.quick && !soloView ? ['quick'] as PartId[] : []), ...(view.lanes ? ['lanes'] as PartId[] : []),
+    'snoozed', ...(marksData ? ['done'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
+  ];
+  const tops: Record<string, React.ReactNode> = {
+    day: <React.Fragment key="day">
+      {(morningList.length > 0 || closedLines.length > 0) && <MorningList rows={morningList} closed={closedLines} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
+      {view.bar && <DayBar bar={view.bar} title={shape.phase === 'before' ? `Opening at ${view.bar.openLabel}` : shape.phase === 'after' ? `Closed at ${view.bar.closeLabel}` : `Open now, until ${view.bar.closeLabel}`} />}
+    </React.Fragment>,
+    numbers: <Numbers key="numbers" cells={view.cells} split={view.split} goal={view.goal} />,
+    quick: <React.Fragment key="quick">
+      {view.quick && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
+      {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}
+    </React.Fragment>,
+    lanes: view.lanes ? (
+      <ProviderLanes key="lanes" lanes={view.lanes} sel={panel ? sel : null} onPick={setSel}>
+        {panel ? <VisitPanelView key={sel || ''} p={panel} run={run} onClose={() => setSel(null)} /> : <PanelHint />}
+      </ProviderLanes>) : null,
+  };
+  const sides: Record<string, React.ReactNode> = {
+    snoozed: <SnoozedForYou key="snoozed" list={marks.snoozed} now={now} onBring={bringBack} />,
+    done: marksData ? <DoneToday key="done" list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} /> : null,
+    week: <WeekAhead key="week" days={view.week} />,
+    lounge: usesLounge ? (
+      <SideCard key="lounge" title="Lounge today">
+        <ul className="m-0 list-none p-0 text-[14px]">
+          <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Average wait</span><span className="font-semibold tabular-nums">{lounge.wait === null ? 'Nothing handed over yet' : `${lounge.wait} ${lounge.wait === 1 ? 'minute' : 'minutes'}`}</span></li>
+          <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Requests</span><span className="font-semibold tabular-nums">{lounge.count}</span></li>
+          {lounge.top && <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Asked for most</span><span className="min-w-0 truncate font-semibold">{lounge.top}</span></li>}
+        </ul>
+      </SideCard>) : null,
+    working: <WorkingNow key="working" people={view.working} />,
+    low: view.low.length > 0 ? (
+      <SideCard key="low" title="Running low">
+        <ul className="m-0 list-none p-0">{view.low.slice(0, 5).map((i: any) => <li key={i.id} className="flex items-center justify-between gap-3 border-t py-2.5 text-[14px]" style={{ borderColor: '#ececee' }}><span className="min-w-0 truncate">{i.name}</span><span className="font-semibold tabular-nums" style={{ color: '#b45309' }}>{safeNumber(i.totalStock)} left</span></li>)}</ul>
+        <Link href="/inventory" className="mt-2 inline-flex min-h-[44px] items-center text-[14px] font-semibold underline underline-offset-2">See inventory</Link>
+      </SideCard>) : null,
+  };
+  const hiddenHere = hiddenCount(arrange, applies);
+
   // The soft color behind sits in its own clipped layer, so the page never scrolls sideways and the header still sticks.
   return (
     <MotionConfig reducedMotion={motionPref === 'off' ? 'always' : 'user'}>
@@ -499,16 +553,7 @@ export default function DashboardPage() {
         ) : (<>
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
-        {!soloView && (morningList.length > 0 || closedLines.length > 0) && <MorningList rows={morningList} closed={closedLines} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
-        {!soloView && view.bar && <DayBar bar={view.bar} title={shape.phase === 'before' ? `Opening at ${view.bar.openLabel}` : shape.phase === 'after' ? `Closed at ${view.bar.closeLabel}` : `Open now, until ${view.bar.closeLabel}`} />}
-        {!soloView && <Numbers cells={view.cells} split={view.split} goal={view.goal} />}
-        {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
-        {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}
-        {view.lanes && (
-          <ProviderLanes lanes={view.lanes} sel={panel ? sel : null} onPick={setSel}>
-            {panel ? <VisitPanelView key={sel || ''} p={panel} run={run} onClose={() => setSel(null)} /> : <PanelHint />}
-          </ProviderLanes>
-        )}
+        {arranged('top', arrange, applies).map((id) => tops[id])}
         <StreamChips items={items} pick={pick} onPick={setPick} />
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] md:gap-6">
           <div className="min-w-0 space-y-5 md:space-y-6">
@@ -533,27 +578,14 @@ export default function DashboardPage() {
           </div>
           <div className="min-w-0 space-y-5 md:space-y-6">
             {soloView && <SoloDayList v={soloView} />}
-            <SnoozedForYou list={marks.snoozed} now={now} onBring={bringBack} />
-            {marksData && <DoneToday list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} />}
-            <WeekAhead days={view.week} />
-            {usesLounge && (
-              <SideCard title="Lounge today">
-                <ul className="m-0 list-none p-0 text-[14px]">
-                  <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Average wait</span><span className="font-semibold tabular-nums">{lounge.wait === null ? 'Nothing handed over yet' : `${lounge.wait} ${lounge.wait === 1 ? 'minute' : 'minutes'}`}</span></li>
-                  <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Requests</span><span className="font-semibold tabular-nums">{lounge.count}</span></li>
-                  {lounge.top && <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Asked for most</span><span className="min-w-0 truncate font-semibold">{lounge.top}</span></li>}
-                </ul>
-              </SideCard>
-            )}
-            {isManager && !soloView && <WorkingNow people={view.working} />}
-            {isManager && view.low.length > 0 && (
-              <SideCard title="Running low">
-                <ul className="m-0 list-none p-0">{view.low.slice(0, 5).map((i: any) => <li key={i.id} className="flex items-center justify-between gap-3 border-t py-2.5 text-[14px]" style={{ borderColor: '#ececee' }}><span className="min-w-0 truncate">{i.name}</span><span className="font-semibold tabular-nums" style={{ color: '#b45309' }}>{safeNumber(i.totalStock)} left</span></li>)}</ul>
-                <Link href="/inventory" className="mt-2 inline-flex min-h-[44px] items-center text-[14px] font-semibold underline underline-offset-2">See inventory</Link>
-              </SideCard>
-            )}
+            {arranged('side', arrange, applies).map((id) => sides[id])}
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2 px-1 text-[13px]" style={{ color: '#6d7075' }}>
+          {hiddenHere > 0 && <span>{hiddenHere === 1 ? 'One part of your Today page is hidden.' : `${hiddenHere} parts of your Today page are hidden.`}</span>}
+          <button ref={arrangeBtn} type="button" disabled={!arrangeLoaded} onClick={() => setArranging(true)} aria-haspopup="dialog" className="inline-flex min-h-[44px] items-center rounded-full border bg-white px-3 font-semibold disabled:opacity-50" style={{ borderColor: '#ececee', color: '#16171a' }}>Arrange your Today page</button>
+        </div>
+        {arranging && <ArrangeToday shown={applies} value={arrange} back={arrangeBtn} onClose={() => setArranging(false)} onSave={(a) => { setArranging(false); void setArrange(a); }} />}
         <MotionChoice value={motionPref} onChange={setMotionPref} />
         {seesAll && !solo && startPage && <StartChoice value={startPage} onChange={(v) => void setStartPage(v)} />}
         </>)}

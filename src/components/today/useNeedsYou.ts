@@ -18,6 +18,7 @@ import { isManagerRole, can } from '@/lib/permissions';
 import { PLAYBOOKS } from '@/lib/opportunities';
 import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, gapItems, strandedItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
 import { marksFor, isStartPage, type Claim, type Snooze, type DoneEntry, type DoneKind, type StartPage } from '@/lib/today-marks';
+import { cleanArrange, type Arrange } from '@/lib/today-arrange';
 import { isSolo } from '@/lib/today-solo';
 import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { shopItems } from '@/lib/today-shop';
@@ -242,10 +243,10 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen, quick, rush.mode, rush.data]);
 
   // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
-  const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage } | null>(null);
+  const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage; arrange: Arrange | null } | null>(null);
   const loadMarks = React.useCallback(async () => {
     if (!tenantId) return; const r: any = await payPost('/api/today', { tenantId, action: 'list', since: dayStart.toISOString() });
-    if (r?.ok) setMarksData({ claims: r.claims || [], snoozes: r.snoozes || [], done: r.done || [], me: String(r.me || ''), seesAll: !!r.seesAll, startPage: isStartPage(r.startPage) ? r.startPage : 'today' });
+    if (r?.ok) setMarksData({ claims: r.claims || [], snoozes: r.snoozes || [], done: r.done || [], me: String(r.me || ''), seesAll: !!r.seesAll, startPage: isStartPage(r.startPage) ? r.startPage : 'today', arrange: cleanArrange(r.arrange) });
   }, [tenantId, dayStart]);
   React.useEffect(() => { void loadMarks(); const id = setInterval(() => void loadMarks(), 60000); return () => clearInterval(id); }, [loadMarks]);
   const markAct = React.useCallback(async (body: any): Promise<string | null> => {
@@ -278,6 +279,13 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     setMarksData((d) => (d ? { ...d, startPage: page } : d));
     const e = await markAct({ action: 'start', page });
     if (e) toast({ title: 'That didn’t save', description: e });
+  }, [markAct, toast]);
+  // How you arranged your Today page (design board I, lib/today-arrange): saved for you, shown at once.
+  const setArrange = React.useCallback(async (arrange: Arrange | null) => {
+    setMarksData((d) => (d ? { ...d, arrange } : d));
+    const e = await markAct({ action: 'arrange', arrange });
+    if (e) toast({ title: 'That didn’t save', description: e });
+    return e;
   }, [markAct, toast]);
   // What waits on you, less what you’ve put off with Later.
   const items = useMemo(() => rawItems.filter((it) => !marks.hiddenIds.has(it.id)), [rawItems, marks.hiddenIds]);
@@ -333,5 +341,5 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     return { ok: true, said, warn: r.via === 'none' };
   }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData, staffId]);
 
-  return { rush: quick ? rush : null, shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
+  return { rush: quick ? rush : null, shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage, arrange: (marksData?.arrange || null) as Arrange | null, arrangeLoaded: !!marksData, setArrange };
 }

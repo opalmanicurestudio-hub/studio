@@ -4,6 +4,7 @@
 import { cleanId, cleanText, doneText, isDoneKind, type Claim, type Snooze, type DoneEntry } from '@/lib/today-marks';
 import type { RequestActor } from '@/lib/request-actor';
 import { isStartPage, type StartPage } from '@/lib/today-marks';
+import { cleanArrange, type Arrange } from '@/lib/today-arrange';
 
 const base = (t: string) => `tenants/${t}/private/today`;
 const H = 3600000;
@@ -14,7 +15,7 @@ const dayFrom = (since: unknown, now: number) => { const n = Date.parse(String(s
 
 /** Today's claims (everyone's), the asker's own snoozes, and Done today (a manager or the front desk: everyone's;
  *  anyone else: their own). */
-export async function listMarks(db: any, t: string, a: RequestActor, since: unknown, now = Date.now()): Promise<{ ok: true; claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage }> {
+export async function listMarks(db: any, t: string, a: RequestActor, since: unknown, now = Date.now()): Promise<{ ok: true; claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage; arrange: Arrange | null }> {
   const from = new Date(dayFrom(since, now)).toISOString();
   const [cs, zs, ds, ps] = await Promise.all([
     db.collection(`${base(t)}/claims`).where('at', '>=', from).limit(300).get(),
@@ -26,7 +27,8 @@ export async function listMarks(db: any, t: string, a: RequestActor, since: unkn
   const items = ((zs.exists ? zs.data() : null) || {}).items || {};
   const snoozes: Snooze[] = Object.entries(items).map(([itemId, v]: [string, any]) => ({ itemId, until: String(v?.until || ''), title: String(v?.title || '') })).filter((z) => Date.parse(z.until) > now);
   const all: DoneEntry[] = ds.docs.map((d: any) => { const x = d.data() || {}; return { id: d.id, at: String(x.at || ''), by: String(x.by || ''), byName: String(x.byName || ''), text: String(x.text || '') }; });
-  return { ok: true, claims, snoozes, done: seesAll(a) ? all : all.filter((d) => d.by === a.staffId), me: a.staffId, seesAll: seesAll(a), startPage: isStartPage(ps.exists ? ps.data()?.startPage : null) ? ps.data().startPage : 'today' };
+  return { ok: true, claims, snoozes, done: seesAll(a) ? all : all.filter((d) => d.by === a.staffId), me: a.staffId, seesAll: seesAll(a), startPage: isStartPage(ps.exists ? ps.data()?.startPage : null) ? ps.data().startPage : 'today',
+    arrange: cleanArrange(ps.exists ? ps.data()?.arrange : null) };
 }
 
 const logDone = (db: any, t: string, a: RequestActor, text: string, at: string) => db.collection(`${base(t)}/done`).add({ at, by: a.staffId, byName: a.name, text });
@@ -40,6 +42,11 @@ export async function actOnMarks(db: any, t: string, a: RequestActor, b: any, no
   if (action === 'start') {
     if (!isStartPage(b.page)) return { ok: false, error: 'Missing details.' };
     await db.doc(`${base(t)}/people/${a.staffId}`).set({ startPage: b.page, at }, { merge: true }); return { ok: true };
+  }
+  // How you arranged your Today page (lib/today-arrange; yours only), or back to the usual way (none).
+  if (action === 'arrange') {
+    if (b.arrange !== null && (typeof b.arrange !== 'object' || Array.isArray(b.arrange))) return { ok: false, error: 'Missing details.' };
+    await db.doc(`${base(t)}/people/${a.staffId}`).set({ arrange: cleanArrange(b.arrange), at }, { merge: true }); return { ok: true };
   }
   if (action === 'log') {
     if (!isDoneKind(b.kind)) return { ok: false, error: 'Missing details.' };

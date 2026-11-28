@@ -52,7 +52,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('once the day has closed: no pace, and short rather than to go', g4?.projected === null && g4?.words === '$1,200 short of your $5,000 goal' && g4?.note === null);
   check('when another stream sold today, the note says only in-person sales count', S.goalPace({ goal: 5000, sales: 1000, lastSoFar: 1500, lastWhole: 4000, lastDay: 'Friday', othersSold: true })?.note === 'Only in-person sales count toward it. The pace goes by last Friday.');
   const pg = src('app/(app)/dashboard/page.tsx');
-  check('on Today, from the daily goal in Settings, for whoever sees money, once the day sells', /const goal = showMoney && todaySplit && dailyGoal > 0 && selling \? goalPace\(/.test(pg) && /<Numbers cells=\{view\.cells\} split=\{view\.split\} goal=\{view\.goal\} \/>/.test(pg) && /The striped part is where it’s heading/.test(src('components/today/TodayView.tsx')));
+  check('on Today, from the daily goal in Settings, for whoever sees money, once the day sells', /const goal = showMoney && todaySplit && dailyGoal > 0 && selling \? goalPace\(/.test(pg) && /<Numbers key="numbers" cells=\{view\.cells\} split=\{view\.split\} goal=\{view\.goal\} \/>/.test(pg) && /The striped part is where it’s heading/.test(src('components/today/TodayView.tsx')));
   check('the pace and the goal count in-person sales on both days, so rent and tuition never inflate it', /sales: personOf\(todaySplit\)/.test(pg) && /lastWhole: personOf\(salesSplit\(lastTx/.test(pg) && /lastSoFar: personOf\(salesSplit\(lastTx/.test(pg) && /closed: shape\.phase === 'after'/.test(pg)
     && /Today shows the day’s in-person sales against it/.test(src('app/(app)/settings/page.tsx')));
   check('last week’s weekday is named on the business’s clock', /weekday: 'long', timeZone: zone \|\| undefined/.test(pg) && /lastDay: weekday/.test(pg));
@@ -61,7 +61,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   console.log('On Today');
   const page = src('app/(app)/dashboard/page.tsx'); const view = src('components/today/TodayView.tsx');
   check('the numbers row reads net sales for today, last week’s same day and the week', /const todaySplit = showMoney \? salesSplit\(weekTx, t0, t1\) : null;/.test(page) && /salesSplit\(lastTx, lastWeekDay\.getTime\(\), lastWeekEnd\.getTime\(\)\)\.total/.test(page) && /salesSplit\(weekTx, weekStart\.getTime\(\), t1\)\.total/.test(page) && !/const income = /.test(page));
-  check('the split shows under the numbers when more than one stream sold something', /todaySplit\.parts\.length > 1/.test(page) && /<Numbers cells=\{view\.cells\} split=\{view\.split\}/.test(page) && /Today’s sales by where they came from/.test(view) && /split && split\.length > 1/.test(view));
+  check('the split shows under the numbers when more than one stream sold something', /todaySplit\.parts\.length > 1/.test(page) && /<Numbers key="numbers" cells=\{view\.cells\} split=\{view\.split\}/.test(page) && /Today’s sales by where they came from/.test(view) && /split && split\.length > 1/.test(view));
   check('only for whoever sees money', /const todaySplit = showMoney \?/.test(page));
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');
