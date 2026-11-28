@@ -8,6 +8,7 @@
 // undo before it happens; or one that shows exactly what it will send and asks first.
 import * as React from 'react';
 import Link from 'next/link';
+import { claimLine, snoozeChoices, backAt, type Claim, type Snooze, type DoneEntry } from '@/lib/today-marks';
 import { STREAM_LABEL, shown, streamCounts, isMotion, type DayRow, type Motion, type Stream, type TodayItem, type TodayAction, type TodayOp, type Lanes, type LaneBlock, type Tone, type VisitPanel as Panel, type QuickAction, type QuickKey } from '@/lib/today-items';
 
 const ink = '#16171a', muted = '#6d7075', line = '#ececee', soft = '#f5f5f7', amber = '#b45309', amberSoft = '#fff7ed', green = '#1f7a4d', greenSoft = '#eaf6ef';
@@ -85,6 +86,42 @@ export function StreamChips({ items, pick, onPick }: { items: TodayItem[]; pick:
 function focusDay(from: HTMLElement | null) {
   const card = from?.closest('[data-today-card]'); const next = card?.nextElementSibling?.querySelector<HTMLElement>('a,button');
   (next || document.getElementById('today-day-h'))?.focus();
+}
+
+/** Whose each shared card is, and Later (design board G; lib/today-marks). The page provides it; without it, cards
+ *  have no I’ll take it or Later. Each returns an error to show, or null when it went through. */
+export type Marks = { me: string; now: number; canTakeOver: boolean; claimOf: (id: string) => Claim | null; theirs: (id: string) => boolean;
+  claim: (it: TodayItem) => Promise<string | null>; letGo: (it: TodayItem) => Promise<string | null>; snooze: (it: TodayItem, until: string) => Promise<string | null> };
+export const MarksContext = React.createContext<Marks | null>(null);
+
+/** Under a shared card: I’ll take it, or whose it is (with Let it go, or Take it over for a manager); and Later. */
+function CardMarks({ it }: { it: TodayItem }) {
+  const m = React.useContext(MarksContext);
+  const [later, setLater] = React.useState(false); const [busy, setBusy] = React.useState(false); const [err, setErr] = React.useState('');
+  const first = React.useRef<HTMLButtonElement>(null); const laterBtn = React.useRef<HTMLButtonElement>(null); const back = React.useRef(false); const root = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => { if (later) first.current?.focus(); else if (back.current) { back.current = false; laterBtn.current?.focus(); } }, [later]);
+  if (!m) return null;
+  const c = it.share ? m.claimOf(it.id) : null; const mine = !!c && c.by === m.me;
+  const go = async (f: () => Promise<string | null>) => { setBusy(true); setErr(''); const e = await f().catch(() => 'That didn’t go through. Try again.'); setBusy(false); if (e) setErr(e); };
+  const small = 'inline-flex min-h-[44px] items-center rounded-full px-3 text-[13.5px] font-semibold disabled:opacity-60';
+  if (later) return (
+    <div ref={root} role="group" aria-label={`Later: ${it.title}`} className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2" style={{ borderColor: line }}>
+      <span className="text-[13.5px]" style={{ color: muted }}>Hide it for you until</span>
+      {snoozeChoices(m.now).map((o, i) => <button key={o.label} ref={i === 0 ? first : undefined} type="button" disabled={busy}
+        onClick={() => { focusDay(root.current); void go(() => m.snooze(it, o.until)); }} className={`${small} border bg-white`} style={{ borderColor: line, color: ink }}>{o.label}</button>)}
+      <button type="button" disabled={busy} onClick={() => { back.current = true; setLater(false); }} className={small} style={{ color: ink }}>Cancel</button>
+      {err ? <p role="alert" className="m-0 basis-full text-[13.5px] font-semibold" style={{ color: amber }}>{err}</p> : null}
+    </div>);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-2" style={{ borderColor: line }}>
+      {c ? <><span aria-hidden className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold" style={{ background: mine ? ink : soft, color: mine ? '#fff' : ink }}>{String(c.byName || '?').split(/\s+/).map((w) => w[0]).filter(Boolean).slice(0, 2).join('')}</span>
+          <span className="text-[13.5px] font-semibold" style={{ color: mine ? ink : muted }}>{claimLine(c, m.me)}</span>
+          {mine ? <button type="button" disabled={busy} onClick={() => go(() => m.letGo(it))} className={small} style={{ color: ink }}>Let it go</button>
+            : m.canTakeOver ? <button type="button" disabled={busy} onClick={() => go(() => m.claim(it))} className={small} style={{ color: ink }}>Take it over</button> : null}</>
+        : it.share ? <button type="button" disabled={busy} onClick={() => go(() => m.claim(it))} className={`${small} border bg-white`} style={{ borderColor: line, color: ink }}>I’ll take it</button> : null}
+      <button ref={laterBtn} type="button" disabled={busy} onClick={() => setLater(true)} className={small} style={{ color: ink }}>Later</button>
+      {err ? <p role="alert" className="m-0 basis-full text-[13.5px] font-semibold" style={{ color: amber }}>{err}</p> : null}
+    </div>);
 }
 
 /** The second kind of button: nothing happens for six seconds, with Undo; then it happens. Leaving the page within the
@@ -168,7 +205,8 @@ function ItemCard({ it, run }: { it: TodayItem; run?: Run }) {
       <button ref={undoBtn} type="button" onClick={() => { pending.current = false; backToDone.current = true; setUndo(false); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>Undo</button>
     </div>);
   return (
-    <div data-today-card className={`flex flex-col gap-3 rounded-[18px] border px-4 py-3 ${asking ? '' : 'sm:flex-row sm:items-center'}`} style={{ borderColor: it.soon ? '#fde7cf' : line, background: it.soon ? amberSoft : '#fff' }}>
+    <div data-today-card className="rounded-[18px] border px-4 py-3" style={{ borderColor: it.soon ? '#fde7cf' : line, background: it.soon ? amberSoft : '#fff' }}>
+    <div className={`flex flex-col gap-3 ${asking ? '' : 'sm:flex-row sm:items-center'}`}>
       <div className="min-w-0 flex-1">
         <p className="m-0 text-[15px] font-semibold" style={{ color: ink }}>{it.title}</p>
         {it.sub ? <p className="m-0 mt-0.5 text-[14px] leading-snug" style={{ color: it.soon ? amber : muted }}>{it.sub}</p> : null}
@@ -179,13 +217,15 @@ function ItemCard({ it, run }: { it: TodayItem; run?: Run }) {
         {it.dismiss && run && !asking && <button ref={doneBtn} type="button" onClick={() => setUndo(true)} className={btn} style={{ color: ink }}>{it.dismiss.label}</button>}
       </div>
     </div>
+    {!asking && <CardMarks it={it} />}
+    </div>
   );
 }
 
 /** What waits on you: the top five for the stream chosen, with See N more, or that you’re caught up. */
 function WaitingList({ items, pick, empty, later, run, onSeeMore }: { items: TodayItem[]; pick: Stream | 'all'; empty: string; later: string | null; run?: Run; onSeeMore?: () => void }) {
-  const [all, setAll] = React.useState(false);
-  const { list, more } = shown(items, pick, all ? 100 : 5);
+  const [all, setAll] = React.useState(false); const m = React.useContext(MarksContext);
+  const { list, more } = shown(items, pick, all ? 100 : 5, m ? (it) => m.theirs(it.id) : undefined);
   return (<>
     {list.length ? <div className="space-y-2 pt-1">{list.map((it) => <ItemCard key={it.id} it={it} run={run} />)}
       {more > 0 && <button type="button" onClick={() => { setAll(true); onSeeMore?.(); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>See {more} more</button>}</div>
@@ -195,8 +235,14 @@ function WaitingList({ items, pick, empty, later, run, onSeeMore }: { items: Tod
 }
 
 /** For a team, what waits on you sits in its own card above the day by provider. */
+/** How many wait on you: the stream chosen, less cards someone else is on. */
+function useOnYou(items: TodayItem[], pick: Stream | 'all') {
+  const m = React.useContext(MarksContext);
+  return items.filter((x) => (pick === 'all' || x.stream === pick) && !(m && m.theirs(x.id))).length;
+}
+
 export function NeedsYou({ items, pick, empty, later, run }: { items: TodayItem[]; pick: Stream | 'all'; empty: string; later: string | null; run?: Run }) {
-  const n = pick === 'all' ? items.length : items.filter((x) => x.stream === pick).length;
+  const n = useOnYou(items, pick);
   return (
     <Glass className="p-4 md:p-6" delay={0.18} label="Waiting on you">
       <h2 id="today-day-h" tabIndex={-1} className="m-0 mb-2 px-1 text-[19px] font-semibold outline-none" style={{ color: ink }}>{n ? `Waiting on you, ${n}` : 'Waiting on you'}</h2>
@@ -216,7 +262,7 @@ function Row({ time, strong, children, delay }: { time: React.ReactNode; strong?
 
 /** The day as a timeline: done, Now, what waits on you, then the rest of the day. */
 export function TheDay({ rows, items, pick, money: showMoney, later, empty, onSeeMore, run }: { rows: DayRow[]; items: TodayItem[]; pick: Stream | 'all'; money: boolean; later: string | null; empty: string; onSeeMore?: () => void; run?: Run }) {
-  const waiting = pick === 'all' ? items.length : items.filter((x) => x.stream === pick).length;
+  const waiting = useOnYou(items, pick);
   let d = 0.2; const next = () => (d = Math.min(d + 0.05, 0.9));
   return (
     <Glass className="p-4 md:p-6" delay={0.18} label="The day">
@@ -403,6 +449,40 @@ export function VisitPanelView({ p, run, onClose }: { p: Panel; run: Run; onClos
 }
 
 export const PanelHint = () => <p className="m-0 mt-3 px-1 text-[13.5px]" style={{ color: muted }}>Tap a visit on the day above to see what you can do for it.</p>;
+
+/** Cards hidden for you with Later, and when each comes back. */
+export function SnoozedForYou({ list, now, onBring }: { list: Snooze[]; now: number; onBring: (z: Snooze) => void }) {
+  if (!list.length) return null;
+  return (
+    <Glass className="p-5 md:p-6" delay={0.26} label="Snoozed for you">
+      <h2 className="m-0 mb-2 text-[17px] font-semibold" style={{ color: ink }}>Snoozed for you</h2>
+      <ul className="m-0 list-none p-0">{list.map((z) => (
+        <li key={z.itemId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t py-2 text-[14px]" style={{ borderColor: line }}>
+          <span className="min-w-0 flex-1"><span className="block" style={{ color: ink }}>{z.title || 'A card'}</span><span className="block text-[13px]" style={{ color: muted }}>Back {backAt(z.until, now)}</span></span>
+          <button type="button" onClick={() => onBring(z)} className="inline-flex min-h-[44px] items-center rounded-full px-3 text-[13.5px] font-semibold" style={{ color: ink }}>Bring it back now</button>
+        </li>))}</ul>
+    </Glass>
+  );
+}
+
+/** What was finished on Today, and who did it: everyone’s for a manager or the front desk, with Just me. */
+export function DoneToday({ list, me, seesAll, justMe, onJustMe }: { list: DoneEntry[]; me: string; seesAll: boolean; justMe: boolean; onJustMe: (v: boolean) => void }) {
+  return (
+    <Glass className="p-5 md:p-6" delay={0.3} label="Done today">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-[17px] font-semibold" style={{ color: ink }}>Done today</h2>
+        {seesAll && <div role="group" aria-label="Whose to show" className="flex gap-1">{([['Everyone', false], ['Just me', true]] as [string, boolean][]).map(([l, v]) => (
+          <button key={l} type="button" aria-pressed={justMe === v} onClick={() => onJustMe(v)} className="inline-flex min-h-[44px] items-center rounded-full px-3 text-[13px] font-semibold" style={justMe === v ? { background: ink, color: '#fff' } : { color: ink }}>{l}</button>))}</div>}
+      </div>
+      {list.length ? <ul className="m-0 list-none p-0">{list.slice(0, 12).map((d) => (
+        <li key={d.id} className="grid grid-cols-[64px_minmax(0,1fr)] gap-2 border-t py-2 text-[14px]" style={{ borderColor: line }}>
+          <span style={{ color: muted }}>{timeOf(Date.parse(d.at))}</span>
+          <span className="min-w-0" style={{ color: ink }}><span className="font-semibold">{d.by === me ? 'You' : String(d.byName || 'Someone').split(/\s+/)[0]}</span> {d.text}</span>
+        </li>))}</ul>
+        : <p className="m-0 text-[14px]" style={{ color: muted }}>Nothing yet. What you finish here shows up in this list.</p>}
+    </Glass>
+  );
+}
 
 export function WeekAhead({ days }: { days: { day: string; key: string; line: string; soon: boolean }[] }) {
   return (

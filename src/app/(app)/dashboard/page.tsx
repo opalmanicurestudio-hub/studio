@@ -9,6 +9,8 @@
 // their visit starts late shows the exact message first.
 // A one-person business (design board K) gets a page that follows the day on its own: with a client, between clients,
 // or done for the day, the next visit and whether it is ready, the day as a list, and tomorrow.
+// Whose it is (design board G; lib/today-marks, api/today): I'll take it on the team's cards, Later for you only, and
+// Done today with who did what.
 
 import { useToday, useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
@@ -42,7 +44,7 @@ import { PLAYBOOKS } from '@/lib/opportunities';
 import { payPost } from '@/components/pay/pay-client';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, delayItems, providerLanes, visitPanel, quickActions, quickRows, type Stream, type TodayItem, type TodayOp, type QuickKey, type DelayWords } from '@/lib/today-items';
-import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, type Run } from '@/components/today/TodayView';
+import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, type Run, type Marks } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
 import { stageOf } from '@/lib/visit';
 import { delaySettings } from '@/lib/delay';
@@ -52,6 +54,7 @@ import { arrivalCall } from '@/lib/arrival-client';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { logAuditClient } from '@/lib/audit-client';
 import { isSolo, soloDay } from '@/lib/today-solo';
+import { marksFor, type Claim, type Snooze, type DoneEntry, type DoneKind } from '@/lib/today-marks';
 import { SoloNowCard, SoloNextCard, SoloDayList } from '@/components/today/SoloToday';
 
 const safeDate = (val: any): Date => {
@@ -414,6 +417,41 @@ export default function DashboardPage() {
     return { cells, items, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
   }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, staffId, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, words, formsLeft, appointments]);
 
+  // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
+  const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean } | null>(null);
+  const loadMarks = React.useCallback(async () => {
+    if (!tenantId) return; const r: any = await payPost('/api/today', { tenantId, action: 'list', since: dayStart.toISOString() });
+    if (r?.ok) setMarksData({ claims: r.claims || [], snoozes: r.snoozes || [], done: r.done || [], me: String(r.me || ''), seesAll: !!r.seesAll });
+  }, [tenantId, dayStart]);
+  React.useEffect(() => { void loadMarks(); const id = setInterval(() => void loadMarks(), 60000); return () => clearInterval(id); }, [loadMarks]);
+  const markAct = React.useCallback(async (body: any): Promise<string | null> => {
+    if (!tenantId) return 'Choose a business first.';
+    const r: any = await payPost('/api/today', { tenantId, since: dayStart.toISOString(), ...body }); void loadMarks();
+    return r?.ok ? null : String(r?.error || 'That didn’t go through. Try again.');
+  }, [tenantId, loadMarks, dayStart]);
+  const logDone = React.useCallback((kind: DoneKind, what: string) => { void markAct({ action: 'log', kind, what }); }, [markAct]);
+  const [justMe, setJustMe] = useState(false);
+  const marks = useMemo(() => marksFor({ claims: marksData?.claims || [], snoozes: marksData?.snoozes || [], done: marksData?.done || [], me: marksData?.me || '', dayStart: dayStart.getTime(), now, justMe }), [marksData, dayStart, now, justMe]);
+  const marksCtx: Marks | null = useMemo(() => (!marksData ? null : {
+    me: marksData.me, now, canTakeOver: isManager, claimOf: marks.claimOf, theirs: marks.theirs,
+    claim: (it) => markAct({ action: 'claim', itemId: it.id, title: it.title }),
+    letGo: (it) => markAct({ action: 'letgo', itemId: it.id }),
+    // Hidden at once; if it doesn't save, the next read brings it back and says so.
+    snooze: async (it, until) => {
+      setMarksData((d) => (d ? { ...d, snoozes: [...d.snoozes.filter((z) => z.itemId !== it.id), { itemId: it.id, until, title: it.title }] } : d));
+      const e = await markAct({ action: 'snooze', itemId: it.id, until, title: it.title });
+      if (e) toast({ title: 'That card is back', description: e });
+      return e;
+    },
+  }), [marksData, now, isManager, marks.claimOf, marks.theirs, markAct, toast]);
+  const bringBack = React.useCallback(async (z: Snooze) => {
+    setMarksData((d) => (d ? { ...d, snoozes: d.snoozes.filter((x) => x.itemId !== z.itemId) } : d));
+    const e = await markAct({ action: 'unsnooze', itemId: z.itemId });
+    if (e) toast({ title: 'That card is still snoozed', description: e });
+  }, [markAct, toast]);
+  // What waits on you, less what you’ve put off with Later.
+  const items = useMemo(() => view.items.filter((it) => !marks.hiddenIds.has(it.id)), [view.items, marks.hiddenIds]);
+
   // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from
   // what is booked after now, in the window the page already holds.
   const solo = isManager && isSolo((staff || []) as any[]);
@@ -421,11 +459,11 @@ export default function DashboardPage() {
     if (!solo) return null;
     const ahead = ((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && safeDate(a.startTime).getTime() > now);
     const d = delaySettings(selectedTenant);
-    return soloDay(visits.todays as any[], ahead, now, { formsLeft, over: { clientMessages: d.clientMessages, marginMin: d.marginMin, autoMaxMin: d.autoMaxMin }, money: showMoney, waiting: view.items.length });
-  }, [solo, appointments, now, selectedTenant, visits.todays, formsLeft, showMoney, view.items.length]);
+    return soloDay(visits.todays as any[], ahead, now, { formsLeft, over: { clientMessages: d.clientMessages, marginMin: d.marginMin, autoMaxMin: d.autoMaxMin }, money: showMoney, waiting: items.length });
+  }, [solo, appointments, now, selectedTenant, visits.todays, formsLeft, showMoney, items.length]);
 
   // A chosen stream that has nothing left goes back to everything, so nothing waiting is ever hidden.
-  React.useEffect(() => { if (pick !== 'all' && !view.items.some((x) => x.stream === pick)) setPick('all'); }, [pick, view.items]);
+  React.useEffect(() => { if (pick !== 'all' && !items.some((x) => x.stream === pick)) setPick('all'); }, [pick, items]);
 
   // What the buttons do once they go ahead (lib/today-items TodayOp).
   const checkIn = React.useCallback(async (id: string) => {
@@ -446,21 +484,25 @@ export default function DashboardPage() {
     const prov = String((staff || []).find((m: any) => m.id === apt.staffId)?.name || '').split(' ')[0];
     const said = `${first} is checked in${told?.told && prov ? `. ${prov} has been told` : ''}`;
     toast({ title: 'Checked in', description: `${said}.` });
+    logDone('checked_in', name);
     return { ok: true, said };
-  }, [appointments, firestore, tenantId, user, role, staff, toast]);
+  }, [appointments, firestore, tenantId, user, role, staff, toast, logDone]);
   const run: Run = React.useCallback(async (op: TodayOp) => {
     if (!tenantId) return { ok: false, error: 'Choose a business first.' };
-    if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() }); return { ok: true }; }
+    if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() });
+      logDone('done', view.items.find((x) => x.id === `note_${op.key}`)?.title || 'a note'); return { ok: true }; }
     if (op.type === 'check-in') return checkIn(op.visitId);
     const skip = op.type === 'delay-skip';
     const r: any = await payPost('/api/appointments/delay-tell', { tenantId, appointmentId: op.visitId, ...(skip ? { skip: true } : { expectedStartAt: op.expectedStartAt }) });
     if (!r?.ok) { if (skip) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from the calendar.' }); return { ok: false, error: r?.error || 'That didn’t send. Try again.' }; }
-    if (skip) return { ok: true };
+    const who = String(((appointments || []) as any[]).find((a: any) => a.id === op.visitId)?.clientName || 'the client').trim();
+    if (skip) { logDone('not_told', who); return { ok: true }; }
+    if (r.via !== 'none') logDone('told', who);
     // Nothing went (no phone or email, or both failed): said in amber, and the visit stays not told.
     const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}`;
     toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
     return { ok: true, said, warn: r.via === 'none' };
-  }, [tenantId, firestore, checkIn, toast]);
+  }, [tenantId, firestore, checkIn, toast, logDone, view.items, appointments]);
 
   // The quick action open, and the visit open on the day by provider.
   const [quickOpen, setQuickOpen] = useState<QuickKey | null>(null);
@@ -500,6 +542,7 @@ export default function DashboardPage() {
         <div className="absolute right-[-160px] top-[420px] h-[520px] w-[520px] rounded-full blur-[80px]" style={{ background: 'rgba(255,214,190,.4)' }} />
       </div>
       <AppHeader title="Today" />
+      <MarksContext.Provider value={marksCtx}>
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
@@ -511,7 +554,7 @@ export default function DashboardPage() {
             {panel ? <VisitPanelView key={sel || ''} p={panel} run={run} onClose={() => setSel(null)} /> : <PanelHint />}
           </ProviderLanes>
         )}
-        <StreamChips items={view.items} pick={pick} onPick={setPick} />
+        <StreamChips items={items} pick={pick} onPick={setPick} />
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] md:gap-6">
           <div className="min-w-0 space-y-5 md:space-y-6">
             {readyToRun.length > 0 && tenantId && <ReadyToRun tenantId={tenantId} list={readyToRun} />}
@@ -523,16 +566,18 @@ export default function DashboardPage() {
             {soloView ? (<>
               <SoloNowCard v={soloView} run={run} />
               <SoloNextCard v={soloView} run={run} />
-              <NeedsYou items={view.items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
+              <NeedsYou items={items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
             </>) : view.lanes ? (
-              <NeedsYou items={view.items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
+              <NeedsYou items={items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
             ) : (
-              <TheDay rows={view.rows} items={view.items} pick={pick} money={showMoney} later={view.later} run={run}
+              <TheDay rows={view.rows} items={items} pick={pick} money={showMoney} later={view.later} run={run}
                 empty={seesAll ? 'Nothing is waiting on you. Anything new lands here.' : 'Nothing is waiting on you. Anything for you lands here.'} />
             )}
           </div>
           <div className="min-w-0 space-y-5 md:space-y-6">
             {soloView && <SoloDayList v={soloView} />}
+            <SnoozedForYou list={marks.snoozed} now={now} onBring={bringBack} />
+            {marksData && <DoneToday list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} />}
             <WeekAhead days={view.week} />
             {usesLounge && (
               <SideCard title="Lounge today">
@@ -554,6 +599,7 @@ export default function DashboardPage() {
         </div>
         <MotionChoice value={motionPref} onChange={setMotionPref} />
       </main>
+      </MarksContext.Provider>
     </div>
     </MotionConfig>
   );

@@ -69,13 +69,17 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   const opps = [{ id: 'o1', status: 'open', assigneeId: 'jo', clientName: 'Nia Brooks', label: 'A regular who’s due' }, { id: 'o2', status: 'open', assigneeId: null, clientName: 'Ed Lane', label: 'Long gone' }, { id: 'o3', status: 'open', assigneeId: null, clientName: 'Fay' }, { id: 'o4', status: 'done', assigneeId: 'jo' }];
   check('opportunities: at most two, for the person they belong to', L.opportunityItems(opps, 'jo', false).map((x) => x.id).join() === 'opp_o1' && L.opportunityItems(opps, 'own', true).length === 2);
   const pulse = L.pulseItems({ applications: [{ id: 'a1', status: 'new', name: 'Lee Wong', position: 'Front desk' }], rentInvoices: [{ id: 'r1', status: 'late', amountCents: 30000, lateFeeCents: 2500, renterName: 'Kim Tran' }], tasks: [{ id: 't', status: 'open', dueDate: '2026-11-20', title: 'Order towels' }] }, now);
-  check('an overdue task’s date in words', pulse.find((x) => x.id === 'tasks')?.sub === 'It was due November 20.');
+  check('an overdue task’s date in words', pulse.find((x) => x.id.startsWith('tasks:'))?.sub === 'It was due November 20.');
   check('the team, rentals and tasks in plain words, no symbols', pulse.map((x) => x.title).join(' | ') === 'A new application from Lee Wong | A task is overdue: Order towels | Rent is late from Kim Tran' && !pulse.some((x) => /[\u{1F300}-\u{1FAFF}☀-➿]/u.test(`${x.title}${x.sub}`)));
   check('rent late says the amount with the fee', pulse.find((x) => x.id === 'rlate_r1')?.sub === '$325.00 with the late fee.');
   const all = [...req, ...notes, ...cases, ...pulse];
   check('one chip per stream that has something waiting', L.streamCounts(all).map((x) => `${x.stream}:${x.n}`).join() === 'bookings:3,rentals:1,team:2');
   const s1 = L.shown(all, 'all', 3);
   check('the top few, soon first, and how many more', s1.list.length === 3 && s1.more === 3 && s1.list.every((x) => x.soon));
+  const r1 = L.requestItems([{ id: 'a', startTime: at(10, 0, 1), status: 'requested' }] as any, now.getTime())[0].id;
+  const r2 = L.requestItems([{ id: 'a', startTime: at(10, 0, 1), status: 'requested' }, { id: 'b', startTime: at(11, 0, 1), status: 'requested' }] as any, now.getTime())[0].id;
+  check('a card that rolls several things into one is a new card when something new arrives', r1.startsWith('requests:') && r1 !== r2 && r1 === L.requestItems([{ id: 'a', startTime: at(10, 0, 1), status: 'requested' }] as any, now.getTime())[0].id && L.rolled('x', ['b', 'a']) === L.rolled('x', ['a', 'b']));
+  check('cards someone else is on go after your own', L.shown(all, 'all', 10, (it) => it.soon === true).list.slice(-3).every((x) => x.soon));
   check('one stream at a time', L.shown(all, 'team').list.every((x) => x.stream === 'team') && L.shown(all, 'team').more === 0);
   check('later this week in one line, brand names as written', L.laterLine([{ name: 'Gel top coat' }, { name: 'OPI Base Coat' }]) === 'And for later this week: gel top coat running low and OPI Base Coat running low.' && L.laterLine([]) === null);
 

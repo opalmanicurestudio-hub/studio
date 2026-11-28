@@ -25,6 +25,7 @@ export type TodayAction =
   /** `says` is exactly what will be sent; `yes` is the button that sends it. */
   | { kind: 'confirm'; label: string; says: string; yes: string; done: string; op: TodayOp };
 export type TodayItem = { id: string; stream: Stream; title: string; sub?: string; soon?: boolean; forStaffId?: string | null; action: TodayAction; at?: number;
+  /** A card for the team, not one person: anyone can take it (I'll take it, lib/today-marks). */ share?: boolean;
   /** A second button that clears the item (Done, or Don’t tell): it happens once the six seconds to undo have passed. */
   dismiss?: { label: string; pending: string; op: TodayOp } };
 
@@ -128,9 +129,19 @@ export function weekAhead(visits: DayVisit[], rentDue: { dueDate?: string }[], n
   return out;
 }
 
-/** The items for one stream, or all; the top few, and how many more. */
-export function shown(items: TodayItem[], stream: Stream | 'all', cap = 5): { list: TodayItem[]; more: number } {
-  const xs = (stream === 'all' ? items : items.filter((x) => x.stream === stream)).slice().sort((a, b) => Number(!!b.soon) - Number(!!a.soon));
+/** A card that rolls several things into one gets an id that changes with what is in it, so a claim or Later
+ *  (lib/today-marks) covers only what was there when it was made: a new request is a new card. */
+export function rolled(prefix: string, ids: unknown[]): string {
+  const key = ids.map(String).sort().join('|'); let h = 5381;
+  for (let i = 0; i < key.length; i++) h = ((h * 33) ^ key.charCodeAt(i)) >>> 0;
+  return `${prefix}:${h.toString(36)}`;
+}
+
+/** The items for one stream, or all; the top few, and how many more. `last` sends some to the end (cards someone
+ *  else is on), then soon comes first. */
+export function shown(items: TodayItem[], stream: Stream | 'all', cap = 5, last?: (it: TodayItem) => boolean): { list: TodayItem[]; more: number } {
+  const rank = (it: TodayItem) => (last && last(it) ? 2 : 0) + (it.soon ? 0 : 1);
+  const xs = (stream === 'all' ? items : items.filter((x) => x.stream === stream)).slice().sort((a, b) => rank(a) - rank(b));
   return { list: xs.slice(0, cap), more: Math.max(0, xs.length - cap) };
 }
 
@@ -147,7 +158,7 @@ export function requestItems(visits: DayVisit[], now: number): TodayItem[] {
   if (!req.length) return [];
   const when = (v: DayVisit) => new Date(ms(v.startTime)).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
   const names = req.slice(0, 2).map((v) => `${String(v.clientName || 'A client').trim()}, ${when(v)}`).join('. ');
-  return [{ id: 'requests', stream: 'bookings', soon: true, title: req.length === 1 ? 'A booking request' : `${req.length} booking requests`, sub: `${names}${req.length > 2 ? `, and ${req.length - 2} more` : ''}.`, action: { kind: 'link', label: req.length === 1 ? 'Review it' : 'Review them', href: '/appointments/requests' } }];
+  return [{ id: rolled('requests', req.map((v) => v.id)), stream: 'bookings', soon: true, share: true, title: req.length === 1 ? 'A booking request' : `${req.length} booking requests`, sub: `${names}${req.length > 2 ? `, and ${req.length - 2} more` : ''}.`, action: { kind: 'link', label: req.length === 1 ? 'Review it' : 'Review them', href: '/appointments/requests' } }];
 }
 
 /** A note for this person (notifications): a request declined online for a restricted client (titled by what it was:
@@ -168,7 +179,7 @@ export function caseItems(cases: { id: string; status?: string; clientName?: str
   if (!open.length) return [];
   const first = open[0]; const due = ms(first.replyDueAt);
   const by = due ? ` Answer by ${new Date(due).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' })}.` : '';
-  return [{ id: 'cases', stream: 'bookings', soon: true, title: open.length === 1 ? `Make it right with ${String(first.clientName || 'a client').trim()}` : `${open.length} clients to make it right with`,
+  return [{ id: rolled('cases', open.map((c) => c.id)), stream: 'bookings', soon: true, share: true, title: open.length === 1 ? `Make it right with ${String(first.clientName || 'a client').trim()}` : `${open.length} clients to make it right with`,
     sub: open.length === 1 ? `${String(first.reasonLabel || 'Their concern is waiting for an answer')}.${by}` : `The soonest is ${String(first.clientName || 'a client').trim()}.${by}`, action: { kind: 'link', label: open.length === 1 ? 'Open it' : 'Open them', href: '/cases' } }];
 }
 
@@ -188,22 +199,22 @@ export function pulseItems(x: { applications?: any[]; invites?: any[]; tasks?: a
   const leaseById = new Map((x.leases || []).map((l: any) => [l.id, l])); const renterById = new Map((x.renters || []).map((r: any) => [r.id, r]));
   const rName = (leaseId?: string, renterId?: string, fallback?: string) => { const lease: any = leaseId ? leaseById.get(leaseId) : null; const r: any = renterById.get(renterId || lease?.renterId || ''); const nm = r ? `${r.firstName || ''} ${r.lastName || ''}`.trim() : ''; return nm || fallback || 'a renter'; };
   const apps = (x.applications || []).filter((a: any) => a.status === 'new');
-  if (apps.length) out.push({ id: 'apps', stream: 'team', title: apps.length === 1 ? `A new application from ${String(apps[0].name || 'someone').trim()}` : `${apps.length} new applications`, sub: apps.length === 1 && apps[0].position ? `For ${apps[0].position}.` : 'Waiting for a first look.', action: { kind: 'link', label: 'Review', href: apps.length === 1 ? `/applicants?app=${apps[0].id}` : '/applicants' } });
+  if (apps.length) out.push({ id: rolled('apps', apps.map((a: any) => a.id)), stream: 'team', title: apps.length === 1 ? `A new application from ${String(apps[0].name || 'someone').trim()}` : `${apps.length} new applications`, sub: apps.length === 1 && apps[0].position ? `For ${apps[0].position}.` : 'Waiting for a first look.', action: { kind: 'link', label: 'Review', href: apps.length === 1 ? `/applicants?app=${apps[0].id}` : '/applicants' } });
   for (const i of (x.invites || []).filter((v: any) => v.status === 'countered' || v.status === 'needs_new_times'))
     out.push({ id: `inv_${i.id}`, stream: 'team', soon: true, title: i.status === 'countered' ? `${String(i.firstName || 'An applicant').trim()} sent their availability` : `${String(i.firstName || 'An applicant').trim()} needs different interview times`, sub: i.status === 'countered' ? 'Choose an interview time.' : 'Offer new times.', action: { kind: 'link', label: 'Open', href: i.applicationId ? `/applicants?app=${i.applicationId}` : '/applicants' } });
   for (const i of (x.invites || []).filter((v: any) => v.status === 'accepted' && v.chosenSlot)) { const t = ms(i.chosenSlot); const d = new Date(t);
     if (t && `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` === today) out.push({ id: `int_${i.id}`, stream: 'team', at: t, title: `Interview with ${String(i.firstName || 'an applicant').trim()} at ${timeOf(t)}`, sub: i.roleTitle ? `For ${i.roleTitle}.` : '', action: { kind: 'link', label: 'Open', href: i.applicationId ? `/applicants?app=${i.applicationId}` : '/applicants' } }); }
   const overdue = (x.tasks || []).filter((t: any) => t.status !== 'done' && t.dueDate && String(t.dueDate) < today);
-  if (overdue.length) out.push({ id: 'tasks', stream: 'team', title: overdue.length === 1 ? `A task is overdue: ${String(overdue[0].title || 'Untitled')}` : `${overdue.length} tasks are overdue`, sub: overdue.length === 1 ? `It was due ${longDate(overdue[0].dueDate)}.` : `The oldest was due ${longDate(overdue.map((t: any) => String(t.dueDate)).sort()[0])}.`, action: { kind: 'link', label: 'Open tasks', href: '/documents?tab=tasks' } });
+  if (overdue.length) out.push({ id: rolled('tasks', overdue.map((t: any) => t.id)), stream: 'team', title: overdue.length === 1 ? `A task is overdue: ${String(overdue[0].title || 'Untitled')}` : `${overdue.length} tasks are overdue`, sub: overdue.length === 1 ? `It was due ${longDate(overdue[0].dueDate)}.` : `The oldest was due ${longDate(overdue.map((t: any) => String(t.dueDate)).sort()[0])}.`, action: { kind: 'link', label: 'Open tasks', href: '/documents?tab=tasks' } });
   for (const v of (x.rentInvoices || []).filter((r: any) => r.status === 'late')) { const total = ((Number(v.amountCents) || 0) + (Number(v.lateFeeCents) || 0)) / 100;
     out.push({ id: `rlate_${v.id}`, stream: 'rentals', soon: true, title: `Rent is late from ${rName(v.leaseId, undefined, v.renterName)}`, sub: `${$(total)}${v.lateFeeCents ? ' with the late fee' : ''}.`, action: { kind: 'link', label: 'Open rent', href: '/rent' } }); }
   for (const c of (x.pendingRent || []).filter((r: any) => r.type === 'rent_charge' && String(r.description || '').toLowerCase().includes('declined')))
     out.push({ id: `rfail_${c.id}`, stream: 'rentals', soon: true, title: `An autopay card was declined for ${rName(c.leaseId, c.renterId)}`, sub: `${$((Number(c.amountCents) || 0) / 100)} of rent.`, action: { kind: 'link', label: 'Open rent', href: '/rent' } });
   const dueToday = (x.rentInvoices || []).filter((r: any) => r.status === 'due' && String(r.dueDate || '').slice(0, 10) === today);
-  if (dueToday.length) out.push({ id: 'rdue', stream: 'rentals', title: dueToday.length === 1 ? `Rent is due today from ${rName(dueToday[0].leaseId, undefined, dueToday[0].renterName)}` : `Rent is due today from ${dueToday.length} renters`, sub: `${$(dueToday.reduce((n: number, r: any) => n + (Number(r.amountCents) || 0), 0) / 100)} in all.`, action: { kind: 'link', label: 'Open rent', href: '/rent' } });
+  if (dueToday.length) out.push({ id: rolled('rdue', dueToday.map((r: any) => r.id)), stream: 'rentals', title: dueToday.length === 1 ? `Rent is due today from ${rName(dueToday[0].leaseId, undefined, dueToday[0].renterName)}` : `Rent is due today from ${dueToday.length} renters`, sub: `${$(dueToday.reduce((n: number, r: any) => n + (Number(r.amountCents) || 0), 0) / 100)} in all.`, action: { kind: 'link', label: 'Open rent', href: '/rent' } });
   for (const l of (x.leases || []).filter((v: any) => v.status === 'active' && v.endDate && !v.autoRenew && String(v.endDate).slice(0, 10) >= today && String(v.endDate).slice(0, 10) <= soon))
     out.push({ id: `lend_${l.id}`, stream: 'rentals', title: `${rName(undefined, l.renterId)}’s lease ends ${new Date(`${String(l.endDate).slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`, sub: 'Renew it or let it end.', action: { kind: 'link', label: 'Open the lease', href: '/renters' } });
-  return out;
+  return out.map((x) => ({ ...x, share: true }));
 }
 
 /** "And for later this week: gel top coat running low, …" */
@@ -224,7 +235,7 @@ export function delayItems(visits: DayVisit[], now: number, o: DelayWords): Toda
       // Named exactly as the server names them when it sends (api/appointments/delay-tell), so the words shown are the words sent.
       const first = String(v.clientName || '').split(' ')[0]; const call = first || 'the client'; const prov = o.providerFirst(v.staffId);
       const message = delayMessage({ first: first || 'there', provider: prov, startMs: start, expectedMs: exp, timeZone: o.timeZone, choiceFromMin: o.choiceFromMin, credit: o.credit });
-      return { id: `delay_${v.id}`, stream: 'bookings' as Stream, soon: true, forStaffId: v.staffId || null, at: start,
+      return { id: `delay_${v.id}`, stream: 'bookings' as Stream, soon: true, share: true, forStaffId: v.staffId || null, at: start,
         title: `${String(v.clientName || 'A client').trim()}’s ${timeOf(start)} visit will start about ${plural(late, 'minute')} late`,
         sub: `${prov ? `${prov} is running behind. ` : ''}Not told yet.`,
         action: { kind: 'confirm' as const, label: `Tell ${call}`, yes: 'Send it', done: `Sent to ${call}`, op: { type: 'delay-tell' as const, visitId: v.id, expectedStartAt: new Date(exp).toISOString() },
