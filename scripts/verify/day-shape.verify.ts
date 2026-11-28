@@ -69,6 +69,14 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('the time clock’s own route does it, for a manager, and Done today says so', /payPost\('\/api\/timeclock\/punch', \{ tenantId, action: 'clock_out', staffId: op\.staffId \}\)/.test(hook2) && /isManager && fullAccount && !screen \? stillClockedIn\(/.test(hook2) && /if \(op\.staffId !== staffId\) logDone\('clocked_out', op\.name\)/.test(hook2) && (await import('../../src/lib/today-marks')).doneText('clocked_out', 'Dev Rao') === 'clocked Dev Rao out');
   check('this morning on Today, before opening, for whoever sees the whole day', /const morning = shape\.phase === 'before' && seesAll && !solo;/.test(src('app/(app)/dashboard/page.tsx')) && /where\('date', '==', todayKey\)/.test(src('app/(app)/dashboard/page.tsx')) && /<MorningList rows=\{morningList\}/.test(src('app/(app)/dashboard/page.tsx')));
 
+  console.log('While you were closed');
+  const satMorning = D.dayShape(week, tz, at(SAT, 6, 30)); const iso2 = (t: number) => new Date(t).toISOString();
+  check('since the last close: bookings made and shop orders placed', satMorning.lastClose === at(SAT, 1) && D.whileClosed({ shape: satMorning, now: at(SAT, 6, 30),
+    appointments: [{ id: 'a', createdAt: iso2(at(SAT, 2)), status: 'confirmed' }, { id: 'b', createdAt: iso2(at(SAT, 5)), status: 'confirmed' }, { id: 'c', createdAt: iso2(at(FRI, 20)), status: 'confirmed' }, { id: 'd', createdAt: iso2(at(SAT, 3)), status: 'cancelled' }, { id: 'e', createdAt: iso2(at(SAT, 3)), isRenterBooking: true }, { id: 'f', createdAt: iso2(at(SAT, 4)), status: 'requested' }],
+    orders: [{ id: 'o', paidAt: iso2(at(SAT, 4)) }, { id: 'dl', stage: 'completed', paidAt: iso2(at(SAT, 4, 30)) }] }).join(' | ') === '2 bookings were made | 1 booking request came in | 2 shop orders came in');
+  check('nothing to say, nothing shown; only before opening', D.whileClosed({ shape: satMorning, now: at(SAT, 6, 30), appointments: [], orders: [] }).length === 0 && D.whileClosed({ shape: open, now: at(FRI, 17), appointments: [{ createdAt: iso2(at(FRI, 16)) }] }).length === 0);
+  check('under This morning, for whoever sees the whole day; bookings only for a business that books, shop orders only for whoever works them', /whileClosed\(\{ shape, now, appointments: takesBookings\(selectedTenant\) \?/.test(src('app/(app)/dashboard/page.tsx')) && /where\('paidAt', '>=', sinceIso\)/.test(src('app/(app)/dashboard/page.tsx')) && /orders: shopper \? paidSince : null/.test(src('app/(app)/dashboard/page.tsx')) && /While you were closed/.test(src('components/today/TodayView.tsx')));
+
   console.log('On Today');
   const page = src('app/(app)/dashboard/page.tsx');
   check('past midnight the line gives the night’s sales, not tomorrow’s visits', /shape\.phase === 'late' \? dayRest\('late', 0, showMoney \? salesToday : null, false\)/.test(page) && I.dayRest('late', 4, 1284.5, true) === '$1,284.50 in so far.');

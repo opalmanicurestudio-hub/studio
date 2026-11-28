@@ -31,7 +31,7 @@ import { Coffee, Star, ArrowRight, XCircle, Eye, Loader, MapPin, User as UserIco
 import { type RefreshmentRequest } from '@/lib/data';
 import { Button } from '@/components/ui/button';
 import { useFirebase, updateDocumentNonBlocking, useCollection, useMemoFirebase } from '@/firebase';
-import { doc, collection, query, where } from 'firebase/firestore';
+import { doc, collection, query, where, getDocs, limit } from 'firebase/firestore';
 import { startOfDay, parseISO, format, addDays } from 'date-fns';
 import { useInventory } from '@/context/InventoryContext';
 import { useTenant } from '@/context/TenantContext';
@@ -46,7 +46,7 @@ import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
 import { salesSplit } from '@/lib/today-sales';
-import { shapeLine, dayBar, salesDay, morningRows } from '@/lib/day-shape';
+import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day-shape';
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
 import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
@@ -268,6 +268,18 @@ export default function DashboardPage() {
   const { data: todayShifts } = useCollection<any>(useMemoFirebase(() => (morning && firestore && tid ? query(collection(firestore, 'tenants', tid, 'shifts'), where('date', '==', todayKey)) : null), [morning, firestore, tid, todayKey]));
   const morningList = useMemo(() => (morning ? morningRows({ shifts: todayShifts || [], staff: (staff || []) as any[], visits: visits.todays as any[], shape, tz: zone, now, seesVisits: takesBookings(selectedTenant) }) : []),
     [morning, todayShifts, staff, visits.todays, shape, zone, now, selectedTenant]);
+  // While you were closed: bookings made and shop orders paid for since the last close (design board H). The orders are
+  // read once, from the last close (downloads finish at once, so the open-orders list never holds them), for whoever
+  // works the shop's orders.
+  const shopper = !!(waitingData as any)?.shopData; const sinceIso = morning && shape.lastClose ? new Date(shape.lastClose).toISOString() : '';
+  const [paidSince, setPaidSince] = useState<any[] | null>(null);
+  React.useEffect(() => {
+    if (!firestore || !tid || !shopper || !sinceIso) { setPaidSince(null); return; } let live = true;
+    getDocs(query(collection(firestore, 'tenants', tid, 'retailOrders'), where('paidAt', '>=', sinceIso), limit(300))).then((q) => { if (live) setPaidSince(q.docs.map((d) => ({ id: d.id, ...(d.data() as any) }))); }).catch(() => { if (live) setPaidSince(null); });
+    return () => { live = false; };
+  }, [firestore, tid, shopper, sinceIso]);
+  const closedLines = useMemo(() => (morning ? whileClosed({ shape, now, appointments: takesBookings(selectedTenant) ? ((appointments || []) as any[]) : null, orders: shopper ? paidSince : null }) : []),
+    [morning, shape, now, selectedTenant, appointments, shopper, paidSince]);
 
   const today = useMemo(() => startOfDay(dayStart), [dayStart]);   // moves to the new day at midnight on a screen left open
 
@@ -453,7 +465,7 @@ export default function DashboardPage() {
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
-        {!soloView && morningList.length > 0 && <MorningList rows={morningList} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
+        {!soloView && (morningList.length > 0 || closedLines.length > 0) && <MorningList rows={morningList} closed={closedLines} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
         {!soloView && view.bar && <DayBar bar={view.bar} title={shape.phase === 'before' ? `Opening at ${view.bar.openLabel}` : shape.phase === 'after' ? `Closed at ${view.bar.closeLabel}` : `Open now, until ${view.bar.closeLabel}`} />}
         {!soloView && <Numbers cells={view.cells} split={view.split} />}
         {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}

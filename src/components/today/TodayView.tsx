@@ -75,8 +75,8 @@ export function DayBar({ bar, title }: { bar: { open: [number, number]; now: num
 }
 
 /** This morning, before opening (design board H, lib/day-shape morningRows): who starts, when you open, the first visit. */
-export function MorningList({ rows, timeOf }: { rows: { at: number; label: string; sub?: string }[]; timeOf: (t: number) => string }) {
-  if (!rows.length) return null;
+export function MorningList({ rows, timeOf, closed = [] }: { rows: { at: number; label: string; sub?: string }[]; timeOf: (t: number) => string; closed?: string[] }) {
+  if (!rows.length && !closed.length) return null;
   return (
     <Glass className="p-5 md:p-6" delay={0.09} label="This morning">
       <h2 className="m-0 text-[17px] font-semibold" style={{ color: ink }}>This morning</h2>
@@ -88,6 +88,10 @@ export function MorningList({ rows, timeOf }: { rows: { at: number; label: strin
           </li>
         ))}
       </ol>
+      {closed.length > 0 && <div className={rows.length ? 'mt-4 border-t pt-4' : ''} style={{ borderColor: line }}>
+        <h3 className="m-0 text-[15px] font-semibold" style={{ color: ink }}>While you were closed</h3>
+        <ul className="m-0 mt-2 list-none space-y-1 p-0">{closed.map((c) => <li key={c} className="text-[15px]" style={{ color: ink }}>{`${c.charAt(0).toUpperCase()}${c.slice(1)}.`}</li>)}</ul>
+      </div>}
     </Glass>
   );
 }

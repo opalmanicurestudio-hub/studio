@@ -16,7 +16,7 @@ import { LIVE, shiftWindow } from '@/lib/shift-check';
 export type Phase = 'unset' | 'before' | 'open' | 'late' | 'after' | 'closed';
 /** `ended`: (closed) today had hours, and they're over; otherwise there are none today. `lastDay`: the day the last
  *  hours that ended opened on, within a week: its night may still be waiting to be closed. */
-export type DayShape = { phase: Phase; window: Window | null; dayOf: string | null; next: number | null; ended?: boolean; lastDay?: string | null };
+export type DayShape = { phase: Phase; window: Window | null; dayOf: string | null; next: number | null; ended?: boolean; lastDay?: string | null; lastClose?: number | null };
 
 /** How long after closing Today still reads as "after close" (the night's close-up). */
 export const AFTER_HOURS = 4;
@@ -25,15 +25,15 @@ export function dayShape(week: Record<string, any> | null | undefined, tz: strin
   if (!week) return { phase: 'unset', window: null, dayOf: null, next: null };
   const today = todayIn(tz, new Date(now)); const yday = addDays(today, -1);
   const y = windowOn(week, yday, tz); const t = windowOn(week, today, tz);
-  let lastDay: string | null = null;
-  for (let i = 0; i <= 7 && !lastDay; i++) { const d = addDays(today, -i); const w = windowOn(week, d, tz); if (w && w.close <= now) lastDay = d; }
-  if (y && now >= y.open && now < y.close) return { phase: 'late', window: y, dayOf: yday, next: null, lastDay };
-  if (t && now >= t.open && now < t.close) return { phase: 'open', window: t, dayOf: today, next: null, lastDay };
+  let lastDay: string | null = null; let lastClose: number | null = null;
+  for (let i = 0; i <= 7 && !lastDay; i++) { const d = addDays(today, -i); const w = windowOn(week, d, tz); if (w && w.close <= now) { lastDay = d; lastClose = w.close; } }
+  if (y && now >= y.open && now < y.close) return { phase: 'late', window: y, dayOf: yday, next: null, lastDay, lastClose };
+  if (t && now >= t.open && now < t.close) return { phase: 'open', window: t, dayOf: today, next: null, lastDay, lastClose };
   const ended = [{ w: y, d: yday }, { w: t, d: today }].filter((x) => x.w && now >= x.w.close).sort((a, b) => b.w!.close - a.w!.close)[0];
   const h = hoursNow(week, tz, now); const next = h.set ? h.next : null;
   if (ended && now - ended.w!.close < AFTER_HOURS * 3600e3) return { phase: 'after', window: ended.w, dayOf: ended.d, next };
-  if (t && now < t.open) return { phase: 'before', window: t, dayOf: today, next: t.open, lastDay };
-  return { phase: 'closed', window: null, dayOf: null, next, ended: !!t && now >= t.close, lastDay };
+  if (t && now < t.open) return { phase: 'before', window: t, dayOf: today, next: t.open, lastDay, lastClose };
+  return { phase: 'closed', window: null, dayOf: null, next, ended: !!t && now >= t.close, lastDay, lastClose };
 }
 
 const timeOf = (t: number, tz: string) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
@@ -162,4 +162,26 @@ export function stillClockedIn(staff: any[], s: DayShape, tz: string, now: numbe
       action: { kind: 'confirm' as const, label: `Clock out ${first}`, yes: 'Clock out', done: `${first} is clocked out`,
         says: `Clock ${first} out now, at ${timeOf(now, tz)}? If they left earlier, they can ask to change the time.`, op: { type: 'clock-out' as const, staffId: String(m.id), name: String(m.name || first) } } };
   });
+}
+
+/** While you were closed (design board H), before opening: what came in since the last close: bookings made and
+ *  booking requests (for a business that books), and shop orders paid for, downloads included (for whoever works the
+ *  shop's orders). Lines in words; none when nothing came in. */
+export function whileClosed(x: { shape: DayShape; appointments?: any[] | null; orders?: any[] | null; now: number }): string[] {
+  const since = x.shape.lastClose; if (x.shape.phase !== 'before' || !since) return [];
+  const t = (v: any) => (v?.toDate ? v.toDate().getTime() : Date.parse(String(v || '')));
+  const inGap = (v: any) => { const n = t(v); return Number.isFinite(n) && n >= since && n <= x.now; };
+  const out: string[] = [];
+  if (x.appointments) {
+    const made = x.appointments.filter((a) => a && a.isRenterBooking !== true && inGap(a.createdAt) && !['cancelled', 'canceled', 'declined', 'expired'].includes(String(a.status || '').toLowerCase()));
+    // (A request waits for someone to accept it: it's its own line, and a card in Waiting on you.)
+    const asked = made.filter((a) => String(a.status || '').toLowerCase() === 'requested').length; const n = made.length - asked;
+    if (n) out.push(`${n} ${n === 1 ? 'booking was' : 'bookings were'} made`);
+    if (asked) out.push(`${asked} booking ${asked === 1 ? 'request came' : 'requests came'} in`);
+  }
+  if (x.orders) {
+    const n = x.orders.filter((o) => o && inGap(o.paidAt || o.placedAt)).length;
+    if (n) out.push(`${n} shop ${n === 1 ? 'order came' : 'orders came'} in`);
+  }
+  return out;
 }
