@@ -124,6 +124,10 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [screenOpen, setScreenOpen] = useState(false);
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);   // Take a payment — anyone, everything they owe
+  // Opened from Today's quick actions: /pos?open=walkin adds a walk-in, /pos?open=pay takes a payment.
+  useEffect(() => { try { const q = new URLSearchParams(window.location.search); const o = q.get('open');
+    if (o === 'walkin') setWalkInOpen(true); else if (o === 'pay') setPayOpen(true);
+    if (o === 'walkin' || o === 'pay') { q.delete('open'); const rest = q.toString(); window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`); } } catch { /* ignore */ } }, []);
   const [takeFor, setTakeFor] = useState<{ clientId?: string; renterId?: string; planId?: string } | null>(null);
   // Any screen can open it for a person: window.dispatchEvent(new CustomEvent('cf:take-payment', { detail: { clientId } }))
   useEffect(() => { const on = (ev: any) => { setTakeFor(ev?.detail || null); setPayOpen(true); }; window.addEventListener('cf:take-payment', on); return () => window.removeEventListener('cf:take-payment', on); }, []);

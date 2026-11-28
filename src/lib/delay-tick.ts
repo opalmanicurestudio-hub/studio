@@ -7,9 +7,10 @@
 //     automatically up to a limit, or never. Every message and notice is written to the audit log.
 // It tells again only when the knock-on grows by another margin, so a slow overrun doesn't send a text every 5 minutes.
 import { providersOf } from '@/lib/visit-watch';
-import { delayChain, delaySettings, delayClientText, worthTelling } from '@/lib/delay';
+import { delayChain, delaySettings, delayMessage, worthTelling } from '@/lib/delay';
 import { attendantIds } from '@/lib/attendant';
 import { onTeam } from '@/lib/team-member';
+import { tenantTimeZone } from '@/lib/tenant-time';
 
 const clock = (v: number, tz?: string) => new Date(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
 
@@ -70,8 +71,7 @@ export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap
   const startMs = Date.parse(String(ap.startTime || '')) || 0;
   const late = Math.max(1, Math.round((expectedMs - startMs) / 60000)); const choiceFrom = delaySettings(tenant).choiceFromMin;
   const credit = Number(tenant?.bookingPolicies?.providerDelayCredit) || 0;
-  const message = delayClientText({ first: String(ap.clientName || '').split(' ')[0] || 'there', provider: providerFirst, startMs, expectedMs, timeZone: tenant?.timezone || tenant?.timeZone })
-    + (late >= choiceFrom ? ` If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you are able to wait, we will add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}` : '');
+  const message = delayMessage({ first: String(ap.clientName || '').split(' ')[0] || 'there', provider: providerFirst, startMs, expectedMs, timeZone: tenantTimeZone(tenant), choiceFromMin: choiceFrom, credit });
   let email = false, sms = false;
   try {
     const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(tenant, requestOrigin || null);

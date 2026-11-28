@@ -68,5 +68,14 @@ export function delayClientText(o: { first: string; studio?: string; provider?: 
   return `Hi ${o.first}, ${o.provider ? `${o.provider} is` : "we're"} running about ${late} minutes behind today, and we're sorry for the wait. Your ${t(o.startMs)} appointment is now expected to start at about ${t(o.expectedMs)}, so there's no need to rush. Thank you for your patience.`;
 }
 
+/** The whole message a client gets when told their visit will start late, as the server sends it (lib/delay-tick
+ *  tellClientDelay) and as Today shows it before anyone sends it: the short text, and from the business's "offer a
+ *  choice" point the no-fee reschedule or cancel, with any thank-you credit. A text also ends with the visit link. */
+export function delayMessage(o: { first: string; provider?: string | null; startMs: number; expectedMs: number; timeZone?: string; choiceFromMin: number; credit?: number }): string {
+  const late = Math.max(1, Math.round((o.expectedMs - o.startMs) / 60000)); const credit = Number(o.credit) || 0;
+  return delayClientText({ first: o.first, provider: o.provider, startMs: o.startMs, expectedMs: o.expectedMs, timeZone: o.timeZone })
+    + (late >= o.choiceFromMin ? ` If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you are able to wait, we will add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}` : '');
+}
+
 /** Notify again only when the knock-on has grown by at least the margin since the last notice. */
 export const worthTelling = (minutesNow: number, toldMin: number | null | undefined, margin: number) => minutesNow >= margin && (toldMin == null || minutesNow >= toldMin + margin);

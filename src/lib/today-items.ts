@@ -3,9 +3,11 @@
 //
 //   One format for every item that waits on someone, whatever tool it comes from: its stream (Bookings, Online shop,
 //   Academy, Rentals, Money, Team), a title and a line, whether it needs attention soon, who it is for, and one button.
-//   A button is one of three kinds: 'link' opens a page; 'undo' happens at once with six seconds to take it back;
-//   'confirm' reaches a client or moves money, so it says exactly what it will do and asks first. (This round's items
-//   are links; the other two kinds arrive with the actions that need them.)
+//   A button is one of three kinds: 'link' opens a page; 'undo' happens once six seconds to take it back have passed
+//   (checking someone in, clearing a note); 'confirm' reaches a client or moves money, so it shows exactly what it will
+//   send and asks first (telling a client their visit starts late).
+//   The day by provider (design board J): a lane for each provider with today's visits, a Now line, openings between
+//   visits, and a panel for the visit tapped; the front desk's quick actions with counts above it.
 //   The day: visits already done fold into one line, visits in progress show as Now (with how far over), the Now line,
 //   what is waiting on you placed at it, then the rest of the day in order.
 //   The week ahead: how many are booked each day, and rent due.
@@ -14,11 +16,21 @@ export type Stream = 'bookings' | 'shop' | 'academy' | 'rentals' | 'money' | 'te
 export const STREAM_LABEL: Record<Stream, string> = { bookings: 'Bookings', shop: 'Online shop', academy: 'Academy', rentals: 'Rentals', money: 'Money', team: 'Team' };
 export const STREAMS: Stream[] = ['bookings', 'shop', 'academy', 'rentals', 'money', 'team'];
 
-export type TodayAction = { kind: 'link'; label: string; href: string } | { kind: 'undo'; label: string; done: string } | { kind: 'confirm'; label: string; says: string };
+/** What a button does once it goes ahead (the page carries it out). */
+export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tell'; visitId: string; expectedStartAt: string } | { type: 'delay-skip'; visitId: string } | { type: 'note-read'; key: string };
+export type TodayAction =
+  | { kind: 'link'; label: string; href: string }
+  /** `pending` shows for the six seconds, with Undo; `done` once it has happened. */
+  | { kind: 'undo'; label: string; pending: string; done: string; op: TodayOp }
+  /** `says` is exactly what will be sent; `yes` is the button that sends it. */
+  | { kind: 'confirm'; label: string; says: string; yes: string; done: string; op: TodayOp };
 export type TodayItem = { id: string; stream: Stream; title: string; sub?: string; soon?: boolean; forStaffId?: string | null; action: TodayAction; at?: number;
-  /** Can be cleared with Done: it happens once the six seconds to undo have passed. */ dismiss?: { key: string } };
+  /** A second button that clears the item (Done, or Don’t tell): it happens once the six seconds to undo have passed. */
+  dismiss?: { label: string; pending: string; op: TodayOp } };
 
 import { stageOf, flagsOf, type Stage } from '@/lib/visit';
+import { needsConfirm } from '@/lib/confirm-ask';
+import { delayMessage } from '@/lib/delay';
 
 const ms = (v: any): number => { if (!v) return 0; if (v instanceof Date) return v.getTime(); if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(n) ? n : 0; };
 const $ = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -41,7 +53,10 @@ export function dayLine(now: Date, left: number, sales: number | null): string {
 // Where a visit stands, as the rest of the app reads it (lib/visit stageOf, flagsOf).
 const GONE: Stage[] = ['cancelled', 'no_show', 'declined', 'expired'];
 const HERE: Stage[] = ['arrived', 'waiting', 'in_service', 'ready_to_pay'];
-export type DayVisit = { id: string; clientName?: string; serviceName?: string; staffName?: string; staffId?: string; startTime: any; endTime?: any; status?: string; checkInStatus?: string; isRenterBooking?: boolean; total?: number; price?: number; depositStatus?: string };
+export type DayVisit = { id: string; clientName?: string; serviceName?: string; staffName?: string; staffId?: string; startTime: any; endTime?: any; status?: string; checkInStatus?: string; isRenterBooking?: boolean; total?: number; price?: number; depositStatus?: string;
+  clientId?: string; serviceId?: string; checkInStatusTimestamp?: string; arrivedAt?: string; clientConfirmedAt?: string; approvalStatus?: string; depositAmount?: number;
+  /** Set by the delay check (lib/delay-tick): when it is now expected to start, and whether the front desk should confirm telling the client. */
+  expectedStartAt?: string; delayToConfirm?: boolean; delayTold?: { min?: number; via?: string } | null; delay?: { clientEndAt?: string } | null };
 export type DayRow =
   | { kind: 'done'; count: number; amount: number; open: number }
   | { kind: 'now'; id: string; title: string; sub: string; over: number }
@@ -86,7 +101,8 @@ export function dayRows(visits: DayVisit[], now: number): DayRow[] {
   rows.push({ kind: 'line', at: now }, { kind: 'waiting' });
   for (const v of ahead) {
     const st = stageOf(v); const f = flagsOf(v); const request = st === 'requested';
-    const how = request ? 'Booking request, not accepted yet' : f.runningLate ? 'Running late' : v.checkInStatus === 'on_my_way' ? 'On the way' : f.depositDue ? 'Deposit due' : String(v.status || '').toLowerCase() === 'confirmed' ? 'Confirmed' : 'Not confirmed yet';
+    // Confirmed means the client said so (lib/confirm-ask), not the booking's own status, which every booking starts with.
+    const how = request ? 'Booking request, not accepted yet' : f.runningLate ? 'Running late' : v.checkInStatus === 'on_my_way' ? 'On the way' : f.depositDue ? 'Deposit due' : v.clientConfirmedAt ? 'Confirmed' : needsConfirm(v) ? 'Not confirmed yet' : 'Booked';
     rows.push({ kind: 'visit', id: v.id, at: ms(v.startTime), title: titleOf(v), sub: `With ${who(v)}. ${how}.`, request });
   }
   return rows;
@@ -138,7 +154,8 @@ const DECLINED: Record<string, string> = { booking: 'An online booking was decli
 export function noteItems(notes: { id: string; type?: string; scope?: string; message?: string; link?: string; read?: boolean; resolved?: boolean; createdAt?: string }[]): TodayItem[] {
   const titleOf = (n: any) => (n.type === 'offboard_attempt' ? DECLINED[String(n.scope || 'booking')] || DECLINED.booking : n.type === 'client_not_booked' ? 'Canceled because a client is not to be booked' : null);
   return notes.filter((n) => n && n.read !== true && n.resolved !== true && titleOf(n)).slice(0, 5).map((n) => ({
-    id: `note_${n.id}`, stream: 'bookings' as Stream, title: titleOf(n) as string, sub: String(n.message || ''), action: { kind: 'link' as const, label: 'Open the record', href: String(n.link || '/clients') }, dismiss: { key: String(n.id) },
+    id: `note_${n.id}`, stream: 'bookings' as Stream, title: titleOf(n) as string, sub: String(n.message || ''), action: { kind: 'link' as const, label: 'Open the record', href: String(n.link || '/clients') },
+    dismiss: { label: 'Done', pending: `Marked done: ${titleOf(n)}`, op: { type: 'note-read' as const, key: String(n.id) } },
   }));
 }
 
@@ -192,6 +209,223 @@ export function laterLine(lowStock: { name?: string }[]): string | null {
   const names = lowStock.slice(0, 3).map((i) => `${soft(i.name || 'An item')} running low`);
   if (!names.length) return null;
   return `And for later this week: ${names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`}${lowStock.length > 3 ? `, and ${lowStock.length - 3} more` : ''}.`;
+}
+
+/** Visits pushed back by one running behind (lib/delay-tick), where the business has the front desk confirm before a
+ *  client is told: "Tell Mia" shows the exact message first (lib/delay delayMessage, the one the server sends), and
+ *  "Don’t tell" clears it after six seconds to undo. */
+export type DelayWords = { providerFirst: (staffId?: string) => string | null; choiceFromMin: number; credit?: number; timeZone?: string };
+export function delayItems(visits: DayVisit[], now: number, o: DelayWords): TodayItem[] {
+  return visits.filter((v) => v.delayToConfirm === true && stageOf(v) === 'booked' && ms(v.expectedStartAt) > ms(v.startTime) + MIN && ms(v.expectedStartAt) > now - 15 * MIN)
+    .sort((a, b) => ms(a.startTime) - ms(b.startTime)).map((v) => {
+      const start = ms(v.startTime); const exp = ms(v.expectedStartAt); const late = Math.max(1, Math.round((exp - start) / MIN));
+      // Named exactly as the server names them when it sends (api/appointments/delay-tell), so the words shown are the words sent.
+      const first = String(v.clientName || '').split(' ')[0]; const call = first || 'the client'; const prov = o.providerFirst(v.staffId);
+      const message = delayMessage({ first: first || 'there', provider: prov, startMs: start, expectedMs: exp, timeZone: o.timeZone, choiceFromMin: o.choiceFromMin, credit: o.credit });
+      return { id: `delay_${v.id}`, stream: 'bookings' as Stream, soon: true, forStaffId: v.staffId || null, at: start,
+        title: `${String(v.clientName || 'A client').trim()}’s ${timeOf(start)} visit will start about ${plural(late, 'minute')} late`,
+        sub: `${prov ? `${prov} is running behind. ` : ''}Not told yet.`,
+        action: { kind: 'confirm' as const, label: `Tell ${call}`, yes: 'Send it', done: `Sent to ${call}`, op: { type: 'delay-tell' as const, visitId: v.id, expectedStartAt: new Date(exp).toISOString() },
+          says: `Text ${call} this message? If there’s no phone number on file, it goes by email instead, and a text ends with the link to the visit. “${message}”` },
+        dismiss: { label: 'Don’t tell', pending: `Not telling ${call}`, op: { type: 'delay-skip' as const, visitId: v.id } } };
+    });
+}
+
+// ── The day by provider (design board J) ─────────────────────────────────────────────────────────────────────────
+
+const MIN = 60000; const HOUR = 60 * MIN;
+export type LaneState = 'done' | 'noshow' | 'now' | 'ready' | 'here' | 'late' | 'ahead' | 'request' | 'open';
+export type Tone = 'muted' | 'ink' | 'warn' | 'good';
+export type LaneBlock = { id: string; visitId: string | null; staffId: string; name: string; service: string; start: number; end: number; left: number; width: number; state: LaneState; line: string; tone: Tone; dashed: boolean; progress: number;
+  /** An opening: the visit after it. */ before?: { name: string; at: number } };
+export type Lane = { staffId: string; name: string; note: string; tone: Tone; free: boolean; blocks: LaneBlock[] };
+export type Lanes = { from: number; to: number; hours: { at: number; label: string; left: number }[]; nowLeft: number | null; lanes: Lane[] };
+const SHOWN: Stage[] = ['requested', 'booked', 'arrived', 'waiting', 'in_service', 'ready_to_pay', 'complete', 'no_show'];
+const and = (xs: string[]) => (xs.length < 2 ? xs[0] || '' : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** Moved by a delay: when it is now expected to start (only when later than booked). */
+const movedTo = (v: DayVisit) => { const e = ms(v.expectedStartAt); return e > ms(v.startTime) + MIN ? e : 0; };
+/** Told about the later start: a message actually went (api/appointments/delay-tell records via 'none' when it couldn’t). */
+export const toldOf = (v: DayVisit) => !!v.delayTold && String(v.delayTold.via || '') !== 'none';
+const triedOf = (v: DayVisit) => !!v.delayTold && String(v.delayTold.via || '') === 'none';
+/** What a visit still needs before it starts: forms (counted by the page, lib/visit-requests formsToSign) and a deposit. */
+export function needsOf(v: DayVisit, formsLeft: Record<string, number>): string[] {
+  const n = Number(formsLeft[v.id]) || 0; const out: string[] = [];
+  if (n > 0) out.push(n === 1 ? 'a form' : `${n} forms`);
+  if (flagsOf(v).depositDue) out.push('a deposit');
+  return out;
+}
+
+/** One block: where it sits, and the short line it shows. */
+function blockOf(v: DayVisit, now: number, formsLeft: Record<string, number>): Omit<LaneBlock, 'left' | 'width'> {
+  const st = stageOf(v); const f = flagsOf(v); const start = ms(v.startTime); const end = endOf(v);
+  const base = { id: v.id, visitId: v.id, staffId: String(v.staffId || ''), name: String(v.clientName || 'A client').trim(), service: String(v.serviceName || ''), start, end, dashed: false, progress: 0 };
+  if (st === 'complete') return { ...base, state: 'done', line: 'Done', tone: 'muted' };
+  if (st === 'no_show') return { ...base, state: 'noshow', line: 'No-show', tone: 'muted' };
+  if (st === 'requested') return { ...base, state: 'request', line: `${timeOf(start)}, a request`, tone: 'warn', dashed: true };
+  if (st === 'in_service') {
+    const over = Math.max(0, Math.round((now - end) / MIN)); const until = Math.max(end, ms(v.delay?.clientEndAt));
+    return { ...base, end: Math.max(end, now, until), state: 'now', line: over > 0 ? `Running ${plural(over, 'minute')} over` : until > end ? `Until about ${timeOf(until)}` : `Until ${timeOf(end)}`, tone: over > 0 || until > end ? 'warn' : 'ink', progress: Math.max(0, Math.min(1, (now - start) / Math.max(MIN, end - start))) };
+  }
+  if (st === 'ready_to_pay') return { ...base, state: 'ready', line: 'Ready to pay', tone: 'ink' };
+  if (st === 'arrived' || st === 'waiting') { const t = ms(v.arrivedAt) || ms(v.checkInStatusTimestamp); return { ...base, state: 'here', line: t ? `Here since ${timeOf(t)}` : 'Here', tone: 'good' }; }
+  // Booked, not here yet.
+  if (end <= now) return { ...base, state: 'late', line: 'Not checked in or out', tone: 'warn' };
+  if (start <= now) { const late = Math.round((now - start) / MIN); return { ...base, state: 'late', line: f.runningLate ? 'Running late, they let you know' : late >= 1 ? `${plural(late, 'minute')} late` : 'Due now', tone: 'warn' }; }
+  const moved = movedTo(v);
+  if (moved) return { ...base, start: moved, end: moved + (end - start), state: 'ahead', line: toldOf(v) ? `Told: about ${timeOf(moved)}` : triedOf(v) ? `About ${timeOf(moved)}, not reached` : `Now about ${timeOf(moved)}`, tone: toldOf(v) ? 'good' : 'warn' };
+  const unconfirmed = !v.clientConfirmedAt && needsConfirm(v); const needs = needsOf(v, formsLeft);
+  const line = f.runningLate ? `${timeOf(start)}, running late` : v.checkInStatus === 'on_my_way' ? `${timeOf(start)}, on the way` : unconfirmed ? `${timeOf(start)}, not confirmed` : needs.length ? `${timeOf(start)}, needs ${and(needs)}` : timeOf(start);
+  return { ...base, state: 'ahead', line, tone: f.runningLate || unconfirmed || needs.length ? 'warn' : v.checkInStatus === 'on_my_way' ? 'good' : 'muted', dashed: unconfirmed };
+}
+
+/** A lane for each provider with visits today (two or more, else the day reads better as one list), in the team's
+ *  order; the hours from the first visit (or now, if earlier) to the last, six at least; openings of 30 minutes or
+ *  more between visits still to come; and a line for each provider saying where they stand. */
+export function providerLanes(visits: DayVisit[], staff: { id: string; name?: string }[], now: number, formsLeft: Record<string, number> = {}): Lanes | null {
+  const live = visits.filter((v) => v.staffId && SHOWN.includes(stageOf(v)) && ms(v.startTime) > 0);
+  const order = new Map(staff.map((m, i) => [String(m.id), i]));
+  const ids = [...new Set(live.map((v) => String(v.staffId)))].sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+  if (ids.length < 2) return null;
+  const raw = live.map((v) => blockOf(v, now, formsLeft));
+  const first = Math.min(...raw.map((b) => b.start)); const last = Math.max(...raw.map((b) => b.end));
+  const day0 = new Date(first); day0.setHours(0, 0, 0, 0); const day1 = new Date(day0); day1.setDate(day1.getDate() + 1);
+  const today = now >= day0.getTime() && now < day1.getTime();
+  const floorH = (t: number) => { const d = new Date(t); d.setMinutes(0, 0, 0); return d.getTime(); };
+  const ceilH = (t: number) => { const d = new Date(t); if (d.getMinutes() || d.getSeconds() || d.getMilliseconds()) { d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); } return d.getTime(); };
+  const from = floorH(today ? Math.min(first, now) : first);
+  const to = Math.max(ceilH(today ? Math.max(last, now) : last), from + 6 * HOUR);
+  const pct = (t: number) => Math.round(((t - from) / (to - from)) * 100000) / 1000;
+  const hours: Lanes['hours'] = [];
+  for (let t = from; t <= to; t += HOUR) { const d = new Date(t); d.setMinutes(0, 0, 0); hours.push({ at: d.getTime(), label: d.toLocaleTimeString('en-US', { hour: 'numeric' }), left: pct(d.getTime()) }); }
+  const place = (b: Omit<LaneBlock, 'left' | 'width'>): LaneBlock => ({ ...b, left: pct(b.start), width: Math.max(0.8, pct(b.end) - pct(b.start)) });
+  const names = new Map(staff.map((m) => [String(m.id), String(m.name || '').trim()]));
+  const lanes = ids.map((id): Lane => {
+    const mine = raw.filter((b) => b.staffId === id).sort((a, b) => a.start - b.start);
+    const blocks: LaneBlock[] = mine.map(place);
+    // Openings of 30 minutes or more, from now on, between visits: from when everything before has ended (a long visit
+    // can run past the next one's start). Not before a visit the delay check has moved (its provider is busy until
+    // then), nor before a client who is already here (they can start instead).
+    let busyTo = 0;
+    for (let i = 0; i < mine.length - 1; i++) {
+      const a = mine[i]; const b = mine[i + 1]; busyTo = Math.max(busyTo, a.end);
+      if (b.start <= now || b.state === 'here' || movedTo(live.find((x) => x.id === b.id) as DayVisit)) continue;
+      const gs = Math.max(busyTo, Math.floor(now / (5 * MIN)) * 5 * MIN); const mins = Math.round((b.start - gs) / MIN);
+      if (mins >= 30 && busyTo < b.start) blocks.push(place({ id: `open_${id}_${b.id}`, visitId: null, staffId: id, name: 'Open', service: '', start: gs, end: b.start, state: 'open', line: plural(mins, 'minute'), tone: 'muted', dashed: true, progress: 0, before: { name: b.name, at: b.start } }));
+    }
+    blocks.sort((a, b) => a.start - b.start);
+    const fv = (b: { name: string }) => firstName(b.name) || 'a client';
+    const cur = mine.find((b) => b.state === 'now'); const ready = mine.find((b) => b.state === 'ready');
+    const waitingOn = mine.find((b) => b.state === 'late' && b.end > now); const here = mine.find((b) => b.state === 'here');
+    const next = mine.find((b) => (b.state === 'ahead' || b.state === 'request') && b.start > now);
+    let note = ''; let tone: Tone = 'muted'; let free = false;
+    if (cur) { const v = live.find((x) => x.id === cur.id) as DayVisit; const over = Math.max(0, Math.round((now - endOf(v)) / MIN)); const until = ms(v.delay?.clientEndAt);
+      note = over > 0 || until > endOf(v) ? (until > now ? `Running over, with ${fv(cur)} until about ${timeOf(until)}` : `Running ${plural(over, 'minute')} over, with ${fv(cur)}`) : `With ${fv(cur)} until ${timeOf(cur.end)}`; tone = over > 0 || until > endOf(v) ? 'warn' : 'muted'; }
+    else if (ready) note = `Finished with ${fv(ready)}, ready to pay`;
+    else if (here && here.start <= now) { note = `${fv(here)} is here`; tone = 'good'; }
+    else if (waitingOn) { note = `Waiting on ${fv(waitingOn)}`; tone = 'warn'; }
+    // Here early: they can start now, so the time isn't free for a walk-in.
+    else if (here) { note = `Free now. ${fv(here)} is here early, for ${timeOf(here.start)}`; tone = 'good'; }
+    else if (next) { note = `Free until ${timeOf(next.start)}`; tone = 'good'; free = true; }
+    else { note = mine.some((b) => b.end > now) ? 'Free now' : 'Done for the day'; free = note === 'Free now'; tone = free ? 'good' : 'muted'; }
+    return { staffId: id, name: names.get(id) || String(live.find((v) => String(v.staffId) === id)?.staffName || 'Team member'), note, tone, free, blocks };
+  });
+  return { from, to, hours, nowLeft: now >= from && now <= to ? pct(now) : null, lanes };
+}
+
+export type PanelFlag = { text: string; tone: Tone };
+export type VisitPanel = { title: string; with: string; when: string; status: string; tone: Tone; flags: PanelFlag[]; actions: TodayAction[] };
+/** Can be checked in from here: booked, not here yet, its time not over, and due within the hour (early arrivals). */
+export const canCheckIn = (v: DayVisit, now: number) => stageOf(v) === 'booked' && endOf(v) > now && ms(v.startTime) - now <= HOUR;
+const checkInAction = (v: DayVisit): TodayAction => {
+  const first = firstName(v.clientName) || 'the client';
+  return { kind: 'undo', label: `Check ${first} in`, pending: `Checking ${first} in`, done: `${first} is checked in`, op: { type: 'check-in', visitId: v.id } };
+};
+
+/** What the panel shows for the visit or opening tapped on the day: what it is, where it stands, and what you can do. */
+export function visitPanel(b: LaneBlock, v: DayVisit | null, provider: string, now: number, formsLeft: Record<string, number> = {}, words?: DelayWords): VisitPanel {
+  const first = provider.split(/\s+/)[0] || provider;
+  if (b.state === 'open' || !v) {
+    const nowFree = b.start <= now + 5 * MIN;
+    return { title: `An opening with ${first}`, with: `Room for ${plural(Math.round((b.end - b.start) / MIN), 'minute')}`, when: `${timeOf(b.start)} to ${timeOf(b.end)}`, tone: 'good',
+      status: `${nowFree ? 'Free now' : `Free from ${timeOf(b.start)}`}${b.before ? `, before ${firstName(b.before.name) || 'the next client'} at ${timeOf(b.before.at)}` : ''}.`, flags: [],
+      actions: [{ kind: 'link', label: 'Book a walk-in', href: '/pos?open=walkin' }] };
+  }
+  const f = flagsOf(v); const start = ms(v.startTime); const end = endOf(v); const moved = movedTo(v);
+  const open: TodayAction = { kind: 'link', label: 'Open the visit', href: `/planner?visit=${encodeURIComponent(v.id)}` };
+  const out: VisitPanel = { title: String(v.clientName || 'A client').trim(), with: `${v.serviceName ? `${v.serviceName} with ` : 'With '}${first || 'the team'}`, when: `${timeOf(b.start)} to ${timeOf(b.end)}${moved && b.state === 'ahead' ? `, booked for ${timeOf(start)}` : ''}`, status: '', tone: 'muted', flags: [], actions: [] };
+  const needs = needsOf(v, formsLeft); const forms = Number(formsLeft[v.id]) || 0;
+  const needFlags: PanelFlag[] = [...(forms ? [{ text: forms === 1 ? 'A form not filled in' : `${forms} forms not filled in`, tone: 'warn' as Tone }] : []), ...(f.depositDue ? [{ text: Number(v.depositAmount) > 0 ? `${$(Number(v.depositAmount))} deposit not paid` : 'Deposit not paid', tone: 'warn' as Tone }] : [])];
+  switch (b.state) {
+    case 'done': out.status = 'Done.'; out.actions = [open]; break;
+    case 'noshow': out.status = 'Marked as a no-show.'; out.actions = [open]; break;
+    case 'request': out.status = 'A booking request, not accepted yet.'; out.tone = 'warn'; out.actions = [{ kind: 'link', label: 'Review it', href: '/appointments/requests' }, open]; break;
+    case 'now': { const over = Math.max(0, Math.round((now - end) / MIN)); const left = Math.max(0, Math.round((end - now) / MIN));
+      out.status = over > 0 ? `Running about ${plural(over, 'minute')} over.` : left > 0 ? `In progress, ${plural(left, 'minute')} left.` : 'In progress, ending now.'; out.tone = over > 0 ? 'warn' : 'ink';
+      out.actions = [{ kind: 'link', label: 'Check out', href: `/pos?checkout=${encodeURIComponent(v.id)}` }, ...(over > 0 ? [{ kind: 'link' as const, label: 'Tell the next clients', href: '/pos?attention=1' }] : []), open]; break; }
+    case 'ready': out.status = 'Finished, ready to pay.'; out.tone = 'ink'; out.actions = [{ kind: 'link', label: 'Check out', href: `/pos?checkout=${encodeURIComponent(v.id)}` }, open]; break;
+    case 'here': out.status = `${b.line}.`; out.tone = 'good'; out.flags = [{ text: 'Checked in', tone: 'good' }, ...needFlags]; out.actions = [open]; break;
+    case 'late': { const late = Math.round((now - start) / MIN);
+      out.status = end <= now ? 'Its time is over, and it was never checked in or out.' : f.runningLate ? `${plural(Math.max(1, late), 'minute')} late. They let you know they’re running late.` : late >= 1 ? `${plural(late, 'minute')} late, not here yet.` : 'Due now, not here yet.'; out.tone = 'warn';
+      out.flags = needFlags; out.actions = [...(canCheckIn(v, now) ? [checkInAction(v)] : []), open]; break; }
+    default: {   // still to come
+      const told = toldOf(v);
+      out.status = moved ? (told ? `Told about the new time, about ${timeOf(moved)}.` : triedOf(v) ? `Starts about ${plural(Math.round((moved - start) / MIN), 'minute')} late. It couldn’t be sent by text or email, so call them.` : `Starts about ${plural(Math.round((moved - start) / MIN), 'minute')} late, not told yet.`) : f.runningLate ? 'They let you know they’re running late.' : v.checkInStatus === 'on_my_way' ? 'On the way.' : v.clientConfirmedAt ? 'Confirmed.' : needsConfirm(v) ? 'Not confirmed yet.' : 'Booked.';
+      out.tone = (moved && !told) || f.runningLate || (!v.clientConfirmedAt && needsConfirm(v)) ? 'warn' : v.clientConfirmedAt || told ? 'good' : 'muted';
+      out.flags = needs.length ? needFlags : [{ text: 'Nothing missing', tone: 'good' }];
+      // Telling them about the later start: the same confirm as on Needs you, with the exact message.
+      const tell = moved && !told && words ? delayItems([v], now, words)[0] : null;
+      out.actions = [...(tell ? [tell.action] : []), ...(canCheckIn(v, now) ? [checkInAction(v)] : []), open];
+    }
+  }
+  return out;
+}
+
+export type QuickKey = 'checkin' | 'walkin' | 'forms' | 'deposits' | 'late' | 'pay';
+export type QuickAction = { key: QuickKey; label: string; note: string; warn: boolean; href?: string; list?: string[] };
+/** The front desk's quick actions, with counts: who to check in, whether anyone is free for a walk-in, forms and
+ *  deposits still missing for visits to come, who is running behind, and taking a payment. Lists open on the page;
+ *  the rest open the front desk. */
+export function quickActions(visits: DayVisit[], now: number, lanes: Lanes | null, formsLeft: Record<string, number> = {}, working: { id: string; name: string }[] | null = null): QuickAction[] {
+  const byStart = (a: DayVisit, b: DayVisit) => ms(a.startTime) - ms(b.startTime);
+  const here = visits.filter((v) => ['arrived', 'waiting'].includes(stageOf(v))).sort(byStart);
+  const late = visits.filter((v) => stageOf(v) === 'booked' && ms(v.startTime) <= now && endOf(v) > now).sort(byStart);
+  const due = visits.filter((v) => stageOf(v) === 'booked' && ms(v.startTime) > now && ms(v.startTime) - now <= 30 * MIN).sort(byStart);
+  const toCome = (v: DayVisit) => ['booked', 'arrived', 'waiting'].includes(stageOf(v)) && endOf(v) > now;
+  const forms = visits.filter((v) => toCome(v) && (Number(formsLeft[v.id]) || 0) > 0).sort(byStart);
+  const deposits = visits.filter((v) => toCome(v) && flagsOf(v).depositDue).sort(byStart);
+  const behind = visits.filter((v) => stageOf(v) === 'in_service' && (now > endOf(v) || ms(v.delay?.clientEndAt) > endOf(v)));
+  // Free for a walk-in: of the people working now (clocked in, not on a break), those with no one in progress, late,
+  // here or due within half an hour. Where no one clocks in, the lanes say who is free.
+  const busy = (id: string) => visits.some((v) => { if (String(v.staffId || '') !== id) return false; const st = stageOf(v);
+    return st === 'in_service' || st === 'ready_to_pay' || st === 'arrived' || st === 'waiting' || (st === 'booked' && endOf(v) > now && ms(v.startTime) - now <= 30 * MIN); });
+  const free = working ? working.filter((w) => !busy(w.id)) : (lanes?.lanes || []).filter((l) => l.free);
+  const ci = [here.length ? `${here.length} here` : '', late.length ? `${late.length} late` : '', !here.length && !late.length && due.length ? `${due.length} due soon` : ''].filter(Boolean).join(', ');
+  const behindNames = [...new Set(behind.map((v) => firstName(v.staffName)).filter(Boolean))];
+  return [
+    { key: 'checkin', label: 'Check in', note: ci || 'No one waiting', warn: late.length > 0, list: [...here, ...late, ...due].map((v) => v.id) },
+    { key: 'walkin', label: 'Walk-in', note: !lanes && !working ? 'Opens the front desk' : free.length === 1 ? `${free[0].name.split(/\s+/)[0]} is free now` : free.length > 1 ? `${free.length} free now` : 'No one free right now', warn: false, href: '/pos?open=walkin' },
+    { key: 'forms', label: 'Forms', note: forms.length ? `${forms.length} not filled in` : 'All filled in', warn: forms.length > 0, list: forms.map((v) => v.id) },
+    { key: 'deposits', label: 'Deposits', note: deposits.length ? `${deposits.length} not paid` : 'All paid', warn: deposits.length > 0, list: deposits.map((v) => v.id) },
+    { key: 'late', label: 'Running late', note: behindNames.length === 1 ? `${behindNames[0]} is behind` : behind.length ? `${behind.length} running behind` : 'Tell clients', warn: behind.length > 0, href: '/pos?attention=1' },
+    { key: 'pay', label: 'Take a payment', note: 'Opens the front desk', warn: false, href: '/pos?open=pay' },
+  ];
+}
+
+/** One line for each visit in a quick action's list, with what can be done for it here. */
+export function quickRows(key: QuickKey, ids: string[], visits: DayVisit[], now: number, providerOf: (staffId?: string) => string, formsLeft: Record<string, number> = {}): { id: string; title: string; sub: string; tone: Tone; actions: TodayAction[] }[] {
+  return ids.map((id) => visits.find((v) => v.id === id)).filter(Boolean).map((v) => {
+    const x = v as DayVisit; const st = stageOf(x); const prov = providerOf(x.staffId); const first = prov.split(/\s+/)[0] || prov; const start = ms(x.startTime);
+    const open: TodayAction = { kind: 'link', label: 'Open the visit', href: `/planner?visit=${encodeURIComponent(x.id)}` };
+    const at = `With ${first || 'the team'} at ${timeOf(start)}.`;
+    if (key === 'checkin') {
+      const late = Math.round((now - start) / MIN);
+      const sub = st === 'arrived' || st === 'waiting' ? `${at} Here, waiting for ${first || 'their provider'}.` : start <= now ? `${at} ${late >= 1 ? `${plural(late, 'minute')} late` : 'Due now'}, not here yet.` : `${at} Not here yet.`;
+      return { id: x.id, title: titleOf(x), sub, tone: (st === 'booked' && start <= now ? 'warn' : st === 'booked' ? 'muted' : 'good') as Tone, actions: [...(canCheckIn(x, now) ? [checkInAction(x)] : []), open] };
+    }
+    if (key === 'forms') { const n = Number(formsLeft[x.id]) || 0; return { id: x.id, title: titleOf(x), sub: `${at} ${n === 1 ? 'A form is' : `${n} forms are`} not filled in yet.`, tone: 'warn' as Tone, actions: [open] }; }
+    return { id: x.id, title: titleOf(x), sub: `${at} ${Number(x.depositAmount) > 0 ? `The ${$(Number(x.depositAmount))} deposit is` : 'The deposit is'} not paid yet.`, tone: 'warn' as Tone, actions: [open] };
+  });
 }
 
 export type Motion = 'lively' | 'calm' | 'off';

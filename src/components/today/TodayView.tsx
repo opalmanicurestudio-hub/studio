@@ -3,11 +3,18 @@
 // the date, the numbers, the day as a timeline with a Now line and what waits on you placed at it, one chip per stream
 // that has something waiting, the week ahead and who is working. It opens with one short motion sequence, with Calm
 // and Off for anyone who wants less (remembered on this device), and reduced motion is always respected.
+// For a team (design board J): the front desk's quick actions with counts, and the day by provider, a lane each, with a
+// panel for the visit tapped. Every button is one of three kinds (lib/today-items): a link; one with six seconds to
+// undo before it happens; or one that shows exactly what it will send and asks first.
 import * as React from 'react';
 import Link from 'next/link';
-import { STREAM_LABEL, shown, streamCounts, isMotion, type DayRow, type Motion, type Stream, type TodayItem } from '@/lib/today-items';
+import { STREAM_LABEL, shown, streamCounts, isMotion, type DayRow, type Motion, type Stream, type TodayItem, type TodayAction, type TodayOp, type Lanes, type LaneBlock, type Tone, type VisitPanel as Panel, type QuickAction, type QuickKey } from '@/lib/today-items';
 
-const ink = '#16171a', muted = '#6d7075', line = '#ececee', soft = '#f5f5f7', amber = '#b45309', amberSoft = '#fff7ed', green = '#1f7a4d';
+const ink = '#16171a', muted = '#6d7075', line = '#ececee', soft = '#f5f5f7', amber = '#b45309', amberSoft = '#fff7ed', green = '#1f7a4d', greenSoft = '#eaf6ef';
+const toneColor = (t: Tone) => (t === 'warn' ? amber : t === 'good' ? green : t === 'ink' ? ink : muted);
+/** Carries out what a button does once it goes ahead; says how it went. */
+export type Run = (op: TodayOp) => Promise<{ ok: boolean; error?: string; said?: string; /** It went through, but not as hoped (shown in amber). */ warn?: boolean }>;
+const failed: { ok: boolean; error?: string; said?: string; warn?: boolean } = { ok: false, error: 'That didn’t go through. Try again.' };
 const money = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const timeOf = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const btn = 'inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-4 text-[14px] font-semibold';
@@ -80,40 +87,121 @@ function focusDay(from: HTMLElement | null) {
   (next || document.getElementById('today-day-h'))?.focus();
 }
 
-/** Done, with six seconds to take it back (the second kind of button): nothing changes until the time runs out. The
- *  timer only restarts when Done is pressed; leaving the page within the six seconds still applies it. */
-function ItemCard({ it, onDone }: { it: TodayItem; onDone?: (it: TodayItem) => void }) {
-  const a = it.action;
+/** The second kind of button: nothing happens for six seconds, with Undo; then it happens. Leaving the page within the
+ *  six seconds still lets it happen. */
+function UndoAction({ a, run }: { a: Extract<TodayAction, { kind: 'undo' }>; run: Run }) {
+  const [phase, setPhase] = React.useState<'idle' | 'pending' | 'busy' | 'done' | 'error'>('idle'); const [msg, setMsg] = React.useState('');
+  const latest = React.useRef({ a, run }); latest.current = { a, run };
+  const pending = React.useRef(false); const alive = React.useRef(true); const back = React.useRef(false);
+  const btn0 = React.useRef<HTMLButtonElement>(null); const undo = React.useRef<HTMLButtonElement>(null); const said = React.useRef<HTMLParagraphElement>(null);
+  React.useEffect(() => {
+    if (phase !== 'pending') return; pending.current = true; undo.current?.focus();
+    const id = setTimeout(async () => {
+      pending.current = false; const hadFocus = document.activeElement === undo.current; setPhase('busy');
+      const r = await latest.current.run(latest.current.a.op).catch(() => failed); if (!alive.current) return;
+      setMsg(r.ok ? r.said || latest.current.a.done : r.error || 'That didn’t go through. Try again.'); setPhase(r.ok && !r.warn ? 'done' : 'error');
+      if (hadFocus) setTimeout(() => said.current?.focus(), 0);
+    }, 6000);
+    return () => clearTimeout(id);
+  }, [phase]);
+  React.useEffect(() => () => { alive.current = false; if (pending.current) { pending.current = false; void latest.current.run(latest.current.a.op).catch(() => undefined); } }, []);
+  React.useEffect(() => { if (phase === 'idle' && back.current) { back.current = false; btn0.current?.focus(); } }, [phase]);
+  if (phase === 'pending') return (
+    <div role="status" className="inline-flex items-center gap-3 rounded-[14px] py-1 pl-3 pr-1" style={{ background: greenSoft }}>
+      <p className="m-0 min-w-0 flex-1 text-[14px] font-semibold" style={{ color: green }}>{a.pending}</p>
+      <button ref={undo} type="button" onClick={() => { pending.current = false; back.current = true; setPhase('idle'); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>Undo</button>
+    </div>);
+  if (phase === 'busy' || phase === 'done' || phase === 'error') return (
+    <p ref={said} tabIndex={-1} role="status" className="m-0 inline-flex min-h-[44px] items-center text-[14px] font-semibold outline-none" style={{ color: phase === 'error' ? amber : green }}>{phase === 'busy' ? a.pending : msg}</p>);
+  return <button ref={btn0} type="button" onClick={() => setPhase('pending')} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>{a.label}</button>;
+}
+
+/** The third kind: it reaches a client or moves money, so it shows exactly what it will send and asks first. */
+function ConfirmAction({ a, run, onOpen }: { a: Extract<TodayAction, { kind: 'confirm' }>; run: Run; onOpen?: (open: boolean) => void }) {
+  const [phase, setPhase] = React.useState<'idle' | 'ask' | 'busy' | 'done'>('idle'); const [err, setErr] = React.useState(''); const [msg, setMsg] = React.useState(''); const [warn, setWarn] = React.useState(false);
+  const alive = React.useRef(true); React.useEffect(() => () => { alive.current = false; }, []);
+  const says = React.useRef<HTMLParagraphElement>(null); const btn0 = React.useRef<HTMLButtonElement>(null); const back = React.useRef(false);
+  React.useEffect(() => { onOpen?.(phase === 'ask' || phase === 'busy'); if (phase === 'ask' && !err) says.current?.focus(); if (phase === 'idle' && back.current) { back.current = false; btn0.current?.focus(); } }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = async () => { setPhase('busy'); setErr(''); const r = await run(a.op).catch(() => failed); if (!alive.current) return;
+    if (r.ok) { setMsg(r.said || a.done); setWarn(!!r.warn); setPhase('done'); } else { setErr(r.error || 'That didn’t go through. Try again.'); setPhase('ask'); } };
+  if (phase === 'done') return <p role="status" className="m-0 inline-flex min-h-[44px] items-center text-[14px] font-semibold" style={{ color: warn ? amber : green }}>{msg}</p>;
+  if (phase === 'ask' || phase === 'busy') return (
+    <div role="group" aria-label={a.label} className="basis-full rounded-[16px] p-3" style={{ background: soft }}>
+      <p ref={says} tabIndex={-1} className="m-0 text-[14px] leading-relaxed outline-none" style={{ color: ink }}>{a.says}</p>
+      {err ? <p role="alert" className="m-0 mt-2 text-[14px] font-semibold" style={{ color: amber }}>{err}</p> : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={phase === 'busy'} onClick={send} className={`${btn} text-white disabled:opacity-60`} style={{ background: ink }}>{phase === 'busy' ? 'Sending…' : a.yes}</button>
+        <button type="button" disabled={phase === 'busy'} onClick={() => { back.current = true; setErr(''); setPhase('idle'); }} className={`${btn} border bg-white disabled:opacity-60`} style={{ borderColor: line, color: ink }}>Cancel</button>
+      </div>
+    </div>);
+  return <button ref={btn0} type="button" onClick={() => setPhase('ask')} className={`${btn} text-white`} style={{ background: ink }}>{a.label}</button>;
+}
+
+/** A row of buttons of any of the three kinds. */
+export function Actions({ actions, run, onOpen }: { actions: TodayAction[]; run: Run; onOpen?: (open: boolean) => void }) {
+  return <>{actions.map((a) => a.kind === 'link'
+    ? <Link key={`l:${a.href}:${a.label}`} href={a.href} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>{a.label}</Link>
+    : a.kind === 'undo' ? <UndoAction key={`u:${a.label}`} a={a} run={run} /> : <ConfirmAction key={`c:${a.label}`} a={a} run={run} onOpen={onOpen} />)}</>;
+}
+
+/** One item: its button, and Done (or Don’t tell) with six seconds to take it back: nothing changes until the time runs
+ *  out. The timer only restarts when it is pressed; leaving the page within the six seconds still applies it. */
+function ItemCard({ it, run }: { it: TodayItem; run?: Run }) {
   const [undo, setUndo] = React.useState(false);
   const [applied, setApplied] = React.useState(false);   // done: hidden at once, before the list updates
-  const latest = React.useRef({ it, onDone }); latest.current = { it, onDone };
+  const [asking, setAsking] = React.useState(false);     // a confirm is open: the card makes room for the words
+  const latest = React.useRef({ it, run }); latest.current = { it, run };
   const pending = React.useRef(false);
   const undoBtn = React.useRef<HTMLButtonElement>(null); const doneBtn = React.useRef<HTMLButtonElement>(null); const backToDone = React.useRef(false);
+  const clear = () => { const { it: x, run: r } = latest.current; if (x.dismiss && r) void r(x.dismiss.op).catch(() => undefined); };
   React.useEffect(() => {
     if (!undo) return; pending.current = true; undoBtn.current?.focus();
-    const id = setTimeout(() => { pending.current = false; if (document.activeElement === undoBtn.current) focusDay(undoBtn.current); setApplied(true); latest.current.onDone?.(latest.current.it); }, 6000);
+    const id = setTimeout(() => { pending.current = false; if (document.activeElement === undoBtn.current) focusDay(undoBtn.current); setApplied(true); clear(); }, 6000);
     return () => clearTimeout(id);
-  }, [undo]);
-  React.useEffect(() => () => { if (pending.current) { pending.current = false; latest.current.onDone?.(latest.current.it); } }, []);
+  }, [undo]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => () => { if (pending.current) { pending.current = false; clear(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => { if (!undo && backToDone.current) { backToDone.current = false; doneBtn.current?.focus(); } }, [undo]);
   if (applied) return null;
-  if (undo) return (
-    <div data-today-card role="status" className="flex items-center gap-3 rounded-[18px] border px-4 py-3" style={{ borderColor: line, background: '#eaf6ef' }}>
-      <p className="m-0 min-w-0 flex-1 text-[14px] font-semibold" style={{ color: green }}>Marked done: {it.title}</p>
+  if (undo && it.dismiss) return (
+    <div data-today-card role="status" className="flex items-center gap-3 rounded-[18px] border px-4 py-3" style={{ borderColor: line, background: greenSoft }}>
+      <p className="m-0 min-w-0 flex-1 text-[14px] font-semibold" style={{ color: green }}>{it.dismiss.pending}</p>
       <button ref={undoBtn} type="button" onClick={() => { pending.current = false; backToDone.current = true; setUndo(false); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>Undo</button>
     </div>);
   return (
-    <div data-today-card className="flex flex-col gap-3 rounded-[18px] border px-4 py-3 sm:flex-row sm:items-center" style={{ borderColor: it.soon ? '#fde7cf' : line, background: it.soon ? amberSoft : '#fff' }}>
+    <div data-today-card className={`flex flex-col gap-3 rounded-[18px] border px-4 py-3 ${asking ? '' : 'sm:flex-row sm:items-center'}`} style={{ borderColor: it.soon ? '#fde7cf' : line, background: it.soon ? amberSoft : '#fff' }}>
       <div className="min-w-0 flex-1">
         <p className="m-0 text-[15px] font-semibold" style={{ color: ink }}>{it.title}</p>
         {it.sub ? <p className="m-0 mt-0.5 text-[14px] leading-snug" style={{ color: it.soon ? amber : muted }}>{it.sub}</p> : null}
         <p className="m-0 mt-1 text-[12.5px]" style={{ color: muted }}>{STREAM_LABEL[it.stream]}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        {a.kind === 'link' && <Link href={a.href} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>{a.label}</Link>}
-        {it.dismiss && onDone && <button ref={doneBtn} type="button" onClick={() => setUndo(true)} className={btn} style={{ color: ink }}>Done</button>}
+        {run ? <Actions actions={[it.action]} run={run} onOpen={setAsking} /> : it.action.kind === 'link' ? <Actions actions={[it.action]} run={async () => failed} /> : null}
+        {it.dismiss && run && !asking && <button ref={doneBtn} type="button" onClick={() => setUndo(true)} className={btn} style={{ color: ink }}>{it.dismiss.label}</button>}
       </div>
     </div>
+  );
+}
+
+/** What waits on you: the top five for the stream chosen, with See N more, or that you’re caught up. */
+function WaitingList({ items, pick, empty, later, run, onSeeMore }: { items: TodayItem[]; pick: Stream | 'all'; empty: string; later: string | null; run?: Run; onSeeMore?: () => void }) {
+  const [all, setAll] = React.useState(false);
+  const { list, more } = shown(items, pick, all ? 100 : 5);
+  return (<>
+    {list.length ? <div className="space-y-2 pt-1">{list.map((it) => <ItemCard key={it.id} it={it} run={run} />)}
+      {more > 0 && <button type="button" onClick={() => { setAll(true); onSeeMore?.(); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>See {more} more</button>}</div>
+      : <div className="rounded-[18px] px-4 py-3" style={{ background: soft }}><p className="m-0 text-[15px] font-semibold" style={{ color: ink }}>You’re caught up</p><p className="m-0 text-[14px]" style={{ color: muted }}>{empty}</p></div>}
+    {later ? <p className="m-0 mt-2 px-1 text-[13.5px]" style={{ color: muted }}>{later}</p> : null}
+  </>);
+}
+
+/** For a team, what waits on you sits in its own card above the day by provider. */
+export function NeedsYou({ items, pick, empty, later, run }: { items: TodayItem[]; pick: Stream | 'all'; empty: string; later: string | null; run?: Run }) {
+  const n = pick === 'all' ? items.length : items.filter((x) => x.stream === pick).length;
+  return (
+    <Glass className="p-4 md:p-6" delay={0.18} label="Waiting on you">
+      <h2 id="today-day-h" tabIndex={-1} className="m-0 mb-2 px-1 text-[19px] font-semibold outline-none" style={{ color: ink }}>{n ? `Waiting on you, ${n}` : 'Waiting on you'}</h2>
+      <WaitingList items={items} pick={pick} empty={empty} later={later} run={run} />
+    </Glass>
   );
 }
 
@@ -127,9 +215,7 @@ function Row({ time, strong, children, delay }: { time: React.ReactNode; strong?
 }
 
 /** The day as a timeline: done, Now, what waits on you, then the rest of the day. */
-export function TheDay({ rows, items, pick, money: showMoney, later, empty, onSeeMore, onDone }: { rows: DayRow[]; items: TodayItem[]; pick: Stream | 'all'; money: boolean; later: string | null; empty: string; onSeeMore?: () => void; onDone?: (it: TodayItem) => void }) {
-  const [all, setAll] = React.useState(false);
-  const { list, more } = shown(items, pick, all ? 100 : 5);
+export function TheDay({ rows, items, pick, money: showMoney, later, empty, onSeeMore, run }: { rows: DayRow[]; items: TodayItem[]; pick: Stream | 'all'; money: boolean; later: string | null; empty: string; onSeeMore?: () => void; run?: Run }) {
   const waiting = pick === 'all' ? items.length : items.filter((x) => x.stream === pick).length;
   let d = 0.2; const next = () => (d = Math.min(d + 0.05, 0.9));
   return (
@@ -161,10 +247,7 @@ export function TheDay({ rows, items, pick, money: showMoney, later, empty, onSe
             </li>);
           if (r.kind === 'waiting') return (
             <Row key="waiting" strong time={waiting ? <>Waiting<br />on you, {waiting}</> : 'On you'} delay={next()}>
-              {list.length ? <div className="space-y-2 pt-1">{list.map((it) => <ItemCard key={it.id} it={it} onDone={onDone} />)}
-                {more > 0 && <button type="button" onClick={() => { setAll(true); onSeeMore?.(); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>See {more} more</button>}</div>
-                : <div className="rounded-[18px] px-4 py-3" style={{ background: soft }}><p className="m-0 text-[15px] font-semibold" style={{ color: ink }}>You’re caught up</p><p className="m-0 text-[14px]" style={{ color: muted }}>{empty}</p></div>}
-              {later ? <p className="m-0 mt-2 px-1 text-[13.5px]" style={{ color: muted }}>{later}</p> : null}
+              <WaitingList items={items} pick={pick} empty={empty} later={later} run={run} onSeeMore={onSeeMore} />
             </Row>);
           return (
             <Row key={r.id} time={timeOf(r.at)} delay={next()}>
@@ -177,6 +260,149 @@ export function TheDay({ rows, items, pick, money: showMoney, later, empty, onSe
     </Glass>
   );
 }
+
+/** The front desk's quick actions with counts (design board J). One with a list opens it on the page; the rest open
+ *  the front desk. */
+export function QuickActions({ actions, open, onOpen }: { actions: QuickAction[]; open: QuickKey | null; onOpen: (k: QuickKey | null) => void }) {
+  const cls = 'flex min-h-[56px] min-w-[132px] shrink-0 flex-col items-start justify-center rounded-[16px] border px-[14px] py-1.5 text-left';
+  return (
+    <div className="td-rise -mx-1 flex gap-2 overflow-x-auto px-1 pb-1" style={{ animationDelay: '.12s', scrollbarWidth: 'none' }} role="group" aria-label="Front desk">
+      {actions.map((a) => {
+        const inner = <><span className="text-[14px] font-semibold">{a.label}</span><span className="text-[12.5px]" style={{ color: open === a.key ? '#d9dade' : a.warn ? amber : muted }}>{a.note}</span></>;
+        if (a.href) return <Link key={a.key} href={a.href} className={cls} style={{ borderColor: line, background: '#fff', color: ink }}>{inner}</Link>;
+        const on = open === a.key;
+        return <button key={a.key} type="button" aria-expanded={on} aria-controls="today-quick" onClick={() => onOpen(on ? null : a.key)} className={cls} style={on ? { borderColor: ink, background: ink, color: '#fff' } : { borderColor: line, background: '#fff', color: ink }}>{inner}</button>;
+      })}
+    </div>
+  );
+}
+
+/** The list a quick action opens: each visit, where it stands, and what can be done for it here. */
+export function QuickList({ title, rows, empty, onClose, run }: { title: string; rows: { id: string; title: string; sub: string; tone: Tone; actions: TodayAction[] }[]; empty: string; onClose: () => void; run: Run }) {
+  const h = React.useRef<HTMLHeadingElement>(null); React.useEffect(() => { h.current?.focus(); }, [title]);
+  return (
+    <Glass className="p-4 md:p-5" label={title}>
+      <div id="today-quick" className="flex items-center justify-between gap-3 px-1">
+        <h2 ref={h} tabIndex={-1} className="m-0 text-[17px] font-semibold outline-none" style={{ color: ink }}>{title}</h2>
+        <button type="button" onClick={onClose} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>Close</button>
+      </div>
+      {rows.length ? <ul className="m-0 mt-2 list-none space-y-2 p-0">{rows.map((r) => (
+        <li key={r.id} className="flex flex-col gap-2 rounded-[18px] border px-4 py-3 sm:flex-row sm:items-center" style={{ borderColor: line, background: '#fff' }}>
+          <div className="min-w-0 flex-1"><p className="m-0 text-[15px] font-semibold" style={{ color: ink }}>{r.title}</p><p className="m-0 text-[14px]" style={{ color: toneColor(r.tone) }}>{r.sub}</p></div>
+          <div className="flex flex-wrap gap-2"><Actions actions={r.actions} run={run} /></div>
+        </li>))}</ul>
+        : <p className="m-0 mt-2 px-1 text-[14px]" style={{ color: muted }}>{empty}</p>}
+    </Glass>
+  );
+}
+
+const LEGEND: { label: string; style: React.CSSProperties }[] = [
+  { label: 'Done', style: { background: '#f0f0f2', borderColor: '#f0f0f2' } },
+  { label: 'In progress', style: { background: '#fff', borderColor: ink, borderWidth: 2 } },
+  { label: 'Here', style: { background: '#fff', borderColor: line, boxShadow: `inset 4px 0 0 ${green}` } },
+  { label: 'Late', style: { background: amberSoft, borderColor: '#f6e3cf' } },
+  { label: 'Not confirmed', style: { background: '#fff', borderColor: '#9a9ca1', borderStyle: 'dashed' } },
+  { label: 'Open', style: { background: 'repeating-linear-gradient(135deg,#f5f5f7 0 6px,#ececee 6px 12px)', borderColor: '#c9cbd1', borderStyle: 'dashed' } },
+  { label: 'Request', style: { background: amberSoft, borderColor: '#9a9ca1', borderStyle: 'dashed' } },
+  { label: 'No-show', style: { background: `linear-gradient(${muted},${muted}) center/70% 1px no-repeat, #f0f0f2`, borderColor: '#f0f0f2' } },
+];
+function blockStyle(b: LaneBlock, on: boolean): React.CSSProperties {
+  const base: React.CSSProperties = b.state === 'done' || b.state === 'noshow' ? { background: '#f0f0f2', borderColor: '#f0f0f2', color: muted }
+    : b.state === 'now' ? { background: '#fff', borderColor: ink, borderWidth: 2 }
+    : b.state === 'here' ? { background: '#fff', borderColor: line, boxShadow: `inset 4px 0 0 ${green}` }
+    : b.state === 'late' || b.state === 'request' ? { background: amberSoft, borderColor: '#f6e3cf' }
+    : b.state === 'open' ? { background: 'repeating-linear-gradient(135deg,#f5f5f7 0 6px,#ececee 6px 12px)', borderColor: '#c9cbd1', color: muted }
+    : { background: '#fff', borderColor: line };
+  return { ...base, ...(b.dashed ? { borderStyle: 'dashed', borderColor: b.state === 'open' ? '#c9cbd1' : '#9a9ca1' } : {}), ...(on ? { outline: `3px solid ${ink}`, outlineOffset: 1, zIndex: 2 } : {}) };
+}
+
+/** The day by provider: a lane each, the hours across the top, a Now line, and the visit tapped opened below. On a
+ *  phone the lanes scroll sideways, starting near Now. */
+export function ProviderLanes({ lanes, sel, onPick, children }: { lanes: Lanes; sel: string | null; onPick: (id: string | null) => void; children?: React.ReactNode }) {
+  const track = React.useRef<HTMLDivElement>(null);
+  const wide = Math.max(640, (lanes.hours.length - 1) * 88);
+  const placed = React.useRef(false);
+  // Closing the panel puts focus back on the visit it was for.
+  const lastSel = React.useRef<string | null>(null);
+  React.useEffect(() => { const prev = lastSel.current; lastSel.current = sel;
+    if (prev && !sel && track.current && !track.current.contains(document.activeElement))
+      Array.from(track.current.querySelectorAll<HTMLElement>('[data-block]')).find((el) => el.dataset.block === prev)?.focus(); }, [sel]);
+  React.useEffect(() => { const el = track.current; if (!el || placed.current || lanes.nowLeft === null) return; placed.current = true;
+    if (el.scrollWidth > el.clientWidth) el.scrollLeft = Math.max(0, (lanes.nowLeft / 100) * el.scrollWidth - el.clientWidth / 3); }, [lanes.nowLeft]);
+  const H = 72;
+  return (
+    <Glass className="p-4 md:p-6" delay={0.16} label="The day by provider">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-3 px-1">
+        <h2 className="m-0 text-[19px] font-semibold" style={{ color: ink }}>The day by provider</h2>
+        <Link href="/planner" className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>Open the calendar</Link>
+      </div>
+      <ul className="m-0 mb-3 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 px-1 text-[12.5px]" style={{ color: muted }} aria-label="What the colors mean">
+        {LEGEND.map((l) => <li key={l.label} className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-3 w-5 rounded-[4px] border" style={l.style} />{l.label}</li>)}
+      </ul>
+      <div className="flex">
+        <div className="w-[112px] shrink-0 pr-2 md:w-[140px]">
+          <div className="h-6" />
+          {lanes.lanes.map((l) => (
+            <div key={l.staffId} className="flex flex-col justify-center border-t" style={{ height: H, borderColor: line }}>
+              <p className="m-0 truncate text-[14px] font-semibold" style={{ color: ink }}>{l.name}</p>
+              <p className="m-0 text-[12.5px] leading-snug" style={{ color: toneColor(l.tone), display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{l.note}</p>
+            </div>))}
+        </div>
+        <div ref={track} className="min-w-0 flex-1 overflow-x-auto" style={{ scrollbarWidth: 'thin' }}>
+          <div className="relative" style={{ minWidth: wide }}>
+            <div className="relative h-6" aria-hidden>
+              {lanes.hours.map((h, i) => <span key={h.at} className="absolute top-0 whitespace-nowrap text-[12px]" style={{ left: `${h.left}%`, transform: i === 0 ? 'none' : i === lanes.hours.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)', color: muted }}>{h.label}</span>)}
+            </div>
+            {lanes.lanes.map((l) => (
+              <div key={l.staffId} role="group" aria-label={`${l.name}. ${l.note}.`} className="relative border-t" style={{ height: H, borderColor: line }}>
+                {l.blocks.map((b) => {
+                  const on = sel === b.id;
+                  return (
+                    <button key={b.id} type="button" data-block={b.id} aria-pressed={on} onClick={() => onPick(on ? null : b.id)}
+                      aria-label={`${b.state === 'open' ? `An opening with ${l.name.split(/\s+/)[0]}` : `${b.name}${b.service ? `, ${b.service}` : ''}`}, ${timeOf(b.start)} to ${timeOf(b.end)}. ${b.line}.`}
+                      className="absolute bottom-1 top-1 flex flex-col justify-center overflow-hidden rounded-[11px] border px-2 text-left" style={{ left: `${b.left}%`, width: `calc(${b.width}% - 3px)`, minWidth: 44, ...blockStyle(b, on) }}>
+                      <span className="block truncate text-[13px] font-semibold" style={{ color: b.state === 'done' || b.state === 'noshow' || b.state === 'open' ? muted : ink, textDecoration: b.state === 'noshow' ? 'line-through' : undefined }}>{b.name}</span>
+                      <span className="block truncate text-[12px]" style={{ color: toneColor(b.tone) }}>{b.line}</span>
+                      {b.state === 'now' && <span aria-hidden className="absolute bottom-0 left-0 h-[3px]" style={{ width: `${Math.round(b.progress * 100)}%`, background: ink }} />}
+                    </button>);
+                })}
+              </div>))}
+            {lanes.nowLeft !== null && (
+              <div aria-hidden className="pointer-events-none absolute bottom-0 top-6 z-[3]" style={{ left: `${lanes.nowLeft}%` }}>
+                <span className="td-now-dot absolute -left-[5px] -top-[5px] block h-[10px] w-[10px] rounded-full" style={{ background: ink }} />
+                <span className="absolute bottom-0 top-0 w-px" style={{ background: ink }} />
+              </div>)}
+          </div>
+        </div>
+      </div>
+      <p className="sr-only" aria-live="polite">{(() => { const b = lanes.lanes.flatMap((l) => l.blocks).find((x) => x.id === sel); return b ? `${b.state === 'open' ? 'An opening' : b.name} opened below the day, with what you can do for it.` : ''; })()}</p>
+      {children}
+    </Glass>
+  );
+}
+
+/** The visit tapped on the day: what it is, where it stands, what it still needs, and what can be done for it. */
+export function VisitPanelView({ p, run, onClose }: { p: Panel; run: Run; onClose: () => void }) {
+  // Opening it moves focus to its title, so the keyboard doesn't tab through the rest of the day to reach it.
+  const title = React.useRef<HTMLHeadingElement>(null); React.useEffect(() => { title.current?.focus(); }, []);
+  return (
+    <section data-today-panel aria-label={`${p.title}, the visit`} className="mt-4 rounded-[20px] border p-4" style={{ borderColor: line, background: '#fff' }}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 ref={title} tabIndex={-1} className="m-0 text-[17px] font-semibold outline-none" style={{ color: ink }}>{p.title}</h3>
+          <p className="m-0 text-[14px]" style={{ color: muted }}>{p.with}</p>
+          <p className="m-0 text-[14px]" style={{ color: muted }}>{p.when}</p>
+        </div>
+        <button type="button" onClick={onClose} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>Close</button>
+      </div>
+      <p className="m-0 mt-2 text-[14.5px] font-semibold" style={{ color: toneColor(p.tone) }}>{p.status}</p>
+      {p.flags.length ? <ul className="m-0 mt-2 flex list-none flex-wrap gap-2 p-0">{p.flags.map((f) => <li key={f.text} className="rounded-full px-3 py-1 text-[13px] font-semibold" style={f.tone === 'warn' ? { background: amberSoft, color: amber } : f.tone === 'good' ? { background: greenSoft, color: green } : { background: soft, color: muted }}>{f.text}</li>)}</ul> : null}
+      <div className="mt-3 flex flex-wrap gap-2"><Actions actions={p.actions} run={run} /></div>
+    </section>
+  );
+}
+
+export const PanelHint = () => <p className="m-0 mt-3 px-1 text-[13.5px]" style={{ color: muted }}>Tap a visit on the day above to see what you can do for it.</p>;
 
 export function WeekAhead({ days }: { days: { day: string; key: string; line: string; soon: boolean }[] }) {
   return (

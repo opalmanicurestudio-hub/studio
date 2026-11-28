@@ -4,10 +4,13 @@
 // when more than one has something waiting, the week ahead and who is working. A team member sees their own visits and
 // what is theirs; money only for people allowed to see it. The kitchen's "order up" and the lounge's requests keep their
 // place above the day for a business that uses them.
+// A manager also gets the front desk's quick actions, and with two or more providers booked today, the day by provider
+// (design board J) with a panel for the visit tapped. Checking someone in waits six seconds for Undo; telling a client
+// their visit starts late shows the exact message first.
 
 import { useToday, useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
-import { useClientsOwing } from '@/hooks/use-clients';
+import { useClientsOwing, useClientsByIds } from '@/hooks/use-clients';
 import { kitchenStep } from '@/lib/kitchen-client';
 import { loungeMaker } from '@/lib/kitchen';
 import { ReadyToRun, useReadyToRun } from '@/components/kitchen/ReadyToRun';
@@ -20,7 +23,7 @@ import { Coffee, Star, ArrowRight, XCircle, Eye, Loader, MapPin, User as UserIco
 import { type RefreshmentRequest } from '@/lib/data';
 import { Button } from '@/components/ui/button';
 import { useFirebase, useCollection, useMemoFirebase, updateDocumentNonBlocking } from '@/firebase';
-import { collection, query, where, doc, limit } from 'firebase/firestore';
+import { collection, query, where, doc, limit, writeBatch } from 'firebase/firestore';
 import { startOfDay, parseISO, format, addDays } from 'date-fns';
 import { useInventory } from '@/context/InventoryContext';
 import { useTenant } from '@/context/TenantContext';
@@ -32,12 +35,20 @@ import { useToast } from '@/hooks/use-toast';
 import Image from 'next/image';
 import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
-import { isManagerRole } from '@/lib/permissions';
+import { isManagerRole, can } from '@/lib/permissions';
 import { PLAYBOOKS } from '@/lib/opportunities';
 import { payPost } from '@/components/pay/pay-client';
 import { MotionConfig } from 'framer-motion';
-import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, type Stream, type TodayItem } from '@/lib/today-items';
-import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref } from '@/components/today/TodayView';
+import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, delayItems, providerLanes, visitPanel, quickActions, quickRows, type Stream, type TodayItem, type TodayOp, type QuickKey, type DelayWords } from '@/lib/today-items';
+import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, type Run } from '@/components/today/TodayView';
+import { formsToSign } from '@/lib/visit-requests';
+import { stageOf } from '@/lib/visit';
+import { delaySettings } from '@/lib/delay';
+import { tenantTimeZone } from '@/lib/tenant-time';
+import { arrivalFields } from '@/lib/check-in';
+import { arrivalCall } from '@/lib/arrival-client';
+import { publicVisitCopy } from '@/lib/public-visit-copy';
+import { logAuditClient } from '@/lib/audit-client';
 
 const safeDate = (val: any): Date => {
     if (!val) return new Date();
@@ -129,7 +140,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
                                             if (mins === null) return null;
                                             return (
                                                 <Badge variant="outline" className={cn('h-6 px-2 border whitespace-nowrap font-medium text-[12.5px]',
-                                                    mins >= LOUNGE_ESCALATE_MIN ? 'border-destructive/50 bg-destructive/10 text-destructive'
+                                                    mins >= LOUNGE_ESCALATE_MIN ? 'border-[#b45309] bg-[#fff7ed] text-[#b45309] font-semibold'
                                                         : mins >= 3 ? 'border-amber-300 bg-amber-50 text-amber-800'
                                                         : 'border-primary/30 bg-primary/5 text-primary')}>
                                                     {mins === 0 ? 'Just now' : `Waiting ${mins} ${mins === 1 ? 'minute' : 'minutes'}`}
@@ -229,7 +240,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
 export default function DashboardPage() {
   const { firestore, user } = useFirebase();
   const { selectedTenant, role: tenantRole, roleId, staffId } = useTenant() as any;
-  const { inventory, staff, refreshmentRequests, isLoading: ctxLoading } = useInventory();
+  const { inventory, staff, services, consentForms, refreshmentRequests, isLoading: ctxLoading } = useInventory();
   const { clients } = useClientsOwing();   // only clients with a balance, for what's owed
   const { appointments, isLoading: apptLoading } = useAppointmentWindow();   // today's world and the year ahead, shared with the planner and desk
   const isInventoryLoading = ctxLoading || apptLoading;
@@ -240,6 +251,9 @@ export default function DashboardPage() {
 
   const role = String(roleId || tenantRole || '');
   const isManager = tenantRole === 'owner' || isManagerRole(selectedTenant, role);
+  // The whole calendar: a manager, or the front desk (Bookings: everyone's). They get everyone's visits, the day by
+  // provider and the quick actions; the team, rent and money stay with managers.
+  const seesAll = isManager || can(selectedTenant, { role }, 'bookings.all');
   const showMoney = canSeeFinancials(selectedTenant, role);
   const [motionPref, setMotionPref] = useMotionPref();
   const [pick, setPick] = useState<Stream | 'all'>('all');
@@ -332,14 +346,39 @@ export default function DashboardPage() {
   };
 
 
-  const view = useMemo(() => {
-    const nowD = new Date(now); const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
-    const mine = (a: any) => isManager || (staffId && a.staffId === staffId);
+  // Today's visits and the week ahead: all this page draws from the year the window holds. A renter's are the renter's.
+  const visits = useMemo(() => {
+    const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
+    const mine = (a: any) => seesAll || (staffId && a.staffId === staffId);
     const names = new Map<string, string>((staff || []).map((s: any) => [String(s.id), String(s.name || '')]));
-    const until = addDays(dayStart, 8).getTime();   // today and the week ahead: all this page draws from the year the window holds
+    const until = addDays(dayStart, 8).getTime();
     const all = ((appointments || []) as any[]).filter((a) => { if (a.isRenterBooking === true || !mine(a)) return false; const t = safeDate(a.startTime).getTime(); return t >= t0 && t < until; })
       .map((a) => (a.staffName ? a : { ...a, staffName: names.get(String(a.staffId || '')) || undefined }));
-    const todays = all.filter((a) => { const t = safeDate(a.startTime).getTime(); return t >= t0 && t < t1; });
+    return { all, todays: all.filter((a) => { const t = safeDate(a.startTime).getTime(); return t >= t0 && t < t1; }) };
+  }, [appointments, dayStart, dayEnd, staff, seesAll, staffId]);
+
+  // Forms still to fill in for today's visits (a manager's lanes and quick actions): counted once the clients are read,
+  // since a form on file with the client counts.
+  const { byId: clientsById, isLoading: clientsLoading } = useClientsByIds(seesAll ? visits.todays.map((a: any) => a.clientId) : []);
+  const formsLeft = useMemo(() => {
+    const out: Record<string, number> = {}; if (!seesAll || clientsLoading) return out;
+    for (const a of visits.todays as any[]) {
+      const svc = (services || []).find((x: any) => x.id === a.serviceId); if (!svc) continue;
+      const c = a.clientId ? clientsById.get(String(a.clientId)) : null; if (a.clientId && !c) continue;
+      const n = formsToSign(a, svc, c, consentForms || [], selectedTenant).length; if (n) out[a.id] = n;
+    }
+    return out;
+  }, [seesAll, clientsLoading, visits.todays, services, clientsById, consentForms, selectedTenant]);
+
+  // Telling a client their visit starts late: named and worded exactly as the server sends it (lib/delay delayMessage).
+  const words: DelayWords = useMemo(() => ({
+    providerFirst: (id?: string) => { const n = (staff || []).find((m: any) => m.id === id)?.name; return n ? String(n).split(' ')[0] : null; },
+    choiceFromMin: delaySettings(selectedTenant).choiceFromMin, credit: Number((selectedTenant as any)?.bookingPolicies?.providerDelayCredit) || 0, timeZone: tenantTimeZone(selectedTenant),
+  }), [staff, selectedTenant]);
+
+  const view = useMemo(() => {
+    const nowD = new Date(now); const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
+    const { all, todays } = visits;
     const salesToday = showMoney ? income(weekTx, t0, t1) : 0;
     const lastSame = showMoney ? income(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime()) : 0;
     const week = showMoney ? income(weekTx, weekStart.getTime(), t1) : 0;
@@ -347,12 +386,13 @@ export default function DashboardPage() {
     const diff = salesToday - lastSame; const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long' });
     const cells: { label: string; value: string; tone?: 'good' | 'warn' }[] = showMoney
       ? [{ label: 'Sales today', value: money(salesToday) }, { label: `Against last ${weekday}`, value: `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}`, tone: diff > 0 ? 'good' : undefined }, { label: 'This week so far', value: money(week) }, { label: 'Owed to you', value: money(owed), tone: owed > 0 ? 'warn' : undefined }]
-      : [{ label: isManager ? 'Visits today' : 'Your visits today', value: String(todays.filter(isBooked).length) }, { label: 'Done', value: String(todays.filter(isDone).length) }, { label: 'Left', value: String(visitsLeft(todays, now)) }, { label: 'Working now', value: String((staff || []).filter((s: any) => s.active && !s.onBreak).length) }];
+      : [{ label: seesAll ? 'Visits today' : 'Your visits today', value: String(todays.filter(isBooked).length) }, { label: 'Done', value: String(todays.filter(isDone).length) }, { label: 'Left', value: String(visitsLeft(todays, now)) }, { label: 'Working now', value: String((staff || []).filter((s: any) => s.active && !s.onBreak).length) }];
     const w = waitingData;
     const oppList = ((w.opps || []) as any[]).map((o) => ({ ...o, label: (PLAYBOOKS as any)[o.kind]?.label, reason: o.subject }));
     const items: TodayItem[] = [
+      ...delayItems(todays, now, words),
       // Requests from the whole window (they can be weeks ahead), not only the week this page draws.
-      ...(isManager ? requestItems(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && String(a.status || '').toLowerCase() === 'requested'), now) : []),
+      ...(seesAll ? requestItems(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && String(a.status || '').toLowerCase() === 'requested'), now) : []),
       ...noteItems((w.notes || []) as any[]),
       ...(isManager ? caseItems((w.cases || []) as any[]) : []),
       ...opportunityItems(oppList, staffId || null, isManager),
@@ -360,12 +400,68 @@ export default function DashboardPage() {
     ];
     const low = (inventory || []).filter((i: any) => i.reorderPoint && i.totalStock <= i.reorderPoint);
     const working = (staff || []).filter((s: any) => s.active).map((s: any) => ({ id: String(s.id), name: String(s.name || 'Team member'), note: s.onBreak ? 'on a break' : 'working' }));
-    return { cells, items, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
-  }, [now, dayStart, dayEnd, appointments, staff, isManager, staffId, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory]);
+    const lanes = seesAll ? providerLanes(todays, (staff || []) as any[], now, formsLeft) : null;
+    // Free for a walk-in: people who see clients (booked in the window the page holds, not a student), clocked in and
+    // not on a break. Where no one clocks in (lib/team-member onClock), the lanes say who is free.
+    const sees = new Set(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && a.staffId).map((a) => String(a.staffId)));
+    const clocks = (staff || []).some((m: any) => m.active === true);
+    const freeForWalkIn = clocks ? (staff || []).filter((m: any) => m.active === true && !m.onBreak && !m.isStudent && sees.has(String(m.id))).map((m: any) => ({ id: String(m.id), name: String(m.name || '') })) : null;
+    const quick = seesAll ? quickActions(todays, now, lanes, formsLeft, freeForWalkIn) : null;
+    return { cells, items, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
+  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, staffId, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, words, formsLeft, appointments]);
 
   // A chosen stream that has nothing left goes back to everything, so nothing waiting is ever hidden.
   React.useEffect(() => { if (pick !== 'all' && !view.items.some((x) => x.stream === pick)) setPick('all'); }, [pick, view.items]);
-  const markDone = React.useCallback((it: TodayItem) => { if (firestore && tenantId && it.dismiss) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, it.dismiss.key), { read: true, readAt: new Date().toISOString() }); }, [firestore, tenantId]);
+
+  // What the buttons do once they go ahead (lib/today-items TodayOp).
+  const checkIn = React.useCallback(async (id: string) => {
+    const apt: any = ((appointments || []) as any[]).find((a: any) => a.id === id);
+    if (!firestore || !tenantId || !apt) return { ok: false, error: 'That visit wasn’t found. Open it from the calendar.' };
+    const name = String(apt.clientName || 'The client').trim(); const first = name.split(/\s+/)[0];
+    if (stageOf(apt) !== 'booked') return { ok: true, said: `${first} is already checked in` };
+    const at = new Date().toISOString(); const fields = arrivalFields(apt, 'front desk', at);
+    try {
+      const b = writeBatch(firestore);
+      b.update(doc(firestore, 'tenants', tenantId, 'appointments', id), fields);
+      if (apt.checkInToken) b.set(doc(firestore, 'appointmentCheckIns', apt.checkInToken), publicVisitCopy({ ...fields, tenantId }), { merge: true });
+      await b.commit();
+    } catch { return { ok: false, error: 'The check-in didn’t save. Try again.' }; }
+    // Their provider: one nudge they can answer (lib/arrival-nudge), unless they checked the client in themselves.
+    const told = await arrivalCall({ tenantId, appointmentId: id, action: 'tell', via: 'front desk' }).catch(() => null);
+    void logAuditClient(firestore, tenantId, { action: 'checkin.front_desk', targetType: 'appointment', targetId: id, summary: `${name} checked in from Today`, actor: { type: 'user', id: user?.uid || null, name: user?.displayName || 'Front desk', role: role || 'staff', via: 'today' } } as any);
+    const prov = String((staff || []).find((m: any) => m.id === apt.staffId)?.name || '').split(' ')[0];
+    const said = `${first} is checked in${told?.told && prov ? `. ${prov} has been told` : ''}`;
+    toast({ title: 'Checked in', description: `${said}.` });
+    return { ok: true, said };
+  }, [appointments, firestore, tenantId, user, role, staff, toast]);
+  const run: Run = React.useCallback(async (op: TodayOp) => {
+    if (!tenantId) return { ok: false, error: 'Choose a business first.' };
+    if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() }); return { ok: true }; }
+    if (op.type === 'check-in') return checkIn(op.visitId);
+    const skip = op.type === 'delay-skip';
+    const r: any = await payPost('/api/appointments/delay-tell', { tenantId, appointmentId: op.visitId, ...(skip ? { skip: true } : { expectedStartAt: op.expectedStartAt }) });
+    if (!r?.ok) { if (skip) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from the calendar.' }); return { ok: false, error: r?.error || 'That didn’t send. Try again.' }; }
+    if (skip) return { ok: true };
+    // Nothing went (no phone or email, or both failed): said in amber, and the visit stays not told.
+    const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}`;
+    toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
+    return { ok: true, said, warn: r.via === 'none' };
+  }, [tenantId, firestore, checkIn, toast]);
+
+  // The quick action open, and the visit open on the day by provider.
+  const [quickOpen, setQuickOpen] = useState<QuickKey | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const providerName = React.useCallback((id?: string) => String((staff || []).find((m: any) => m.id === id)?.name || ''), [staff]);
+  const quickList = useMemo(() => {
+    const q = quickOpen ? view.quick?.find((x) => x.key === quickOpen) : null; if (!q || !q.list) return null;
+    const TITLE: Partial<Record<QuickKey, [string, string]>> = { checkin: ['Check in', 'No one is waiting to be checked in.'], forms: ['Forms not filled in', 'Every visit still to come has its forms.'], deposits: ['Deposits not paid', 'Every deposit for today is paid.'] };
+    const [title, empty] = TITLE[q.key] || [q.label, ''];
+    return { title, empty, rows: quickRows(q.key, q.list, view.todays as any[], now, providerName, formsLeft) };
+  }, [quickOpen, view, now, providerName, formsLeft]);
+  const panel = useMemo(() => {
+    const b = sel ? view.lanes?.lanes.flatMap((l) => l.blocks).find((x) => x.id === sel) : null; if (!b) return null;
+    return visitPanel(b, b.visitId ? ((view.todays as any[]).find((a) => a.id === b.visitId) || null) : null, providerName(b.staffId), now, formsLeft, words);
+  }, [sel, view, providerName, now, formsLeft, words]);
 
   if (isInventoryLoading) return <div className="h-screen w-full flex flex-col items-center justify-center gap-4 bg-background"><Loader className="h-8 w-8 animate-spin text-muted-foreground" /><p className="text-[14px] text-muted-foreground">Loading today…</p></div>;
 
@@ -394,6 +490,13 @@ export default function DashboardPage() {
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={view.line} />
         <Numbers cells={view.cells} />
+        {view.quick && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
+        {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}
+        {view.lanes && (
+          <ProviderLanes lanes={view.lanes} sel={panel ? sel : null} onPick={setSel}>
+            {panel ? <VisitPanelView key={sel || ''} p={panel} run={run} onClose={() => setSel(null)} /> : <PanelHint />}
+          </ProviderLanes>
+        )}
         <StreamChips items={view.items} pick={pick} onPick={setPick} />
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] md:gap-6">
           <div className="min-w-0 space-y-5 md:space-y-6">
@@ -403,9 +506,12 @@ export default function DashboardPage() {
                 <RefreshmentQueue requests={pendingRequests || []} inventory={inventory} user={user} onDeliver={handleDeliverRefreshment} onCancel={handleCancelRefreshment} onBringing={handleBringingRefreshment} staff={staff} />
               </SideCard>
             )}
-            <TheDay rows={view.rows} items={view.items} pick={pick} money={showMoney} later={view.later}
-              onDone={markDone}
-              empty={isManager ? 'Nothing is waiting on you. Anything new lands here.' : 'Nothing is waiting on you. Anything for you lands here.'} />
+            {view.lanes ? (
+              <NeedsYou items={view.items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
+            ) : (
+              <TheDay rows={view.rows} items={view.items} pick={pick} money={showMoney} later={view.later} run={run}
+                empty={seesAll ? 'Nothing is waiting on you. Anything new lands here.' : 'Nothing is waiting on you. Anything for you lands here.'} />
+            )}
           </div>
           <div className="min-w-0 space-y-5 md:space-y-6">
             <WeekAhead days={view.week} />
