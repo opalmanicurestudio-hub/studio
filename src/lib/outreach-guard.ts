@@ -19,7 +19,7 @@ export type OutreachKind = 'invite' | 'service';
 
 export interface OutreachRules { skipOwing: boolean; skipPoorHistory: boolean }
 
-/** The owner's choices (Settings → Booking policies → Who offers and reminders leave out). Both on unless turned off. */
+/** The owner's choices (Settings → Booking policies → Who promotional messages leave out). Both on unless turned off. */
 export function outreachRules(tenant: any): OutreachRules {
   const r = (tenant && tenant.outreachRules) || {};
   return { skipOwing: r.skipOwing !== false, skipPoorHistory: r.skipPoorHistory !== false };
@@ -55,8 +55,8 @@ export function outreachHold(client: any, tenant: any, kind: OutreachKind = 'inv
 
 /** For the team (a "Left out" list), never for the client. */
 export const HOLD_WORDS: Record<OutreachHold, string> = {
-  not_booked: 'not booked by you anymore',
-  stopped: 'you stopped offers to them',
+  not_booked: 'not to be booked',
+  stopped: 'promotional messages are paused for them',
   owes: 'has a balance to settle first',
   policy: 'more missed or canceled visits than you allow',
 };

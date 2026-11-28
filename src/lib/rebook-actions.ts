@@ -51,7 +51,7 @@ export async function rebookDay(db: any, tenantId: string, rb: any, date: string
 
 /** From their own visit link, a client the business no longer books, or books only through the desk (lib/offboard),
  *  is asked to contact the business instead. The team can still book them from the client screen. */
-const SELF_SERVE_STOPPED = 'We’re sorry, we’re unable to take this booking online. Please contact us directly.';
+const SELF_SERVE_STOPPED = 'We’re sorry, we’re unable to complete this booking online. Please contact us directly.';
 async function selfServeStopped(db: any, ctx: RebookCtx, rb: any) {
   if (rb?.via !== 'visit_link') return false;
   const c: any = ((await db.doc(`tenants/${ctx.tenantId}/clients/${ctx.clientId}`).get()).data() as any) || {};

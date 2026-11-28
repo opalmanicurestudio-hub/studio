@@ -149,11 +149,15 @@ export async function runRenewals(db: any, tenantId: string, o: { dryRun?: boole
       // Moved on once: the period's record says it's charged, and the plan moves to its next date in the same step.
       const newNextBilling = new Date(nextBilling); newNextBilling.setMonth(newNextBilling.getMonth() + (membership.interval === 'yearly' ? 12 : 1));
       const freeLine = price === 0 ? db.doc(`tenants/${tenantId}/transactions/renewal_${safeId(clientDoc.id)}_${safeId(sub.nextBillingDate, 40)}`) : null;
+      let chargedAfterCancel = false;
       const moved = await db.runTransaction(async (tx: any) => {
         const cur: any = (await tx.get(renRef)).data() || {}; const c: any = (await tx.get(clientDoc.ref)).data() || {};
         if (cur.recordedAt || c.subscription?.nextBillingDate !== sub.nextBillingDate) return false;
         tx.set(renRef, { id: renRef.id, tenantId, clientId: clientDoc.id, membershipId: sub.membershipId, period: sub.nextBillingDate, status: 'charged', pi: stripePaymentIntentId, recordedAt: nowIso }, { merge: true });
-        tx.set(clientDoc.ref, { subscription: { ...c.subscription, status: 'active', nextBillingDate: newNextBilling.toISOString(), perkUsage: {}, perkLastUsed: null, pastDueSince: null, waitingForCardSince: null },
+        // Canceled while this charge went through (a manager ending it, lib/offboard): it stays canceled. The charge is
+        // still recorded, so it can be refunded from its sale.
+        const stillCanceled = c.subscription?.status === 'canceled'; chargedAfterCancel = stillCanceled && price > 0;
+        tx.set(clientDoc.ref, { subscription: { ...c.subscription, status: stillCanceled ? 'canceled' : 'active', nextBillingDate: newNextBilling.toISOString(), perkUsage: {}, perkLastUsed: null, pastDueSince: null, waitingForCardSince: null },
           lifetimeValue: (Number(c.lifetimeValue) || 0) + price }, { merge: true });
         // A free plan has no card charge to record it: its renewal is noted here, once.
         if (freeLine) tx.set(freeLine, { id: freeLine.id, tenantId, date: nowIso, description: `Membership renewal: ${membership.name}`, clientOrVendor: client.name || 'Client', clientId: clientDoc.id,
@@ -161,8 +165,12 @@ export async function runRenewals(db: any, tenantId: string, o: { dryRun?: boole
         return true;
       });
       if (moved) charged += 1;
+      if (moved && chargedAfterCancel) await tellManagers(db, tenantId, 'membership_charged_after_cancel', `${client.name || 'A client'}’s ${membership.name} membership renewal of $${price.toFixed(2)} was charged as the membership was being canceled. Please refund it from the sale in Books.`, `/clients/${clientDoc.id}`).catch(() => {});
       results.push({ clientId: clientDoc.id, clientName: client.name, outcome: 'charged' });
     } else {
+      // Canceled meanwhile: it stays canceled, and nothing is retried.
+      const nowSub: any = (((await clientDoc.ref.get()).data() as any) || {}).subscription || {};
+      if (nowSub.status === 'canceled') { results.push({ clientId: clientDoc.id, clientName: client.name, outcome: 'canceled' }); continue; }
       await clientDoc.ref.set({ subscription: { ...sub, status: 'past_due', pastDueSince: sub.status === 'past_due' ? sub.pastDueSince : now.toISOString() } }, { merge: true });
       if (sub.status !== 'past_due') {   // tell people once per missed charge, not every day of the grace period
         await tellManagers(db, tenantId, 'membership_payment_failed', `${client.name || 'A client'}'s membership renewal failed — $${price.toFixed(2)} for ${membership.name}`, `/clients/${clientDoc.id}`).catch(() => {});

@@ -83,7 +83,7 @@ const ago = (d: number) => new Date(NOW - d * DAY).toISOString();
   const Srv = await import('../../src/lib/opportunities-server');
   const t1 = await Srv.textCheck(db, 't1', {}, { kind: 'quote', clientId: 'bo' }, { ...banned, phone: '+15550009' }, NOW);
   const t2 = await Srv.textCheck(db, 't1', {}, { kind: 'quote', clientId: 'bo' }, { ...banned, phone: '+15550009' }, NOW, { answering: true });
-  check('nothing optional is texted to a client let go, even one already on the list', !t1.ok && /not booked anymore/.test((t1 as any).error), t1);
+  check('nothing optional is texted to a client let go, even one already on the list', !t1.ok && /not to be booked/.test((t1 as any).error), t1);
   check('…but the team can still answer when they write in', t2.ok, t2);
 
   console.log('Win-back reminders');

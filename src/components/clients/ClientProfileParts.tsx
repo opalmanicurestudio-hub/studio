@@ -75,6 +75,8 @@ export function ClientHeader({ client, facts, showMoney, canSeeContact, balance,
   let age: number | null = null; try { const dob = client.dob || client.birthday || client.dateOfBirth; if (dob) age = differenceInYears(new Date(), safe(dob)); } catch { /* fine */ }
   const flags: [string, 'warn' | 'info'][] = [];
   if (client.status === 'banned' || client.status === 'restricted') flags.push([client.status === 'banned' ? 'Not to be booked' : 'Restricted', 'warn']);
+  else if (client.offboard?.level === 'desk_only') flags.push(['Front desk bookings only', 'warn']);
+  if (client.offboard?.level === 'no_offers' || (client.offersPaused === true && !client.offboard?.level)) flags.push(['Promotional messages paused', 'info']);
   if (client.mergeSuggestedWith || client.duplicateUnderReview) flags.push(['Possible duplicate', 'warn']);
   if (age !== null && age < 18) flags.push([`Under 18 (${age})`, 'warn']);
   if (facts.formsDue) flags.push(['Form due', 'warn']);

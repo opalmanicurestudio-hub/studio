@@ -459,8 +459,8 @@ function Editor() {
                     {reach.summary.skippedMonthlyCap > 0 && <p className="text-muted-foreground">{reach.summary.skippedMonthlyCap} left out — already had 4 marketing texts this month</p>}
                     {reach.summary.skippedNoContact > 0 && <p className="text-muted-foreground">{reach.summary.skippedNoContact} left out — no {d.type === 'sms' ? 'mobile number' : 'email'} on file</p>}
                     {reach.summary.skippedUnsubscribed > 0 && <p className="text-muted-foreground">{reach.summary.skippedUnsubscribed} left out — unsubscribed</p>}
-                    {reach.summary.skippedNotBooked > 0 && <p className="text-muted-foreground">{reach.summary.skippedNotBooked} left out because you don’t book them anymore</p>}
-                    {reach.summary.skippedStopped > 0 && <p className="text-muted-foreground">{reach.summary.skippedStopped} left out because you stopped offers to them</p>}
+                    {reach.summary.skippedNotBooked > 0 && <p className="text-muted-foreground">{reach.summary.skippedNotBooked} left out because they are not to be booked</p>}
+                    {reach.summary.skippedStopped > 0 && <p className="text-muted-foreground">{reach.summary.skippedStopped} left out because promotional messages are paused for them</p>}
                     {reach.summary.skippedOwes > 0 && <p className="text-muted-foreground">{reach.summary.skippedOwes} left out until they settle a balance</p>}
                     {reach.summary.skippedPolicy > 0 && <p className="text-muted-foreground">{reach.summary.skippedPolicy} left out for more missed or canceled visits than you allow</p>}
                     {(reach.summary.skippedOwes > 0 || reach.summary.skippedPolicy > 0) && <p className="text-xs text-muted-foreground">You can change who offers leave out in <Link href="/settings/policies#outreach" className="underline underline-offset-2">Booking policies</Link>.</p>}

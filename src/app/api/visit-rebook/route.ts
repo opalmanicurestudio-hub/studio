@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   if (!rs.on || !rs.visitLink) return bad('Online rebooking isn’t available here — use our booking page.', 403);
   if (!appt.clientId || !appt.serviceId) return bad('Book from our booking page.', 409);
   { const c: any = ((await db.doc(`tenants/${tenantId}/clients/${String(appt.clientId)}`).get()).data() as any) || {};   // not booked anymore, or desk only (lib/offboard)
-    if (c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'desk_only') return bad('We’re sorry, we’re unable to take this booking online. Please contact us directly.', 403); }
+    if (c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'desk_only') return bad(`We’re sorry, we’re unable to complete this booking online. Please contact us directly${t.phone ? ` at ${String(t.phone)}` : ''}.`, 403); }
   const ctx = { tenantId, clientId: String(appt.clientId), serviceId: String(appt.serviceId), staffId: appt.staffId ? String(appt.staffId) : null, addOnIds: Array.isArray(appt.addOnIds) ? appt.addOnIds : [], appointmentId: apptId };
   const internal = async (path: string, body: any) => { const secret = process.env.CRON_SECRET; if (!secret) return { ok: false, error: 'Online rebooking isn’t set up yet.' };
     return fetch(`${req.nextUrl.origin}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cf-internal': secret }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false, error: 'Couldn’t reach the booking service.' })); };

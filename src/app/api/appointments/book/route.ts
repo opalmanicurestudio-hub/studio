@@ -256,6 +256,8 @@ export async function POST(req: NextRequest) {
     const services = svcListSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
     const roster = staffSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
     const tenant = ((tenantSnap.data() as any) || {}) as any;
+    // What a restricted client is told online (lib/offboard): no reason, and how to reach the business.
+    const refusedOnline = `We’re sorry, we’re unable to complete this booking online. Please contact us directly${tenant.phone ? ` at ${String(tenant.phone)}` : ''}.`;
     // A paused or closed business takes no new bookings (lib/tenant-access).
     { const closed = closedReply(tenant); if (closed) return closed; }
     // Photos only from this business's own photo upload (api/booking/photo): the team opens them, so never another site.
@@ -745,8 +747,8 @@ export async function POST(req: NextRequest) {
         if (!c.exists) return { conflict: 'Client not found.' };
         clientRecord = c.data() as any;
         clientName = clientRecord.name || '';
-        if (['banned', 'blocked'].includes(String(clientRecord?.status || ''))) return { conflict: trust ? 'This client is marked “Not to be booked”. A manager can change this on their profile.' : 'We’re sorry, we’re unable to take this booking online. Please contact us directly.', blocked: true };   // “Not to be booked”: online, portal, kiosk and desk alike
-        if (!trust && clientRecord?.offboard?.level === 'desk_only') return { conflict: 'We’re sorry, we’re unable to take this booking online. Please contact us directly.', blocked: true };   // Book only through the desk (lib/offboard)
+        if (['banned', 'blocked'].includes(String(clientRecord?.status || ''))) return { conflict: trust ? 'This client is marked “Not to be booked”. A manager can change this on their profile.' : refusedOnline, blocked: true, attempt: trust ? null : { clientId, name: clientRecord?.name || '', level: 'not_booked', matchedBy: 'record' } };   // “Not to be booked”: online, portal, kiosk and desk alike
+        if (!trust && clientRecord?.offboard?.level === 'desk_only') return { conflict: refusedOnline, blocked: true, attempt: { clientId, name: clientRecord?.name || '', level: 'desk_only', matchedBy: 'record' } };   // Book only through the desk (lib/offboard)
       } else {
         clientName = String(body?.client?.name || '').slice(0, MAX_FIELD).trim();
         if (!clientName) return { conflict: 'Client name is required.' };
@@ -782,8 +784,8 @@ export async function POST(req: NextRequest) {
           clientId = reused.id;
           clientRecord = reused.data() as any;
           clientName = clientRecord.name || clientName;
-          if (['banned', 'blocked'].includes(String(clientRecord?.status || ''))) return { conflict: trust ? 'This client is marked “Not to be booked”. A manager can change this on their profile.' : 'We’re sorry, we’re unable to take this booking online. Please contact us directly.', blocked: true };
-          if (!trust && clientRecord?.offboard?.level === 'desk_only') return { conflict: 'We’re sorry, we’re unable to take this booking online. Please contact us directly.', blocked: true };
+          if (['banned', 'blocked'].includes(String(clientRecord?.status || ''))) return { conflict: trust ? 'This client is marked “Not to be booked”. A manager can change this on their profile.' : refusedOnline, blocked: true, attempt: trust ? null : { clientId, name: clientRecord?.name || '', typed: clientName, level: 'not_booked', matchedBy: phoneRaw && String(clientRecord?.phone || '') === phoneRaw ? 'phone' : 'email' } };
+          if (!trust && clientRecord?.offboard?.level === 'desk_only') return { conflict: refusedOnline, blocked: true, attempt: { clientId, name: clientRecord?.name || '', typed: clientName, level: 'desk_only', matchedBy: phoneRaw && String(clientRecord?.phone || '') === phoneRaw ? 'phone' : 'email' } };
           if (Object.keys(consent).length) tx.set(reused.ref, consent, { merge: true });
         } else {
           const newRef = db.collection(`tenants/${tenantId}/clients`).doc();
@@ -988,6 +990,8 @@ export async function POST(req: NextRequest) {
     });
 
     if ((result as any).conflict) {
+      // A restricted client (lib/offboard) turned away online: managers or the front desk hear about it on Today.
+      if ((result as any).attempt) { const { noteRefusedAttempt } = await import('@/lib/offboard'); await noteRefusedAttempt(db, String(tenantId), { ...(result as any).attempt, startIso: String(startTime || ''), service: String(svc?.name || '') }).catch(() => null); }
       if (clientExtra > 0 && !(result as any).blocked) return NextResponse.json({ ok: false, code: 'needs_longer', extraMinutes: clientExtra, error: `Your visits here usually take about ${clientExtra} minutes longer, so this time doesn’t leave enough room. Here are times that fit.` }, { status: 409 });
       return NextResponse.json({ ok: false, error: (result as any).conflict }, { status: 409 });
     }

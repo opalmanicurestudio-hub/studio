@@ -116,7 +116,7 @@ export async function matchesFor(db: any, t: string, op: any, now: number, d: De
     let ent: Entry = { ...en };
     if (ent.clientId && !clients.has(ent.clientId)) clients.set(ent.clientId, ((await db.doc(`${T(t)}/clients/${ent.clientId}`).get()).data() || {}));
     const cl = ent.clientId ? clients.get(ent.clientId) : null;
-    if (cl && noneOptional(cl)) { not.push({ e: en, why: cl.status === 'banned' || cl.status === 'blocked' ? 'marked as not booked anymore' : 'offers to them are stopped' }); continue; }
+    if (cl && noneOptional(cl)) { not.push({ e: en, why: cl.status === 'banned' || cl.status === 'blocked' ? 'not to be booked' : 'promotional messages are paused for them' }); continue; }
     if (cl && (Number(cl.noShowCount) || 0) >= 2) ent.reliability = 'misses';
     ent.visits = Number(cl?.visitCount || cl?.totalVisits || 0);
     // Loyalty: a tier with "first pick of cancellations" goes ahead (lib/loyalty).

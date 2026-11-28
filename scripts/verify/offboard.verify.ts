@@ -31,21 +31,25 @@ async function setup() {
   console.log('The words');
   const f: any = { first: 'Rob', business: 'North Loft', phone: '(555) 010-2200', upcoming: [{ id: 'a1', when: 'Thursday, December 3 at 10:00 AM', service: 'Gel fill', staffName: 'Dani', depositCents: 2000 }], balance: 35, waitlist: 1, points: 320, storeCredit: 25, payLink: 'https://x.example/p' };
   const n3 = W.noteFor(f, { level: 'not_booked', balance: 'statement', letter: true })!;
-  check('the note to someone not booked anymore: the facts and the money, never a reason', /won't be able to book future appointments/.test(n3.body) && /canceled, with no fee\. Your \$20\.00 deposit will be refunded to you\./.test(n3.body) && /remaining balance of \$35\.00.*https:\/\/x\.example\/p/.test(n3.body) && !/reason|because|rude|missed/i.test(n3.body), n3.body);
-  check('…greets by first name, signs off as the business, and the text version says who it’s from', /^Hi Rob,/.test(n3.body) && /Kind regards,\nNorth Loft$/.test(n3.body) && /^Hi Rob, we're writing to let you know that we won't be able to book future appointments for you\./.test(n3.text) && !/North Loft/.test(n3.text) && n3.subject === 'Your appointments at North Loft');
+  check('the notice to someone no longer booked: professional, the facts and the amounts, never a reason', /We are writing to let you know that North Loft is no longer able to accept appointments for you\./.test(n3.body) && /has been canceled, and no cancellation fee applies\. Your \$20\.00 deposit will be refunded to you\./.test(n3.body) && /A balance of \$35\.00 remains on your account\. You can pay it securely here: https:\/\/x\.example\/p/.test(n3.body) && !/reason|because|rude|missed|won't|we're/i.test(n3.body), n3.body);
+  check('…greets by first name, signs off as the business; the text doesn’t repeat the business name', /^Hi Rob,/.test(n3.body) && /Kind regards,\nNorth Loft$/.test(n3.body) && /^Hi Rob, we are writing to let you know that we are no longer able to accept appointments for you\./.test(n3.text) && !/North Loft/.test(n3.text) && n3.subject === 'Your appointments with North Loft', n3.text);
   check('…a written-off balance isn’t mentioned', !/balance/.test(W.noteFor(f, { level: 'not_booked', balance: 'writeoff', letter: true })!.body));
+  const fm = { ...f, membership: { name: 'Gold', price: '$89.00 a month' }, packages: [{ name: 'Pedicure package', left: 2 }] };
+  const nmem = W.noteFor(fm, { level: 'not_booked', balance: 'writeoff', letter: true })!;
+  check('a canceled membership is stated: canceled, and not charged again', /Your Gold membership has also been canceled, and you will not be charged again\./.test(nmem.body) && W.mustTell({ ...fm, upcoming: [] }, 'not_booked'), nmem.body);
   const n2 = W.noteFor(f, { level: 'desk_only', balance: 'statement', letter: true })!;
-  check('desk only: call to book, a deposit each time, the visit still booked', /booked by calling us at \(555\) 010-2200, and each one needs a deposit/.test(n2.body) && /is still booked/.test(n2.body), n2.body);
-  check('no note at all for stopping offers', W.noteFor(f, { level: 'no_offers', balance: 'statement', letter: true }) === null && !W.canTell('no_offers'));
+  check('front desk only: booked by phone, a deposit each time, the appointment still booked', /appointments with North Loft are booked by phone at \(555\) 010-2200, and a deposit is required for each one\. Your appointment on Thursday, December 3 at 10:00 AM remains booked\./.test(n2.body) && /will be collected when you next book/.test(n2.body), n2.body);
+  check('no notice at all for pausing promotional messages', W.noteFor(f, { level: 'no_offers', balance: 'statement', letter: true }) === null && !W.canTell('no_offers'));
   const many = { ...f, upcoming: Array.from({ length: 26 }, (_, i) => ({ id: `v${i}`, when: `Week ${i + 1}`, service: 'Gel fill', staffName: 'Dani', depositCents: i === 25 ? 1000 : 0 })) };
   const nm = W.noteFor(many, { level: 'not_booked', balance: 'writeoff', letter: true })!;
-  check('many visits: the note gives the count, the first and the last; the list shows five and the rest', /Your 26 upcoming appointments, from Week 1 to Week 26, have been canceled, with no fee\. Your \$10\.00 deposit will be refunded to you\./.test(nm.body)
-    && W.whatHappens(many, { level: 'not_booked', balance: 'writeoff', letter: false }).some((r) => /^21 more visits, the last on Week 26$/.test(r.what) && /\$10\.00 more in deposits/.test(r.then)), nm.body);
-  check('a client whose visit is canceled must be told', W.mustTell(f, 'not_booked') && !W.mustTell({ ...f, upcoming: [] }, 'not_booked') && !W.mustTell(f, 'desk_only'));
-  const rows = W.whatHappens(f, { level: 'not_booked', balance: 'statement', letter: false });
-  check('what happens, row by row: the visit, the balance (with a choice), credit, points, the waitlist, offers', rows.length === 6 && /Refunds to process/.test(rows[0].then) && rows[1].choose === true && /refund it from the desk/.test(rows[2].then) && /back if you book them again/.test(rows[3].then) && rows[4].then === 'Taken off.');
-  const sum = W.summaryFor(f, { level: 'not_booked', balance: 'writeoff', letter: false }, 'Rob');
-  check('the check before it happens names each step, including telling them', /Cancel their visit with no fee, and send the \$20\.00 in deposits to Refunds to process\./.test(sum.join(' ')) && sum.includes('Write off the $35.00 balance.') && sum.includes('Send Rob the note above.'), sum);
+  check('many appointments: the notice gives the count, the first and the last; the list shows five and the rest', /Your 26 upcoming appointments, from Week 1 to Week 26, have been canceled, and no cancellation fee applies\. Your \$10\.00 deposit will be refunded to you\./.test(nm.body)
+    && W.whatHappens(many, { level: 'not_booked', balance: 'writeoff', letter: false }).some((r) => /^21 more appointments, the last on Week 26$/.test(r.what) && /A further \$10\.00 in deposits/.test(r.then)), nm.body);
+  check('a client whose appointment is canceled must be told', W.mustTell(f, 'not_booked') && !W.mustTell({ ...f, upcoming: [] }, 'not_booked') && !W.mustTell(f, 'desk_only'));
+  const rows = W.whatHappens(fm, { level: 'not_booked', balance: 'statement', letter: false });
+  check('appointments and account, row by row: appointment, balance (with a choice), membership, package, credit, points, waitlist, messages', rows.length === 8 && /Refunds to process/.test(rows[0].then) && rows[1].choose === true && /^Gold membership, \$89\.00 a month$/.test(rows[2].what) && /not charged again/.test(rows[2].then) && /^Pedicure package, 2 visits remaining$/.test(rows[3].what) && /refund unused visits from the original sale in Books/.test(rows[3].then) && /refund it from the original sale in Books/.test(rows[4].then) && /restored if bookings resume/.test(rows[5].then) && rows[6].then === 'Removed.' && rows[7].then === 'Not sent.', rows);
+  const sum = W.summaryFor(fm, { level: 'not_booked', balance: 'writeoff', letter: false }, 'Rob');
+  check('the review names each step, including the membership and the notice', sum.includes('Cancel their appointment with no fee, and add $20.00 in deposits to Refunds to process.') && sum.includes('Write off the $35.00 balance.') && sum.includes('Cancel their Gold membership so it is not charged again.') && sum.includes('Send Rob the notice above.'), sum);
+  check('the words are professional: no shorthand or casual phrasing anywhere', !/\b(don’t book them anymore|how far|stop offers|nothing optional|texts?\b|visit link)\b/i.test([W.LEVEL_LABEL, W.LEVEL_SUB, W.LEVEL_TAG, W.LEVEL_NOW, W.LEVEL_CONFIRM].map((x) => Object.values(x).join(' ')).join(' ') + W.OFF_REASONS.map((x) => x[1]).join(' ')), W.LEVEL_LABEL);
 
   console.log('Don’t book them anymore');
   const db = await setup(); const sent: any[] = [];
@@ -53,7 +57,7 @@ async function setup() {
   const bad = await O.offboardApply(db, 't1', { ...mgr, isManager: false }, { clientId: 'rob', level: 'not_booked', reasons: ['conduct'] }, NOW, { send });
   check('only a manager or the owner', !bad.ok);
   const noWhy = await O.offboardApply(db, 't1', mgr, { clientId: 'rob', level: 'not_booked' }, NOW, { send });
-  check('a reason is required', !noWhy.ok && /why/.test((noWhy as any).error));
+  check('a reason is required', !noWhy.ok && /reason/.test((noWhy as any).error));
   const r: any = await O.offboardApply(db, 't1', mgr, { clientId: 'rob', level: 'not_booked', reasons: ['missed_visits', 'conduct'], note: 'Missed 4 visits since June. Raised his voice at Dani on Nov 12.', balance: 'statement', letter: false }, NOW, { send });
   const c: any = (await db.doc(`${T}/clients/rob`).get()).data();
   const a1: any = (await db.doc(`${T}/appointments/a1`).get()).data();
@@ -111,13 +115,62 @@ async function setup() {
   const c5: any = (await db5.doc(`${T}/clients/rob`).get()).data();
   check('visits, waitlist and status as they were; nothing optional; nobody told', c5.status === 'active' && (await db5.doc(`${T}/appointments/a1`).get()).data()?.status === 'confirmed' && (await db5.doc(`${T}/waitlist/w1`).get()).data()?.status === 'waiting' && G.outreachHold(c5, {}, 'service') === 'stopped');
 
+  console.log('Applying twice, and a client already marked the old way');
+  const dbA = await setup();
+  await O.offboardApply(dbA, 't1', mgr, { clientId: 'rob', level: 'not_booked', reasons: ['conduct'] }, NOW, { send: async () => 'email' as const });
+  await O.offboardApply(dbA, 't1', mgr, { clientId: 'rob', level: 'not_booked', reasons: ['conduct'], note: 'Adding the details.' }, NOW + 3600e3, { send: async () => 'email' as const });
+  check('applying again (to add details) keeps them not to be booked', (await dbA.doc(`${T}/clients/rob`).get()).data()?.status === 'banned');
+  const dbB = await setup(); await dbB.doc(`${T}/clients/rob`).set({ status: 'banned' }, { merge: true });
+  await O.offboardApply(dbB, 't1', mgr, { clientId: 'rob', level: 'not_booked', reasons: ['conduct'] }, NOW, { send: async () => 'email' as const });
+  check('a client already marked Banned in Edit client stays not to be booked', (await dbB.doc(`${T}/clients/rob`).get()).data()?.status === 'banned');
+  check('an overdue membership is described as overdue, not paid', /overdue renewal is not retried/.test(W.whatHappens({ ...f, membership: { name: 'Gold', price: '$89.00 a month', paid: false } }, { level: 'not_booked', balance: 'statement', letter: false }).find((r) => /membership/.test(r.what))?.then || ''));
+  const ren = src('lib/memberships/renewals.ts');
+  check('a renewal finishing just as the membership is canceled leaves it canceled, and a declined one isn’t retried', /status: stillCanceled \? 'canceled' : 'active'/.test(ren) && /if \(nowSub\.status === 'canceled'\) \{ results\.push/.test(ren));
+
+  console.log('Membership and packages');
+  const db7 = await setup();
+  await db7.doc(`${T}/memberships/gold`).set({ name: 'Gold', price: 89, interval: 'monthly' });
+  await db7.doc(`${T}/clients/rob`).set({ activeMembershipId: 'gold', subscription: { membershipId: 'gold', status: 'active', nextBillingDate: new Date(NOW + 10 * DAY).toISOString() }, activePackages: [{ packageId: 'p1', name: 'Pedicure package', sessionsRemaining: 2 }, { packageId: 'p2', name: 'Used up', sessionsRemaining: 0 }] }, { merge: true });
+  await db7.doc(`${T}/subscriptionInstances/si1`).set({ clientId: 'rob', status: 'active' });
+  const v7: any = await O.offboardView(db7, 't1', 'rob', NOW);
+  check('the record view lists the membership with its price, and only packages with visits left', v7.facts.membership?.name === 'Gold' && v7.facts.membership?.price === '$89.00 a month' && v7.facts.packages?.length === 1 && v7.facts.packages[0].left === 2, v7.facts);
+  const s7: any[] = []; const r7: any = await O.offboardApply(db7, 't1', mgr, { clientId: 'rob', level: 'not_booked', reasons: ['conduct'], balance: 'writeoff' }, NOW, { send: async (_to, m) => { s7.push(m); return 'email' as const; } });
+  const c7: any = (await db7.doc(`${T}/clients/rob`).get()).data();
+  check('no longer booked: the membership is canceled so renewals never charge it again, and the notice says so', r7.membershipEnded && c7.subscription?.status === 'canceled' && c7.activeMembershipId === null && (await db7.doc(`${T}/subscriptionInstances/si1`).get()).data()?.status === 'cancelled' && /Gold membership has also been canceled, and you will not be charged again/.test(s7[0]?.body || ''), { c7: c7.subscription, body: s7[0]?.body });
+  check('…packages stay on the record', c7.activePackages?.[0]?.sessionsRemaining === 2);
+  const u7: any = await O.offboardUndo(db7, 't1', mgr, 'rob', NOW + DAY);
+  check('restoring bookings doesn’t restart the membership', u7.ok && (await db7.doc(`${T}/clients/rob`).get()).data()?.subscription?.status === 'canceled');
+  const db8 = await setup(); await db8.doc(`${T}/memberships/gold`).set({ name: 'Gold', price: 89 }); await db8.doc(`${T}/clients/rob`).set({ activeMembershipId: 'gold', subscription: { membershipId: 'gold', status: 'active' } }, { merge: true });
+  await O.offboardApply(db8, 't1', mgr, { clientId: 'rob', level: 'desk_only', reasons: ['missed_visits'] }, NOW, { send: async () => 'email' as const });
+  check('front desk only: the membership continues', (await db8.doc(`${T}/clients/rob`).get()).data()?.subscription?.status === 'active');
+
+  console.log('When a restricted client tries to book');
+  const db9 = await setup();
+  for (const [id, role] of [['own', 'owner'], ['mgr', 'manager'], ['desk', 'front_desk'], ['tech', 'staff']]) await db9.doc(`${T}/staff/${id}`).set({ role, isActive: true });
+  const t1 = await O.noteRefusedAttempt(db9, 't1', { clientId: 'rob', name: 'Rob Vance', typed: 'Robert V.', level: 'not_booked', matchedBy: 'phone', startIso: '2026-12-02T21:00:00Z', service: 'Gel fill' }, NOW);
+  const nt9 = (await db9.collection(`${T}/notifications`).get()).docs.map((d: any) => d.data());
+  check('a booking under another name with their phone number: managers and the owner are told, the front desk and providers aren’t', t1 === 2 && nt9.every((x: any) => ['own', 'mgr'].includes(x.userId)), nt9.map((x: any) => x.userId));
+  check('…professionally, with the name used, the time, and how to book a different person; never the reason', /^An online booking used Rob Vance’s phone number\. It was made as Robert V\. for gel fill on Wednesday, December 2 at 4:00 PM\. Rob is not to be booked, so the booking was declined online and they were asked to contact you\. If this is a different person, you can book them as a new client\.$/.test(nt9[0]?.message || ''), nt9[0]?.message);
+  check('…at most once a day for each client', (await O.noteRefusedAttempt(db9, 't1', { clientId: 'rob', name: 'Rob Vance', level: 'not_booked', matchedBy: 'record' }, NOW + 3600e3)) === 0);
+  const db10 = await setup(); for (const [id, role] of [['own', 'owner'], ['desk', 'front_desk'], ['tech', 'staff']]) await db10.doc(`${T}/staff/${id}`).set({ role, isActive: true });
+  await O.noteRefusedAttempt(db10, 't1', { clientId: 'rob', name: 'Rob Vance', level: 'desk_only', matchedBy: 'record', startIso: '2026-12-04T16:00:00Z', service: 'Pedicure' }, NOW);
+  const nt10 = (await db10.collection(`${T}/notifications`).get()).docs.map((d: any) => d.data());
+  check('front desk only: the front desk is told too, with the deposit reminder', nt10.length === 2 && nt10.some((x: any) => x.userId === 'desk') && /Rob books through the front desk only, so they were asked to call\. A deposit is required when you book them\./.test(nt10[0]?.message || ''), nt10.map((x: any) => x.message));
+  const bookSrc = src('app/api/appointments/book/route.ts');
+  check('the booking route says it professionally, with the business’s number, and records the attempt', /We’re sorry, we’re unable to complete this booking online\. Please contact us directly\$\{tenant\.phone/.test(bookSrc) && (bookSrc.match(/attempt: /g) || []).length === 4 && /noteRefusedAttempt\(db, String\(tenantId\)/.test(bookSrc));
+
+  console.log('What the front desk sees');
+  const tagged = ['components/clients/ClientProfileParts.tsx', 'components/clients/ClientSnapshot.tsx', 'components/clients/ClientsList.tsx'].every((p) => /Front desk bookings only/.test(src(p)) && /Promotional messages paused/.test(src(p)));
+  check('the client header, snapshot and list show Front desk bookings only and Promotional messages paused (Not to be booked was already there)', tagged);
+  check('an appointment for a front desk only client says a deposit is required', /Front desk bookings only\. A deposit is required for every booking\./.test(src('components/planner/AppointmentDetailsSheet.tsx')));
+
   console.log('It holds everywhere');
   const book = src('app/api/appointments/book/route.ts');
   check('online booking: a desk-only client is turned away online (the team can still book them, with a deposit)', (book.match(/if \(!trust && clientRecord\?\.offboard\?\.level === 'desk_only'\)/g) || []).length === 2);
   check('the phone assistant takes their details for the team', /clientDoc\?\.offboard\?\.level === 'desk_only'/.test(src('lib/booking/create-booking.ts')) && /clientDoc\?\.offboard\?\.level === 'desk_only'/.test(src('app/api/voice/create-booking/route.ts')));
   check('automatic text replies go to a person', /offboard\?\.level === 'desk_only'\) return \{ replied: false/.test(src('lib/text-assist.ts')));
   check('gift card notes, the waitlist, the switch-over notice and the renter thank-you skip anyone stopped', ['lib/gift-cards.ts', 'lib/waitlist-server.ts', 'app/api/import/tell/route.ts', 'app/api/cron/reminders/route.ts'].every((p) => src(p).includes('noneOptional(')));
-  check('campaigns count those stopped separately', /skippedStopped\+\+/.test(src('lib/campaigns.ts')) && /stopped: 'you stopped offers to them'/.test(src('components/campaigns/AudienceList.tsx')));
+  check('campaigns count those stopped separately', /skippedStopped\+\+/.test(src('lib/campaigns.ts')) && /stopped: 'promotional messages are paused for them'/.test(src('components/campaigns/AudienceList.tsx')));
   const route = src('app/api/clients/offboard/route.ts'); const card = src('components/clients/StopBookingCard.tsx');
   check('managers and the owner only, on the server', /Only a manager or the owner can do this\./.test(route) && /\['owner', 'admin', 'manager'\]/.test(route));
   check('the card is on the client’s record for managers, and shows the note exactly as it goes', /isPrivacyManager && tenantId && <StopBookingCard/.test(src('app/(app)/clients/[id]/page.tsx')) && /noteFor\(f, choice\)/.test(card) && /summaryFor\(f, choice, first\)/.test(card));

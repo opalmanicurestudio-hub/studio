@@ -1310,6 +1310,7 @@ export const ReadinessBanner = ({ appointment, client, complianceInfo, hasDeposi
 
   const blockers = [
     hasBan && { level: 'banned', msg: `Banned — ${client?.banMessage || 'No service permitted'}` },
+    !hasBan && client?.offboard?.level === 'desk_only' && { level: 'warn', msg: 'Front desk bookings only. A deposit is required for every booking.' },
     hasDispute && { level: 'dispute', msg: `Open chargeback dispute on file — verify before service` },
     healthFormsPending && { level: 'danger', msg: `Health disclosure required: ${complianceInfo.healthPendingForms.map(f => f.title).join(', ')}` },
     hasAllergy && { level: 'allergy', msg: [client.allergyNotes ? `Allergy: ${client.allergyNotes}` : '', client.medicalNotes ? `Medical: ${client.medicalNotes}` : ''].filter(Boolean).join(' · ') },

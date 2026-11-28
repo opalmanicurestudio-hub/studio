@@ -27,6 +27,8 @@ export function ClientSnapshot({ client, appointments, services, activeMembershi
   let age: number | null = null; try { if (client.dob || client.birthday || client.dateOfBirth) age = differenceInYears(now, safe(client.dob || client.birthday || client.dateOfBirth)); } catch { /* fine */ }
   const flags: [string, 'warn' | 'info'][] = [];
   if (client.status === 'banned' || client.status === 'restricted') flags.push([client.status === 'banned' ? 'Not to be booked' : 'Restricted', 'warn']);
+  else if (client.offboard?.level === 'desk_only') flags.push(['Front desk bookings only', 'warn']);
+  if (client.offboard?.level === 'no_offers' || (client.offersPaused === true && !client.offboard?.level)) flags.push(['Promotional messages paused', 'info']);
   if (client.mergeSuggestedWith || client.duplicateUnderReview) flags.push(['Possible duplicate', 'warn']);
   if (client.guestOnly) flags.push(['Guest only (no contact details)', 'info']);
   if (age !== null && age < 18) flags.push([`Under 18 (${age})`, 'warn']);

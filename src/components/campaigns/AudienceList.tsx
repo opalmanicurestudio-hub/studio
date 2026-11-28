@@ -15,8 +15,8 @@ const REASON: Record<string, string> = {
   no_contact: 'no contact on file',
   unsubscribed: 'unsubscribed',
   monthly_cap: 'already had 4 marketing texts this month',
-  not_booked: 'not booked by you anymore',
-  stopped: 'you stopped offers to them',
+  not_booked: 'not to be booked',
+  stopped: 'promotional messages are paused for them',
   owes: 'has a balance to settle first',
   policy: 'more missed or canceled visits than you allow',
 };
