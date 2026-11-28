@@ -440,10 +440,14 @@ function overrunCases(appts: any[], now = new Date()) {
 
 /** The Needs-attention board: provider running late + today's cases. Fed the
  *  data by its host (the POS panel), so it shows exactly what the desk sees. */
-export function OpsBoard({ appts, staff, tenant, tenantId, role, uid }: { appts: any[]; staff: any[]; tenant: any; tenantId: string; role: string; uid?: string }) {
+export function OpsBoard({ appts, staff, tenant, tenantId, role, uid, focusId = null }: { appts: any[]; staff: any[]; tenant: any; tenantId: string; role: string; uid?: string; focusId?: string | null }) {
   // Asks to other providers have an answer time — move unanswered ones along while the desk is open.
   useEffect(() => { if (!tenantId) return; tickProviderAsks(tenantId, appts); const t = setInterval(() => tickProviderAsks(tenantId, appts), 60000); return () => clearInterval(t); }, [tenantId, appts]);
   const [view, setView] = useState<'attention' | 'all'>('attention');
+  // Opened from a card in Waiting on you: go to that case and mark it, once it's drawn.
+  useEffect(() => { if (!focusId) return; setView('attention');
+    const t = setTimeout(() => { const el = document.getElementById(`case-${focusId}`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus({ preventScroll: true }); } }, 150);
+    return () => clearTimeout(t); }, [focusId]);
   const staffById = useMemo(() => new Map((staff || []).map((s: any) => [s.id, s])), [staff]);
   const grace = Number(resolvePolicy(tenant).late.graceMinutes.value) || 0;
   const now = new Date();
@@ -473,11 +477,12 @@ export function OpsBoard({ appts, staff, tenant, tenantId, role, uid }: { appts:
       <CalloutRecords tenantId={tenantId} />
       {overrunCases(appts).map(({ a, ov }) => <OverrunPanel key={`ov-${a.id}`} tenant={tenant} tenantId={tenantId} role={role} inService={a} today={appts} overMin={ov.overMin} plannedEnd={ov.plannedEnd} providerName={staffById.get(a.staffId)?.name || null} />)}
       <div className="flex flex-wrap items-center gap-2">
-        {([['attention', `Needs attention · ${attention.length}`], ['all', 'All of today']] as const).map(([v, l]) => <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} className={`rounded-full border px-4 py-1.5 text-sm ${view === v ? 'bg-primary text-primary-foreground' : ''}`}>{l}</button>)}
-        {decisions > 0 && <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-800">{decisions} decision{decisions === 1 ? '' : 's'} needed</span>}
+        {([['attention', `Needs attention, ${attention.length}`], ['all', 'All of today']] as const).map(([v, l]) => <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} className={`h-11 rounded-full border px-4 text-sm ${view === v ? 'bg-primary text-primary-foreground' : ''}`}>{l}</button>)}
+        {decisions > 0 && <span className="rounded-full px-3 py-1 text-xs font-semibold" style={{ background: '#fff7ed', color: '#b45309' }}>{decisions} to decide</span>}
       </div>
       {shown.length === 0 ? <p className="rounded-3xl border bg-card p-8 text-center text-muted-foreground">{view === 'attention' ? 'No appointments need attention right now.' : 'No appointments today.'}</p> : (
-        <div className="grid gap-4">{shown.map(({ a, ops }) => <CaseCard key={a.id} a={a} ops={ops} tenant={tenant} tenantId={tenantId} staffById={staffById} next={nextFor(a)} role={role} uid={uid} freeOthers={freeFor(a)} />)}</div>
+        <div className="grid gap-4">{shown.map(({ a, ops }) => <div key={a.id} id={`case-${a.id}`} tabIndex={-1} className={`rounded-3xl outline-none ${focusId === a.id ? 'ring-2 ring-offset-2' : ''}`} style={focusId === a.id ? ({ '--tw-ring-color': '#b45309' } as React.CSSProperties) : undefined}>
+          <CaseCard a={a} ops={ops} tenant={tenant} tenantId={tenantId} staffById={staffById} next={nextFor(a)} role={role} uid={uid} freeOthers={freeFor(a)} /></div>)}</div>
       )}
     </div>
   );

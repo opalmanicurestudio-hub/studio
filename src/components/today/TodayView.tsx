@@ -93,6 +93,9 @@ function focusDay(from: HTMLElement | null) {
 export type Marks = { me: string; now: number; canTakeOver: boolean; claimOf: (id: string) => Claim | null; theirs: (id: string) => boolean;
   claim: (it: TodayItem) => Promise<string | null>; letGo: (it: TodayItem) => Promise<string | null>; snooze: (it: TodayItem, until: string) => Promise<string | null> };
 export const MarksContext = React.createContext<Marks | null>(null);
+/** A page that can open a link's place itself (the Front desk opening a case in Needs attention, rather than loading
+ *  itself again): return true to take the click. */
+export const OpenHereContext = React.createContext<((href: string) => boolean) | null>(null);
 
 /** Under a shared card: I’ll take it, or whose it is (with Let it go, or Take it over for a manager); and Later. */
 function CardMarks({ it }: { it: TodayItem }) {
@@ -176,8 +179,9 @@ function ConfirmAction({ a, run, onOpen }: { a: Extract<TodayAction, { kind: 'co
 
 /** A row of buttons of any of the three kinds. */
 export function Actions({ actions, run, onOpen }: { actions: TodayAction[]; run: Run; onOpen?: (open: boolean) => void }) {
+  const here = React.useContext(OpenHereContext);
   return <>{actions.map((a) => a.kind === 'link'
-    ? <Link key={`l:${a.href}:${a.label}`} href={a.href} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>{a.label}</Link>
+    ? <Link key={`l:${a.href}:${a.label}`} href={a.href} onClick={(ev) => { if (here && here(a.href)) ev.preventDefault(); }} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>{a.label}</Link>
     : a.kind === 'undo' ? <UndoAction key={`u:${a.label}`} a={a} run={run} /> : <ConfirmAction key={`c:${a.label}`} a={a} run={run} onOpen={onOpen} />)}</>;
 }
 

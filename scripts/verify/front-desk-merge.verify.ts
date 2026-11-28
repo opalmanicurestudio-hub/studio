@@ -25,7 +25,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('only for a business that takes bookings', /\{mode === 'desk' && books && <div className="mb-4"><Seg/.test(desk) && /const books = takesBookings\(e\.selectedTenant\);/.test(desk));
   check('the old Before the visit page and its notes open Coming up', /router\.replace\('\/pos\?tab=coming'\)/.test(old) && /q\.get\('tab'\) === 'coming'/.test(desk));
   check('the waitlist opens from the desk’s Tools', /books && \{ label: 'Waitlist', icon: 'clock'/.test(desk));
-  check('the same Waiting on you list as Today', /\{mode === 'desk' && <DeskNeedsYou \/>\}/.test(desk));
+  check('the same Waiting on you list as Today', /\{mode === 'desk' && <DeskNeedsYou openAttention=\{openAttention\} \/>\}/.test(desk));
 
   check('a renter’s visits stay on the renter’s own Before the visit, never the business’s desk', /const renterVisit = \(a: any\) => a\.isRenterBooking === true \|\| renters\.has\(String\(a\.renterProviderId \|\| a\.staffId \|\| ''\)\)/.test(btv) && /!renterVisit\(a\)/.test(btv));
   check('the 8 days move on at midnight on a desk left open, and nothing is read where the tab doesn’t show', /setDay\(new Date\(\)\.toDateString\(\)\)/.test(btv) && /on && firestore && tenantId \? query/.test(btv) && /useBeforeTheVisit\(books\)/.test(desk));
@@ -35,7 +35,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   const st = L.strandedItems([{ id: 'b1', status: 'pending', createdAt: new Date(nowMs - 3600e3).toISOString() }, { id: 'b2', status: 'pending', createdAt: new Date(nowMs - 5 * 60000).toISOString() }, { id: 'b3', status: 'pending', createdAt: new Date(nowMs - 4 * 86400e3).toISOString() }], nowMs);
   check('online bookings that never reached the calendar are a card in Waiting on you, to the requests page', st.length === 1 && st[0].title === 'An online booking needs an answer' && (st[0].action as any).href === '/appointments/requests' && /strandedItems\(\(w\.stranded \|\| \[\]\) as any\[\], now\)/.test(src('components/today/useNeedsYou.ts')));
 
-  check('a device signed in with a team PIN doesn’t try the reads the rules keep for full accounts', /const fullAccount = !viaPortal;/.test(src('components/today/useNeedsYou.ts')) && /isManager && fullAccount, isManager && !solo, seesAll && fullAccount\)/.test(src('components/today/useNeedsYou.ts')));
+  check('a device signed in with a team PIN doesn’t try the reads the rules keep for full accounts', /const fullAccount = !viaPortal;/.test(src('components/today/useNeedsYou.ts')) && /isManager && fullAccount, isManager && !solo, seesAll && fullAccount, seesAll && !screen\)/.test(src('components/today/useNeedsYou.ts')));
 
   console.log('Coming up in plain words');
   const ui = btv.split('\n').filter((l) => !/^\s*(\/\/|\/\*\*|\*)/.test(l)).join('\n');

@@ -1,21 +1,32 @@
 'use client';
 // src/components/pos/desk/DeskNeedsYou.tsx — WHAT WAITS ON YOU, on the Front desk (design board L: "One Needs you list
 // for Today and the Front desk"). The same list as on Today (components/today/useNeedsYou): the same cards, the same
-// buttons, whose it is and Later. A card cleared here is cleared on Today, and the other way around.
+// buttons, whose it is and Later. A card cleared here is cleared on Today, and the other way around. What Needs
+// attention listed is here too (lib/desk-attention): a case's Decide opens it in Needs attention on this page.
 import * as React from 'react';
 import { useNeedsYou } from '@/components/today/useNeedsYou';
-import { NeedsYou, MarksContext } from '@/components/today/TodayView';
+import { NeedsYou, MarksContext, OpenHereContext } from '@/components/today/TodayView';
 
-export function DeskNeedsYou() {
+/** `openAttention` opens Needs attention, at one case when given its visit's id. */
+export function DeskNeedsYou({ openAttention }: { openAttention: (caseId: string | null) => void }) {
   const ny = useNeedsYou('front desk');
   // A later start to tell stays in the running-behind strip above, which shows it with the rest of the delay.
   const items = React.useMemo(() => ny.items.filter((it) => !it.id.startsWith('delay_')), [ny.items]);
+  const openHere = React.useCallback((href: string) => {
+    let u: URL; try { u = new URL(href, 'https://desk.local'); } catch { return false; }
+    if (u.pathname !== '/pos') return false;
+    const c = u.searchParams.get('case'); if (c) { openAttention(c); return true; }
+    if (u.searchParams.get('attention') === '1') { openAttention(null); return true; }
+    return false;
+  }, [openAttention]);
   if (!items.length) return null;
   return (
     <MarksContext.Provider value={ny.marksCtx}>
-      <div className="mb-5">
-        <NeedsYou items={items} pick="all" later={null} run={ny.run} empty="Nothing is waiting on you." />
-      </div>
+      <OpenHereContext.Provider value={openHere}>
+        <div className="mb-5">
+          <NeedsYou items={items} pick="all" later={null} run={ny.run} empty="Nothing is waiting on you." />
+        </div>
+      </OpenHereContext.Provider>
     </MarksContext.Provider>
   );
 }

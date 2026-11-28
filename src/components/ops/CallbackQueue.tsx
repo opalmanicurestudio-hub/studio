@@ -7,6 +7,7 @@ import * as React from 'react';
 import { collection, query, where } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { useCollection, useFirebase, useMemoFirebase } from '@/firebase';
+import { callbackOverdue } from '@/lib/desk-attention';
 
 async function post(body: any) {
   const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
@@ -21,7 +22,7 @@ export function usePendingCallbacks(tenantId?: string | null) {
   return data || [];
 }
 /** How many are overdue (for the Needs attention badge). */
-export const overdueCallbacks = (list: any[], now = Date.now()) => list.filter((d) => d.dueAt && Date.parse(d.dueAt) < now).length;   // past a promise or a target
+export const overdueCallbacks = (list: any[], now = Date.now()) => list.filter((d) => callbackOverdue(d, now)).length;   // past a promise or a target (lib/desk-attention)
 
 const OUTCOMES: [string, string][] = [['booked', 'Booked'], ['answered', 'Answered their question'], ['no_answer', 'Couldn’t reach them'], ['declined', 'Not interested'], ['other', 'Something else']];
 const hm = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

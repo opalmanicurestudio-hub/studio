@@ -51,7 +51,7 @@ import { LeftOpen, useLeftOpen } from '@/components/ops/LeftOpen';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { useClientScreen, ClientScreenPanel } from '@/components/pos/ClientScreen';
 import { TodaysSales } from '@/components/pos/desk/TodaysSales';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCompletedVisitCounts } from '@/hooks/use-appointments';
 import { getAuth } from 'firebase/auth';
 import { LayoutGroup, motion } from 'framer-motion';
@@ -114,8 +114,13 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [payFor, setPayFor] = useState<any>(null); // arrived — payment required
   // Operations lives here: today's cases that need attention (late, overdue, payment, provider delays, offers).
+  // Its cases and follow-ups are cards in Waiting on you (lib/desk-attention); a card's button opens it here, at that
+  // case. /pos?attention=1 opens it, and /pos?case=<visit> opens it at one case (from Today).
   const [attnOpen, setAttnOpen] = useState(false);
-  useEffect(() => { try { if (new URLSearchParams(window.location.search).get('attention') === '1') setAttnOpen(true); } catch { /* ignore */ } }, []);
+  const [focusCase, setFocusCase] = useState<string | null>(null);
+  const openAttention = useCallback((caseId: string | null) => { setFocusCase(caseId); setAttnOpen(true); }, []);
+  useEffect(() => { try { const q = new URLSearchParams(window.location.search); const c = q.get('case');
+    if (q.get('attention') === '1' || c) { openAttention(c || null); q.delete('attention'); q.delete('case'); const rest = q.toString(); window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`); } } catch { /* ignore */ } }, [openAttention]);
   const todaysAppts = useMemo(() => { const d = new Date().toDateString(); return (e.appointmentsFromInventory || []).filter((a: any) => { const t = toDate(a.startTime); return t && t.toDateString() === d; }); }, [e.appointmentsFromInventory]);
   const opsBase = opsAttentionCount(todaysAppts, e.selectedTenant);
   const callbacks = usePendingCallbacks(e.tenantId);                       // overdue call-backs count too
@@ -724,6 +729,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     </section>
   );
   const toolItems = [
+    // Needs attention moved here from the top bar: what it lists that waits on someone is in Waiting on you (board L).
+    { label: 'Needs attention', icon: 'alert', count: opsCount.attention, hint: opsCount.decisions ? `${opsCount.decisions} to decide, with today’s refunds, calls and call-backs` : 'Today’s cases, refunds, calls and call-backs', onSelect: () => openAttention(null) },
     // The waitlist opens from here now that Appointments is just the Calendar and the Front desk (design board L).
     books && { label: 'Waitlist', icon: 'clock', hint: 'Who is waiting for a time, and adding someone', onSelect: () => { window.location.href = '/waitlist'; } },
     { label: 'Log a call', icon: 'phone', onSelect: () => setLogCallOpen(true) },
@@ -741,7 +748,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     { label: 'Till', icon: 'till', onSelect: () => e.setIsTillManagementOpen(true) },
     ...moreTabs.map(([k, l]) => ({ label: l, icon: k === 'team' ? 'users' : k === 'spaces' ? 'home' : 'list', onSelect: () => { setMoreTab(k as any); setMoreOpen(true); } })),
   ];
-  const toolCount = (Number(openCount(assistItems)) || 0) + readyToRun.length + hk.tasks.length + kitsToClean + ((allResources || []).length ? Number(needsAttention(stationRows)) || 0 : 0);
+  const toolCount = (Number(opsCount.attention) || 0) + (Number(openCount(assistItems)) || 0) + readyToRun.length + hk.tasks.length + kitsToClean + ((allResources || []).length ? Number(needsAttention(stationRows)) || 0 : 0);
   const readyIds: string[] = Array.from(e.selectedAppointmentIds || []);
   // Phones: the view switch lives in Tools, and Walk-in / Book / Sell / Scan sit in a bar at the bottom, in thumb reach.
   const menuItems = phone && mode === 'desk' ? [...views.filter(([k]) => k !== shown).map(([k, l]) => ({ label: `Show as ${l}`, icon: k === 'day' ? 'list' : k === 'lanes' ? 'columns' : k === 'stations' ? 'users' : k === 'mix' ? 'grid' : 'clock', onSelect: () => pickView(k) })), ...toolItems] : toolItems;
@@ -761,7 +768,6 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
             {places.length > 1 && <Menu label="Location" width={240} trigger={<><Icon name="home" size={16} />{loc ? (places.find((p: any) => p.id === loc)?.name || 'Location') : 'All locations'}</>}
               items={[{ label: 'All locations', icon: loc ? 'grid' : 'check', onSelect: () => pickLoc('') }, ...places.map((p: any) => ({ label: p.name || 'Location', icon: loc === p.id ? 'check' : 'home', onSelect: () => pickLoc(p.id) }))]} />}
             {mode === 'desk' && !phone && <Seg label="View" value={shown} onChange={pickView} options={views} />}
-            <Btn quiet={!opsCount.attention && !opsCount.decisions} onClick={() => setAttnOpen(true)} label={opsCount.decisions ? `Needs a decision, ${opsCount.decisions}` : `Needs attention${opsCount.attention ? `, ${opsCount.attention}` : ''}`}><Icon name="alert" size={16} />{phone ? (opsCount.decisions || opsCount.attention || null) : opsCount.decisions ? `Needs a decision · ${opsCount.decisions}` : `Needs attention${opsCount.attention ? ` · ${opsCount.attention}` : ''}`}</Btn>
             {mode === 'desk' && readyIds.length > 0 && <Btn onClick={() => setCheckoutOpen(true)}><Icon name="card" size={16} />Checkout · {readyIds.length}</Btn>}
             <ThemeSwitch />
             <Menu label="More tools" width={290} items={menuItems} trigger={<><Icon name="grid" size={16} />{phone ? null : 'Tools'}{toolCount > 0 && <span className="rounded-full px-1.5 text-[11px] tabular-nums" style={{ background: 'color-mix(in srgb, var(--warn) 14%, transparent)', color: 'var(--warn)' }}>{toolCount}</span>}</>} />
@@ -791,7 +797,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
           onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />
-        {mode === 'desk' && <DeskNeedsYou />}
+        {mode === 'desk' && <DeskNeedsYou openAttention={openAttention} />}
         {mode === 'desk' && shown !== 'day' && <section aria-label="Today" className="mb-4">
           <button type="button" onClick={toggleToday} aria-expanded={todayOpen} className="mb-2 text-[13px] font-semibold" style={{ color: 'var(--muted)' }}><span className="inline-flex items-center gap-1">Today<Icon name="chevron" size={14} className={`transition-transform ${todayOpen ? '-rotate-90' : 'rotate-90'}`} /></span></button>
           {todayOpen && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{([
@@ -867,9 +873,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       <Drawer accent={accent} open={rentOpen} onClose={() => setRentOpen(false)} title="Collect rent"><CollectRent tenantId={e.tenantId} onTake={(x) => { e.setSelectedClientId?.(x.clientId); e.addRentToCart?.({ renterId: x.renterId, name: x.name, amount: x.amount }); setRentOpen(false); setMode('desk'); setCheckoutOpen(true); }} /></Drawer>
       <Drawer accent={accent} open={walkInOpen} onClose={() => setWalkInOpen(false)} title="Add a walk-in"><AddWalkIn tenantId={e.tenantId} tenant={tenant} services={e.services || []} staff={staffList} locationId={loc || null} onDone={() => setWalkInOpen(false)} /></Drawer>
       <Drawer accent={accent} open={screenOpen} onClose={() => setScreenOpen(false)} title="Client screen"><ClientScreenPanel tenantId={e.tenantId} /></Drawer>
-      <Drawer accent={accent} open={attnOpen} onClose={() => setAttnOpen(false)} title="Needs attention">
-        {attnOpen && leftOpen.length > 0 && <section aria-label="Left open from earlier days" className="mb-5 space-y-2"><p className="text-[16px] font-bold">Left open from earlier days · {leftOpen.length}</p><LeftOpen firestore={e.firestore} tenantId={e.tenantId} items={leftOpen} staff={e.staff || []} who={e.currentUser?.displayName || 'Front desk'} /></section>}
-        {attnOpen && <OpsBoard appts={todaysAppts} staff={(e.staff || []).filter((s: any) => s.isActive !== false)} tenant={e.selectedTenant} tenantId={e.tenantId} role={e.role} uid={e.currentUser?.uid} />}
+      <Drawer accent={accent} open={attnOpen} onClose={() => { setAttnOpen(false); setFocusCase(null); }} title="Needs attention">
+        {attnOpen && leftOpen.length > 0 && <section aria-label="Left open from earlier days" className="mb-5 space-y-2"><p className="text-[16px] font-bold">Left open from earlier days, {leftOpen.length}</p><LeftOpen firestore={e.firestore} tenantId={e.tenantId} items={leftOpen} staff={e.staff || []} who={e.currentUser?.displayName || 'Front desk'} /></section>}
+        {attnOpen && <OpsBoard appts={todaysAppts} staff={(e.staff || []).filter((s: any) => s.isActive !== false)} tenant={e.selectedTenant} tenantId={e.tenantId} role={e.role} uid={e.currentUser?.uid} focusId={focusCase} />}
       </Drawer>
       <DeskCancel e={e} accent={accent} onReschedule={(a: any) => setMoveAppt(a)} onOfferSlot={() => { setMoreTab('waitlist'); setMoreOpen(true); }} />
       <Drawer accent={accent} open={!!about} onClose={() => setAbout(null)} title="About this entry">

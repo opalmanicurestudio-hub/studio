@@ -9,6 +9,7 @@ import { DESK_CSS, Btn, Seg, deskAccent } from '@/components/pos/desk/kit';
 import { callbackReasonsFor } from '@/lib/callback-reasons';
 import { useClientSearch, useDebounced } from '@/hooks/use-clients';
 import { pageAccent } from '@/lib/studio-page';
+import { callNeedsAttention } from '@/lib/desk-attention';
 
 async function callsPost(body: any) {
   const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
@@ -30,8 +31,7 @@ export function useOpenCalls(tenantId?: string | null) {
   return { calls: calls || [], voice: voice || [] };
 }
 /** What counts on the Needs attention badge: urgent, overdue actions, messages nobody has acknowledged. */
-export const callsNeedingAttention = (calls: any[], now = Date.now()) => calls.filter((c) => c.outcome === 'urgent'
-  || (c.outcome === 'action' && c.dueAt && Date.parse(c.dueAt) < now) || (c.ackNeeded && !(c.recipients || []).some((r: any) => r.ackedAt)) || !!c.handedBackAt).length;
+export const callsNeedingAttention = (calls: any[], now = Date.now()) => calls.filter((c) => callNeedsAttention(c, now)).length;   // lib/desk-attention
 
 export function LogCallSheet({ open, onClose, tenantId, tenant, clients, staff, appointments, uid }: {
   open: boolean; onClose: () => void; tenantId: string; tenant: any; clients: any[]; staff: any[]; appointments: any[]; uid?: string | null;
