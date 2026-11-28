@@ -11,7 +11,8 @@ import { useTenant } from '@/context/TenantContext';
 import { klairSettings } from '@/lib/klair';
 import { openVisit } from '@/lib/visit-client';
 
-export function openKlair(ctx?: { appointmentId?: string; clientName?: string }) { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('cf:klair', { detail: ctx || {} })); }
+/** `text`: asked straight away (Ask Klair, or find anything: components/shared/AppSearch). */
+export function openKlair(ctx?: { appointmentId?: string; clientName?: string; text?: string }) { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('cf:klair', { detail: ctx || {} })); }
 
 type Res = any;
 const MINT = '#7fd1a5', AMBER = '#f0b35a', INK = '#16171a', MUTED = '#6d7075', SOFT = '#f5f5f7';
@@ -31,7 +32,10 @@ export function KlairHost() {
   const viaVoice = React.useRef(false); const rec = React.useRef<any>(null);
   const [wide, setWide] = React.useState(false);
   React.useEffect(() => { const m = window.matchMedia('(min-width: 1024px)'); const f = () => setWide(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
-  React.useEffect(() => { const h = (e: any) => { setCtx(e?.detail?.appointmentId ? e.detail : null); setRes(null); setErr(''); setText(''); setOpen(true); }; window.addEventListener('cf:klair', h); return () => window.removeEventListener('cf:klair', h); }, []);
+  // (Something to ask as she opens: kept as a new value each time, so it's asked even when she was already open.)
+  const [pendingAsk, setPendingAsk] = React.useState<{ q: string; at: number } | null>(null);
+  React.useEffect(() => { const h = (e: any) => { setCtx(e?.detail?.appointmentId ? e.detail : null); setRes(null); setErr(''); setText(''); viaVoice.current = false;
+    const q = typeof e?.detail?.text === 'string' && e.detail.text.trim() ? e.detail.text.trim().slice(0, 300) : null; setPendingAsk(q ? { q, at: Date.now() } : null); setOpen(true); }; window.addEventListener('cf:klair', h); return () => window.removeEventListener('cf:klair', h); }, []);
   React.useEffect(() => { if (!open) { try { rec.current?.stop?.(); } catch { /* fine */ } setListening(false); try { window.speechSynthesis?.cancel(); } catch { /* fine */ } } }, [open]);
 
   const speak = (line?: string | null) => { if (!line || !viaVoice.current || !K.speak) return; try { const u = new SpeechSynthesisUtterance(line); const vs = window.speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
@@ -43,6 +47,8 @@ export function KlairHost() {
       if (r?.ok === false) { setErr(r.error || 'That didn’t work.'); return; } setRes(r); speak(r.say); }
     catch { setErr('No connection. Try again.'); } finally { setBusy(false); } };
   const ask = (q: string) => { const s = q.trim(); if (!s) return; setText(s); setInterim(''); void post({ action: 'ask', text: s, context: ctx?.appointmentId ? { appointmentId: ctx.appointmentId } : undefined }); };
+  // (Opened with something to ask: asked once she's open.)
+  React.useEffect(() => { if (open && pendingAsk) { const q = pendingAsk.q; setPendingAsk(null); ask(q); } }, [open, pendingAsk]); // eslint-disable-line react-hooks/exhaustive-deps
   const listen = () => {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition; if (!SR) { setErr('Talking isn’t available in this browser. Type instead.'); return; }
     if (listening) { try { rec.current?.stop(); } catch { /* fine */ } return; }
