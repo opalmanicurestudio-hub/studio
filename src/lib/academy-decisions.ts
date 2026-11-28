@@ -264,13 +264,19 @@ export async function admissionsDaily(originFor: (t: any) => string) {
 }
 
 /** Counts for the school's "today" list. */
-export function homeCounts(A: any[]) {
-  const now = Date.now();
+/** Which admissions each of the Academy home's admissions counts holds (by id, for Today's cards: a new one is a new
+ *  card). `A` carries each admission's id. */
+export function homeIds(A: any[]) {
+  const now = Date.now(); const id = (a: any) => String(a?.id || '');
   return {
-    interviewChanges: A.filter((a) => a.interview?.status === 'reschedule_requested').length,
-    reviewsWaiting: A.filter((a) => a.stage === 'review' || a.stage === 'documents').length,
-    offersExpiring: A.filter((a) => a.stage === 'offer' && a.offer?.expiresAt && Date.parse(a.offer.expiresAt) - now < 2 * DAY).length,
-    stalledInquiries: A.filter((a) => ['inquiry', 'tour'].includes(a.stage) && now - (Date.parse(a.updatedAt || a.createdAt || '') || now) > 3 * DAY).length,
-    waitlist: A.filter((a) => a.stage === 'waitlist').length,
+    interviewChanges: A.filter((a) => a.interview?.status === 'reschedule_requested').map(id),
+    reviewsWaiting: A.filter((a) => a.stage === 'review' || a.stage === 'documents').map(id),
+    offersExpiring: A.filter((a) => a.stage === 'offer' && a.offer?.expiresAt && Date.parse(a.offer.expiresAt) - now < 2 * DAY).map(id),
+    stalledInquiries: A.filter((a) => ['inquiry', 'tour'].includes(a.stage) && now - (Date.parse(a.updatedAt || a.createdAt || '') || now) > 3 * DAY).map(id),
+    waitlist: A.filter((a) => a.stage === 'waitlist').map(id),
   };
+}
+export function homeCounts(A: any[]) {
+  const x = homeIds(A);
+  return { interviewChanges: x.interviewChanges.length, reviewsWaiting: x.reviewsWaiting.length, offersExpiring: x.offersExpiring.length, stalledInquiries: x.stalledInquiries.length, waitlist: x.waitlist.length };
 }

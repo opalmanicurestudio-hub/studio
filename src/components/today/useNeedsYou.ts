@@ -22,6 +22,7 @@ import { isSolo } from '@/lib/today-solo';
 import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { shopItems } from '@/lib/today-shop';
 import { moneyItems } from '@/lib/today-money';
+import { academyItems } from '@/lib/today-academy';
 import { openCheckOf } from '@/lib/money-needs';
 import { ACTIVE_STAGES } from '@/lib/orders-view';
 import { moduleEnabled } from '@/lib/modules';
@@ -40,7 +41,7 @@ const safeDate = (val: any): Date => { if (!val) return new Date(); if (val inst
 
 /** What a manager's Today reads besides visits: the team, rentals and tasks, notes for them, cases and opportunities. */
 export function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean, seesAll = false, bookings = false, desk = false, shop = false,
-  money: { on: boolean; owner: boolean; payroll: boolean; manager: boolean } = { on: false, owner: false, payroll: false, manager: false }) {
+  money: { on: boolean; owner: boolean; payroll: boolean; manager: boolean } = { on: false, owner: false, payroll: false, manager: false }, academy = false) {
   const { firestore } = useFirebase();
   const col = (name: string, ...q: any[]) => (firestore && tenantId ? (q.length ? query(collection(firestore, `tenants/${tenantId}/${name}`), ...q) : collection(firestore, `tenants/${tenantId}/${name}`)) : null);
   const m = isManager;
@@ -100,6 +101,17 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
     openChecks: (pendingChecks || []).map((pc: any) => { const c = openCheckOf(pc, Date.now()); return c ? { id: String(pc.id), ...c } : null; }).filter(Boolean) as { id: string; name: string; cents: number }[],
     payroll: payDrafts?.[0] ? { id: String(payDrafts[0].id), gross: Number(payDrafts[0].grossTotal) || 0, from: String(payDrafts[0].periodStart || ''), to: String(payDrafts[0].periodEnd || '') } : null,
   } : null), [mOn, bankWaiting, taxReminder, pendingChecks, payDrafts, mTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The Academy (design board F): the Academy home's own counts (api/academy/school 'today', kept five minutes on the
+  // server), for a licensed school's owners, managers and instructors. Read every ten minutes while the page is in view.
+  const [school, setSchool] = React.useState<{ school: any; sig: Record<string, string> } | null>(null);
+  React.useEffect(() => {
+    if (!tenantId || !academy) { setSchool(null); return; } let live = true; let last = 0;
+    const load = () => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return; last = Date.now();
+      payPost('/api/academy/school', { tenantId, action: 'today' }).then((r: any) => { if (live) setSchool(r?.ok && r.mode === 'school' && r.school ? { school: r.school, sig: r.sig || {} } : null); }).catch(() => {}); };
+    const back = () => { if (document.visibilityState === 'visible' && Date.now() - last > 10 * 60000) load(); };
+    load(); const id = setInterval(load, 10 * 60000); document.addEventListener('visibilitychange', back);
+    return () => { live = false; clearInterval(id); document.removeEventListener('visibilitychange', back); };
+  }, [tenantId, academy]);
   const { data: notes } = useCollection<any>(useMemoFirebase(() => (staffId ? col('notifications', where('userId', '==', staffId), where('read', '==', false), limit(30)) : null), [firestore, tenantId, staffId]));
   // Opportunities are read by the server only (api/opportunities, which already shows each person theirs).
   const [opps, setOpps] = React.useState<any[]>([]);
@@ -116,7 +128,7 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
     void load(); const id = setInterval(load, 60000); return () => { live = false; clearInterval(id); };
   }, [tenantId, seesAll, gapsTick]);
   const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
-  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData]);
+  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school]);
 }
 
 /** Who you are here, today's visits, and everything that waits on you, with the buttons' work. `via` names the page in
@@ -150,7 +162,9 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   const moneyOn = fullAccount && !screen && can(selectedTenant, { role, isOwner: isOwnerHere }, 'money.view');
   const moneyFlags = useMemo(() => ({ on: moneyOn, owner: moneyOn && isOwnerHere, payroll: moneyOn && (isManager || can(selectedTenant, { role, isOwner: isOwnerHere }, 'money.payroll')), manager: moneyOn && isManager }),
     [moneyOn, isOwnerHere, isManager, selectedTenant, role]);
-  const waitingData = useWaiting(tenantId, staffId || null, isManager && fullAccount, isManager && !solo, seesAll && fullAccount, seesAll && !screen, shopper, moneyFlags);
+  // The Academy's cards: a licensed school's owners, managers and instructors (who the Academy's own home is for).
+  const academyOn = !screen && moduleEnabled(selectedTenant, 'academy') && (selectedTenant as any)?.academy?.mode === 'school' && (isManager || role.toLowerCase() === 'instructor');
+  const waitingData = useWaiting(tenantId, staffId || null, isManager && fullAccount, isManager && !solo, seesAll && fullAccount, seesAll && !screen, shopper, moneyFlags, academyOn);
 
   // Today's visits and the week ahead: all this page draws from the year the window holds. A renter's are the renter's.
   const visits = useMemo(() => {
@@ -182,6 +196,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...gapItems((w.gaps || []) as any[]),
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
+      ...academyItems(w.school?.school, w.school?.sig),
       ...(w.moneyData ? moneyItems({ ...w.moneyData, billInstances: (billInstances || []) as any[], billDefinitions: (billDefinitions || []) as any[] }, nowD) : []),
       ...(w.shopData ? shopItems(w.shopData, now, { retailSettings: (selectedTenant as any)?.retailSettings, timeZone: tenantTimeZone(selectedTenant) }) : []),
       ...(seesAll ? followUpItems({ callbacks: (w.callbacks || []) as any[], calls: (w.calls || []) as any[], leftOpen: (w.leftOpen || []) as any[] }, now) : []),

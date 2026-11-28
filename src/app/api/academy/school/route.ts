@@ -10,9 +10,11 @@
 //   progress        { enrollmentId } hours + service requirements
 //   clinic-queue    { date? }        student-salon appointments for a day
 //   checkoff        { appointmentId, scores[], notes, photoBefore?, photoAfter?, redo? }
+//   home            the Academy home: what needs you today, this month, getting started
+//   today           what needs you today alone, for Today's cards (lib/today-academy), kept five minutes
 // Instructors can use roster, progress, clinic-queue and checkoff.
 
-import { homeCounts } from '@/lib/academy-decisions';
+import { homeCounts, homeIds } from '@/lib/academy-decisions';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -47,45 +49,30 @@ export async function POST(req: NextRequest) {
         services: svcs.docs.map((d: any) => { const s = d.data() as any; return { id: d.id, name: s.name, price: s.price ?? null, duration: s.duration ?? s.durationMinutes ?? null, isActive: s.isActive !== false }; }).filter((s: any) => s.isActive).sort((a: any, c: any) => String(a.name).localeCompare(String(c.name))) });
     }
 
+    // ── Today: the home's counts for Today's cards (lib/today-academy), each with a short signature of what it holds, so
+    // a new one is a new card. Kept for five minutes per business (one for leads, one for instructors), since Today and
+    // the front desk ask on every open device. Null outside a licensed school.
+    if (b.action === 'today') {
+      const tdoc = ((await db.doc(`tenants/${tenantId}`).get()).data() as any) || {};
+      if ((tdoc.academy?.mode || 'courses') !== 'school') return NextResponse.json({ ok: true, mode: tdoc.academy?.mode || 'courses', school: null, sig: {} });
+      const ref = db.doc(`tenants/${tenantId}/private/academyToday`); const k = isLead ? 'lead' : 'instructor';
+      const kept: any = ((await ref.get()).data() as any)?.[k];
+      if (kept?.at && Date.now() - Date.parse(kept.at) < 5 * 60000) return NextResponse.json({ ok: true, mode: 'school', school: kept.school, sig: kept.sig || {} });
+      const fresh = await schoolNeeds(db, tenantId, isLead);
+      await ref.set({ [k]: { at: new Date().toISOString(), school: fresh.school, sig: fresh.sig } }, { merge: true });
+      return NextResponse.json({ ok: true, mode: 'school', ...fresh });
+    }
+
     // ── Home: what needs attention, in one call ──
     if (b.action === 'home') {
       const T = `tenants/${tenantId}`;
       const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
-      const today = new Date().toISOString().slice(0, 10);
       const tdoc = ((await db.doc(T).get()).data() as any) || {};
       const mode = tdoc.academy?.mode || 'courses';
       const [courses, enr] = await Promise.all([db.collection(`${T}/courses`).limit(300).get(), db.collection(`${T}/enrollments`).where('createdAt', '>=', month.toISOString()).limit(5000).get()]);
       const out: any = { mode, name: tdoc.name || '', courses: { total: courses.size, published: courses.docs.filter((d: any) => (d.data() as any).status === 'published').length },
         month: { enrolments: enr.size, revenueCents: enr.docs.reduce((n: number, d: any) => n + ((d.data() as any).paidCents || 0), 0) } };
-      if (mode === 'school') {
-        const [adm, att, risk, threads, plans, progs, students, appts, forms] = await Promise.all([
-          isLead ? db.collection(`${T}/admissions`).limit(3000).get() : Promise.resolve(null),
-          db.collection(`${T}/attendance`).where('status', 'in', ['open', 'flagged', 'pending']).limit(1000).get(),
-          db.collection(`${T}/programEnrollments`).where('status', '==', 'active').limit(3000).get(),
-          db.collection(`${T}/academyThreads`).limit(1000).get(),
-          isLead ? db.collection(`${T}/tuitionPlans`).where('status', '==', 'past_due').limit(1000).get() : Promise.resolve(null),
-          db.collection(`${T}/programs`).limit(100).get(),
-          db.collection(`${T}/staff`).where('isStudent', '==', true).limit(2000).get(),
-          db.collection(`${T}/appointments`).where('startTime', '>=', new Date(`${today}T00:00:00`).toISOString()).where('startTime', '<', new Date(new Date(`${today}T00:00:00`).getTime() + 86400000).toISOString()).limit(2000).get(),
-          isLead ? db.collection(`${T}/boardForms`).where('status', '==', 'due').limit(500).get() : Promise.resolve(null),
-        ]);
-        const A = adm ? adm.docs.map((d: any) => d.data() as any) : [];
-        const studentIds = new Set(students.docs.map((d: any) => d.id));
-        const P = att.docs.map((d: any) => d.data() as any);
-        const R = risk.docs.map((d: any) => d.data() as any);
-        out.school = {
-          programs: progs.size, activeStudents: R.length,
-          newInquiries: A.filter((a: any) => a.stage === 'inquiry').length,
-          docsToCheck: A.reduce((n: number, a: any) => n + Object.values(a.documents || {}).filter((x: any) => x.status === 'submitted').length, 0),
-          toCountersign: A.filter((a: any) => a.agreement?.signedAt && !a.agreement?.countersignedBy).length, ...homeCounts(A),
-          checkoffsToday: appts.docs.map((d: any) => d.data() as any).filter((a: any) => studentIds.has(a.staffId) && !a.clinicCheckoff?.signedOff && !['cancelled', 'declined', 'no_show'].includes(a.status)).length,
-          onFloor: P.filter((p: any) => p.status === 'open').length, attendanceToFix: P.filter((p: any) => p.status === 'flagged' || p.status === 'pending').length,
-          atRisk: R.filter((e: any) => e.risk?.level === 'high').length, watch: R.filter((e: any) => e.risk?.level === 'watch').length,
-          unread: threads.docs.reduce((n: number, d: any) => n + ((d.data() as any).unreadSchool || 0), 0),
-          tuitionLate: plans ? plans.size : null, isLead,
-          formsDue: forms ? forms.docs.filter((x: any) => new Date((x.data() as any).dueAt).getTime() < Date.now() + 5 * 86400000).length : null,
-        };
-      }
+      if (mode === 'school') out.school = (await schoolNeeds(db, tenantId, isLead)).school;
       return NextResponse.json({ ok: true, ...out });
     }
 
@@ -296,4 +283,52 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 });
   }
+}
+
+/** A short signature of a list of ids, so a card's id changes with what it holds. */
+const sigOf = (ids: string[]) => { let h = 5381; for (const c of [...ids].sort().join('|')) h = ((h << 5) + h + c.charCodeAt(0)) >>> 0; return ids.length ? `${ids.length}${h.toString(36)}` : ''; };
+
+/** What needs someone at a licensed school (the Academy home's "What needs you today" and Today's cards), and a
+ *  signature of what each count holds. Owners and managers also get admissions, board forms and tuition (isLead). */
+async function schoolNeeds(db: any, tenantId: string, isLead: boolean): Promise<{ school: any; sig: Record<string, string> }> {
+  const T = `tenants/${tenantId}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const [adm, att, risk, threads, plans, progs, students, appts, forms] = await Promise.all([
+    isLead ? db.collection(`${T}/admissions`).limit(3000).get() : Promise.resolve(null),
+    db.collection(`${T}/attendance`).where('status', 'in', ['open', 'flagged', 'pending']).limit(1000).get(),
+    db.collection(`${T}/programEnrollments`).where('status', '==', 'active').limit(3000).get(),
+    db.collection(`${T}/academyThreads`).limit(1000).get(),
+    isLead ? db.collection(`${T}/tuitionPlans`).where('status', '==', 'past_due').limit(1000).get() : Promise.resolve(null),
+    db.collection(`${T}/programs`).limit(100).get(),
+    db.collection(`${T}/staff`).where('isStudent', '==', true).limit(2000).get(),
+    db.collection(`${T}/appointments`).where('startTime', '>=', new Date(`${today}T00:00:00`).toISOString()).where('startTime', '<', new Date(new Date(`${today}T00:00:00`).getTime() + 86400000).toISOString()).limit(2000).get(),
+    isLead ? db.collection(`${T}/boardForms`).where('status', '==', 'due').limit(500).get() : Promise.resolve(null),
+  ]);
+  const A = adm ? adm.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) })) : [];
+  const studentIds = new Set(students.docs.map((d: any) => d.id));
+  const P = att.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
+  const R = risk.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
+  const ids = {
+    newInquiries: A.filter((a: any) => a.stage === 'inquiry').map((a: any) => a.id),
+    docsToCheck: A.flatMap((a: any) => Object.entries(a.documents || {}).filter(([, x]: any) => x?.status === 'submitted').map(([k]) => `${a.id}:${k}`)),
+    toCountersign: A.filter((a: any) => a.agreement?.signedAt && !a.agreement?.countersignedBy).map((a: any) => a.id),
+    ...homeIds(A),
+    checkoffsToday: appts.docs.filter((d: any) => { const a = d.data() as any; return studentIds.has(a.staffId) && !a.clinicCheckoff?.signedOff && !['cancelled', 'declined', 'no_show'].includes(a.status); }).map((d: any) => d.id),
+    attendanceToFix: P.filter((p: any) => p.status === 'flagged' || p.status === 'pending').map((p: any) => p.id),
+    atRisk: R.filter((e: any) => e.risk?.level === 'high').map((e: any) => e.id),
+    unread: threads.docs.filter((d: any) => ((d.data() as any).unreadSchool || 0) > 0).map((d: any) => `${d.id}:${(d.data() as any).unreadSchool}`),
+    tuitionLate: plans ? plans.docs.map((d: any) => d.id) : [],
+    formsDue: forms ? forms.docs.filter((x: any) => new Date((x.data() as any).dueAt).getTime() < Date.now() + 5 * 86400000).map((x: any) => x.id) : [],
+  };
+  const school = {
+    programs: progs.size, activeStudents: R.length,
+    newInquiries: ids.newInquiries.length, docsToCheck: ids.docsToCheck.length, toCountersign: ids.toCountersign.length, ...homeCounts(A),
+    checkoffsToday: ids.checkoffsToday.length,
+    onFloor: P.filter((p: any) => p.status === 'open').length, attendanceToFix: ids.attendanceToFix.length,
+    atRisk: ids.atRisk.length, watch: R.filter((e: any) => e.risk?.level === 'watch').length,
+    unread: threads.docs.reduce((n: number, d: any) => n + ((d.data() as any).unreadSchool || 0), 0),
+    tuitionLate: plans ? plans.size : null, isLead,
+    formsDue: forms ? ids.formsDue.length : null,
+  };
+  return { school, sig: Object.fromEntries(Object.entries(ids).map(([k, v]) => [k, sigOf(v as string[])])) };
 }

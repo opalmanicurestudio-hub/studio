@@ -24,7 +24,7 @@ export function AcademyHome({ tenantId, data, go }: { tenantId: string; data: an
   const s = data.school;
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 17 ? 'Good afternoon' : 'Good evening';
   const cards: { n: number | null; title: string; hint: string; to: Section; tone: string }[] = s ? [
-    { n: s.checkoffsToday, title: 'Services to sign off', hint: 'Student-salon services today waiting for an instructor', to: 'salon' as Section, tone: 'amber' },
+    { n: s.checkoffsToday, title: 'Services to sign off', hint: 'Student services today waiting for an instructor', to: 'salon' as Section, tone: 'amber' },
     { n: s.attendanceToFix, title: 'Attendance to fix', hint: 'Missing clock-outs, photo checks or approvals', to: 'attendance' as Section, tone: 'red' },
     { n: s.atRisk, title: 'Students who need you', hint: 'High risk — the reasons are listed for each', to: 'students' as Section, tone: 'red' },
     { n: s.unread, title: 'Unread messages', hint: 'From students', to: 'students' as Section, tone: 'sky' },
