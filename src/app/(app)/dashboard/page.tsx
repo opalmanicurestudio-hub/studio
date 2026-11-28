@@ -7,6 +7,8 @@
 // A manager also gets the front desk's quick actions, and with two or more providers booked today, the day by provider
 // (design board J) with a panel for the visit tapped. Checking someone in waits six seconds for Undo; telling a client
 // their visit starts late shows the exact message first.
+// A one-person business (design board K) gets a page that follows the day on its own: with a client, between clients,
+// or done for the day, the next visit and whether it is ready, the day as a list, and tomorrow.
 
 import { useToday, useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
@@ -49,6 +51,8 @@ import { arrivalFields } from '@/lib/check-in';
 import { arrivalCall } from '@/lib/arrival-client';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { logAuditClient } from '@/lib/audit-client';
+import { isSolo, soloDay } from '@/lib/today-solo';
+import { SoloNowCard, SoloNextCard, SoloDayList } from '@/components/today/SoloToday';
 
 const safeDate = (val: any): Date => {
     if (!val) return new Date();
@@ -410,6 +414,16 @@ export default function DashboardPage() {
     return { cells, items, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
   }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, staffId, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, words, formsLeft, appointments]);
 
+  // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from
+  // what is booked after now, in the window the page already holds.
+  const solo = isManager && isSolo((staff || []) as any[]);
+  const soloView = useMemo(() => {
+    if (!solo) return null;
+    const ahead = ((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && safeDate(a.startTime).getTime() > now);
+    const d = delaySettings(selectedTenant);
+    return soloDay(visits.todays as any[], ahead, now, { formsLeft, over: { clientMessages: d.clientMessages, marginMin: d.marginMin, autoMaxMin: d.autoMaxMin }, money: showMoney, waiting: view.items.length });
+  }, [solo, appointments, now, selectedTenant, visits.todays, formsLeft, showMoney, view.items.length]);
+
   // A chosen stream that has nothing left goes back to everything, so nothing waiting is ever hidden.
   React.useEffect(() => { if (pick !== 'all' && !view.items.some((x) => x.stream === pick)) setPick('all'); }, [pick, view.items]);
 
@@ -488,9 +502,9 @@ export default function DashboardPage() {
       <AppHeader title="Today" />
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
-        <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={view.line} />
-        <Numbers cells={view.cells} />
-        {view.quick && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
+        <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
+        {!soloView && <Numbers cells={view.cells} />}
+        {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
         {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}
         {view.lanes && (
           <ProviderLanes lanes={view.lanes} sel={panel ? sel : null} onPick={setSel}>
@@ -506,7 +520,11 @@ export default function DashboardPage() {
                 <RefreshmentQueue requests={pendingRequests || []} inventory={inventory} user={user} onDeliver={handleDeliverRefreshment} onCancel={handleCancelRefreshment} onBringing={handleBringingRefreshment} staff={staff} />
               </SideCard>
             )}
-            {view.lanes ? (
+            {soloView ? (<>
+              <SoloNowCard v={soloView} run={run} />
+              <SoloNextCard v={soloView} run={run} />
+              <NeedsYou items={view.items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
+            </>) : view.lanes ? (
               <NeedsYou items={view.items} pick={pick} later={view.later} run={run} empty="Nothing is waiting on you. Anything new lands here." />
             ) : (
               <TheDay rows={view.rows} items={view.items} pick={pick} money={showMoney} later={view.later} run={run}
@@ -514,6 +532,7 @@ export default function DashboardPage() {
             )}
           </div>
           <div className="min-w-0 space-y-5 md:space-y-6">
+            {soloView && <SoloDayList v={soloView} />}
             <WeekAhead days={view.week} />
             {usesLounge && (
               <SideCard title="Lounge today">
@@ -524,7 +543,7 @@ export default function DashboardPage() {
                 </ul>
               </SideCard>
             )}
-            {isManager && <WorkingNow people={view.working} />}
+            {isManager && !soloView && <WorkingNow people={view.working} />}
             {isManager && view.low.length > 0 && (
               <SideCard title="Running low">
                 <ul className="m-0 list-none p-0">{view.low.slice(0, 5).map((i: any) => <li key={i.id} className="flex items-center justify-between gap-3 border-t py-2.5 text-[14px]" style={{ borderColor: '#ececee' }}><span className="min-w-0 truncate">{i.name}</span><span className="font-semibold tabular-nums" style={{ color: '#b45309' }}>{safeNumber(i.totalStock)} left</span></li>)}</ul>

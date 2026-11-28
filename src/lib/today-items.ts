@@ -35,6 +35,8 @@ import { delayMessage } from '@/lib/delay';
 const ms = (v: any): number => { if (!v) return 0; if (v instanceof Date) return v.getTime(); if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(n) ? n : 0; };
 const $ = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A stretch of time in words: "45 minutes", "2 hours", "2 hours 55 minutes". */
+export const span = (mins: number) => { const m = Math.max(0, Math.round(mins)); if (m < 60) return plural(m, 'minute'); const h = Math.floor(m / 60); const r = m % 60; return `${plural(h, 'hour')}${r ? ` ${plural(r, 'minute')}` : ''}`; };
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const count = (n: number) => (n >= 0 && n <= 10 ? WORDS[n] : String(n));
 const timeOf = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -311,7 +313,7 @@ export function providerLanes(visits: DayVisit[], staff: { id: string; name?: st
       const a = mine[i]; const b = mine[i + 1]; busyTo = Math.max(busyTo, a.end);
       if (b.start <= now || b.state === 'here' || movedTo(live.find((x) => x.id === b.id) as DayVisit)) continue;
       const gs = Math.max(busyTo, Math.floor(now / (5 * MIN)) * 5 * MIN); const mins = Math.round((b.start - gs) / MIN);
-      if (mins >= 30 && busyTo < b.start) blocks.push(place({ id: `open_${id}_${b.id}`, visitId: null, staffId: id, name: 'Open', service: '', start: gs, end: b.start, state: 'open', line: plural(mins, 'minute'), tone: 'muted', dashed: true, progress: 0, before: { name: b.name, at: b.start } }));
+      if (mins >= 30 && busyTo < b.start) blocks.push(place({ id: `open_${id}_${b.id}`, visitId: null, staffId: id, name: 'Open', service: '', start: gs, end: b.start, state: 'open', line: span(mins), tone: 'muted', dashed: true, progress: 0, before: { name: b.name, at: b.start } }));
     }
     blocks.sort((a, b) => a.start - b.start);
     const fv = (b: { name: string }) => firstName(b.name) || 'a client';
@@ -347,7 +349,7 @@ export function visitPanel(b: LaneBlock, v: DayVisit | null, provider: string, n
   const first = provider.split(/\s+/)[0] || provider;
   if (b.state === 'open' || !v) {
     const nowFree = b.start <= now + 5 * MIN;
-    return { title: `An opening with ${first}`, with: `Room for ${plural(Math.round((b.end - b.start) / MIN), 'minute')}`, when: `${timeOf(b.start)} to ${timeOf(b.end)}`, tone: 'good',
+    return { title: `An opening with ${first}`, with: `Room for ${span((b.end - b.start) / MIN)}`, when: `${timeOf(b.start)} to ${timeOf(b.end)}`, tone: 'good',
       status: `${nowFree ? 'Free now' : `Free from ${timeOf(b.start)}`}${b.before ? `, before ${firstName(b.before.name) || 'the next client'} at ${timeOf(b.before.at)}` : ''}.`, flags: [],
       actions: [{ kind: 'link', label: 'Book a walk-in', href: '/pos?open=walkin' }] };
   }
