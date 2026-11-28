@@ -88,7 +88,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     { id: 'stations', title: 'Stations and rooms', meaning: 'Rooms, chairs and equipment your services need', href: '/resources', words: 'stations rooms equipment resources chairs', inShell: false },
   ] },
   { id: 'auto', title: 'Automations', meaning: 'Everything the app does on its own, one switch each', pages: [
-    { id: 'all', title: 'Automations', meaning: 'Reminders, follow-ups and other things the app does on its own', href: '/settings/automations', words: 'automation automatic reminders follow up thank you win back rent digest switch on off' },
+    { id: 'all', title: 'Automations', meaning: 'Reminders, follow-ups and other things the app does on its own', href: '/settings/automations', words: 'automation automatic reminders follow up thank you win back rent digest switch on off gap cancellation tidy my day waitlist move earlier' },
   ] },
   { id: 'tools', title: 'Your tools', meaning: 'Reviews, referrals, loyalty, gift cards and more', pages: [
     { id: 'referrals', title: 'Referrals', meaning: 'Your referral program and its welcome page', href: '/referrals/settings', words: 'referrals refer a friend program rewards', module: 'marketing' },

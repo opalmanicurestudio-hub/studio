@@ -30,7 +30,8 @@ function AskFirst({ label, says, yes, busy, onYes, solid = true }: { label: stri
   React.useEffect(() => { if (open) words.current?.focus(); else if (back.current) { back.current = false; btn.current?.focus(); } }, [open]);
   if (!open) return <button ref={btn} type="button" disabled={busy} onClick={() => setOpen(true)} className={solid ? 'h-11 rounded-full px-5 text-[14px] font-semibold disabled:opacity-40' : 'h-11 rounded-full border bg-card px-4 text-[13.5px] font-semibold'} style={solid ? { background: INK, color: 'hsl(var(--background))' } : { borderColor: LINE }}>{label}</button>;
   return (
-    <div role="group" aria-label={label} className="basis-full space-y-2 rounded-2xl p-3" style={{ background: SOFT }}>
+    <div role="group" aria-label={label} className="basis-full space-y-2 rounded-2xl p-3" style={{ background: SOFT }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && !busy) { e.preventDefault(); e.stopPropagation(); back.current = true; setOpen(false); } }}>
       <p ref={words} tabIndex={-1} className="text-[13.5px] leading-relaxed outline-none">{says}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => { setOpen(false); onYes(); }} className="h-11 rounded-full px-5 text-[14px] font-semibold disabled:opacity-40" style={{ background: INK, color: 'hsl(var(--background))' }}>{yes}</button>
@@ -53,7 +54,8 @@ const askWords = (moves: any[]) => {
     : `Ask ${names(moves)}, one at a time: ${moves.map((m: any) => `${m.name} for ${m.toLabel} instead of ${m.fromLabel}`).join(', ')}? Each is texted only after the one before says yes. Each new time is held while they decide, and each yes is final.`;
 };
 
-export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged, frameClassName, frameStyle }: { tenantId: string; staffId?: string | null; date?: string | null; compact?: boolean; onChanged?: () => void;
+export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged, frameClassName, frameStyle, whose = null }: { tenantId: string; staffId?: string | null; date?: string | null; compact?: boolean; onChanged?: () => void;
+  /** Someone else's day (a manager tidying it from the Calendar): their first name, so it says "Jo finishes", not "You finish". */ whose?: string | null;
   /** Where it sits on another page (Today's card): the frame goes around it only when there is something to show. */ frameClassName?: string; frameStyle?: React.CSSProperties }) {
   const [d, setD] = React.useState<any>(null); const [busy, setBusy] = React.useState(''); const [msg, setMsg] = React.useState<{ ok: boolean; t: string } | null>(null); const [more, setMore] = React.useState(false);
   const load = React.useCallback(async () => {
@@ -82,7 +84,7 @@ export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged,
           <AskFirst label="Offer it to the waitlist" solid={false} yes={waitlistWords(g.when, g.date).yes} busy={!!busy} onYes={() => act({ action: 'decide', openingId: g.id, choice: 'waitlist' }, waitlistWords(g.when, g.date).done)}
             says={waitlistWords(g.when, g.date).says} />
           <button type="button" disabled={!!busy} onClick={() => act({ action: 'decide', openingId: g.id, choice: 'leave' }, 'Left free.')} className="h-11 px-2 text-[13px] underline" style={{ color: MUTED }}>Leave it free</button></div>
-        {g.plans ? <p className="text-[12.5px]" style={{ color: GREEN }}>Or tidy your day below and finish at {g.finish}.</p> : <p className="text-[12.5px]" style={{ color: MUTED }}>Nobody can move up to close it without leaving another gap.</p>}
+        {g.plans ? <p className="text-[12.5px]" style={{ color: GREEN }}>{whose ? `Or tidy ${whose}’s day below, and ${whose} finishes at ${g.finish}.` : `Or tidy your day below and finish at ${g.finish}.`}</p> : <p className="text-[12.5px]" style={{ color: MUTED }}>Nobody can move up to close it without leaving another gap.</p>}
       </div>)}
 
       {live.map((a: any) => <div key={a.id} className={card} style={{ borderColor: '#f1d6b0', background: '#fffaf3' }}>
@@ -98,7 +100,7 @@ export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged,
           {x.plans.slice(0, more ? 3 : 1).map((p: any, i: number) => <div key={p.key} className="space-y-2.5 rounded-2xl border p-3" style={{ borderColor: i === 0 ? '#bfe0cc' : LINE }}>
             {p.moves.map((m: any) => <p key={m.id} className="text-[14.5px]">Ask <b>{m.name}</b> to come at <b>{m.toLabel}</b> instead of {m.fromLabel}{m.keen ? <span className="ml-1">{chip('asked to come in sooner', BLUE, '#e6ecf7')}</span> : null}</p>)}
             <Strip day={x.day} plan={p} tz={x.tz} />
-            <div className="flex flex-wrap items-center justify-between gap-2">{chip(p.freeAt === 'end' ? `You finish at ${p.finishLabel} instead of ${p.fromLabel}` : 'The gap joins your break', GREEN, '#e7f3ec')}
+            <div className="flex flex-wrap items-center justify-between gap-2">{chip(p.freeAt === 'end' ? `${whose ? `${whose} finishes` : 'You finish'} at ${p.finishLabel} instead of ${p.fromLabel}` : whose ? `The gap joins ${whose}’s break` : 'The gap joins your break', GREEN, '#e7f3ec')}
               <AskFirst label={`Ask ${names(p.moves)}`} yes={p.moves.length === 1 ? 'Send the text' : 'Start asking'} busy={!!busy} says={askWords(p.moves)}
                 onYes={() => act({ action: 'ask', staffId: staffId || undefined, date: x.date, key: p.key }, `Asked ${names(p.moves)}. You’ll hear as they answer.`)} /></div>
           </div>)}
@@ -108,7 +110,7 @@ export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged,
       </div>)}
 
       {(d.clear || []).map((c: any) => <div key={c.key} className={card} style={{ borderColor: LINE }}>
-        <div><p className="text-[16px] font-bold">Clear {c.dayLabel}?</p><p className="text-[12.5px]" style={{ color: MUTED }}>{c.moves.length === 1 ? 'It has one visit' : `It has ${c.moves.length} visits`}, and {c.moves.length === 1 ? 'it fits' : 'they fit'} into gaps on your other days.</p></div>
+        <div><p className="text-[16px] font-bold">Clear {c.dayLabel}?</p><p className="text-[12.5px]" style={{ color: MUTED }}>{c.moves.length === 1 ? 'It has one visit' : `It has ${c.moves.length} visits`}, and {c.moves.length === 1 ? 'it fits' : 'they fit'} into gaps on {whose ? `${whose}’s` : 'your'} other days.</p></div>
         {c.moves.map((m: any) => <p key={m.id} className="text-[14px]">Ask <b>{m.name}</b> to move from {m.fromLabel} to <b>{m.toLabel}</b>{m.exact ? <span className="ml-1">{chip('fills a gap exactly', GREEN, '#e7f3ec')}</span> : null}</p>)}
         <AskFirst label={`Ask ${names(c.moves)}`} yes={c.moves.length === 1 ? 'Send the text' : 'Start asking'} busy={!!busy} says={askWords(c.moves)}
           onYes={() => act({ action: 'ask', staffId: staffId || undefined, key: c.key, kind: 'clear' }, `Asked ${names(c.moves)}.`)} />
@@ -116,7 +118,7 @@ export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged,
 
       {recent.map((a: any) => <div key={a.id} className={card} style={{ borderColor: a.status === 'done' ? '#bfe0cc' : LINE, background: a.status === 'done' ? '#f6fbf8' : '#fff' }}>
         {a.status === 'done' ? <><p className="text-[15px] font-bold" style={{ color: GREEN }}>{a.kind === 'clear' ? `${a.dayFreed} is clear` : 'Tidied'}</p>
-          <p className="text-[13px]">{a.moves.map((m: any) => `${m.name} to ${m.toLabel}`).join(', ')}.{a.finishLabel ? ` You finish at ${a.finishLabel}.` : ''}</p>
+          <p className="text-[13px]">{a.moves.map((m: any) => `${m.name} to ${m.toLabel}`).join(', ')}.{a.finishLabel ? ` ${whose ? `${whose} finishes` : 'You finish'} at ${a.finishLabel}.` : ''}</p>
           {a.kind === 'clear' && !a.blocked && <button type="button" disabled={!!busy} onClick={() => act({ action: 'block_day', askId: a.id }, `${a.dayFreed} is blocked, so nobody can book it.`)} className="h-11 rounded-full border bg-card px-4 text-[13.5px] font-semibold" style={{ borderColor: LINE }}>Block {a.dayFreed} off</button>}</>
           : a.movedCount ? <><p className="text-[15px] font-bold">Partly tidied</p><p className="text-[13px]">{a.moves.filter((m: any) => m.moved).map((m: any) => `${m.name} to ${m.toLabel}`).join(', ')}.</p><p className="text-[13px]" style={{ color: MUTED }}>It stopped there because {a.why || 'not everyone said yes'}.</p></>
           : <><p className="text-[15px] font-bold">Nobody was moved</p><p className="text-[13px]" style={{ color: MUTED }}>{a.why ? `${a.why.charAt(0).toUpperCase()}${a.why.slice(1)}.` : 'Not everyone said yes.'}</p></>}

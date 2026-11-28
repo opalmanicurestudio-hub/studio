@@ -451,7 +451,7 @@ export function gapItems(gaps: { id: string; staffId?: string; staffName?: strin
     return { id: `gap_${g.id}`, stream: 'bookings' as Stream, soon: true, share: true, forStaffId: g.staffId || null,
       title: `An opening with ${who}${w ? at : ''}`,
       sub: `A cancellation left ${span(Number(g.minutes) || 0)} free. It goes to the waitlist at ${g.until || 'its set time'} unless someone chooses.${g.plans && g.finish ? ` ${who} could tidy the day and finish at ${g.finish}.` : ''}`,
-      action: { kind: 'link' as const, label: 'Tidy the day', href: `/tidy?staff=${encodeURIComponent(String(g.staffId || ''))}${/^\d{4}-\d{2}-\d{2}$/.test(day) ? `&date=${day}` : ''}` },
+      action: { kind: 'link' as const, label: 'Tidy the day', href: `/planner?tidy=${encodeURIComponent(String(g.staffId || 'me'))}${/^\d{4}-\d{2}-\d{2}$/.test(day) ? `&date=${day}` : ''}` },
       dismiss: { label: 'Leave it free', pending: 'Leaving it free', op: { type: 'gap-leave' as const, openingId: g.id, what: `${who}’s opening${w ? at : ''}` } } };
   });
 }

@@ -3,6 +3,8 @@
 import { SettingsPage } from '@/components/settings/settings-ui';
 import React, { useState, useEffect } from 'react';
 import { AutomationsOverview } from '@/components/settings/AutomationsOverview';
+import { GapSettings } from '@/components/tidy/GapSettings';
+import { takesBookings } from '@/lib/business-shape';
 import { AppHeader } from '@/components/shared/AppHeader';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -360,6 +362,12 @@ export default function AutomationsSettingsPage() {
             ))}
           </div>
         </section>
+
+        {tenantId && takesBookings(selectedTenant) && <section id="gaps" className="scroll-mt-8 space-y-4">
+          <div className="space-y-1"><h2 className="text-[19px] font-semibold tracking-tight">When a gap opens</h2>
+            <p className="text-[14.5px] cf-muted">What happens when a cancellation leaves a gap in someone’s day, and the limits for moving clients earlier to close it. Anyone can tidy a day by hand from the Calendar.</p></div>
+          <GapSettings tenantId={tenantId} />
+        </section>}
 
         {isDirty && (
           <div className="sticky bottom-4 flex justify-end">

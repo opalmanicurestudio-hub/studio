@@ -40,6 +40,7 @@ import { weekNumbers, billsLine } from '@/lib/week-numbers';
 import { ThisWeekSheet } from '@/components/planner/ThisWeekSheet';
 import { dayInfo } from '@/components/planner/PlannerHeader';
 import { UnconfirmedSheet } from '@/components/planner/UnconfirmedSheet';
+import { TidySheet } from '@/components/tidy/TidySheet';
 import { PhoneHeader, NeedsYouLine, PhoneBottomBar, BookSheet, MoreSheet } from '@/components/planner/PhonePlanner';
 import { DayTimeline } from '@/components/planner/DayTimeline';
 import { WeeklyKpiSheet } from '@/components/planner/WeeklyKpiSheet';
@@ -393,6 +394,13 @@ function PlannerPageContent() {
   // "Book here" on a gap → the booking dialog opens on that provider and time.
   const [bookPreset, setBookPreset] = useState<{ date: Date; time: string; staffId?: string; serviceId?: string } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
+  // Tidy a day (Tidy my day lives here now, design boards L and M): from More, or /planner?tidy=<provider, or me>&date=
+  // <yyyy-mm-dd> (Today's opening card, and the old Tidy my day page and its notes). A manager can pick any provider.
+  const [tidyFor, setTidyFor] = useState<{ staffId: string; date: string } | null>(null);
+  const tidyParam = searchParams.get('tidy'); const tidyDateParam = searchParams.get('date'); const openedTidy = useRef<string | null>(null);
+  useEffect(() => { if (!tidyParam || !/^[A-Za-z0-9_-]{1,120}$/.test(tidyParam) || openedTidy.current === `${tidyParam}|${tidyDateParam}`) return;
+    openedTidy.current = `${tidyParam}|${tidyDateParam}`; const day = tidyDateParam && /^\d{4}-\d{2}-\d{2}$/.test(tidyDateParam) ? tidyDateParam : format(new Date(), 'yyyy-MM-dd');
+    setTidyFor({ staffId: tidyParam, date: day }); try { setCurrentDate(new Date(`${day}T12:00:00`)); } catch { /* today */ } }, [tidyParam, tidyDateParam]);
   const [bookMode, setBookMode] = useState<'one' | 'repeat' | 'group' | 'steps'>('one');
   const [bookGuests, setBookGuests] = useState<{ serviceId: string; staffId: string }[] | null>(null);
   // Board or Agenda — remembered per person on this device; providers open on the agenda filtered to themselves.
@@ -1552,7 +1560,7 @@ function PlannerPageContent() {
         onScan={() => setIsScannerOpen(true)} onWaitlist={() => setIsWaitlistSheetOpen(true)} waitlistCount={openWaitlistCount}
         moreItems={[
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? ` · ${billInstancesWithDefinitions.length}` : ''}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : []),
-          ['Find a time', () => setFindOpen(true)], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
+          ['Find a time', () => setFindOpen(true)], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
           [density === 'compact' ? 'Roomy cards' : 'Compact cards', () => setDensity((d) => { const n = d === 'compact' ? 'roomy' : 'compact'; try { localStorage.setItem('cf_planner_density', n); } catch { /* fine */ } return n; })],
         ]}
         onFindTime={() => setFindOpen(true)}
@@ -1622,6 +1630,7 @@ function PlannerPageContent() {
             onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nextA: any) => setLateAsk(nextA)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
         </div>}
       </main>
+      {tidyFor && tenantId && <TidySheet tenantId={tenantId} staffId={tidyFor.staffId} date={tidyFor.date} onClose={() => setTidyFor(null)} />}
       {unconfOpen && tenantId && <UnconfirmedSheet tenantId={tenantId} visits={unconfirmedTomorrow} staff={allStaff || []} onClose={() => setUnconfOpen(false)} onOpenVisit={(a: any) => { setUnconfOpen(false); setSelectedAppointment(a); setIsDetailsOpen(true); }} />}
       {isMobile && <PhoneBottomBar view={phoneView} onView={choosePhoneView} onBook={() => setPhoneBookOpen(true)} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
       {isMobile && phoneBookOpen && <BookSheet onClose={() => setPhoneBookOpen(false)} onVisit={() => openBook()} onFind={() => setFindOpen(true)} onBlock={() => setIsAddEventOpen(true)}
@@ -1632,6 +1641,7 @@ function PlannerPageContent() {
         items={[
           [`Waiting list${openWaitlistCount ? ` · ${openWaitlistCount}` : ''}`, () => setIsWaitlistSheetOpen(true)],
           ['Scan check-in', () => setIsScannerOpen(true)],
+          ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })],
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due · ${billInstancesWithDefinitions.length}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : [])] : []),
           ['Month', () => choosePhoneView('month')],
           ...((resourcesData || []).length ? [[activeView === 'resources' ? 'Day by people' : 'Day by rooms', () => { setActiveView(activeView === 'resources' ? 'staff' : 'resources'); setMobileSelectedColumnId(''); choosePhoneView('grid'); }] as [string, () => void]] : []),
