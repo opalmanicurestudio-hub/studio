@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
     }
     const client = clientSnap.data() as any;
 
-    if (client.status === 'blocked' || client.status === 'banned') {
+    if (client.status === 'blocked' || client.status === 'banned' || client.offboard?.level === 'not_booked') {
       return NextResponse.json({
         ok: true,
         sold: false,

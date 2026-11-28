@@ -50,7 +50,7 @@ export async function textAssist(db: any, t: string, m: { clientId: string; clie
     return { replied: true, why: 'wrong number reported' };
   }
   if (c.phoneReportedWrongAt) return { replied: false, why: 'number reported as wrong: a person answers' };
-  if (c.status === 'banned' || c.status === 'blocked') return { replied: false, why: 'not to be booked: a manager answers' };
+  if (c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'not_booked') return { replied: false, why: 'not to be booked: a manager answers' };
   if (c.offboard?.level === 'desk_only') return { replied: false, why: 'books only through the desk: a person answers' };
   if (Date.parse(c.textAssistAt || '') > now - 30 * MIN) return { replied: false, why: 'answered recently' };
   const words = intentByWords(m.body);

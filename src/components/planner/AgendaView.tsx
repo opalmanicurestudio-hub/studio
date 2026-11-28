@@ -12,7 +12,7 @@ import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
-export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In the chair', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Cancelled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
+export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In service', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Cancelled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
 export const STATE_COLOR: Record<string, string> = { completed: 'var(--ok, #15803d)', servicing: 'var(--accent)', ready_for_checkout: 'var(--ok, #15803d)', confirmed: 'var(--accent)', requested: 'hsl(var(--muted-foreground))', deposit_pending: 'var(--warn, #b45309)', pending_payment: 'var(--warn, #b45309)', cancelled: '#a8a29e', declined: '#a8a29e' };
 /** A clock that re-renders every `ms` — for live timers and "N min over". */
 export function useNow(ms = 1000) { const [, set] = React.useState(0); React.useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); return new Date(); }

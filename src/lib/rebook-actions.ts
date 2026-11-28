@@ -55,7 +55,7 @@ const SELF_SERVE_STOPPED = 'We’re sorry, we’re unable to complete this booki
 async function selfServeStopped(db: any, ctx: RebookCtx, rb: any) {
   if (rb?.via !== 'visit_link') return false;
   const c: any = ((await db.doc(`tenants/${ctx.tenantId}/clients/${ctx.clientId}`).get()).data() as any) || {};
-  return c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'desk_only';
+  return c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'not_booked' || c.offboard?.level === 'desk_only';
 }
 
 /** Book it — through the booking engine — then settle the deposit their way. `rb` is the plan from rebookStart. */

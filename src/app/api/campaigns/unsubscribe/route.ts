@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { unsubSig } from '@/lib/campaigns';
+import { unsubscribeEverywhere } from '@/lib/unsubscribe-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +49,8 @@ export async function POST(req: NextRequest) {
   const plain = (status: number, msg: string) => new NextResponse(msg, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
   const k = await signed(req); if (!k) return oneClick ? plain(400, 'Bad link') : BAD();
   try {
-    await getAdminDb().doc(`tenants/${k.t}/clients/${k.c}`).set({ marketingOptOut: true, reconnectOptOut: true, marketingOptOutAt: new Date().toISOString(), marketingOptOutVia: oneClick ? 'mailbox' : 'link' }, { merge: true });
+    // Every record of the business's own with this address, not only the one the link was signed for.
+    await unsubscribeEverywhere(getAdminDb(), k.t, k.c, oneClick ? 'mailbox' : 'link', new Date().toISOString());
   } catch { return oneClick ? plain(500, 'Try again') : page('Something went wrong', 'Please try again in a moment.'); }
   if (oneClick) return plain(200, 'Unsubscribed');
   return page('You’re unsubscribed', 'No more offers, check-ins or review requests. Appointment confirmations, reminders and order updates will still arrive.');

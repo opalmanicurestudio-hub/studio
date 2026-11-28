@@ -30,7 +30,7 @@ export function outreachRules(tenant: any): OutreachRules {
 export const RENTER_RULES = { outreachRules: { skipOwing: false, skipPoorHistory: false } };
 
 /** The business no longer books them. */
-export const notBooked = (c: any): boolean => !!c && (c.status === 'banned' || c.status === 'blocked');
+export const notBooked = (c: any): boolean => !!c && (c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'not_booked');
 
 /** A manager stopped offers to them (lib/offboard: "Stop offers and reminders" or "Book only through the desk"), or
  *  paused them when booking them again. */

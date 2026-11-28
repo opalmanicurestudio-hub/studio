@@ -215,7 +215,7 @@ export function AppointmentCard({
      *
      * Five meanings, four hues, scannable down a column at arm's length. */
     confirmed: { text: 'Booked', className: 'border-border border-l-primary text-foreground bg-card', bgClassName: 'bg-card', dotColor: 'bg-primary' },
-    servicing: { text: 'In the chair', className: 'border-primary/30 border-l-primary ring-2 sm:ring-4 ring-primary/10 text-primary bg-primary/[0.04]', bgClassName: 'bg-primary/5', dotColor: 'bg-primary' },
+    servicing: { text: 'In service', className: 'border-primary/30 border-l-primary ring-2 sm:ring-4 ring-primary/10 text-primary bg-primary/[0.04]', bgClassName: 'bg-primary/5', dotColor: 'bg-primary' },
     completed: { text: 'Finished', className: 'border-border border-l-foreground/25 text-muted-foreground bg-muted/30', bgClassName: 'bg-muted/30', dotColor: 'bg-emerald-600' },
     cancelled: { text: 'Cancelled', className: 'border-border border-l-foreground/20 text-muted-foreground bg-muted/20 grayscale opacity-70', bgClassName: 'bg-muted/20', dotColor: 'bg-foreground/30' },
     deposit_pending: { text: 'Deposit due', className: 'border-amber-600/25 border-l-amber-600 text-amber-900 bg-amber-500/[0.05]', bgClassName: 'bg-amber-500/5', dotColor: 'bg-amber-600' },
@@ -328,7 +328,7 @@ export function AppointmentCard({
     }
     if (setupPending) push('prep', 'alert', AlertTriangle, 'Prep');
     if (profitTier === 'negative') push('cost', 'alert', TrendingDown, 'Below cost');
-    if (appointment.status === 'servicing') push('live', 'live', Sparkles, overMinutes > 0 ? `${overMinutes} min over` : 'In the chair');
+    if (appointment.status === 'servicing') push('live', 'live', Sparkles, overMinutes > 0 ? `${overMinutes} min over` : 'In service');
     // Pushed back by a visit running behind (the delay check records when it is now expected to start).
     { const ax: any = appointment; const exp = Date.parse(String(ax.expectedStartAt || '')) || 0, st0 = Date.parse(String(ax.startTime || '')) || 0;
       if (exp > st0 + 60000 && !['servicing', 'completed', 'cancelled', 'no_show', 'declined'].includes(String(appointment.status)) && !ax.actualStartTime) push('behind', 'alert', Clock, `Starts ~${Math.round((exp - st0) / 60000)} min late${ax.delayTold?.at ? ' · told' : ''}`); }
@@ -362,7 +362,7 @@ export function AppointmentCard({
   const head: { text: string; color: string } = (() => {
     const RED = '#B42318', INK = '#16171a', GREEN = '#1f7a4d', BLUE = '#164A86', MUTED = '#6d7075', AMBER = '#b45309';
     if (pushedMin > 0) return { text: `Starts +${pushedMin}`, color: RED };
-    if (appointment.status === 'servicing') return stepStatus ? { text: stepStatus.text, color: stepStatus.tone === 'red' ? AMBER : INK } : isRunningOver ? { text: `${overMinutes} min over`, color: AMBER } : { text: elapsedTime ? `In the chair · ${elapsedTime}` : 'In the chair', color: INK };
+    if (appointment.status === 'servicing') return stepStatus ? { text: stepStatus.text, color: stepStatus.tone === 'red' ? AMBER : INK } : isRunningOver ? { text: `${overMinutes} min over`, color: AMBER } : { text: elapsedTime ? `In service, ${elapsedTime}` : 'In service', color: INK };
     if (appointment.checkInStatus === 'arrived') return { text: 'Here', color: GREEN };
     if (appointment.checkInStatus === 'running_late') return { text: estimatedArrival ? `Late · ~${estimatedArrival}` : 'Running late', color: RED };
     if (appointment.checkInStatus === 'on_my_way') return { text: estimatedArrival ? `On the way · ~${estimatedArrival}` : 'On the way', color: BLUE };

@@ -31,6 +31,8 @@ const safeId = (s: any, n = 80) => String(s || '').replace(/[^A-Za-z0-9_-]/g, ''
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const sellable = (x: any) => x && x.isPrivate !== true && x.isActive !== false && x.archived !== true && Number(x.price) > 0;
 const BLOCKED = ['banned', 'blocked'];
+/** Not to be booked: the status, or the restriction record (lib/client-keep). */
+const blockedRec = (c: any) => BLOCKED.includes(String(c?.status || '')) || c?.offboard?.level === 'not_booked';
 
 /** The memberships and packages a client may buy online, in plain words, and nothing else about them. */
 export function publicOffers(memberships: any[], packages: any[], services: any[]): { memberships: PublicMembership[]; packages: PublicPackage[] } {
@@ -82,7 +84,7 @@ export async function startOfferSale(db: Firestore, stripe: any, input: { tenant
   const item: any = (await db.doc(`tenants/${tenantId}/${kind === 'membership' ? 'memberships' : 'packages'}/${id}`).get()).data();
   if (!sellable(item)) return { ok: false, error: 'That isn’t available online.', status: 404 };
   const profiles = (await findStudioClients(db, tenantId, typed, email)).map((d) => d.data() || {});
-  if (profiles.some((c) => BLOCKED.includes(String(c.status || '')))) return { ok: false, error: 'We’re sorry, we’re unable to take this online. Please contact the business.', status: 409 };
+  if (profiles.some(blockedRec)) return { ok: false, error: 'We’re sorry, we’re unable to take this online. Please contact the business.', status: 409 };
   // Already a member (or one with a renewal due): said before any money is taken (the business changes plans for them).
   if (kind === 'membership' && profiles.some(isMember)) return { ok: false, error: 'You already have a membership here. The team can change it for you at your next visit.', status: 409 };
   const cents = Math.round(Number(item.price) * 100);
@@ -184,7 +186,7 @@ export async function finishOfferSale(db: Firestore, stripe: any, tenantId: stri
     const data = (d: any) => d.data() || {};
     let target: any = profiles.find((d) => data(d).subscription?.stripePaymentIntentId && data(d).subscription.stripePaymentIntentId === piId)
       || (kind === 'membership' ? profiles.find((d) => isMember(data(d))) : null)
-      || profiles.find((d) => BLOCKED.includes(String(data(d).status || ''))) || null;
+      || profiles.find((d) => blockedRec(data(d))) || null;
     const byRule = !!target;   // chosen by what the profiles are now (this payment, a member, a ban): every run agrees on its own
     let dupOf: { id: string; name: string } | null = null;
     if (!target) {
@@ -219,7 +221,7 @@ export async function finishOfferSale(db: Firestore, stripe: any, tenantId: stri
 
     // Can it be given? The business doesn't book this client, or the plan was removed: the money goes back.
     let r: any;
-    if (BLOCKED.includes(String(client.status || ''))) r = { ok: false, error: 'blocked' };
+    if (blockedRec(client)) r = { ok: false, error: 'blocked' };
     else if (!item) r = { ok: false, error: kind === 'membership' ? 'membership_not_found' : 'package_not_found' };
     // A member whose renewal is due (past due) is a member too: never given a second start over the old one.
     else if (kind === 'membership' && isMember(client) && client.subscription?.status !== 'active' && client.subscription?.stripePaymentIntentId !== piId) r = { ok: false, error: 'already_enrolled' };

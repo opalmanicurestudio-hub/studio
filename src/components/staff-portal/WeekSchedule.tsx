@@ -87,7 +87,7 @@ export function MiniCard({ a, onOpen }: { a: any; onOpen?: (apt: any) => void })
       <span className="block text-[11.5px] font-bold leading-tight">{t} · {String(a.clientName || 'Guest').split(' ')[0]}</span>
       <span className="block truncate text-[10.5px] text-[#6d7075]">{a.serviceName || ''}</span>
       <span className="mt-0.5 flex flex-wrap gap-1">
-        {st === 'servicing' && <span className="rounded bg-[#16171a] px-1 text-[9px] font-bold text-white">In the chair</span>}
+        {st === 'servicing' && <span className="rounded bg-[#16171a] px-1 text-[9px] font-bold text-white">In service</span>}
         {ci === 'arrived' && st !== 'servicing' && <span className="rounded bg-emerald-600 px-1 text-[9px] font-bold text-white">Here</span>}
         {ci === 'running_late' && <span className="rounded bg-amber-500 px-1 text-[9px] font-bold text-white">Late</span>}
         {ci === 'on_my_way' && <span className="rounded bg-blue-500 px-1 text-[9px] font-bold text-white">En route</span>}

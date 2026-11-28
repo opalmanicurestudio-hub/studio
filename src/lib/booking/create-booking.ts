@@ -171,7 +171,7 @@ export async function createBooking(
   const isNewClient = !clientId;
   if (isNewClient) clientId = nanoid();
 
-  if (clientDoc?.status === 'blocked' || clientDoc?.status === 'banned' || clientDoc?.offboard?.level === 'desk_only') {   // desk only: the team books them (lib/offboard)
+  if (clientDoc?.status === 'blocked' || clientDoc?.status === 'banned' || clientDoc?.offboard?.level === 'not_booked' || clientDoc?.offboard?.level === 'desk_only') {   // desk only: the team books them (lib/offboard)
     return {
       ok: false,
       error: 'client_blocked',

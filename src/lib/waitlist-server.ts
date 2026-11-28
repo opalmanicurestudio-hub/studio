@@ -12,7 +12,7 @@ import { randomBytes } from 'crypto';
 import { partyOf, partySet, partyHoldMin, partyOfferText } from '@/lib/waitlist-party';
 import { offerModeFor, fitFor, moveUpOk, rank, planRound, owed, offerText, isWaiting, serviceOf, staffWanted, windowFits, HOLD_ONE_MIN, PRIORITY_DAYS, WAVE_FROM_H, STALE_AFTER, STALE_ANSWER_H, stillText, autoBookedText, type Entry, type Opening, type Mode } from '@/lib/waitlist-engine';
 import { publicLook } from '@/lib/public-look';
-import { noneOptional } from '@/lib/outreach-guard';
+import { noneOptional, notBooked } from '@/lib/outreach-guard';
 
 const T = (t: string) => `tenants/${t}`;
 const H = 3600e3, DAY = 864e5;
@@ -116,7 +116,7 @@ export async function matchesFor(db: any, t: string, op: any, now: number, d: De
     let ent: Entry = { ...en };
     if (ent.clientId && !clients.has(ent.clientId)) clients.set(ent.clientId, ((await db.doc(`${T(t)}/clients/${ent.clientId}`).get()).data() || {}));
     const cl = ent.clientId ? clients.get(ent.clientId) : null;
-    if (cl && noneOptional(cl)) { not.push({ e: en, why: cl.status === 'banned' || cl.status === 'blocked' ? 'not to be booked' : 'promotional messages are paused for them' }); continue; }
+    if (cl && noneOptional(cl)) { not.push({ e: en, why: notBooked(cl) ? 'not to be booked' : cl.offboard?.level === 'desk_only' ? 'front desk bookings only' : 'promotional messages are paused for them' }); continue; }
     if (cl && (Number(cl.noShowCount) || 0) >= 2) ent.reliability = 'misses';
     ent.visits = Number(cl?.visitCount || cl?.totalVisits || 0);
     // Loyalty: a tier with "first pick of cancellations" goes ahead (lib/loyalty).

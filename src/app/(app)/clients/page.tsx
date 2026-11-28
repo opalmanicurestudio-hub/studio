@@ -46,6 +46,7 @@ import { useAppointmentWindow } from '@/hooks/use-appointments';
 import { useHistoryStats } from '@/hooks/use-history-stats';
 import { mergeClientHistory } from '@/lib/history-stats';
 import { onTeam } from '@/lib/team-member';
+import { archivePatch, restorePatch, splitDeletable, mergeRefusal, mergeCarry, oldBanNote } from '@/lib/client-keep';
 
 const EmptyState = ({ onAddClient }: { onAddClient: () => void }) => (
     <div className="text-center py-24 px-6 col-span-full border-4 border-dashed rounded-[3rem] opacity-40 flex flex-col items-center gap-6">
@@ -162,35 +163,46 @@ export default function ClientsPage() {
     });
   }, []);
 
+  // A restriction or an opt-out never disappears as a side effect (lib/client-keep): a restricted client's record is
+  // kept on delete, keeps its status when archived, and comes back restricted when restored.
   const handleBulkDeleteConfirm = useCallback(() => {
     if (!firestore || !tenantId) return;
-    const itemCount = selectedItems.size;
-    const batch = writeBatch(firestore);
-    selectedItems.forEach(id => batch.delete(doc(firestore, `tenants/${tenantId}/clients`, id)));
-    batch.commit();
+    const chosen = Array.from(selectedItems).map((id) => (clients || []).find((c) => c.id === id)).filter(Boolean) as any[];
+    const { ok, message } = splitDeletable(chosen);
+    if (ok.length) {
+      const batch = writeBatch(firestore);
+      ok.forEach((c) => batch.delete(doc(firestore, `tenants/${tenantId}/clients`, c.id)));
+      batch.commit().catch(() => toast({ variant: 'destructive', title: 'The clients weren’t deleted. Please try again.' }));
+    }
     setSelectedItems(new Set());
     setIsBulkDeleteConfirmOpen(false);
-    toast({ title: "Clients Deleted", description: `${itemCount} client(s) have been removed.` });
-  }, [selectedItems, toast, firestore, tenantId]);
-  
-  const handleBulkArchive = useCallback(() => {
-    if (!firestore || !tenantId) return;
-    selectedItems.forEach(id => updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), { status: 'archived' }));
-    toast({ title: `${selectedItems.size} client(s) have been archived.` });
-    setSelectedItems(new Set());
-  }, [selectedItems, toast, firestore, tenantId]);
+    toast({ title: ok.length ? `${ok.length} client${ok.length === 1 ? '' : 's'} deleted` : 'No clients deleted', ...(message ? { description: message } : {}) });
+  }, [selectedItems, toast, firestore, tenantId, clients]);
 
-  const handleBulkUnarchive = useCallback(() => {
+  const deleteSplit = useMemo(() => splitDeletable(Array.from(selectedItems).map((id) => (clients || []).find((c) => c.id === id)).filter(Boolean) as any[]), [selectedItems, clients]);
+
+  const archiveIds = useCallback((ids: string[]) => {
     if (!firestore || !tenantId) return;
-    selectedItems.forEach(id => updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), { status: 'active' }));
-    toast({ title: `${selectedItems.size} client(s) have been restored.` });
-    setSelectedItems(new Set());
-  }, [selectedItems, toast, firestore, tenantId]);
+    let n = 0;
+    ids.forEach((id) => { const c = (clients || []).find((x) => x.id === id); if (!c) return; n++; updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), archivePatch(c)); });
+    toast({ title: `${n} client${n === 1 ? '' : 's'} archived` });
+  }, [clients, firestore, tenantId, toast]);
+
+  const restoreIds = useCallback((ids: string[]) => {
+    if (!firestore || !tenantId) return;
+    let n = 0;
+    const notes: string[] = [];
+    ids.forEach((id) => { const c = (clients || []).find((x) => x.id === id); if (!c) return; n++; updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), restorePatch(c)); const o = oldBanNote(c); if (o) notes.push(o); });
+    toast({ title: `${n} client${n === 1 ? '' : 's'} restored`, ...(notes.length ? { description: notes.slice(0, 3).join(' ') } : {}) });
+  }, [clients, firestore, tenantId, toast]);
 
   const handleMergeClients = async (primaryId: string, secondaryClients: Client[]) => {
     if (!firestore || !tenantId) return;
     const batch = writeBatch(firestore);
     const primaryRef = doc(firestore, `tenants/${tenantId}/clients`, primaryId);
+    const primary = (clients || []).find((c) => c.id === primaryId);
+    const refused = mergeRefusal(primary, secondaryClients);
+    if (!primary || refused) { toast({ variant: 'destructive', title: 'These records weren’t merged', description: refused || 'Please try again.' }); return; }
     let totalLtvGain = 0, totalBalanceGain = 0;
     for (const secondary of secondaryClients) {
         totalLtvGain += safeNumber(secondary.lifetimeValue);
@@ -201,12 +213,22 @@ export default function ClientsPage() {
         txnsSnap.forEach(txnDoc => batch.update(txnDoc.ref, { clientId: primaryId }));
         batch.delete(doc(firestore, `tenants/${tenantId}/clients`, secondary.id));
     }
-    batch.update(primaryRef, { lifetimeValue: increment(totalLtvGain), outstandingBalance: increment(totalBalanceGain) });
+    batch.update(primaryRef, { lifetimeValue: increment(totalLtvGain), outstandingBalance: increment(totalBalanceGain), ...mergeCarry(primary, secondaryClients, new Date().toISOString()) });
     try {
         await batch.commit();
-        toast({ title: "Merge Complete", description: "Dossiers consolidated and history re-attributed." });
+        // Deposits held for the merged records follow them, so settling one later finds the kept record. Separate and
+        // best effort: a deposit still matches by email, which every merged record shares.
+        try {
+            const moves = writeBatch(firestore); let m = 0;
+            for (const secondary of secondaryClients) {
+                const dc = await getDocs(query(collection(firestore, `tenants/${tenantId}/depositCredits`), where('clientId', '==', secondary.id)));
+                dc.forEach((d) => { if (m < 450) { moves.update(d.ref, { clientId: primaryId }); m++; } });
+            }
+            if (m) await moves.commit();
+        } catch { /* kept by email */ }
+        toast({ title: 'Records merged', description: `Appointments and payments are now on ${primary.name || 'the kept'}’s record.` });
     } catch (e) {
-        toast({ variant: 'destructive', title: "Merge Failed" });
+        toast({ variant: 'destructive', title: 'The records weren’t merged. Please try again.' });
     }
   };
   
@@ -318,8 +340,8 @@ export default function ClientsPage() {
           <ClientsList tenantId={tenantId || ''} clients={clients || []} appointments={appointments || []} history={history?.clients || null} services={(inv as any).services || []} staff={(inv as any).staff || []}
             showMoney={!!showFinancials} showContact={!!showContact} canMessage={canMessageClients(selectedTenant, roleId || role)} canManage={can('clients.delete')}
             onOpen={(id: string) => router.push(`/clients/${id}`)} onBook={(id: string) => setBookFor(id)} onAdd={() => setIsAddClientOpen(true)} onFindDuplicates={() => setIsMergeClientsOpen(true)}
-            onArchive={(ids: string[]) => { if (!firestore || !tenantId) return; ids.forEach((id) => updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), { status: 'archived' })); toast({ title: `${ids.length} archived` }); }}
-            onUnarchive={(ids: string[]) => { if (!firestore || !tenantId) return; ids.forEach((id) => updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), { status: 'active' })); toast({ title: `${ids.length} restored` }); }}
+            onArchive={archiveIds}
+            onUnarchive={restoreIds}
             onDelete={role === 'owner' ? (ids: string[]) => { setSelectedItems(new Set(ids)); setIsBulkDeleteConfirmOpen(true); } : undefined}
             onTag={(ids: string[], tag: string) => { if (!firestore || !tenantId) return; ids.forEach((id) => updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/clients`, id), { tags: arrayUnion(tag) } as any)); toast({ title: `Tagged ${ids.length} “${tag}”` }); }} />
           {tenantId && <StaffBookSheet open={!!bookFor} onClose={() => setBookFor(null)} tenantId={tenantId} tenant={selectedTenant} clients={clients || []} services={(inv as any).services || []} staff={((inv as any).staff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))}
@@ -331,11 +353,11 @@ export default function ClientsPage() {
         <AlertDialog open={isBulkDeleteConfirmOpen} onOpenChange={setIsBulkDeleteConfirmOpen}>
               <AlertDialogContent className="rounded-[3rem] border-4 shadow-3xl">
                   <AlertDialogHeader className="p-6 pb-0 text-left">
-                      <AlertDialogTitle className="text-2xl font-black uppercase tracking-tighter text-left">Delete for good?</AlertDialogTitle>
-                      <AlertDialogDescription className="font-bold text-sm text-foreground/80 leading-relaxed uppercase text-left">You are about to permanently delete {selectedItems.size} client records. <strong>This action is non-reversible.</strong></AlertDialogDescription>
+                      <AlertDialogTitle className="text-2xl font-semibold tracking-tight text-left">{deleteSplit.ok.length === 1 ? 'Delete this client?' : 'Delete these clients?'}</AlertDialogTitle>
+                      <AlertDialogDescription className="text-[15px] text-foreground/80 leading-relaxed text-left">{deleteSplit.ok.length ? `${deleteSplit.ok.length} client record${deleteSplit.ok.length === 1 ? '' : 's'} will be deleted. This can’t be undone.` : 'None of these records can be deleted.'}{deleteSplit.message ? ` ${deleteSplit.message}` : ''}</AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter className="p-6 pt-4 flex flex-col gap-3">
-                      <Button onClick={handleBulkDeleteConfirm} className="w-full h-16 rounded-2xl font-black uppercase tracking-widest shadow-2xl bg-destructive text-destructive-foreground hover:bg-destructive/90">Purge Records</Button>
+                      <Button onClick={handleBulkDeleteConfirm} disabled={!deleteSplit.ok.length} className="w-full h-14 rounded-2xl font-semibold shadow-2xl bg-destructive text-destructive-foreground hover:bg-destructive/90">{deleteSplit.ok.length === 1 ? 'Delete client' : 'Delete clients'}</Button>
                       <AlertDialogCancel className="w-full h-12 rounded-xl font-bold uppercase text-[10px] tracking-widest border-none">Cancel</AlertDialogCancel>
                   </AlertDialogFooter>
               </AlertDialogContent>

@@ -8,6 +8,7 @@ import { useInventoryOptional } from '@/context/InventoryContext';
 // Money only for people allowed to see it.
 import * as React from 'react';
 import { format, differenceInYears, isSameDay } from 'date-fns';
+import { creditBalance } from '@/lib/store-credit';
 
 const safe = (v: any) => new Date(v?.toDate ? v.toDate() : v);
 const money = (n: number) => `$${Math.abs(n).toFixed(2)}`;
@@ -21,7 +22,7 @@ export function ClientSnapshot({ client, appointments, services, activeMembershi
   const here = mine.find((a) => isSameDay(safe(a.startTime), now) && (a.checkInStatus === 'arrived' || a.status === 'servicing'));
   const next = mine.filter((a) => safe(a.startTime) > now && a.status !== 'completed').sort((x, y) => safe(x.startTime).getTime() - safe(y.startTime).getTime())[0];
   const formsDue = mine.filter((a) => safe(a.startTime) > new Date(now.getTime() - 86400000) && a.status !== 'completed').some((a) => formsToSign(a, services.find((s) => s.id === a.serviceId), client, formDefs, tenantNow).length > 0);   // the one rule (lib/forms)
-  const owed = Number(client.outstandingBalance) || 0; const credit = Number(client.storeCreditBalance ?? client.storeCredit) || 0;
+  const owed = Number(client.outstandingBalance) || 0; const credit = Array.isArray(client.storeCredits) ? creditBalance(client) : Number(client.totalStoreCredit ?? client.storeCreditBalance ?? client.storeCredit) || 0;
   const openCases = (client.hasOpenDispute ? 1 : 0) + mine.filter((a) => a.issue?.status === 'open').length;
   const followUp = client.followUpDueAt && safe(client.followUpDueAt) < now;
   let age: number | null = null; try { if (client.dob || client.birthday || client.dateOfBirth) age = differenceInYears(now, safe(client.dob || client.birthday || client.dateOfBirth)); } catch { /* fine */ }
@@ -40,7 +41,7 @@ export function ClientSnapshot({ client, appointments, services, activeMembershi
     <section className="space-y-3" aria-label="Before you help this client">
       {flags.length > 0 && <div className="flex flex-wrap gap-1.5">{flags.map(([l, t]) => <span key={l} className="rounded-full px-3 py-1 text-[12px] font-semibold" style={t === 'warn' ? { background: 'color-mix(in srgb, var(--warn, #b45309) 12%, transparent)', color: 'var(--warn, #b45309)' } : { background: 'var(--soft, #efebe6)' }}>{l}</span>)}</div>}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {here ? tile('Right now', here.status === 'servicing' ? 'In the chair' : 'Here, waiting', 'ok', onOpenVisit ? () => onOpenVisit(here) : undefined)
+        {here ? tile('Right now', here.status === 'servicing' ? 'In their appointment' : 'Here, waiting', 'ok', onOpenVisit ? () => onOpenVisit(here) : undefined)
           : tile('Next visit', next ? `${format(safe(next.startTime), 'EEE d MMM, h:mm a')}` : 'None booked', undefined, next && onOpenVisit ? () => onOpenVisit(next) : undefined)}
         {tile('Forms', formsDue ? 'Due before the visit' : 'Nothing due', formsDue ? 'warn' : undefined)}
         {showMoney ? tile(owed > 0 ? 'Owes' : 'Credit', owed > 0 ? money(owed) : credit > 0 ? money(credit) : 'Nothing owed', owed > 0 ? 'warn' : undefined) : tile('Account', owed > 0 ? 'Has a balance' : 'Up to date', owed > 0 ? 'warn' : undefined)}

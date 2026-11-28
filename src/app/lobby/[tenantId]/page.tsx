@@ -467,7 +467,7 @@ export default function LobbyBoardPage() {
         <div className="min-w-0 space-y-4">
           <section className={cn('min-w-0 rounded-3xl border p-4 sm:p-5', t.panel)}>
             <h2 className={cn('flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em]', t.heading)}>
-              <Scissors className="w-4 h-4" /> In the chair
+              <Scissors className="w-4 h-4" /> In service
             </h2>
             {inService.length===0 ? (
               <p className={cn('mt-3 text-sm', t.muted)}>Nobody in service right now.</p>
