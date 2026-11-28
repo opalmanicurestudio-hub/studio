@@ -45,6 +45,7 @@ import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
+import { salesSplit } from '@/lib/today-sales';
 import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
 import { delaySettings } from '@/lib/delay';
@@ -58,8 +59,7 @@ const safeDate = (val: any): Date => {
     if (typeof val === 'string') return parseISO(val);
     return new Date(val);
 };
-const money = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const income = (list: any[], from: number, to: number) => (list || []).filter((t) => t.type === 'income').filter((t) => { const d = safeDate(t.date).getTime(); return d >= from && d < to; }).reduce((n, t) => n + safeNumber(t.amount), 0);
+const money = (n: number) => `${n < -0.004 ? '−' : ''}$${(Math.round(Math.abs(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 
 const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBringing, staff }: any) => {
@@ -351,9 +351,13 @@ export default function DashboardPage() {
   const view = useMemo(() => {
     const nowD = new Date(now); const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
     const { all, todays } = visits;
-    const salesToday = showMoney ? income(weekTx, t0, t1) : 0;
-    const lastSame = showMoney ? income(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime()) : 0;
-    const week = showMoney ? income(weekTx, weekStart.getTime(), t1) : 0;
+    // Net sales, as the Money page reads them (lib/today-sales): never sales tax collected or tips. Today's split by
+    // stream (design board F), shown when more than one stream sold something.
+    const todaySplit = showMoney ? salesSplit(weekTx, t0, t1) : null;
+    const salesToday = todaySplit ? todaySplit.total : 0;
+    const lastSame = showMoney ? salesSplit(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime()).total : 0;
+    const week = showMoney ? salesSplit(weekTx, weekStart.getTime(), t1).total : 0;
+    const split = todaySplit && todaySplit.parts.length > 1 ? todaySplit.parts.map((p) => ({ label: p.label, value: money(p.amount) })) : null;
     const owed = (clients || []).reduce((acc: number, c: any) => acc + safeNumber(c.outstandingBalance), 0);
     const diff = salesToday - lastSame; const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long' });
     const cells: { label: string; value: string; tone?: 'good' | 'warn' }[] = showMoney
@@ -369,7 +373,7 @@ export default function DashboardPage() {
     const clocks = (staff || []).some((m: any) => m.active === true);
     const freeForWalkIn = clocks ? (staff || []).filter((m: any) => m.active === true && !m.onBreak && !m.isStudent && sees.has(String(m.id))).map((m: any) => ({ id: String(m.id), name: String(m.name || '') })) : null;
     const quick = seesAll ? quickActions(todays, now, lanes, formsLeft, freeForWalkIn) : null;
-    return { cells, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
+    return { cells, split, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
   }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments]);
 
 
@@ -432,7 +436,7 @@ export default function DashboardPage() {
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
-        {!soloView && <Numbers cells={view.cells} />}
+        {!soloView && <Numbers cells={view.cells} split={view.split} />}
         {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
         {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}
         {view.lanes && (

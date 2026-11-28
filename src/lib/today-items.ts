@@ -35,7 +35,7 @@ import { needsConfirm } from '@/lib/confirm-ask';
 import { delayMessage } from '@/lib/delay';
 
 const ms = (v: any): number => { if (!v) return 0; if (v instanceof Date) return v.getTime(); if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(n) ? n : 0; };
-const $ = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const $ = (n: number) => `${n < -0.004 ? '−' : ''}$${(Math.round(Math.abs(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** A stretch of time in words: "45 minutes", "2 hours", "2 hours 55 minutes". */
 export const span = (mins: number) => { const m = Math.max(0, Math.round(mins)); if (m < 60) return plural(m, 'minute'); const h = Math.floor(m / 60); const r = m % 60; return `${plural(h, 'hour')}${r ? ` ${plural(r, 'minute')}` : ''}`; };
@@ -51,7 +51,7 @@ export function greetingFor(now: Date): string { const h = now.getHours(); retur
 export function dayLine(now: Date, left: number, sales: number | null): string {
   const date = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const visits = left > 0 ? `${count(left)} ${left === 1 ? 'visit' : 'visits'} left` : 'No more visits today';
-  return `${date}. ${visits}${sales !== null ? `, and ${$(sales)} in so far` : ''}.`;
+  return `${date}. ${visits}${sales === null ? '' : sales < 0 ? `, and ${$(-sales)} more refunded than sold so far` : `, and ${$(sales)} in so far`}.`;
 }
 
 // Where a visit stands, as the rest of the app reads it (lib/visit stageOf, flagsOf).

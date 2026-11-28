@@ -56,7 +56,9 @@ export function Greeting({ hello, line: l }: { hello: string; line: string }) {
   );
 }
 
-export function Numbers({ cells }: { cells: { label: string; value: string; tone?: 'good' | 'warn' }[] }) {
+/** The numbers row. `split`: today's sales by where they came from (in person, the online shop, the academy, rent),
+ *  when more than one sold something (lib/today-sales). */
+export function Numbers({ cells, split }: { cells: { label: string; value: string; tone?: 'good' | 'warn' }[]; split?: { label: string; value: string }[] | null }) {
   return (
     <Glass className="grid grid-cols-2 gap-x-4 gap-y-4 p-5 md:grid-cols-4 md:p-6" delay={0.1} label="The numbers">
       {cells.map((c) => (
@@ -65,6 +67,14 @@ export function Numbers({ cells }: { cells: { label: string; value: string; tone
           <p className="m-0 mt-1 truncate text-[24px] font-light tabular-nums tracking-[-0.02em] md:text-[30px]" style={{ color: c.tone === 'good' ? green : c.tone === 'warn' ? amber : ink }}>{c.value}</p>
         </div>
       ))}
+      {split && split.length > 1 && (
+        <div className="col-span-2 border-t pt-3 md:col-span-4" style={{ borderColor: line }}>
+          <p className="m-0 text-[13px]" style={{ color: muted }}>Today’s sales by where they came from</p>
+          <dl className="m-0 mt-1.5 flex flex-wrap gap-x-6 gap-y-1.5">
+            {split.map((p) => <div key={p.label} className="flex items-baseline gap-2"><dt className="text-[14px]" style={{ color: muted }}>{p.label}</dt><dd className="m-0 text-[15px] tabular-nums" style={{ color: ink }}>{p.value}</dd></div>)}
+          </dl>
+        </div>
+      )}
     </Glass>
   );
 }
