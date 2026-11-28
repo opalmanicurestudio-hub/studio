@@ -652,9 +652,9 @@ function SettingsPageImpl() {
                     const pick = (k: string, def: string) => (<select value={sp[k] || def} onChange={(e) => set({ [k]: e.target.value })} className={cfInput} style={{ ...cfInputStyle, maxWidth: 260 } as any} aria-label={k}><option value="all_staff">Everyone on the team</option><option value="admins_only">Owners and admins only</option></select>);
                     return (<>
                       <Row label="Client phone numbers, emails and addresses" help="Hidden everywhere the app shows clients — the clients list and profile, the planner and visits, the desk, check-in.">{pick('clientContact', 'all_staff')}</Row>
-                      <Row label="Staff can message clients through the business" help="Texts and emails go from the business's number and address, and are kept on the client's record. Staff never see the number.">
+                      <Row label="Staff can message clients through the business" help="Texts and emails go from the business’s number and address, and are kept on the client’s record. Staff never see the number.">
                         <Toggle checked={sp.staffMessaging !== false} onChange={(v) => set({ staffMessaging: v })} label="Staff can message clients through the business" /></Row>
-                      <Row label="Money figures" help="What clients have spent and owe, ticket values and the day's totals.">{pick('financials', 'admins_only')}</Row>
+                      <Row label="Money figures" help="What clients have spent and owe, ticket values and the day’s totals.">{pick('financials', 'admins_only')}</Row>
                       <Row label="What's in care notes" help="Medical, allergy and sensory note contents. Everyone still sees that a note exists.">{pick('careNoteContents', 'admins_only')}</Row>
                     </>); })()}
                 </Section>
@@ -665,19 +665,19 @@ function SettingsPageImpl() {
                       {x.mode === 'per15' && <Row label="Rate per extra 15 minutes" help="Shown to the client before they confirm. A service can be excluded in its own settings, and a fixed amount can be set for one client on their profile."><span className="inline-flex items-center gap-2 text-[15px]">$<input type="number" min={0} step={1} inputMode="decimal" value={x.centsPer15 != null ? (Number(x.centsPer15) / 100) : ''} onChange={(e) => set({ centsPer15: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value) * 100)) })} aria-label="Dollars per extra 15 minutes" placeholder="10" className={cfInput} style={{ ...cfInputStyle, maxWidth: 120 } as any} /></span></Row>}
                     </>); })()}
                 </Section>
-                <Section title="Your daily goal" help="What a good day looks like, in bookings. The planner shows each day's booked total against it, and the month view marks the days that reach it.">
+                <Section title="Your daily goal" help="What a good day looks like. The planner shows each day’s booked total against it, the month view marks the days that reach it, and Today shows the day’s in-person sales against it, with where the day is heading.">
                 <Row label="Daily goal" help="Leave it empty to hide the goal. It applies to every open day.">
                   <span className="inline-flex items-center gap-2 text-[15px]">$<input type="number" min={0} step={10} inputMode="decimal" value={(tenantData as any).dailyGoal ?? ''} onChange={(e) => setTenantData((prev: any) => ({ ...prev, dailyGoal: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))) }))} aria-label="Daily goal in dollars" placeholder="1600" className={cfInput} style={{ ...cfInputStyle, maxWidth: 140 }} /></span>
                 </Row>
               </Section>
-              <Section title="Group bookings online" help="Let clients bring guests and add a second service when they book. Everything they add comes to you as one request: you accept it together in the planner, and that's when deposits are asked for. Renters' services are never part of a group.">
+              <Section title="Group bookings online" help="Let clients bring guests and add a second service when they book. Everything they add comes to you as one request: you accept it together in the planner, and that’s when deposits are asked for. Renters’ services are never part of a group.">
                 {(() => { const g: any = (tenantData as any).groupBooking || {}; const set = (patch: any) => setTenantData((prev: any) => ({ ...prev, groupBooking: { ...((prev as any).groupBooking || {}), ...patch } }));
                   const sel = { ...cfInputStyle, maxWidth: 320 } as any;
                   return (<>
                     <Row label="Take group bookings online"><Toggle checked={g.enabled === true} onChange={(v) => set({ enabled: v })} label="Take group bookings online" /></Row>
                     {g.enabled === true && <>
                       <Row label="Most guests online" help="Bigger groups are asked to call."><select value={g.maxGuests ?? 4} onChange={(e) => set({ maxGuests: Number(e.target.value) })} className={cfInput} style={sel} aria-label="Most guests online">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => <option key={n} value={n}>{n} guest{n === 1 ? '' : 's'}</option>)}</select></Row>
-                      <Row label="Who pays the deposits" help="“Each guest” only applies to guests who give their own email or phone; anyone who doesn't is covered by the person booking."><select value={g.deposits === 'each' ? 'each' : 'organizer'} onChange={(e) => set({ deposits: e.target.value })} className={cfInput} style={sel} aria-label="Who pays the deposits"><option value="organizer">The person booking pays for everyone</option><option value="each">Each guest pays their own</option></select></Row>
+                      <Row label="Who pays the deposits" help="“Each guest” only applies to guests who give their own email or phone; anyone who doesn’t is covered by the person booking."><select value={g.deposits === 'each' ? 'each' : 'organizer'} onChange={(e) => set({ deposits: e.target.value })} className={cfInput} style={sel} aria-label="Who pays the deposits"><option value="organizer">The person booking pays for everyone</option><option value="each">Each guest pays their own</option></select></Row>
                       <Row label="A second service at the same time" help="With another provider, side by side (for example a manicure and pedicure together)."><Toggle checked={g.sideBySide !== false} onChange={(v) => set({ sideBySide: v })} label="A second service at the same time" /></Row>
                       <Row label="A second service straight after"><Toggle checked={g.after !== false} onChange={(v) => set({ after: v })} label="A second service straight after" /></Row>
                     </>}

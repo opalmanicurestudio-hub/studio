@@ -45,7 +45,7 @@ import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
-import { salesSplit } from '@/lib/today-sales';
+import { salesSplit, goalPace } from '@/lib/today-sales';
 import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day-shape';
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
@@ -383,8 +383,20 @@ export default function DashboardPage() {
     const lastSame = showMoney ? salesSplit(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime()).total : 0;
     const week = showMoney ? salesSplit(weekTx, weekStart.getTime(), t1).total : 0;
     const split = todaySplit && todaySplit.parts.length > 1 ? todaySplit.parts.map((p) => ({ label: p.label, value: money(p.amount) })) : null;
+    // Today against the daily goal (design board I; Settings, Your daily goal), once the day has started selling, with
+    // where it's heading going by the same day last week up to this point of its day. In-person sales only, on both
+    // days, as the planner reads the goal against the booked total (rent, tuition and online orders left out).
+    const dailyGoal = Number((selectedTenant as any)?.dailyGoal) || 0;
+    const selling = shape.phase === 'unset' || shape.phase === 'open' || shape.phase === 'late' || shape.phase === 'after';
+    const personOf = (s: { parts: { key: string; amount: number }[] }) => s.parts.find((p) => p.key === 'person')?.amount || 0;
+    const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long', timeZone: zone || undefined });
+    const goal = showMoney && todaySplit && dailyGoal > 0 && selling ? goalPace({ goal: dailyGoal, sales: personOf(todaySplit), closed: shape.phase === 'after',
+      othersSold: todaySplit.parts.some((p) => p.key !== 'person'),
+      lastWhole: personOf(salesSplit(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime())),
+      lastSoFar: personOf(salesSplit(lastTx, lastWeekDay.getTime(), Math.min(lastWeekEnd.getTime(), lastWeekDay.getTime() + (now - t0)))),
+      lastDay: weekday }) : null;
     const owed = (clients || []).reduce((acc: number, c: any) => acc + safeNumber(c.outstandingBalance), 0);
-    const diff = salesToday - lastSame; const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long' });
+    const diff = salesToday - lastSame;
     const cells: { label: string; value: string; tone?: 'good' | 'warn' }[] = showMoney
       ? [{ label: bd.lastNight ? `Sales ${new Date(`${bd.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}` : 'Sales today', value: money(salesToday) }, { label: `Against last ${weekday}`, value: `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}`, tone: diff > 0 ? 'good' : undefined }, { label: 'This week so far', value: money(week) }, { label: 'Owed to you', value: money(owed), tone: owed > 0 ? 'warn' : undefined }]
       : [{ label: seesAll ? 'Visits today' : 'Your visits today', value: String(todays.filter(isBooked).length) }, { label: 'Done', value: String(todays.filter(isDone).length) }, { label: 'Left', value: String(visitsLeft(todays, now)) }, { label: 'Working now', value: String((staff || []).filter((s: any) => s.active && !s.onBreak).length) }];
@@ -398,7 +410,7 @@ export default function DashboardPage() {
     const clocks = (staff || []).some((m: any) => m.active === true);
     const freeForWalkIn = clocks ? (staff || []).filter((m: any) => m.active === true && !m.onBreak && !m.isStudent && sees.has(String(m.id))).map((m: any) => ({ id: String(m.id), name: String(m.name || '') })) : null;
     const quick = seesAll ? quickActions(todays, now, lanes, formsLeft, freeForWalkIn) : null;
-    return { cells, split, todays, lanes, quick, rows: dayRows(todays, now), line: shape.phase === 'unset' ? dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null)
+    return { cells, split, goal, todays, lanes, quick, rows: dayRows(todays, now), line: shape.phase === 'unset' ? dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null)
       // (Past midnight, Today's numbers start again at midnight, so the late line says nothing about the night's sales.)
       : shapeLine(shape, now, zone, shape.phase === 'before' || shape.phase === 'open' ? dayRest(shape.phase, visitsLeft(todays, now), showMoney ? salesToday : null, takesBookings(selectedTenant))
         : shape.phase === 'late' ? dayRest('late', 0, showMoney ? salesToday : null, false) : ''),
@@ -467,7 +479,7 @@ export default function DashboardPage() {
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
         {!soloView && (morningList.length > 0 || closedLines.length > 0) && <MorningList rows={morningList} closed={closedLines} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
         {!soloView && view.bar && <DayBar bar={view.bar} title={shape.phase === 'before' ? `Opening at ${view.bar.openLabel}` : shape.phase === 'after' ? `Closed at ${view.bar.closeLabel}` : `Open now, until ${view.bar.closeLabel}`} />}
-        {!soloView && <Numbers cells={view.cells} split={view.split} />}
+        {!soloView && <Numbers cells={view.cells} split={view.split} goal={view.goal} />}
         {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
         {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}
         {view.lanes && (

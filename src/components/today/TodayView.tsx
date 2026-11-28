@@ -98,7 +98,8 @@ export function MorningList({ rows, timeOf, closed = [] }: { rows: { at: number;
 
 /** The numbers row. `split`: today's sales by where they came from (in person, the online shop, the academy, rent),
  *  when more than one sold something (lib/today-sales). */
-export function Numbers({ cells, split }: { cells: { label: string; value: string; tone?: 'good' | 'warn' }[]; split?: { label: string; value: string }[] | null }) {
+export function Numbers({ cells, split, goal }: { cells: { label: string; value: string; tone?: 'good' | 'warn' }[]; split?: { label: string; value: string }[] | null;
+  /** Today against the daily goal (lib/today-sales goalPace). */ goal?: { goal: number; sales: number; projected: number | null; reached: boolean; words: string; note: string | null } | null }) {
   return (
     <Glass className="grid grid-cols-2 gap-x-4 gap-y-4 p-5 md:grid-cols-4 md:p-6" delay={0.1} label="The numbers">
       {cells.map((c) => (
@@ -107,6 +108,21 @@ export function Numbers({ cells, split }: { cells: { label: string; value: strin
           <p className="m-0 mt-1 truncate text-[24px] font-light tabular-nums tracking-[-0.02em] md:text-[30px]" style={{ color: c.tone === 'good' ? green : c.tone === 'warn' ? amber : ink }}>{c.value}</p>
         </div>
       ))}
+      {goal && (() => {
+        const top = Math.max(goal.goal, goal.projected || 0, goal.sales) * 1.08; const at = (v: number) => `${Math.min(100, (v / top) * 100).toFixed(2)}%`;
+        const reached = goal.reached; const striped = goal.projected !== null && goal.projected > goal.sales;
+        return (
+          <div className="col-span-2 border-t pt-3 md:col-span-4" style={{ borderColor: line }}>
+            <p className="m-0 text-[14px]" style={{ color: reached ? green : ink }}>{goal.words}</p>
+            <div aria-hidden="true" className="relative mt-2 h-2.5 rounded-full" style={{ background: soft }}>
+              {striped && <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: at(goal.projected ?? 0), background: `repeating-linear-gradient(135deg, ${green}33 0 6px, transparent 6px 11px)`, boxShadow: `inset 0 0 0 1px ${green}40` }} />}
+              <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: at(goal.sales), background: green }} />
+              <div className="absolute -top-1.5 h-[22px] w-[2px] rounded-full" style={{ left: at(goal.goal), background: ink }} />
+            </div>
+            {(goal.note || striped) && <p className="m-0 mt-1.5 text-[12.5px]" style={{ color: muted }}>{[goal.note, striped ? 'The striped part is where it’s heading.' : ''].filter(Boolean).join(' ')}</p>}
+          </div>
+        );
+      })()}
       {split && split.length > 1 && (
         <div className="col-span-2 border-t pt-3 md:col-span-4" style={{ borderColor: line }}>
           <p className="m-0 text-[13px]" style={{ color: muted }}>Today’s sales by where they came from</p>

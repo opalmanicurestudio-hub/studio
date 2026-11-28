@@ -44,3 +44,24 @@ export function salesSplit(lines: any[] | null | undefined, from: number, to: nu
   const parts = ORDER.map((key) => ({ key, label: SALES_LABEL[key], amount: r2(sums[key]) })).filter((p) => Math.abs(p.amount) >= 0.005);
   return { total: r2(ORDER.reduce((a, k) => a + sums[k], 0)), parts };
 }
+
+const usd = (n: number) => `$${(Math.round(Math.abs(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(Math.round(Math.abs(n) * 100) / 100) ? 0 : 2, maximumFractionDigits: 2 })}`;
+/** Today against the daily goal (design board I): how far along it is, and where today is on pace to land, going by
+ *  the same day last week (what it had sold by this point of its day, against its whole day). No pace until the same
+ *  day last week had made a fair start (15% of its day) by now, and none once the day has closed (`closed`).
+ *  The goal is a good day on the floor, as the planner reads it against the booked total: the dashboard passes the
+ *  in-person part of the sales (salesSplit), on both days, so rent, tuition and online orders never inflate the pace.
+ *  `othersSold`: another stream sold today, so the note says only in-person sales count. */
+export function goalPace(o: { goal: number; sales: number; lastSoFar: number; lastWhole: number; lastDay: string; closed?: boolean; othersSold?: boolean }): { goal: number; sales: number; projected: number | null; reached: boolean; words: string; note: string | null } | null {
+  const goal = Number(o.goal) || 0; if (goal <= 0) return null;
+  const sales = Math.max(0, Number(o.sales) || 0); const whole = Number(o.lastWhole) || 0; const sofar = Number(o.lastSoFar) || 0;
+  const frac = whole > 0 ? sofar / whole : 0;
+  const projected = !o.closed && frac >= 0.15 && frac < 1 && sales > 0 ? Math.round(sales / frac / 10) * 10 : null;
+  const words = projected !== null
+    ? projected > goal ? `On pace for about ${usd(projected)}, past your ${usd(goal)} goal`
+      : projected === goal ? `On pace to land right at your ${usd(goal)} goal`
+      : `On pace for about ${usd(projected)}, ${usd(goal - projected)} short of your ${usd(goal)} goal`
+    : sales >= goal ? `Past your ${usd(goal)} goal` : o.closed ? `${usd(goal - sales)} short of your ${usd(goal)} goal` : `${usd(goal - sales)} to go to your ${usd(goal)} goal`;
+  const note = [o.othersSold ? 'Only in-person sales count toward it.' : '', projected !== null ? `The pace goes by last ${o.lastDay}.` : ''].filter(Boolean).join(' ');
+  return { goal, sales, projected, reached: sales >= goal || (projected !== null && projected > goal), words, note: note || null };
+}
