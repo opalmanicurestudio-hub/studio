@@ -45,7 +45,8 @@ import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
-import { salesSplit, goalPace } from '@/lib/today-sales';
+import { salesSplit, goalPace, paceWords } from '@/lib/today-sales';
+import { goalForDay } from '@/lib/daily-goal';
 import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day-shape';
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
@@ -289,6 +290,17 @@ export default function DashboardPage() {
   const weekTo = useMemo(() => new Date(Math.max(dayEnd.getTime(), bd.end.getTime())), [dayEnd, bd.end]);
   const { transactions: weekTx } = useTransactionsInRange(showMoney ? weekStart : null, showMoney ? weekTo : null);
   const { transactions: lastTx } = useTransactionsInRange(showMoney ? lastWeekDay : null, showMoney ? lastWeekEnd : null);
+  // The same day two, three and four weeks back, for where today is heading against its goal (design board I: the pace
+  // goes by the last four of this weekday). Only read when there's a goal today.
+  const goalToday = goalForDay(selectedTenant, bd.day) || 0;
+  const paceDays = useMemo(() => [14, 21, 28].map((n) => [addDays(bd.start, -n), addDays(bd.end, -n)] as const), [bd.start, bd.end]);
+  // (Only while the day can show a pace: open, or open late, or with no hours set.)
+  const paceOn = showMoney && goalToday > 0 && ['unset', 'open', 'late'].includes(shape.phase);
+  const { transactions: tx14, isLoading: l14 } = useTransactionsInRange(paceOn ? paceDays[0][0] : null, paceOn ? paceDays[0][1] : null);
+  const { transactions: tx21, isLoading: l21 } = useTransactionsInRange(paceOn ? paceDays[1][0] : null, paceOn ? paceDays[1][1] : null);
+  const { transactions: tx28, isLoading: l28 } = useTransactionsInRange(paceOn ? paceDays[2][0] : null, paceOn ? paceDays[2][1] : null);
+  // (The goal line waits for those, so its note never changes as they come in.)
+  const paceLoading = paceOn && (l14 || l21 || l28);
   // This morning, before opening (design board H): today's published shifts, for whoever sees the whole day.
   const morning = shape.phase === 'before' && seesAll && !solo;
   const { data: todayShifts } = useCollection<any>(useMemoFirebase(() => (morning && firestore && tid ? query(collection(firestore, 'tenants', tid, 'shifts'), where('date', '==', todayKey)) : null), [morning, firestore, tid, todayKey]));
@@ -409,17 +421,25 @@ export default function DashboardPage() {
     const lastSame = showMoney ? salesSplit(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime()).total : 0;
     const week = showMoney ? salesSplit(weekTx, weekStart.getTime(), t1).total : 0;
     const split = todaySplit && todaySplit.parts.length > 1 ? todaySplit.parts.map((p) => ({ label: p.label, value: money(p.amount) })) : null;
-    // Today against the daily goal (design board I; Settings, Your daily goal), once the day has started selling, with
-    // where it's heading going by the same day last week up to this point of its day. In-person sales only, on both
-    // days, as the planner reads the goal against the booked total (rent, tuition and online orders left out).
-    const dailyGoal = Number((selectedTenant as any)?.dailyGoal) || 0;
+    // Today against its goal (design board I; Settings, Your daily goal, or this weekday's own: lib/daily-goal), once the
+    // day has started selling, with where it's heading going by the last four of this weekday, each up to this point of
+    // its day (a week it was closed doesn't count). In-person sales only, on every day, as the planner reads the goal
+    // against the booked total (rent, tuition and online orders left out).
+    const dailyGoal = goalToday;
     const selling = shape.phase === 'unset' || shape.phase === 'open' || shape.phase === 'late' || shape.phase === 'after';
     const personOf = (s: { parts: { key: string; amount: number }[] }) => s.parts.find((p) => p.key === 'person')?.amount || 0;
     const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long', timeZone: zone || undefined });
-    const goal = showMoney && todaySplit && dailyGoal > 0 && selling ? goalPace({ goal: dailyGoal, sales: personOf(todaySplit), closed: shape.phase === 'after',
+    const goal = showMoney && todaySplit && dailyGoal > 0 && selling && !paceLoading ? goalPace({ goal: dailyGoal, sales: personOf(todaySplit), closed: shape.phase === 'after',
       othersSold: todaySplit.parts.some((p) => p.key !== 'person'),
-      lastWhole: personOf(salesSplit(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime())),
-      lastSoFar: personOf(salesSplit(lastTx, lastWeekDay.getTime(), Math.min(lastWeekEnd.getTime(), lastWeekDay.getTime() + (now - t0)))),
+      ...(() => {
+        const all = ([[lastTx, lastWeekDay, lastWeekEnd], [tx14, ...paceDays[0]], [tx21, ...paceDays[1]], [tx28, ...paceDays[2]]] as [any[], Date, Date][])
+          .map(([tx, a, z]) => ({ at: a, whole: personOf(salesSplit(tx, a.getTime(), z.getTime())), soFar: personOf(salesSplit(tx, a.getTime(), Math.min(z.getTime(), a.getTime() + (now - t0)))) }));
+        // (Before the pace reads are in, last week alone: the three before it only once there's a pace to show.)
+        const weeks = (paceOn ? all : all.slice(0, 1)).map((w) => ({ ...w, used: w.whole > 0 }));
+        const used = weeks.filter((w) => w.used);
+        return { lastWhole: used.reduce((n, w) => n + w.whole, 0), lastSoFar: used.reduce((n, w) => n + w.soFar, 0), weeks: used.length,
+          paceBy: paceWords(weekday, weeks.map((w) => w.used), weeks.map((w) => w.at.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: zone || undefined }))) };
+      })(),
       lastDay: weekday }) : null;
     const owed = (clients || []).reduce((acc: number, c: any) => acc + safeNumber(c.outstandingBalance), 0);
     const diff = salesToday - lastSame;
@@ -441,7 +461,7 @@ export default function DashboardPage() {
       : shapeLine(shape, now, zone, shape.phase === 'before' || shape.phase === 'open' ? dayRest(shape.phase, visitsLeft(todays, now), showMoney ? salesToday : null, takesBookings(selectedTenant))
         : shape.phase === 'late' ? dayRest('late', 0, showMoney ? salesToday : null, false) : ''),
       bar: dayBar(shape, now, zone), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
-  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments, shape, zone, selectedTenant, bd]);
+  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments, shape, zone, selectedTenant, bd, goalToday, paceDays, paceOn, paceLoading, tx14, tx21, tx28]);
 
 
   // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from

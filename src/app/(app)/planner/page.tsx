@@ -37,6 +37,7 @@ import { arrivalFields } from '@/lib/check-in';
 import { arrivalCall } from '@/lib/arrival-client';
 import { unconfirmedOn } from '@/lib/confirm-ask';
 import { weekNumbers, billsLine } from '@/lib/week-numbers';
+import { goalForDate } from '@/lib/daily-goal';
 import { ThisWeekSheet } from '@/components/planner/ThisWeekSheet';
 import { dayInfo } from '@/components/planner/PlannerHeader';
 import { UnconfirmedSheet } from '@/components/planner/UnconfirmedSheet';
@@ -939,8 +940,10 @@ function PlannerPageContent() {
 
   // "This week" (lib/week-numbers): taken, still booked, goal, last week at this point, and the week's share of the bills.
   const weekNums = useMemo(() => {
-    const ws = startOfWeek(currentDate); const openDays = Array.from({ length: 7 }, (_, k) => dayInfo(addDays(ws, k), appointments || [], (allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st)))).filter((d) => !d.closed).length;
-    return weekNumbers({ weekStart: ws, transactions: transactions || [], appointments: appointments || [], services: services || [], billDefinitions: billDefinitions || [], tenant: selectedTenant, openDays });
+    const ws = startOfWeek(currentDate); const team = (allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st));
+    // (Which days are open, so a goal set by weekday adds up each open day's own: lib/daily-goal.)
+    const openWeekdays = Array.from({ length: 7 }, (_, k) => addDays(ws, k)).filter((d) => !dayInfo(d, appointments || [], team).closed).map((d) => d.getDay());
+    return weekNumbers({ weekStart: ws, transactions: transactions || [], appointments: appointments || [], services: services || [], billDefinitions: billDefinitions || [], tenant: selectedTenant, openDays: openWeekdays.length, openWeekdays });
   }, [transactions, appointments, services, billDefinitions, currentDate, selectedTenant, allStaff]);
 
   // ── Visits from earlier days that were never finished — closed overnight, settled here (components/ops/LeftOpen) ──
@@ -1537,7 +1540,7 @@ function PlannerPageContent() {
         <NeedsYouLine requests={awaitingUpcoming.length} others={needsYouOthers} onOpen={() => setPhoneMoreOpen(true)} />
       </> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
         appointments={appointments || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []}
-        figures={{ visits: dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status))).length, booked: dayPulse ? dayPulse.booked : null, goal: Number((selectedTenant as any)?.dailyGoal) || null }}
+        figures={{ visits: dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status))).length, booked: dayPulse ? dayPulse.booked : null, goal: goalForDate(selectedTenant, currentDate) }}
         onFigures={can('money.view') ? () => setIsKpiSheetOpen(true) : undefined}
         needsYou={[
           ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
@@ -1581,7 +1584,7 @@ function PlannerPageContent() {
           onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline} bare
           onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
         {(isMobile ? phoneView === 'month' : plannerView === 'month') && <MonthView date={currentDate} appointments={appointments || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
-          showMoney={!!showProfitability} goal={Number((selectedTenant as any)?.dailyGoal) || null} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView('now'); else choosePlannerView('board'); }} />}
+          showMoney={!!showProfitability} goal={(d: Date) => goalForDate(selectedTenant, d)} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView('now'); else choosePlannerView('board'); }} />}
         {(isMobile ? phoneView === 'week' : plannerView === 'week') && <WeekView date={currentDate} appointments={appointments || []} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
           isMobile={isMobile} onWeek={(d: Date) => setCurrentDate(d)} onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView('now'); else choosePlannerView('board'); }} />}
         {(isMobile ? phoneView === 'list' : plannerView === 'agenda') && (

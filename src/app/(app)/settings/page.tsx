@@ -69,6 +69,7 @@ import { LocationsSettingsTab } from '@/components/settings/LocationsSettingsTab
 import { TimezoneSettingCard } from '@/components/settings/TimezoneSettingCard';
 import { PayPeriodSettings } from '@/components/settings/PayPeriodSettings';
 import { releaseSentence } from '@/lib/booking-release';
+import { WeekdayGoals } from '@/components/settings/WeekdayGoals';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const defaultRecoveryPresets: RecoveryPreset[] = [
@@ -666,8 +667,12 @@ function SettingsPageImpl() {
                     </>); })()}
                 </Section>
                 <Section title="Your daily goal" help="What a good day looks like. The planner shows each day’s booked total against it, the month view marks the days that reach it, and Today shows the day’s in-person sales against it, with where the day is heading.">
-                <Row label="Daily goal" help="Leave it empty to hide the goal. It applies to every open day.">
+                <Row label="Daily goal" help="Leave it empty to hide the goal. It applies to every open day, unless a weekday has its own below.">
                   <span className="inline-flex items-center gap-2 text-[15px]">$<input type="number" min={0} step={10} inputMode="decimal" value={(tenantData as any).dailyGoal ?? ''} onChange={(e) => setTenantData((prev: any) => ({ ...prev, dailyGoal: e.target.value === '' ? null : Math.max(0, Math.round(Number(e.target.value))) }))} aria-label="Daily goal in dollars" placeholder="1600" className={cfInput} style={{ ...cfInputStyle, maxWidth: 140 }} /></span>
+                </Row>
+                <Row label="Different on some days" help="A busy Saturday and a quiet Tuesday can each have their own goal. Today, the planner and the week’s goal use each day’s.">
+                  <WeekdayGoals value={(tenantData as any).dailyGoals} usual={Number((tenantData as any).dailyGoal) || null} inputClass={cfInput} inputStyle={cfInputStyle as any}
+                    onChange={(next) => setTenantData((prev: any) => ({ ...prev, dailyGoals: next }))} />
                 </Row>
               </Section>
               <Section title="Group bookings online" help="Let clients bring guests and add a second service when they book. Everything they add comes to you as one request: you accept it together in the planner, and that’s when deposits are asked for. Renters’ services are never part of a group.">
