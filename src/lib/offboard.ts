@@ -324,7 +324,7 @@ export async function noteRefusedAttempt(db: any, t: string, a: { clientId: stri
   for (const m of staff) {
     const ref = db.doc(`${T(t)}/notifications/offboard_try_${safe(a.clientId)}_${day}_${safe(m.id)}`);
     if ((await ref.get()).exists) continue;   // once a day for each client
-    await ref.set({ id: ref.id, userId: m.id, type: 'offboard_attempt', read: false, resolved: false, createdAt: iso(now), link: `/clients/${a.clientId}`, clientId: a.clientId, message });
+    await ref.set({ id: ref.id, userId: m.id, type: 'offboard_attempt', scope: sc || 'booking', read: false, resolved: false, createdAt: iso(now), link: `/clients/${a.clientId}`, clientId: a.clientId, message });
     n++;
   }
   return n;

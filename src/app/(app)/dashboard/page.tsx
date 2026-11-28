@@ -1,4 +1,9 @@
 'use client';
+// src/app/(app)/dashboard/page.tsx — TODAY (design board D; lib/today-items, components/today/TodayView). The greeting,
+// the numbers, the day as a timeline with a Now line and everything that waits on you placed at it, a chip per stream
+// when more than one has something waiting, the week ahead and who is working. A team member sees their own visits and
+// what is theirs; money only for people allowed to see it. The kitchen's "order up" and the lounge's requests keep their
+// place above the day for a business that uses them.
 
 import { useToday, useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
@@ -8,83 +13,31 @@ import { loungeMaker } from '@/lib/kitchen';
 import { ReadyToRun, useReadyToRun } from '@/components/kitchen/ReadyToRun';
 import { moduleEnabled } from '@/lib/modules';
 import { useOpenJobHome } from '@/hooks/use-my-job';
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AppHeader } from '@/components/shared/AppHeader';
 import { MovingInCard } from '@/components/import/MovingInCard';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  CardFooter,
-} from '@/components/ui/card';
-import {
-  Users,
-  Calendar as CalendarIcon,
-  DollarSign,
-  ArrowUp,
-  Sparkles,
-  Loader,
-  TrendingUp,
-  HeartHandshake,
-  Clock,
-  MoreHorizontal,
-  Coffee,
-  Play,
-  Wallet,
-  MapPin,
-  Car,
-  KeyRound,
-  ChevronRight,
-  Landmark,
-  Globe,
-  Phone,
-  Smartphone,
-  Square,
-  CheckCircle2,
-  Check,
-  ArrowRight,
-  ShieldAlert,
-  Activity,
-  PackageX,
-  Zap,
-  TrendingDown,
-  User as UserIcon,
-  Timer,
-  XCircle,
-  Award,
-  Star,
-  MessageSquare,
-  Eye
-} from 'lucide-react';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { type Appointment, type Event, type Transaction, type Service, Staff, ActivityLog, InventoryItem, WalkIn, RefreshmentRequest } from '@/lib/data';
+import { Coffee, Star, ArrowRight, XCircle, Eye, Loader, MapPin, User as UserIcon } from 'lucide-react';
+import { type RefreshmentRequest } from '@/lib/data';
 import { Button } from '@/components/ui/button';
-import { useFirebase, useCollection, useMemoFirebase, useUser, updateDocumentNonBlocking } from '@/firebase';
-import { collection, query, where, doc, writeBatch, increment, arrayUnion, setDoc } from 'firebase/firestore';
-import { startOfDay, endOfDay, format, isSameDay, parseISO, differenceInMinutes, isToday } from 'date-fns';
+import { useFirebase, useCollection, useMemoFirebase, updateDocumentNonBlocking } from '@/firebase';
+import { collection, query, where, doc, limit } from 'firebase/firestore';
+import { startOfDay, parseISO, format, addDays } from 'date-fns';
 import { useInventory } from '@/context/InventoryContext';
-import { ClientOnly } from '@/components/shared/ClientOnly';
 import { useTenant } from '@/context/TenantContext';
 import { Badge } from '@/components/ui/badge';
 import { cn, safeNumber } from '@/lib/utils';
 import { requestWaitMinutes, LOUNGE_ESCALATE_MIN } from '@/lib/retail-orders';
-import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useToast } from '@/hooks/use-toast';
-import { nanoid } from 'nanoid';
 import Image from 'next/image';
-
-const sanitizeForFirestore = (obj: any): any => {
-  if (obj === null || typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) return obj.map(sanitizeForFirestore);
-  return Object.fromEntries(
-    Object.entries(obj)
-      .filter(([_, v]) => v !== undefined)
-      .map(([k, v]) => [k, sanitizeForFirestore(v)])
-  );
-};
+import Link from 'next/link';
+import { canSeeFinancials } from '@/lib/privacy';
+import { isManagerRole } from '@/lib/permissions';
+import { PLAYBOOKS } from '@/lib/opportunities';
+import { payPost } from '@/components/pay/pay-client';
+import { MotionConfig } from 'framer-motion';
+import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, requestItems, noteItems, caseItems, opportunityItems, pulseItems, laterLine, type Stream, type TodayItem } from '@/lib/today-items';
+import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref } from '@/components/today/TodayView';
 
 const safeDate = (val: any): Date => {
     if (!val) return new Date();
@@ -93,127 +46,32 @@ const safeDate = (val: any): Date => {
     if (typeof val === 'string') return parseISO(val);
     return new Date(val);
 };
+const money = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const income = (list: any[], from: number, to: number) => (list || []).filter((t) => t.type === 'income').filter((t) => { const d = safeDate(t.date).getTime(); return d >= from && d < to; }).reduce((n, t) => n + safeNumber(t.amount), 0);
 
-const BusinessPulse = ({ tenantId }: { tenantId: string }) => {
+/** What a manager's Today reads besides visits: the team, rentals and tasks, notes for them, cases and opportunities. */
+function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean) {
   const { firestore } = useFirebase();
-  const appsQ = useMemoFirebase(
-    () => tenantId ? collection(firestore, `tenants/${tenantId}/applications`) : null,
-    [firestore, tenantId]
-  );
-  const { data: applications } = useCollection<any>(appsQ);
-  const invitesQ = useMemoFirebase(
-    () => tenantId ? collection(firestore, `tenants/${tenantId}/interviewInvites`) : null,
-    [firestore, tenantId]
-  );
-  const { data: invites } = useCollection<any>(invitesQ);
-  const tasksQ = useMemoFirebase(
-    () => tenantId ? collection(firestore, `tenants/${tenantId}/tasks`) : null,
-    [firestore, tenantId]
-  );
-  const { data: tasks } = useCollection<any>(tasksQ);
-  const rentInvQ = useMemoFirebase(
-    () => tenantId ? query(collection(firestore, `tenants/${tenantId}/rentInvoices`), where('status', 'in', ['due', 'late'])) : null,
-    [firestore, tenantId]
-  );
-  const { data: rentInvoices } = useCollection<any>(rentInvQ);
-  const pulseLeasesQ = useMemoFirebase(
-    () => tenantId ? collection(firestore, `tenants/${tenantId}/leases`) : null,
-    [firestore, tenantId]
-  );
-  const { data: pulseLeases } = useCollection<any>(pulseLeasesQ);
-  const pulseRentersQ = useMemoFirebase(
-    () => tenantId ? collection(firestore, `tenants/${tenantId}/renters`) : null,
-    [firestore, tenantId]
-  );
-  const { data: pulseRenters } = useCollection<any>(pulseRentersQ);
-  const pendingRentQ = useMemoFirebase(
-    () => tenantId ? query(collection(firestore, `tenants/${tenantId}/rentLedger`), where('status', '==', 'pending')) : null,
-    [firestore, tenantId]
-  );
-  const { data: pendingRent } = useCollection<any>(pendingRentQ);
-
-  const todayStr = format(new Date(), 'yyyy-MM-dd');
-  const items = useMemo(() => {
-    const out: Array<{ key: string; icon: string; text: string; href: string; tone: 'urgent' | 'info' | 'good' }> = [];
-    const apps = (applications || []) as any[];
-    const inv = (invites || []) as any[];
-    const tk = (tasks || []) as any[];
-
-    for (const a of apps.filter(x => x.status === 'new')) {
-      out.push({ key: `app-${a.id}`, icon: '🧑\u200d💼', text: `New application — ${a.name || 'Someone'}${a.position ? ` (${a.position})` : ''}`, href: `/applicants?app=${a.id}`, tone: 'urgent' });
-    }
-    for (const i of inv.filter(x => x.status === 'countered')) {
-      out.push({ key: `cnt-${i.id}`, icon: '📅', text: `${i.firstName || 'An applicant'} sent their availability — pick a time`, href: i.applicationId ? `/applicants?app=${i.applicationId}` : '/applicants', tone: 'urgent' });
-    }
-    for (const i of inv.filter(x => x.status === 'needs_new_times')) {
-      out.push({ key: `nnt-${i.id}`, icon: '🔁', text: `${i.firstName || 'An applicant'} needs different interview times`, href: i.applicationId ? `/applicants?app=${i.applicationId}` : '/applicants', tone: 'urgent' });
-    }
-    for (const i of inv.filter(x => x.status === 'accepted' && x.chosenSlot)) {
-      try {
-        const d = new Date(i.chosenSlot);
-        if (!isNaN(d.getTime()) && format(d, 'yyyy-MM-dd') === todayStr) {
-          out.push({ key: `int-${i.id}`, icon: '🤝', text: `Interview today ${format(d, 'h:mm a')} — ${i.firstName || 'applicant'}${i.roleTitle ? ` (${i.roleTitle})` : ''}`, href: i.applicationId ? `/applicants?app=${i.applicationId}` : '/applicants', tone: 'info' });
-        }
-      } catch { /* skip malformed */ }
-    }
-    for (const t of tk.filter(x => x.status !== 'done' && x.dueDate && x.dueDate < todayStr)) {
-      out.push({ key: `od-${t.id}`, icon: '⏰', text: `Task overdue — ${t.title} (due ${t.dueDate})`, href: `/documents?tab=tasks&task=${t.id}`, tone: 'urgent' });
-    }
-    const rinv = (rentInvoices || []) as any[];
-    const ls = (pulseLeases || []) as any[];
-    const leaseById = new Map(ls.map((l: any) => [l.id, l]));
-    const renterById = new Map(((pulseRenters || []) as any[]).map((r: any) => [r.id, r]));
-    const rName = (leaseId?: string, renterId?: string, fallback?: string) => {
-      const lease = leaseId ? leaseById.get(leaseId) : null;
-      const r = renterById.get(renterId || lease?.renterId || '');
-      const nm = r ? `${r.firstName || ''} ${r.lastName || ''}`.trim() : '';
-      return nm || fallback || 'Renter';
-    };
-    for (const v of rinv.filter((x: any) => x.status === 'late')) {
-      const total = ((Number(v.amountCents) || 0) + (Number(v.lateFeeCents) || 0)) / 100;
-      out.push({ key: `rlate-${v.id}`, icon: '💸', text: `Rent late — ${rName(v.leaseId, undefined, v.renterName)} ($${total.toFixed(2)}${v.lateFeeCents ? ' incl. late fee' : ''})`, href: '/booths', tone: 'urgent' });
-    }
-    for (const c of ((pendingRent || []) as any[]).filter((x: any) => x.type === 'rent_charge' && String(x.description || '').toLowerCase().includes('declined'))) {
-      out.push({ key: `rfail-${c.id}`, icon: '💳', text: `Autopay card declined — ${rName(c.leaseId, c.renterId)} ($${((Number(c.amountCents) || 0) / 100).toFixed(2)})`, href: '/booths', tone: 'urgent' });
-    }
-    for (const v of rinv.filter((x: any) => x.status === 'due' && String(x.dueDate || '').slice(0, 10) === todayStr)) {
-      out.push({ key: `rdue-${v.id}`, icon: '🏠', text: `Rent due today — ${rName(v.leaseId, undefined, v.renterName)} ($${((Number(v.amountCents) || 0) / 100).toFixed(2)})`, href: '/booths', tone: 'info' });
-    }
-    const soonD = new Date(); soonD.setDate(soonD.getDate() + 7);
-    const soonStr = format(soonD, 'yyyy-MM-dd');
-    for (const l of ls.filter((x: any) => x.status === 'active' && x.endDate && !x.autoRenew && String(x.endDate).slice(0, 10) >= todayStr && String(x.endDate).slice(0, 10) <= soonStr)) {
-      out.push({ key: `lend-${l.id}`, icon: '📄', text: `Lease ends ${String(l.endDate).slice(0, 10)} — ${rName(undefined, l.renterId)} (renew or end)`, href: '/booths', tone: 'info' });
-    }
-    const doneToday = tk.filter(x => x.status === 'done' && String(x.completedAt || '').slice(0, 10) === todayStr);
-    if (doneToday.length > 0) {
-      out.push({ key: 'done-today', icon: '✅', text: `${doneToday.length} task${doneToday.length === 1 ? '' : 's'} completed today — see the audit trail`, href: '/documents?tab=audit', tone: 'good' });
-    }
-    return out;
-  }, [applications, invites, tasks, rentInvoices, pulseLeases, pulseRenters, pendingRent, todayStr]);
-
-  if (items.length === 0) return null;
-
-  return (
-    <Card className="rounded-[2rem] border-4 border-slate-900/10 bg-card shadow-xl">
-      <CardHeader className="p-5 pb-2">
-        <CardTitle className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-foreground">
-          <Zap className="h-3 w-3" aria-hidden="true" /> Needs your attention
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2 p-5 pt-1">
-        {items.slice(0, 8).map(it => (
-          <Link key={it.key} href={it.href} className={cn(
-            'flex items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 transition-colors',
-            it.tone === 'urgent' ? 'border-amber-300 bg-amber-50 hover:bg-amber-100' : it.tone === 'good' ? 'border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/60' : 'bg-muted/60 hover:bg-muted'
-          )}>
-            <p className="min-w-0 flex-1 text-[12px] font-bold text-foreground">{it.icon} {it.text}</p>
-            <span className="shrink-0 text-[10px] font-black uppercase tracking-widest text-muted-foreground">Open →</span>
-          </Link>
-        ))}
-      </CardContent>
-    </Card>
-  );
-};
+  const col = (name: string, ...q: any[]) => (firestore && tenantId ? (q.length ? query(collection(firestore, `tenants/${tenantId}/${name}`), ...q) : collection(firestore, `tenants/${tenantId}/${name}`)) : null);
+  const m = isManager;
+  const { data: applications } = useCollection<any>(useMemoFirebase(() => (m ? col('applications', where('status', '==', 'new'), limit(50)) : null), [firestore, tenantId, m]));
+  const { data: invites } = useCollection<any>(useMemoFirebase(() => (m ? col('interviewInvites', where('status', 'in', ['countered', 'needs_new_times', 'accepted']), limit(100)) : null), [firestore, tenantId, m]));
+  const { data: tasks } = useCollection<any>(useMemoFirebase(() => (m ? col('tasks', limit(500)) : null), [firestore, tenantId, m]));
+  const { data: rentInvoices } = useCollection<any>(useMemoFirebase(() => (m ? col('rentInvoices', where('status', 'in', ['due', 'late'])) : null), [firestore, tenantId, m]));
+  const { data: leases } = useCollection<any>(useMemoFirebase(() => (m ? col('leases', where('status', '==', 'active')) : null), [firestore, tenantId, m]));
+  const { data: renters } = useCollection<any>(useMemoFirebase(() => (m ? col('renters') : null), [firestore, tenantId, m]));
+  const { data: pendingRent } = useCollection<any>(useMemoFirebase(() => (m ? col('rentLedger', where('status', '==', 'pending')) : null), [firestore, tenantId, m]));
+  const { data: cases } = useCollection<any>(useMemoFirebase(() => (m ? col('cases', where('status', 'in', ['heard', 'owned']), limit(50)) : null), [firestore, tenantId, m]));
+  const { data: notes } = useCollection<any>(useMemoFirebase(() => (staffId ? col('notifications', where('userId', '==', staffId), where('read', '==', false), limit(30)) : null), [firestore, tenantId, staffId]));
+  // Opportunities are read by the server only (api/opportunities, which already shows each person theirs).
+  const [opps, setOpps] = React.useState<any[]>([]);
+  React.useEffect(() => {
+    if (!tenantId) return; let live = true;
+    const load = () => payPost('/api/opportunities', { tenantId, action: 'list' }).then((r: any) => { if (live && r?.ok) setOpps((r.items || []).filter((o: any) => o.status === 'open')); }).catch(() => {});
+    void load(); const id = setInterval(load, 5 * 60000); return () => { live = false; clearInterval(id); };
+  }, [tenantId]);
+  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps]);
+}
 
 const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBringing, staff }: any) => {
     // One tick a second so every guest's wait counts up on its own. The same
@@ -227,7 +85,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
     if (!requests || requests.length === 0) return (
         <div className="p-12 text-center border-4 border-dashed rounded-[3rem] opacity-30 flex flex-col items-center gap-4">
             <Coffee className="w-12 h-12" />
-            <p className="text-[10px] font-black uppercase tracking-widest">No hospitality requests</p>
+            <p className="text-[14px] font-medium">No lounge requests right now.</p>
         </div>
     );
 
@@ -254,13 +112,13 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
                                     ) : (
                                         <Coffee className="w-8 h-8 text-primary" />
                                     )}
-                                    <div className="absolute -top-2 -right-2 bg-primary text-white rounded-full p-1 shadow-lg h-6 w-6 flex items-center justify-center font-black text-[10px]">
+                                    <div className="absolute -top-2 -right-2 bg-primary text-white rounded-full p-1 shadow-lg h-6 w-6 flex items-center justify-center font-semibold text-[11px]">
                                         {safeQuantity}
                                     </div>
                                 </div>
                                 <div className="space-y-1 text-left w-full sm:w-auto flex-1">
                                     {request.accessNote && (
-                                        <p className="rounded-lg border-2 border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-black uppercase tracking-widest text-sky-900">
+                                        <p className="rounded-lg border-2 border-sky-300 bg-sky-50 px-2 py-1 text-[13px] font-semibold text-sky-900">
                                             {request.accessNote}
                                         </p>
                                     )}
@@ -274,25 +132,25 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
                                                     mins >= LOUNGE_ESCALATE_MIN ? 'border-destructive/50 bg-destructive/10 text-destructive'
                                                         : mins >= 3 ? 'border-amber-300 bg-amber-50 text-amber-800'
                                                         : 'border-primary/30 bg-primary/5 text-primary')}>
-                                                    {mins === 0 ? 'just now' : `waiting ${mins} min`}
+                                                    {mins === 0 ? 'Just now' : `Waiting ${mins} ${mins === 1 ? 'minute' : 'minutes'}`}
                                                 </Badge>
                                             );
                                         })()}
                                         {request.bringingOutAt && (
-                                            <Badge className="bg-primary text-white border-none h-5 px-2 font-black text-[8px] uppercase tracking-widest">
+                                            <Badge className="bg-primary text-white border-none h-6 px-2 font-semibold text-[12px]">
                                                 {request.bringingOutBy || 'Someone'} is bringing it
                                             </Badge>
                                         )}
                                         <div className="flex items-center gap-2">
                                             <Badge variant="outline" className="h-6 px-2 whitespace-nowrap bg-primary/10 text-primary border-none font-medium text-[12.5px]">{safeQuantity} {safeQuantity === 1 ? 'item' : 'items'}</Badge>
                                             {request.isRedemption && (
-                                                <Badge className="bg-indigo-600 text-white border-none h-5 px-2 font-black text-[8px] uppercase tracking-widest shadow-sm">
+                                                <Badge className="bg-[#3d5a99] text-white border-none h-6 px-2 font-semibold text-[12px]">
                                                     <Star className="w-2.5 h-2.5 mr-1 fill-current" /> Perk
                                                 </Badge>
                                             )}
                                             {request.isGuestKiosk && (
-                                                <Badge className="bg-amber-500 text-white border-none h-5 px-2 font-black text-[8px] uppercase tracking-widest shadow-sm">
-                                                    Lounge Guest
+                                                <Badge className="bg-[#b45309] text-white border-none h-6 px-2 font-semibold text-[12px]">
+                                                    Lounge guest
                                                 </Badge>
                                             )}
                                         </div>
@@ -303,7 +161,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
                                             {item.formula.map((f: any, idx: number) => {
                                                 const totalNeeded = safeNumber(f.quantityUsed) * safeQuantity;
                                                 return (
-                                                    <Badge key={idx} variant="outline" className="text-[8px] font-black uppercase tracking-widest bg-muted/50 border-none px-2 py-0.5">
+                                                    <Badge key={idx} variant="outline" className="text-[12px] font-medium bg-muted/50 border-none px-2 py-0.5">
                                                         {totalNeeded.toFixed(1)}{f.unit} {f.name}
                                                     </Badge>
                                                 )
@@ -313,23 +171,13 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
 
                                     <div className="flex flex-col gap-2 mt-2">
                                         <p className="text-[13px] text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
-                                            For <span className="font-medium text-foreground">{request.clientName}</span>
-                                            <span className="opacity-40">&middot;</span>
-                                            <span className="flex items-center gap-1"><MapPin className="w-3 h-3"/> {request.stationName || 'Lounge'}</span>
-                                            {request.staffName && request.staffName !== 'Unassigned' && (
-                                                <>
-                                                    <span className="opacity-40">&middot;</span>
-                                                    <span className="flex items-center gap-1"><UserIcon className="w-3 h-3"/> {request.staffName}</span>
-                                                </>
-                                            )}
-                                            <span className="opacity-40">&middot;</span>
-                                            {format(safeDate(request.requestedAt), 'h:mm a')}
+                                            <span>For <span className="font-medium text-foreground">{request.clientName}</span>, <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" aria-hidden /> {request.stationName || 'the lounge'}</span>{request.staffName && request.staffName !== 'Unassigned' ? <>, <span className="inline-flex items-center gap-1"><UserIcon className="w-3 h-3" aria-hidden /> with {request.staffName}</span></> : null}, asked at {format(safeDate(request.requestedAt), 'h:mm a')}.</span>
                                         </p>
                                         
                                         {(request.guestDescription || request.notes) && (
                                             <div className="p-3 rounded-xl bg-primary/[0.03] border-2 border-primary/5 space-y-2 mt-1">
                                                 {request.guestDescription && (
-                                                    <p className="text-[10px] font-black text-primary uppercase flex items-center gap-2">
+                                                    <p className="text-[13px] font-semibold text-primary flex items-center gap-2">
                                                         <Eye className="w-3.5 h-3.5" />
                                                         ID: {request.guestDescription}
                                                     </p>
@@ -377,57 +225,37 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
     );
 };
 
-const ActiveSessionCard = ({ appointment, service, staffMember }: { appointment: Appointment, service?: Service, staffMember?: Staff }) => {
-    const [elapsed, setElapsed] = useState('0m');
-    const [isOver, setIsOver] = useState(false);
-
-    React.useEffect(() => {
-        const start = safeDate(appointment.actualStartTime || appointment.startTime);
-        const target = service?.duration || 60;
-        const timer = setInterval(() => {
-            const mins = differenceInMinutes(new Date(), start);
-            setElapsed(`${mins}m`);
-            setIsOver(mins > target);
-        }, 10000);
-        return () => clearInterval(timer);
-    }, [appointment, service]);
-
-    return (
-        <div className={cn("p-4 rounded-2xl border-2 bg-card flex items-center justify-between transition-all", isOver ? "border-destructive ring-2 ring-destructive/10" : "border-border/50")}>
-            <div className="flex items-center gap-3 min-w-0 text-left">
-                <Avatar className="h-10 w-10 border-2 rounded-xl shadow-sm">
-                    <AvatarImage src={staffMember?.avatarUrl} className="object-cover" />
-                    <AvatarFallback className="font-black text-xs">{(staffMember?.name || 'S')[0]}</AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 text-left">
-                    <p className="font-black uppercase text-xs truncate leading-none mb-1">{appointment.clientName}</p>
-                    <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest opacity-60 truncate">{service?.name}</p>
-                </div>
-            </div>
-            <div className="text-right shrink-0">
-                <p className={cn("font-black font-mono text-base tracking-tighter", isOver ? "text-destructive" : "text-primary")}>{elapsed}</p>
-                <p className="text-[8px] font-black uppercase text-muted-foreground opacity-40">Progress</p>
-            </div>
-        </div>
-    );
-};
 
 export default function DashboardPage() {
   const { firestore, user } = useFirebase();
-  const { selectedTenant, role: tenantRole } = useTenant() as any;
-  const { inventory, staff, services, walkIns, refreshmentRequests, isLoading: ctxLoading } = useInventory();
-  const { clients } = useClientsOwing();   // only clients with a balance, for arrears
-  const { appointments, isLoading: apptLoading } = useAppointmentWindow();   // today's world, shared with the planner and desk
+  const { selectedTenant, role: tenantRole, roleId, staffId } = useTenant() as any;
+  const { inventory, staff, refreshmentRequests, isLoading: ctxLoading } = useInventory();
+  const { clients } = useClientsOwing();   // only clients with a balance, for what's owed
+  const { appointments, isLoading: apptLoading } = useAppointmentWindow();   // today's world and the year ahead, shared with the planner and desk
   const isInventoryLoading = ctxLoading || apptLoading;
-  // Today's sales only (hooks/use-transactions), not the whole history.
-  const [dayStart, dayEnd] = useToday();
-  const { transactions } = useTransactionsInRange(dayStart, dayEnd);
   const tenantId = selectedTenant?.id;
   const { toast } = useToast();
   // Someone with a job at a food business who has just signed in opens on the screen they work from (lib/jobs).
   useOpenJobHome();
 
-  const today = useMemo(() => startOfDay(new Date()), []);
+  const role = String(roleId || tenantRole || '');
+  const isManager = tenantRole === 'owner' || isManagerRole(selectedTenant, role);
+  const showMoney = canSeeFinancials(selectedTenant, role);
+  const [motionPref, setMotionPref] = useMotionPref();
+  const [pick, setPick] = useState<Stream | 'all'>('all');
+  const [now, setNow] = useState(() => Date.now());
+  React.useEffect(() => { const id = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(id); }, []);
+
+  // Sales: today, the same day last week, and this week so far (from Monday).
+  const [dayStart, dayEnd] = useToday();
+  const weekStart = useMemo(() => { const d = new Date(dayStart); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); return d; }, [dayStart]);
+  const lastWeekDay = useMemo(() => { const d = new Date(dayStart); d.setDate(d.getDate() - 7); return d; }, [dayStart]);
+  const { transactions: weekTx } = useTransactionsInRange(showMoney ? weekStart : null, showMoney ? dayEnd : null);
+  const lastWeekEnd = useMemo(() => addDays(lastWeekDay, 1), [lastWeekDay]);   // a calendar day, whatever the clock change
+  const { transactions: lastTx } = useTransactionsInRange(showMoney ? lastWeekDay : null, showMoney ? lastWeekEnd : null);
+
+  const waitingData = useWaiting(tenantId, staffId || null, isManager);
+  const today = useMemo(() => startOfDay(dayStart), [dayStart]);   // moves to the new day at midnight on a screen left open
 
   const readyToRun = useReadyToRun(firestore, tenantId || null);   // "Order up": ready on the kitchen screen, to carry out
   const pendingRequests = useMemo(() => 
@@ -499,161 +327,109 @@ export default function DashboardPage() {
   const handleCancelRefreshment = async (requestId: string) => {
       if (!tenantId) return;
       const r = await kitchenStep(tenantId, 'refreshmentRequests', requestId, 'cancel');
-      if (r.ok) toast({ title: 'Order cancelled', description: 'Anything taken off the shelf for it was put back.' });
+      if (r.ok) toast({ title: 'Order canceled', description: 'Anything taken off the shelf for it was put back.' });
       else toast({ variant: 'destructive', title: 'That didn’t go through', description: r.error || 'Try again.' });
   };
 
-  const dashboardMetrics = useMemo(() => {
-    const todayStart = startOfDay(new Date());
-    const dailyIncome = (transactions || []).filter(t => t.type === 'income' && isSameDay(safeDate(t.date), todayStart)).reduce((acc, t) => acc + safeNumber(t.amount), 0);
-    const totalArrears = (clients || []).reduce((acc, c) => acc + safeNumber(c.outstandingBalance), 0);
-    const activeStaff = (staff || []).filter(s => s.active && !s.onBreak).length;
-    const todayArrivals = (walkIns || []).filter(w => isSameDay(safeDate(w.checkInTime), todayStart)).length + 
-                         (appointments || []).filter(a => isSameDay(safeDate(a.startTime), todayStart) && a.checkInStatus === 'arrived').length;
 
-    const liveSessions = (appointments || []).filter(a => a.status === 'servicing');
-    const lowStockItems = (inventory || []).filter(i => i.reorderPoint && i.totalStock <= i.reorderPoint);
+  const view = useMemo(() => {
+    const nowD = new Date(now); const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
+    const mine = (a: any) => isManager || (staffId && a.staffId === staffId);
+    const names = new Map<string, string>((staff || []).map((s: any) => [String(s.id), String(s.name || '')]));
+    const until = addDays(dayStart, 8).getTime();   // today and the week ahead: all this page draws from the year the window holds
+    const all = ((appointments || []) as any[]).filter((a) => { if (a.isRenterBooking === true || !mine(a)) return false; const t = safeDate(a.startTime).getTime(); return t >= t0 && t < until; })
+      .map((a) => (a.staffName ? a : { ...a, staffName: names.get(String(a.staffId || '')) || undefined }));
+    const todays = all.filter((a) => { const t = safeDate(a.startTime).getTime(); return t >= t0 && t < t1; });
+    const salesToday = showMoney ? income(weekTx, t0, t1) : 0;
+    const lastSame = showMoney ? income(lastTx, lastWeekDay.getTime(), lastWeekEnd.getTime()) : 0;
+    const week = showMoney ? income(weekTx, weekStart.getTime(), t1) : 0;
+    const owed = (clients || []).reduce((acc: number, c: any) => acc + safeNumber(c.outstandingBalance), 0);
+    const diff = salesToday - lastSame; const weekday = lastWeekDay.toLocaleDateString('en-US', { weekday: 'long' });
+    const cells: { label: string; value: string; tone?: 'good' | 'warn' }[] = showMoney
+      ? [{ label: 'Sales today', value: money(salesToday) }, { label: `Against last ${weekday}`, value: `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))}`, tone: diff > 0 ? 'good' : undefined }, { label: 'This week so far', value: money(week) }, { label: 'Owed to you', value: money(owed), tone: owed > 0 ? 'warn' : undefined }]
+      : [{ label: isManager ? 'Visits today' : 'Your visits today', value: String(todays.filter(isBooked).length) }, { label: 'Done', value: String(todays.filter(isDone).length) }, { label: 'Left', value: String(visitsLeft(todays, now)) }, { label: 'Working now', value: String((staff || []).filter((s: any) => s.active && !s.onBreak).length) }];
+    const w = waitingData;
+    const oppList = ((w.opps || []) as any[]).map((o) => ({ ...o, label: (PLAYBOOKS as any)[o.kind]?.label, reason: o.subject }));
+    const items: TodayItem[] = [
+      // Requests from the whole window (they can be weeks ahead), not only the week this page draws.
+      ...(isManager ? requestItems(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && String(a.status || '').toLowerCase() === 'requested'), now) : []),
+      ...noteItems((w.notes || []) as any[]),
+      ...(isManager ? caseItems((w.cases || []) as any[]) : []),
+      ...opportunityItems(oppList, staffId || null, isManager),
+      ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
+    ];
+    const low = (inventory || []).filter((i: any) => i.reorderPoint && i.totalStock <= i.reorderPoint);
+    const working = (staff || []).filter((s: any) => s.active).map((s: any) => ({ id: String(s.id), name: String(s.name || 'Team member'), note: s.onBreak ? 'on a break' : 'working' }));
+    return { cells, items, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
+  }, [now, dayStart, dayEnd, appointments, staff, isManager, staffId, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory]);
 
-    const deliveredToday = refreshmentRequests?.filter(r => r.status === 'delivered' && safeDate(r.requestedAt) >= todayStart) || [];
-    const waitTimes = deliveredToday.map(r => {
-        const req = safeDate(r.requestedAt);
-        const del = safeDate(r.deliveredAt);
-        return Math.max(0, differenceInMinutes(del, req));
-    });
-    const hospitalityWaitVelocity = waitTimes.length > 0 
-        ? Math.round(waitTimes.reduce((a, b) => a + b, 0) / waitTimes.length) 
-        : 0;
-
-    const itemPopularity: Record<string, number> = {};
-    refreshmentRequests?.filter(r => safeDate(r.requestedAt) >= todayStart).forEach(r => {
-        itemPopularity[r.itemName] = (itemPopularity[r.itemName] || 0) + 1;
-    });
-    const topAmenity = Object.entries(itemPopularity).sort((a,b) => b[1] - a[1])[0]?.[0] || 'N/A';
-
-    return { 
-        dailyIncome, 
-        totalArrears, 
-        activeStaff, 
-        todayArrivals, 
-        liveSessions, 
-        lowStockItems,
-        hospitalityWaitVelocity,
-        topAmenity,
-        totalHospitalityRequests: refreshmentRequests?.filter(r => safeDate(r.requestedAt) >= todayStart).length || 0
-    };
-  }, [transactions, clients, staff, walkIns, appointments, inventory, refreshmentRequests]);
+  // A chosen stream that has nothing left goes back to everything, so nothing waiting is ever hidden.
+  React.useEffect(() => { if (pick !== 'all' && !view.items.some((x) => x.stream === pick)) setPick('all'); }, [pick, view.items]);
+  const markDone = React.useCallback((it: TodayItem) => { if (firestore && tenantId && it.dismiss) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, it.dismiss.key), { read: true, readAt: new Date().toISOString() }); }, [firestore, tenantId]);
 
   if (isInventoryLoading) return <div className="h-screen w-full flex flex-col items-center justify-center gap-4 bg-background"><Loader className="h-8 w-8 animate-spin text-muted-foreground" /><p className="text-[14px] text-muted-foreground">Loading today…</p></div>;
 
-  // What the day looks like, in plain words. The lounge sections (drink and snack requests from guests) show only for a
-  // business that has its lounge tool on and has had a request today, so a business without one never sees them.
-  const owed = safeNumber(dashboardMetrics.totalArrears);
-  const usesLounge = moduleEnabled(selectedTenant, 'hospitality') && ((pendingRequests?.length || 0) > 0 || safeNumber(dashboardMetrics.totalHospitalityRequests) > 0);
+  // The lounge sections (drink and snack requests from guests) show only for a business that has its lounge tool on
+  // and has had a request today, so a business without one never sees them.
+  const usesLounge = moduleEnabled(selectedTenant, 'hospitality') && ((pendingRequests?.length || 0) > 0 || (refreshmentRequests || []).some((r: any) => safeDate(r.requestedAt) >= today));
   const loungeByKitchen = loungeMaker(selectedTenant) === 'kitchen';   // then the kitchen screen makes them, not this list
-  const bookedToday = safeNumber(appointments?.filter(a => isToday(safeDate(a.startTime))).length);
-  const stat = (label: string, value: React.ReactNode, note?: string, tone?: 'warn') => (
-    <div className={cn('rounded-2xl border bg-card p-4 md:p-5', tone === 'warn' ? 'border-amber-200 dark:border-amber-900' : 'border-border')}>
-      <p className="text-[13px] text-muted-foreground">{label}</p>
-      <p className={cn('mt-1 text-[26px] md:text-[32px] font-semibold tracking-tight tabular-nums', tone === 'warn' ? 'text-amber-700 dark:text-amber-400' : 'text-foreground')}>{value}</p>
-      {note && <p className="text-[12.5px] text-muted-foreground">{note}</p>}
-    </div>
-  );
-  const heading = (text: string, extra?: React.ReactNode) => <div className="flex items-center justify-between gap-3 px-1"><h3 className="text-[17px] font-semibold text-foreground">{text}</h3>{extra}</div>;
+  const lounge = (() => {   // the lounge's day: how long guests waited for what was handed over, how many asked, and for what
+    const todays = (refreshmentRequests || []).filter((r: any) => safeDate(r.requestedAt) >= today);
+    const waits = todays.filter((r: any) => r.status === 'delivered' && r.deliveredAt).map((r: any) => Math.max(0, Math.round((safeDate(r.deliveredAt).getTime() - safeDate(r.requestedAt).getTime()) / 60000)));
+    const pop: Record<string, number> = {}; for (const r of todays as any[]) pop[r.itemName] = (pop[r.itemName] || 0) + 1;
+    return { wait: waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : null, count: todays.length, top: Object.entries(pop).sort((a, b) => b[1] - a[1])[0]?.[0] || null };
+  })();
 
+  // The soft color behind sits in its own clipped layer, so the page never scrolls sideways and the header still sticks.
   return (
-    <div className="flex min-h-screen w-full flex-col bg-background">
+    <MotionConfig reducedMotion={motionPref === 'off' ? 'always' : 'user'}>
+    <div className={`td-${motionPref} relative flex min-h-screen w-full flex-col`} style={{ background: '#f5f5f7' }}>
+      <TodayStyle />
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -top-40 left-1/4 h-[560px] w-[560px] rounded-full blur-[80px]" style={{ background: 'rgba(214,200,255,.45)' }} />
+        <div className="absolute right-[-160px] top-[420px] h-[520px] w-[520px] rounded-full blur-[80px]" style={{ background: 'rgba(255,214,190,.4)' }} />
+      </div>
       <AppHeader title="Today" />
-      <main className="flex-1 p-4 md:p-10 max-w-7xl mx-auto w-full space-y-8">
+      <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
-        <BusinessPulse tenantId={selectedTenant?.id || ''} />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-          {stat('Sales today', `$${safeNumber(dashboardMetrics.dailyIncome).toFixed(2)}`)}
-          {stat('Working now', safeNumber(dashboardMetrics.activeStaff), 'Clocked in, not on a break')}
-          {stat('Visits today', safeNumber(dashboardMetrics.todayArrivals), `${bookedToday} booked`)}
-          {stat('Owed to you', `$${owed.toFixed(2)}`, owed > 0 ? 'Balances clients still owe' : 'Nothing owed', owed > 0 ? 'warn' : undefined)}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-2 space-y-8 text-left">
+        <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={view.line} />
+        <Numbers cells={view.cells} />
+        <StreamChips items={view.items} pick={pick} onPick={setPick} />
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] md:gap-6">
+          <div className="min-w-0 space-y-5 md:space-y-6">
             {readyToRun.length > 0 && tenantId && <ReadyToRun tenantId={tenantId} list={readyToRun} />}
             {usesLounge && !loungeByKitchen && (
-              <section className="space-y-4">
-                {heading('Lounge requests', <Badge variant="secondary" className="h-7 rounded-full px-3 text-[13px] font-medium">{pendingRequests?.length || 0} waiting</Badge>)}
-                <RefreshmentQueue
-                  requests={pendingRequests || []}
-                  inventory={inventory}
-                  user={user}
-                  onDeliver={handleDeliverRefreshment}
-                  onCancel={handleCancelRefreshment}
-                  onBringing={handleBringingRefreshment}
-                  staff={staff}
-                />
-              </section>
+              <SideCard title={`Lounge requests, ${pendingRequests?.length || 0} waiting`} delay={0.16}>
+                <RefreshmentQueue requests={pendingRequests || []} inventory={inventory} user={user} onDeliver={handleDeliverRefreshment} onCancel={handleCancelRefreshment} onBringing={handleBringingRefreshment} staff={staff} />
+              </SideCard>
             )}
-
-            <section className="space-y-4">
-              {heading('In progress now')}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {dashboardMetrics.liveSessions.length > 0 ? dashboardMetrics.liveSessions.map(apt => (
-                  <ActiveSessionCard
-                    key={apt.id}
-                    appointment={apt}
-                    service={services.find(s => s.id === apt.serviceId)}
-                    staffMember={staff.find(s => s.id === apt.staffId)}
-                  />
-                )) : (
-                  <div className="col-span-full rounded-2xl border border-dashed py-10 text-center text-[14.5px] text-muted-foreground">Nothing in progress right now. Visits show here once they start.</div>
-                )}
-              </div>
-            </section>
+            <TheDay rows={view.rows} items={view.items} pick={pick} money={showMoney} later={view.later}
+              onDone={markDone}
+              empty={isManager ? 'Nothing is waiting on you. Anything new lands here.' : 'Nothing is waiting on you. Anything for you lands here.'} />
           </div>
-
-          <div className="space-y-6 text-left">
+          <div className="min-w-0 space-y-5 md:space-y-6">
+            <WeekAhead days={view.week} />
             {usesLounge && (
-              <Card className="rounded-2xl border shadow-none text-left">
-                <CardHeader className="p-5 pb-2"><CardTitle className="text-[17px] font-semibold">Lounge today</CardTitle></CardHeader>
-                <CardContent className="p-5 pt-0 space-y-3">
-                  <div className="flex items-baseline justify-between"><span className="text-[14px] text-muted-foreground">Average wait</span><span className="text-[20px] font-semibold tabular-nums">{safeNumber(dashboardMetrics.hospitalityWaitVelocity)} min</span></div>
-                  <div className="flex items-baseline justify-between"><span className="text-[14px] text-muted-foreground">Requests</span><span className="text-[15px] font-medium tabular-nums">{safeNumber(dashboardMetrics.totalHospitalityRequests)}</span></div>
-                  {dashboardMetrics.topAmenity !== 'N/A' && <div className="flex items-baseline justify-between gap-3"><span className="text-[14px] text-muted-foreground">Asked for most</span><span className="truncate text-[15px] font-medium">{dashboardMetrics.topAmenity}</span></div>}
-                </CardContent>
-              </Card>
+              <SideCard title="Lounge today">
+                <ul className="m-0 list-none p-0 text-[14px]">
+                  <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Average wait</span><span className="font-semibold tabular-nums">{lounge.wait === null ? 'Nothing handed over yet' : `${lounge.wait} ${lounge.wait === 1 ? 'minute' : 'minutes'}`}</span></li>
+                  <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Requests</span><span className="font-semibold tabular-nums">{lounge.count}</span></li>
+                  {lounge.top && <li className="flex items-center justify-between gap-3 border-t py-2.5" style={{ borderColor: '#ececee' }}><span>Asked for most</span><span className="min-w-0 truncate font-semibold">{lounge.top}</span></li>}
+                </ul>
+              </SideCard>
             )}
-
-            <Card className="rounded-2xl border shadow-none text-left">
-              <CardHeader className="p-5 pb-2"><CardTitle className="text-[17px] font-semibold">Running low</CardTitle></CardHeader>
-              <CardContent className="p-5 pt-0 space-y-3">
-                {dashboardMetrics.lowStockItems.length > 0 ? (
-                  <>
-                    {dashboardMetrics.lowStockItems.slice(0, 5).map(item => (
-                      <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900 px-3 py-2.5">
-                        <div className="min-w-0 flex-1"><p className="truncate text-[14.5px] font-medium">{item.name}</p>{item.category && <p className="truncate text-[12.5px] text-muted-foreground">{item.category}</p>}</div>
-                        <span className="shrink-0 text-[14px] font-semibold tabular-nums text-amber-700 dark:text-amber-400">{safeNumber(item.totalStock)} left</span>
-                      </div>
-                    ))}
-                    <Button variant="ghost" asChild className="h-11 w-full rounded-xl text-[14px] font-medium">
-                      <Link href="/inventory">See inventory <ArrowRight className="ml-2 h-4 w-4" /></Link>
-                    </Button>
-                  </>
-                ) : (
-                  <p className="text-[14.5px] text-muted-foreground">Nothing is running low. Items you give a reorder point show here when they get close.</p>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card className="rounded-2xl border shadow-none text-left">
-              <CardHeader className="p-5 pb-2"><CardTitle className="text-[17px] font-semibold">Today so far</CardTitle></CardHeader>
-              <CardContent className="p-5 pt-0 space-y-3">
-                <p className="text-[32px] font-semibold tracking-tight tabular-nums">${safeNumber(dashboardMetrics.dailyIncome).toFixed(0)}</p>
-                <p className="text-[14.5px] text-muted-foreground">{safeNumber(walkIns?.length)} walk-in{safeNumber(walkIns?.length) === 1 ? '' : 's'} and {bookedToday} booked visit{bookedToday === 1 ? '' : 's'} today.</p>
-                <Button asChild variant="outline" className="h-11 w-full rounded-xl text-[14px] font-medium">
-                  <Link href="/reports">See reports</Link>
-                </Button>
-              </CardContent>
-            </Card>
+            {isManager && <WorkingNow people={view.working} />}
+            {isManager && view.low.length > 0 && (
+              <SideCard title="Running low">
+                <ul className="m-0 list-none p-0">{view.low.slice(0, 5).map((i: any) => <li key={i.id} className="flex items-center justify-between gap-3 border-t py-2.5 text-[14px]" style={{ borderColor: '#ececee' }}><span className="min-w-0 truncate">{i.name}</span><span className="font-semibold tabular-nums" style={{ color: '#b45309' }}>{safeNumber(i.totalStock)} left</span></li>)}</ul>
+                <Link href="/inventory" className="mt-2 inline-flex min-h-[44px] items-center text-[14px] font-semibold underline underline-offset-2">See inventory</Link>
+              </SideCard>
+            )}
           </div>
         </div>
+        <MotionChoice value={motionPref} onChange={setMotionPref} />
       </main>
     </div>
+    </MotionConfig>
   );
 }
