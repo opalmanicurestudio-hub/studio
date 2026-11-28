@@ -1134,7 +1134,7 @@ export default function ClientDetailPage() {
 
       {tenantId && <StaffBookSheet open={bookOpen} onClose={() => setBookOpen(false)} tenantId={tenantId} tenant={selectedTenant} clients={allClientsList} services={services || []} staff={allStaffList.filter((st: any) => st.role !== 'renter' && onTeam(st))}
         appointments={bookingWindow || []} role={role} uid={currentUser?.uid || null} prefill={{ clientId: client.id }} />}
-      <EditClientDialog open={isEditClientOpen} onOpenChange={setIsEditClientOpen} client={client} onSave={(data) => {
+      <EditClientDialog open={isEditClientOpen} onOpenChange={setIsEditClientOpen} client={client} onRestrict={isPrivacyManager ? () => { setTab('overview'); setTimeout(() => document.getElementById('client-restrictions')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200); } : undefined} onSave={(data) => {
         if (!firestore || !tenantId) return;
         // Consent to marketing texts was given for a NUMBER. If the number
         // changes, the yes doesn't carry over — cleared, logged, and said.

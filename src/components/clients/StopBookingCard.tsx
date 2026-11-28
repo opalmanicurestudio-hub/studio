@@ -66,13 +66,13 @@ export function StopBookingCard({ tenantId, client }: { tenantId: string; client
     </li>));
 
   return (
-    <section aria-labelledby="stop-h" className="space-y-3 rounded-[26px] border border-[#ececee] bg-white p-5 text-[#16171a] md:p-6">
+    <section id="client-restrictions" aria-labelledby="stop-h" className="scroll-mt-24 space-y-3 rounded-[26px] border border-[#ececee] bg-white p-5 text-[#16171a] md:p-6">
       {done && <p role="status" className="rounded-2xl bg-[#eaf6ef] px-4 py-3 text-[14px] font-semibold text-[#1f7a4d]">{done}</p>}
       {err && v && <p role="alert" className="rounded-2xl bg-[#fff7ed] px-4 py-3 text-[14px] text-[#b45309]">{err}</p>}
 
       {v.level && !open ? (<>
         <h2 id="stop-h" className="text-[17px] font-semibold">{LEVEL_TAG[v.level]}</h2>
-        <p className="text-[14px] text-[#6d7075]">Restricted on {day(v.since)}{v.by ? ` by ${v.by}` : ''}. {LEVEL_NOW[v.level]}</p>
+        <p className="text-[14px] text-[#6d7075]">{v.since ? `Restricted on ${day(v.since)}${v.by ? ` by ${v.by}` : ''}. ` : ''}{LEVEL_NOW[v.level]}</p>
         {(v.reasons.length > 0 || v.note) && <div className="rounded-2xl bg-[#f5f5f7] px-4 py-3 text-[14px]">
           <p className="font-semibold">Reason (managers only)</p>
           {v.reasons.length > 0 && <p className="text-[#6d7075]">{OFF_REASONS.filter(([k]) => v.reasons.includes(k)).map(([, l]) => l).join(', ')}</p>}

@@ -1309,7 +1309,7 @@ export const ReadinessBanner = ({ appointment, client, complianceInfo, hasDeposi
   const noShowCount = safeNumber(client?.noShowCount);
 
   const blockers = [
-    hasBan && { level: 'banned', msg: `Banned — ${client?.banMessage || 'No service permitted'}` },
+    hasBan && { level: 'banned', msg: `Not to be booked. A manager can restore bookings on the client’s Overview.${client?.banMessage ? ` Note on file: ${String(client.banMessage).slice(0, 200)}` : ''}` },
     !hasBan && client?.offboard?.level === 'desk_only' && { level: 'warn', msg: 'Front desk bookings only. A deposit is required for every booking.' },
     hasDispute && { level: 'dispute', msg: `Open chargeback dispute on file — verify before service` },
     healthFormsPending && { level: 'danger', msg: `Health disclosure required: ${complianceInfo.healthPendingForms.map(f => f.title).join(', ')}` },

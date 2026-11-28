@@ -34,7 +34,8 @@ export type OffDeps = {
   settle?: (db: any, t: string, appointmentId: string, by: string) => Promise<any>;
 };
 
-export const offLevelOf = (c: any): OffLevel | null => (isOffLevel(c?.offboard?.level) ? c.offboard.level : null);
+/** The level, including a client marked Banned before restrictions existed (status only), which counts as not to be booked. */
+export const offLevelOf = (c: any): OffLevel | null => (isOffLevel(c?.offboard?.level) ? c.offboard.level : c?.status === 'banned' || c?.status === 'blocked' ? 'not_booked' : null);
 export const deskOnly = (c: any) => offLevelOf(c) === 'desk_only';
 
 function whenOf(startMs: number, tz: string) {
@@ -83,8 +84,8 @@ export async function offboardFacts(db: any, t: string, clientId: string, now = 
 export async function offboardView(db: any, t: string, clientId: string, now = Date.now(), o: { origin?: string } = {}) {
   const x = await offboardFacts(db, t, clientId, now, o); if (!x) return null;
   const note: any = (await noteRef(db, t, clientId).get()).data() || null;
-  return { level: offLevelOf(x.client), offersPaused: x.client.offersPaused === true, since: x.client.offboard?.at || null, by: x.client.offboard?.by || null,
-    reasons: note?.reasons || [], note: note?.note || '', history: Array.isArray(x.client.offboardHistory) ? x.client.offboardHistory.slice(-20) : [],
+  return { level: offLevelOf(x.client), offersPaused: x.client.offersPaused === true, since: x.client.offboard?.at || x.client.bannedAt || null, by: x.client.offboard?.by || x.client.bannedBy || null,
+    reasons: note?.reasons || [], note: note?.note || (x.client.offboard ? '' : String(x.client.banReason || '')), history: Array.isArray(x.client.offboardHistory) ? x.client.offboardHistory.slice(-20) : [],
     hasEmail: String(x.client.email || '').includes('@'), hasPhone: String(x.client.phone || '').replace(/\D/g, '').length >= 7, facts: x.facts };
 }
 
@@ -204,7 +205,7 @@ export async function offersBackOn(db: any, t: string, actor: OffActor, clientId
   if (!actor.isManager) return { ok: false as const, error: 'Only a manager or the owner can do this.' };
   const cRef = db.doc(`${T(t)}/clients/${safe(clientId)}`); const cur: any = (await cRef.get()).data();
   if (!cur) return { ok: false as const, error: 'We could not find that client.' };
-  if (offLevelOf(cur)) return { ok: false as const, error: 'Book them again first.' };
+  if (offLevelOf(cur)) return { ok: false as const, error: 'Please restore bookings first.' };
   await cRef.set({ offersPaused: false, updatedAt: iso(now), offboardHistory: [...(Array.isArray(cur.offboardHistory) ? cur.offboardHistory : []), { kind: 'offers_on', at: iso(now), by: actor.name }].slice(-20) }, { merge: true });
   return { ok: true as const };
 }

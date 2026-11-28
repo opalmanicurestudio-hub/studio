@@ -357,7 +357,7 @@ export function StudioFlow({ c }: { c: any }) {
           </div>
           {(errors.clientName || errors.clientEmail) && <p className="cf-err mt-2 px-1" role="alert">{[errors.clientName?.message, errors.clientEmail?.message].filter(Boolean).map(String).join(' ')}</p>}
           {c.isResolvingIdentity && <p className="mt-2 px-1 text-[13px]" style={{ color: 'var(--muted)' }} role="status">Checking your details…</p>}
-          {c.bannedClient && <p className="cf-note cf-warn mt-3" role="alert">{c.bannedClient.banMessage || `This booking can’t be made online. Please contact ${name || 'the business'} directly.`}</p>}
+          {c.bannedClient && <p className="cf-note cf-warn mt-3" role="alert">{c.bannedClient.banMessage || `We’re sorry, we’re unable to complete this booking online. Please contact ${name || 'the business'} directly.`}</p>}
           {c.existingClientWithBalance && !c.bannedClient && <p className="cf-note cf-warn mt-3" role="alert">There’s an open balance on your account. Please settle it with {name || 'the business'} before booking online.</p>}
         </div>
         {(forms.length > 0 || fileNeeds.length > 0) && <section aria-label="Before your visit">

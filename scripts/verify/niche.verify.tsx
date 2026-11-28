@@ -41,7 +41,7 @@ ok(keys(careSetsFor('hospitality')) === 'allergies,sensory' && careSetsFor('hosp
 ok(keys(careSetsFor('nails')) === 'medical,allergies,sensory' && careSetsFor('nails')[1].picks.includes('Acrylates') && careSetsFor('nails')[0].picks.includes('Diabetes'), 'nails: health notes that matter to the work, acrylate allergy first');
 ok(keys(careSetsFor('shop', { health: true })) === 'medical,allergies,sensory' && keys(careSetsFor('shop', { hasMedical: true })) === 'medical,allergies,sensory', 'shown anyway where the business keeps health details, or the client already has some');
 const ed = src('src/components/clients/EditClientDialog.tsx'); const ad = src('src/components/clients/AddClientDialog.tsx');
-ok(/<EditClientFormInternal key=\{client\.id\} client=\{client\} \/>/.test(ed) && /hasMedical: seenCare\.current\.medical\.size > 0/.test(ed) && /predefinedItems=\{\[\.\.\.new Set\(\[\.\.\.c\.picks, \.\.\.seenCare\.current\[c\.key\]\]\)\]\}/.test(ed), 'editing a client: anything ticked stays listed, even outside the quick picks and after unticking it');
+ok(/<EditClientFormInternal key=\{client\.id\} client=\{client\}[ />]/.test(ed) && /hasMedical: seenCare\.current\.medical\.size > 0/.test(ed) && /predefinedItems=\{\[\.\.\.new Set\(\[\.\.\.c\.picks, \.\.\.seenCare\.current\[c\.key\]\]\)\]\}/.test(ed), 'editing a client: anything ticked stays listed, even outside the quick picks and after unticking it');
 ok(/careSetsFor\(nicheOf\(careTenant\), \{ health: privacyOf\(careTenant\)\.healthMode \}\)/.test(ad) && !/predefinedItems=\{\['Pregnant', 'Pacemaker'/.test(ad + ed), 'adding a client: the quick picks for the kind of business');
 
 // ── words

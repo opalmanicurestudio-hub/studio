@@ -1,7 +1,6 @@
 'use client';
 
 import { hasRealCard } from '@/lib/card-on-file';
-import { AnimatePresence, motion } from 'framer-motion';
 import React, { useState, useEffect } from 'react';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
@@ -249,7 +248,7 @@ const IntelCategory = ({
   )
 };
 
-const EditClientFormInternal = ({ client }: { client: Client }) => {
+const EditClientFormInternal = ({ client, onRestrict }: { client: Client; onRestrict?: () => void }) => {
     const { register, control, watch, setValue, formState: { errors } } = useFormContext<ClientFormData>();
     // Care notes with quick picks for the kind of business (lib/niche); health notes where the work or the business
     // calls for them, or where this client already has some.
@@ -267,7 +266,6 @@ const EditClientFormInternal = ({ client }: { client: Client }) => {
     const { client: chosenRef } = useClient(chosenRefId || null);
     const allClients = React.useMemo(() => { const m = new Map<string, any>(); for (const c of [...(chosenRef ? [chosenRef] : []), ...refFound]) if (c.id !== client.id) m.set(c.id, c); return [...m.values()]; }, [refFound, chosenRef, client.id]);
     const referralSource = watch('intel.referralSource');
-    const clientStatus = watch('status');
     
     const [birthDay, setBirthDay] = useState('');
     const [birthMonth, setBirthMonth] = useState('');
@@ -379,15 +377,16 @@ const EditClientFormInternal = ({ client }: { client: Client }) => {
             </div>
 
             <div className="space-y-8">
-                <SectionHeader icon={Ban} title="Access Stewardship" step="Shield" />
+                <SectionHeader icon={Ban} title="Status" step="Status" />
                 <div className="p-8 rounded-[2.5rem] border-2 bg-muted/5 shadow-inner space-y-8">
                     <div className="space-y-3">
-                        <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Registry Status</Label>
+                        <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Client status</Label>
                         <Controller
                             name="status"
                             control={control}
                             render={({ field }) => (
-                                <RadioGroup onValueChange={field.onChange} value={field.value} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                field.value === 'banned' ? <p className="rounded-2xl border border-[#ececee] bg-[#f5f5f7] p-4 text-[14px] leading-relaxed text-[#16171a]"><span className="block font-semibold">Not to be booked</span>This is managed under Booking and messaging restrictions on the client’s Overview, where restoring bookings also puts back their deposit setting.{onRestrict && <button type="button" onClick={onRestrict} className="mt-2 flex min-h-[44px] items-center font-semibold underline underline-offset-2">Open restrictions</button>}</p> :
+                                <RadioGroup onValueChange={field.onChange} value={field.value} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <label htmlFor="st-active" className="cursor-pointer h-full">
                                         <div className={cn("flex flex-col items-center justify-center p-4 border-2 rounded-2xl transition-all h-full text-center", field.value === 'active' ? "border-primary bg-primary/5 shadow-md" : "border-border bg-card")}>
                                             <CheckCircle2 className={cn("w-5 h-5 mb-1.5", field.value === 'active' ? "text-primary" : "text-muted-foreground opacity-40")} />
@@ -402,36 +401,13 @@ const EditClientFormInternal = ({ client }: { client: Client }) => {
                                             <RadioGroupItem value="archived" id="st-archived" className="sr-only" />
                                         </div>
                                     </label>
-                                    <label htmlFor="st-banned" className="cursor-pointer h-full">
-                                        <div className={cn("flex flex-col items-center justify-center p-4 border-2 rounded-2xl transition-all h-full text-center", field.value === 'banned' ? "border-destructive bg-destructive/5 text-destructive shadow-md" : "border-border bg-card")}>
-                                            <Ban className={cn("w-5 h-5 mb-1.5", field.value === 'banned' ? "text-destructive" : "text-muted-foreground opacity-40")} />
-                                            <span className="text-[10px] font-black uppercase">Banned</span>
-                                            <RadioGroupItem value="banned" id="st-banned" className="sr-only" />
-                                        </div>
-                                    </label>
+
                                 </RadioGroup>
                             )}
                         />
                     </div>
 
-                    <AnimatePresence>
-                        {clientStatus === 'banned' && (
-                            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-4 pt-4 border-t border-dashed border-destructive/20 overflow-hidden">
-                                <div className="space-y-2 text-left">
-                                    <Label htmlFor="ban-msg" className="text-[10px] font-black uppercase tracking-widest text-destructive ml-1">Custom Restriction Message (Public)</Label>
-                                    <Textarea 
-                                        id="ban-msg" 
-                                        placeholder="Enter the message this guest will see if they attempt to book..." 
-                                        {...register('banMessage')}
-                                        className="rounded-xl border-2 border-destructive/20 bg-card min-h-[100px] focus-visible:ring-destructive/20 font-medium"
-                                    />
-                                    <p className="text-[9px] font-bold text-destructive/60 uppercase leading-relaxed ml-1 italic">
-                                        Guests see this if they attempt online booking or kiosk check-in.
-                                    </p>
-                                </div>
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
+                    {client.status !== 'banned' && <p className="text-[14px] leading-relaxed text-[#6d7075]">To stop accepting bookings, limit a client to front desk bookings, or pause promotional messages, use Booking and messaging restrictions on their Overview. Stopping bookings there also cancels upcoming appointments with no fee, settles deposits and memberships, and sends the client a notice.{onRestrict ? <> <button type="button" onClick={onRestrict} className="inline-flex min-h-[44px] items-center font-semibold text-[#16171a] underline underline-offset-2">Open restrictions</button></> : ' Only a manager or the owner can do this.'}</p>}
                 </div>
             </div>
 
@@ -583,7 +559,8 @@ const EditClientFormInternal = ({ client }: { client: Client }) => {
     );
 };
 
-export const EditClientDialog = ({ open, onOpenChange, client, onSave }: { open: boolean, onOpenChange: (open: boolean) => void, client: Client, onSave: (data: Partial<Client>) => void }) => {
+export const EditClientDialog = ({ open, onOpenChange, client, onSave, onRestrict }: { open: boolean, onOpenChange: (open: boolean) => void, client: Client, onSave: (data: Partial<Client>) => void,
+  /** Opens Booking and messaging restrictions on the client's record (managers only; lib/offboard). */ onRestrict?: () => void }) => {
   const isMobile = useIsMobile();
   const methods = useForm<ClientFormData>({
     resolver: zodResolver(clientSchema),
@@ -644,7 +621,7 @@ export const EditClientDialog = ({ open, onOpenChange, client, onSave }: { open:
         <ScrollArea className="flex-1">
             <div className={cn(isMobile ? "p-6" : "p-10")}>
                 <FormProvider {...methods}>
-                    <EditClientFormInternal key={client.id} client={client} />
+                    <EditClientFormInternal key={client.id} client={client} onRestrict={onRestrict ? () => { onOpenChange(false); onRestrict(); } : undefined} />
                 </FormProvider>
             </div>
         </ScrollArea>

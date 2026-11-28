@@ -164,6 +164,19 @@ async function setup() {
   check('the client header, snapshot and list show Front desk bookings only and Promotional messages paused (Not to be booked was already there)', tagged);
   check('an appointment for a front desk only client says a deposit is required', /Front desk bookings only\. A deposit is required for every booking\./.test(src('components/planner/AppointmentDetailsSheet.tsx')));
 
+  console.log('A client marked Banned before restrictions existed');
+  const dbL = await setup(); await dbL.doc(`${T}/clients/rob`).set({ status: 'banned', bannedAt: '2026-06-01T12:00:00Z', banReason: 'Repeated no-shows.' }, { merge: true });
+  const vL: any = await O.offboardView(dbL, 't1', 'rob', NOW);
+  check('shows as not to be booked, with when and the old note, so it can be restored here', vL.level === 'not_booked' && vL.since === '2026-06-01T12:00:00Z' && vL.note === 'Repeated no-shows.', vL);
+  const uL: any = await O.offboardUndo(dbL, 't1', mgr, 'rob', NOW);
+  check('…and restoring bookings makes them active, with promotional messages paused', uL.ok && uL.was === 'not_booked' && (await dbL.doc(`${T}/clients/rob`).get()).data()?.status === 'active' && (await dbL.doc(`${T}/clients/rob`).get()).data()?.offersPaused === true, uL);
+
+  console.log('Edit client');
+  const ecd = src('components/clients/EditClientDialog.tsx');
+  check('Edit client offers Active and Archived only; Not to be booked is set and restored through restrictions', !/value="banned"/.test(ecd) && /Open restrictions/.test(ecd) && /onRestrict=\{isPrivacyManager \? /.test(src('app/(app)/clients/[id]/page.tsx')) && /id="client-restrictions"/.test(src('components/clients/StopBookingCard.tsx')));
+  check('…a client already not to be booked keeps that status when other details are saved', /field\.value === 'banned' \? <p/.test(ecd));
+  check('an appointment for a client not to be booked says so professionally', /Not to be booked\. A manager can restore bookings on the client’s Overview\.\$\{client\?\.banMessage \? ` Note on file: /.test(src('components/planner/AppointmentDetailsSheet.tsx')));
+
   console.log('It holds everywhere');
   const book = src('app/api/appointments/book/route.ts');
   check('online booking: a desk-only client is turned away online (the team can still book them, with a deposit)', (book.match(/if \(!trust && clientRecord\?\.offboard\?\.level === 'desk_only'\)/g) || []).length === 2);
