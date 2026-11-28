@@ -311,11 +311,11 @@ function useOnYou(items: TodayItem[], pick: Stream | 'all') {
   return items.filter((x) => (pick === 'all' || x.stream === pick) && !(m && m.theirs(x.id))).length;
 }
 
-export function NeedsYou({ items, pick, empty, later, run }: { items: TodayItem[]; pick: Stream | 'all'; empty: string; later: string | null; run?: Run }) {
+export function NeedsYou({ items, pick, empty, later, run, title = 'Waiting on you' }: { items: TodayItem[]; pick: Stream | 'all'; empty: string; later: string | null; run?: Run; /** Rush mode’s: What can’t wait. */ title?: string }) {
   const n = useOnYou(items, pick);
   return (
-    <Glass className="p-4 md:p-6" delay={0.18} label="Waiting on you">
-      <h2 id="today-day-h" tabIndex={-1} className="m-0 mb-2 px-1 text-[19px] font-semibold outline-none" style={{ color: ink }}>{n ? `Waiting on you, ${n}` : 'Waiting on you'}</h2>
+    <Glass className="p-4 md:p-6" delay={0.18} label={title}>
+      <h2 id="today-day-h" tabIndex={-1} className="m-0 mb-2 px-1 text-[19px] font-semibold outline-none" style={{ color: ink }}>{n ? `${title}, ${n}` : title}</h2>
       <WaitingList items={items} pick={pick} empty={empty} later={later} run={run} />
     </Glass>
   );

@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTenant } from '@/context/TenantContext';
 import { send } from '@/lib/outbox';
+import { sayReady } from '@/lib/say-ready';
 import { useKeepPage } from '@/components/pwa/keep-page';
 import { ChoicePicker } from '@/components/menu/ChoicePicker';
 import { OfferAsk, type JustAdded } from '@/components/menu/OfferAsk';
@@ -154,14 +155,8 @@ type Reader = { id: string; label: string; online: boolean; test: boolean };
 
 /** What an item costs right now ("from" its cheapest choices), happy hour included. */
 const minsAgo = (iso: string | null | undefined, now: number) => { const m = Math.max(0, Math.floor((now - (Date.parse(String(iso || '')) || now)) / 60000)); return m < 1 ? 'just now' : `${m} min ago`; };
-/** Said out loud: "Dev, order C 12 is ready." (the letter apart from the number, so it's read as one). */
-function sayOut(number: string, name: string | null | undefined) {
-  try {
-    const synth = window.speechSynthesis; if (!synth) return;
-    const spoken = String(number).replace(/^([A-Z])(\d+)$/, '$1 $2');
-    synth.cancel(); synth.speak(new SpeechSynthesisUtterance(`${name ? `${name}, ` : ''}order ${spoken} is ready.`));
-  } catch { /* no voice on this device */ }
-}
+/** Said out loud: "Dev, order C 12 is ready." (lib/say-ready). */
+const sayOut = sayReady;
 
 // Its choices, and a note for the kitchen (pressed and held on the tiles, it opens for any item).
 function ChoiceSheet({ item, onAdd, onClose }: { item: Item; onAdd: (picks: Picks, qty: number, note: string) => void; onClose: () => void }) {

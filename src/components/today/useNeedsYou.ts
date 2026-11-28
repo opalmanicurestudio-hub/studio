@@ -29,6 +29,9 @@ import { navShown } from '@/lib/nav';
 import { openCheckOf } from '@/lib/money-needs';
 import { ACTIVE_STAGES } from '@/lib/orders-view';
 import { moduleEnabled } from '@/lib/modules';
+import { busyOf, rushItem, rushOn } from '@/lib/today-rush';
+import { todayIn } from '@/lib/tenant-time';
+import { useRush } from '@/components/today/useRush';
 import { useLabelFlagOrders } from '@/components/orders/use-label-flags';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { stageOf } from '@/lib/visit';
@@ -183,6 +186,12 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     void load(); const id = setInterval(load, 5 * 60000); return () => { live = false; clearInterval(id); };
   }, [tenantId, closeDay]);
 
+  // Rush mode (design board I, lib/today-rush): for the team at a business that serves food or drink at a counter or a
+  // drive-thru, signed in with a full account. How busy it is is read each minute while the doors are open (and every
+  // few seconds while rush mode is on), and a card offers rush mode when it's busy.
+  const quick = fullAccount && !screen && rushOn(selectedTenant);
+  const rush = useRush(tenantId, quick && ['unset', 'open', 'late'].includes(shape.phase), zone, now, via === 'today');
+
   // Today's visits and the week ahead: all this page draws from the year the window holds. A renter's are the renter's.
   const visits = useMemo(() => {
     const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
@@ -214,6 +223,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
       ...closeNightItem(night, shape, zone, now),
+      ...(quick && !rush.mode ? rushItem(busyOf(rush.data), shape.dayOf || todayIn(zone, nowD)) : []),
       // Still clocked in half an hour after closing: a manager can clock them out from here (asked first).
       ...(isManager && fullAccount && !screen ? stillClockedIn((staff || []) as any[], shape, zone, now, staffId || null) : []),
       ...academyItems(w.school?.school, w.school?.sig),
@@ -229,7 +239,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
     ];
     return list;
-  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen]);
+  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen, quick, rush.mode, rush.data]);
 
   // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
   const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage } | null>(null);
@@ -323,5 +333,5 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     return { ok: true, said, warn: r.via === 'none' };
   }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData, staffId]);
 
-  return { shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
+  return { rush: quick ? rush : null, shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
 }

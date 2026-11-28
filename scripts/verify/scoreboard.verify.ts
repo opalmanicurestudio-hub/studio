@@ -73,7 +73,7 @@ const req = (body: any) => ({ json: async () => body, headers: { get: () => null
   await new Promise((res) => setTimeout(res, 300));
   S.forgetBoard('t1');
   check('the best hour, worked out in the background (by the hour cars were handed over)', typeof (await S.boardNow(db, 't1', await get(T), null, 'UTC')).hour.best === 'number');
-  check('a car moved at the lane or a window: the scoreboard reads it afresh', /forgetLive\(tenantId\); forgetBoard\(tenantId\); \};/.test(src('src/app/api/counter/route.ts')));
+  check('a car moved at the lane or a window: the scoreboard reads it afresh', /forgetLive\(tenantId\); forgetBoard\(tenantId\);( forgetRush\(tenantId\);)? \};/.test(src('src/app/api/counter/route.ts')));
 
   console.log('the page asks');
   const { POST } = await import('../../src/app/api/drive-live/route');

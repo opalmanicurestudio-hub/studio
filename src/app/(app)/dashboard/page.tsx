@@ -49,7 +49,9 @@ import { salesSplit, goalPace } from '@/lib/today-sales';
 import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day-shape';
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
-import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
+import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, OpenHereContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
+import { RushMode } from '@/components/today/RushMode';
+import { RUSH_HREF } from '@/lib/today-rush';
 import { formsToSign } from '@/lib/visit-requests';
 import { delaySettings } from '@/lib/delay';
 import { soloDay } from '@/lib/today-solo';
@@ -233,21 +235,34 @@ export default function DashboardPage() {
   // Who you are here, today's visits, everything that waits on you and what its buttons do: the same as on the Front
   // desk (components/today/useNeedsYou). The whole calendar (a manager or the front desk) also gets the day by provider
   // and the quick actions; the team, rent and money stay with managers.
-  const { shape, week: hoursWeek, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
+  const { rush, shape, week: hoursWeek, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
   // Someone who opens on the Front desk goes there once a visit, as a food job's home does (hooks/use-my-job): as this
   // device last knew it (so the page needn't wait on the server), else the server's first answer. Only for people who
   // see the choice. Changing it later never moves you mid-page; it applies next time.
   const router = useRouter(); const tid: string | null = selectedTenant?.id || null; const startKey = tid ? `cf.start.${tid}` : '';
   const startTried = React.useRef(false);
+  // (Opened to switch rush mode on, at /dashboard?rush=1, or with rush mode on for this device: Today it is. The
+  // address is read once the page is in, when it's up to date.)
+  const rushAsked = React.useRef(false);
+  React.useEffect(() => { if (/[?&]rush=1(&|$)/.test(window.location.search)) rushAsked.current = true; }, []);
   React.useEffect(() => {
     if (isInventoryLoading || startTried.current || !tid) return;
-    if (!seesAll || solo) { startTried.current = true; return; }
+    let rushing = rushAsked.current; try { rushing = rushing || Number(window.localStorage.getItem(`cf.rush.${tid}`)) > Date.now(); } catch { /* not kept */ }
+    if (!seesAll || solo || rushing) { startTried.current = true; return; }
     let kept: string | null = null; try { kept = window.localStorage.getItem(startKey); } catch { /* the server's answer */ }
     const go = () => goHomeOnce(tid, START_PATH['front-desk'], (p) => router.replace(p));
     if (kept === 'front-desk') { startTried.current = true; go(); return; }
     if (startPage) { startTried.current = true; if (startPage === 'front-desk') go(); }
   }, [isInventoryLoading, seesAll, solo, startPage, tid, startKey, router]);
   React.useEffect(() => { if (startPage && startKey) { try { window.localStorage.setItem(startKey, startPage); } catch { /* this visit only */ } } }, [startPage, startKey]);
+  // Rush mode (design board I, components/today/RushMode): switched on from its card, a link to /dashboard?rush=1 that
+  // this page takes without loading again (OpenHereContext), or that address opened from the Front desk.
+  const startRush = rush?.start;
+  React.useEffect(() => {
+    if (!startRush || !rushAsked.current) return; startTried.current = true; rushAsked.current = false; startRush();
+    try { const u = new URL(window.location.href); u.searchParams.delete('rush'); router.replace(`${u.pathname}${u.search}`); } catch { /* the address keeps it */ }
+  }, [startRush, router]);
+  const openHere = React.useCallback((href: string) => { if (href === RUSH_HREF && startRush) { startRush(); window.scrollTo({ top: 0 }); return true; } return false; }, [startRush]);
   const showMoney = canSeeFinancials(selectedTenant, role);
   const [motionPref, setMotionPref] = useMotionPref();
   const [pick, setPick] = useState<Stream | 'all'>('all');
@@ -474,7 +489,14 @@ export default function DashboardPage() {
       </div>
       <AppHeader title="Today" />
       <MarksContext.Provider value={marksCtx}>
+      <OpenHereContext.Provider value={openHere}>
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
+        {rush?.mode ? (
+          <RushMode tenantId={tenantId || ''} data={rush.data} until={new Date(rush.mode).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone || undefined })}
+            onDone={rush.stop} reload={rush.reload} items={items} run={run}>
+            {readyToRun.length > 0 && tenantId && <ReadyToRun tenantId={tenantId} list={readyToRun} />}
+          </RushMode>
+        ) : (<>
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
         {!soloView && (morningList.length > 0 || closedLines.length > 0) && <MorningList rows={morningList} closed={closedLines} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
@@ -534,7 +556,9 @@ export default function DashboardPage() {
         </div>
         <MotionChoice value={motionPref} onChange={setMotionPref} />
         {seesAll && !solo && startPage && <StartChoice value={startPage} onChange={(v) => void setStartPage(v)} />}
+        </>)}
       </main>
+      </OpenHereContext.Provider>
       </MarksContext.Provider>
     </div>
     </MotionConfig>

@@ -133,6 +133,7 @@ import { phoneLink, checkPhone, stopPhone, phoneSig } from '@/lib/counter-phone'
 import { walletsOn } from '@/lib/wallet-domains';
 import { aheadForLane, aheadToCar, aheadNothingMore, aheadOf } from '@/lib/counter-ahead';
 import { readyBoardOf, onReadyBoard, BOARD_CHANNELS, LIVE_TICKETS, MAX_MAKING, MAX_READY } from '@/lib/ready-board';
+import { forgetRush } from '@/lib/today-rush-server';
 import { askReadyText, readyTextView, readyTextsOn, textIfReady } from '@/lib/ready-text';
 import { takeOffSent } from '@/lib/counter-takeoff-server';
 import { compLine, uncompLine } from '@/lib/counter-comp-server';
@@ -205,7 +206,7 @@ const statsCache = new Map<string, { at: number; stats: any }>();
 // (Kept a business and a line of guests: the drive-thru's and the counter's.)
 // (Each channel's, at each location: lib/here-server.)
 // (A car moved: the day's times and Drive-thru live are read afresh on this server.)
-const forgetStats = (tenantId: string) => { for (const k of Array.from(statsCache.keys())) if (k.startsWith(`${tenantId}|`)) statsCache.delete(k); forgetLive(tenantId); forgetBoard(tenantId); };
+const forgetStats = (tenantId: string) => { for (const k of Array.from(statsCache.keys())) if (k.startsWith(`${tenantId}|`)) statsCache.delete(k); forgetLive(tenantId); forgetBoard(tenantId); forgetRush(tenantId); };
 
 // The ready board, per business, for a few seconds (api 'readyBoard'): however many TVs show it.
 const readyCache = new Map<string, { at: number; body: any }>();
