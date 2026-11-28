@@ -456,5 +456,18 @@ export function gapItems(gaps: { id: string; staffId?: string; staffName?: strin
   });
 }
 
+/** Online bookings that never reached the calendar (bookingRequests still pending): they wait on the requests page to be
+ *  accepted or declined (components/requests/StrandedBookings). Counted as the menu used to: older than 20 minutes (a
+ *  booking still going through isn't stuck), and from the last two days. */
+export function strandedItems(list: { id: string; createdAt?: any; status?: string }[], now: number): TodayItem[] {
+  const at = (c: any) => (c?.toMillis ? c.toMillis() : Date.parse(String(c || '')));
+  const stuck = list.filter((r) => r && r.status === 'pending' && (() => { const t = at(r.createdAt); return !t || (now - t > 20 * MIN && now - t < 2 * 24 * HOUR); })());
+  if (!stuck.length) return [];
+  return [{ id: rolled('stranded', stuck.map((r) => r.id)), stream: 'bookings', soon: true, share: true,
+    title: stuck.length === 1 ? 'An online booking needs an answer' : `${stuck.length} online bookings need an answer`,
+    sub: `${stuck.length === 1 ? 'It came' : 'They came'} from your booking page but never reached the calendar. Accept or decline ${stuck.length === 1 ? 'it' : 'them'}, and the client hears either way.`,
+    action: { kind: 'link', label: stuck.length === 1 ? 'Answer it' : 'Answer them', href: '/appointments/requests' } }];
+}
+
 export type Motion = 'lively' | 'calm' | 'off';
 export const isMotion = (v: unknown): v is Motion => v === 'lively' || v === 'calm' || v === 'off';

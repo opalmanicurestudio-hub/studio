@@ -18,7 +18,7 @@ import { useTenant } from '@/context/TenantContext';
 import { cn } from '@/lib/utils';
 import { useAuth, useFirebase, useUser } from '@/firebase';
 import { pageVisible } from '@/lib/modules';
-import { ADD_TOOL_HREF, NAV_SECTIONS, navShown, sectionPages, servesFood, stockLabel, type NavSectionId } from '@/lib/nav';
+import { ADD_TOOL_HREF, NAV_SECTIONS, SEARCH_TOO, navShown, sectionPages, servesFood, stockLabel, type NavSectionId } from '@/lib/nav';
 import { takesBookings } from '@/lib/business-shape';
 import { pageHref, runsTheNight, STATION_SCREENS, TONIGHT } from '@/lib/jobs';
 import { isFoodBusiness } from '@/lib/food-setup';
@@ -47,8 +47,8 @@ export const ClarityFlowLogo = ({ className }: { className?: string }) => (
 
 // ─── NAV SECTIONS ──────────────────────────────────────────────────────────────
 const DAILY_HUB = [
-  { href: '/dashboard',   icon: LayoutDashboard, label: 'Dashboard'      },
-  { href: '/planner',     icon: Calendar,        label: 'Planner'        },
+  { href: '/dashboard',   icon: LayoutDashboard, label: 'Today'          },
+  { href: '/planner',     icon: Calendar,        label: 'Calendar'       },
   { href: '/before-the-visit', icon: ClipboardList, label: 'Before the visit' },
   { href: '/pos',         icon: ListChecks,      label: 'Front desk' },
   { href: '/host',        icon: ConciergeBell,   label: 'Host stand'     },
@@ -209,7 +209,7 @@ const SCREEN_FINDS: NavFind[] = [{ href: '/screens', label: 'Screens' },
   ...SCREEN_AREAS.flatMap((a) => a.screens.map((s) => ({ href: `/screens?show=${s.id}`, label: s.label, gate: s.page, when: (t: any) => screenShown(t, s) })))];
 // (By the menu's sections, lib/nav: the search finds only what the business's menu shows, AppSearch navShown.)
 export const NAV_AREAS: { area: string; items: NavFind[] }[] = [
-  ...NAV_SECTIONS.map((s) => ({ area: s.label, items: s.pages.map((h) => NAV_ITEM[h]).filter(Boolean) })),
+  ...NAV_SECTIONS.map((s) => ({ area: s.label, items: [...s.pages, ...(SEARCH_TOO[s.id] || [])].map((h) => NAV_ITEM[h]).filter(Boolean) })),
   { area: 'Screens', items: SCREEN_FINDS },
 ];
 
@@ -465,25 +465,17 @@ export function AppSidebar() {
     return () => { live = false; clearInterval(t); };
   }, [auth, tenantId, currentUser?.uid, pathname?.startsWith('/inbox')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* Booking requests waiting on an answer. Live-counted rather than derived
-   * from settings, so the badge is the truth even if the shop switches modes
-   * with requests still open — and the nav entry hides entirely when there is
-   * nothing to answer, so shops that never turn approval on never see it. */
+  /* Booking requests waiting on an answer, counted live (whatever the booking mode), as a number on the Front desk:
+   * that's where they wait, in Waiting on you (design board L). No number when there's nothing to answer. */
   const [requestBadgeCount, setRequestBadgeCount] = useState(0);
+  // Only for whoever sees the whole calendar (as Waiting on you shows them), and only the business's own: a renter's
+  // requests are the renter's. Online bookings that never reached the calendar are a card in Waiting on you instead.
+  const seesAllBookings = isOwner || isAdmin || can('bookings.all');
   useEffect(() => {
-    if (!firestore || !tenantId) return;
-    const q = query(
-      collection(firestore, `tenants/${tenantId}/appointments`),
-      where('status', '==', 'requested'),
-    );
-    // Online bookings stuck before 5a (bookingRequests still 'pending') count too,
-    // so the Requests entry shows until they're answered.
-    let appts = 0, stranded = 0; const push = () => setRequestBadgeCount(appts + stranded);
-    const unsub = onSnapshot(q, (snap) => { appts = snap.docs.filter((d) => { const t = Date.parse(String((d.data() as any).startTime || '')); return !Number.isFinite(t) || t > Date.now(); }).length; push(); }, () => { /* non-fatal */ });
-    const unsub2 = onSnapshot(query(collection(firestore, `tenants/${tenantId}/bookingRequests`), where('status', '==', 'pending')),
-      (snap) => { stranded = snap.docs.filter((d) => { const c: any = (d.data() as any).createdAt; const ms = c?.toMillis ? c.toMillis() : Date.parse(c || ''); return !ms || (Date.now() - ms > 20 * 60000 && Date.now() - ms < 2 * 86400000); }).length; push(); }, () => { /* non-fatal */ });
-    return () => { unsub(); unsub2(); };
-  }, [firestore, tenantId]);
+    if (!firestore || !tenantId || !seesAllBookings) { setRequestBadgeCount(0); return; }
+    const q = query(collection(firestore, `tenants/${tenantId}/appointments`), where('status', '==', 'requested'));
+    return onSnapshot(q, (snap) => setRequestBadgeCount(snap.docs.filter((d) => { const a: any = d.data(); const t = Date.parse(String(a.startTime || '')); return a.isRenterBooking !== true && (!Number.isFinite(t) || t > Date.now()); }).length), () => { /* non-fatal */ });
+  }, [firestore, tenantId, seesAllBookings]);
 
   /* Renters who are waiting on the studio: an unread reply in their thread,
    * or a concern nobody has acknowledged. One number on the Renters entry,
@@ -505,11 +497,10 @@ export function AppSidebar() {
    * who has just switched approval on has no way to find the screen, cannot
    * confirm it works, and has nowhere to look when a client says "I sent a
    * request". An empty queue is information; an invisible one is not. */
-  const approvalMode = String((selectedTenant as any)?.bookingMode?.mode || 'instant') === 'approval';
   // The menu's sections at this business (lib/nav): only what its plan includes and fits how it works, in one order.
   // (Requests shows while the business asks for approval, or while one is waiting.)
   const books = takesBookings(selectedTenant);
-  const sec = (id: NavSectionId) => sectionPages(selectedTenant, id).filter((h) => h !== '/appointments/requests' || approvalMode || requestBadgeCount > 0).map((h) => NAV_ITEM[h]).filter(Boolean);
+  const sec = (id: NavSectionId) => sectionPages(selectedTenant, id).map((h) => NAV_ITEM[h]).filter(Boolean);
   // (What's already in someone's own group isn't listed again underneath.)
   const daily = (id: NavSectionId) => sec(id).filter((i) => !ownHrefs.has(i.href));
   // (At a business without bookings, the front desk and curbside go with the shop, which only the owner's menu has: the
@@ -518,7 +509,8 @@ export function AppSidebar() {
   const dailyBadges = {
     ...(inboxBadgeCount > 0 ? { '/inbox': inboxBadgeCount } : {}),
     ...(messagesBadgeCount > 0 ? { '/messages': messagesBadgeCount } : {}),
-    ...(requestBadgeCount > 0 ? { '/appointments/requests': requestBadgeCount } : {}),
+    // Booking requests to answer show on the Front desk, where they wait in Waiting on you (design board L).
+    ...(requestBadgeCount > 0 ? { '/pos': requestBadgeCount } : {}),
   };
 
   const handleLogout = async () => {

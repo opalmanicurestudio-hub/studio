@@ -37,7 +37,7 @@ export type NavSectionId = 'today' | 'appointments' | 'food' | 'shop' | 'custome
  *  at one that doesn't take bookings. */
 export const NAV_SECTIONS: { id: NavSectionId; label: string; pages: string[] }[] = [
   { id: 'today', label: 'Today', pages: ['/dashboard', '/inbox', '/messages', '/my-schedule', '/voice', '/message-log'] },
-  { id: 'appointments', label: 'Appointments', pages: ['/planner', '/pos', '/before-the-visit', '/waitlist', '/appointments/requests', '/tidy'] },
+  { id: 'appointments', label: 'Appointments', pages: ['/planner', '/pos'] },
   { id: 'food', label: 'Food and drink', pages: ['/counter', '/drive-live', '/curbside', '/host', '/tables', '/clear', '/bar-tabs', '/prep', '/close'] },
   { id: 'shop', label: 'Shop', pages: ['/retail-orders', '/retail-orders/pickups', '/curbside', '/pos', '/retail-orders/problems', '/retail-orders/customers', '/retail-orders/setup', '/window', '/popup'] },
   { id: 'customers', label: 'Customers', pages: ['/clients', '/opportunities', '/cases', '/refunds', '/gift-cards', '/loyalty', '/campaigns', '/reviews', '/referrals'] },
@@ -47,6 +47,11 @@ export const NAV_SECTIONS: { id: NavSectionId; label: string; pages: string[] }[
   { id: 'team', label: 'Team', pages: ['/team', '/practice', '/pay-calculator'] },
   { id: 'money', label: 'Money', pages: ['/money', '/mileage', '/financials', '/activity', '/records', '/disputes', '/reports'] },
 ];
+
+/** Pages a section no longer lists, that the header search still finds by name (design board L: Appointments is the
+ *  Calendar and the Front desk; the waitlist opens from the desk's Tools, requests and openings come to Waiting on you,
+ *  Tidy my day sits on Today, and Before the visit is the desk's Coming up). */
+export const SEARCH_TOO: Partial<Record<NavSectionId, string[]>> = { appointments: ['/waitlist', '/appointments/requests', '/tidy'] };
 
 /** A section's pages at this business, in order (none: the section isn't shown). */
 export function sectionPages(t: any, id: NavSectionId): string[] {

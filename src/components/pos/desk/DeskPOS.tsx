@@ -19,6 +19,8 @@ import { HereNow } from '@/components/pos/desk/HereNow';
 import { buildHereNow } from '@/lib/here-now';
 import { RunningBehind, useDelays } from '@/components/pos/desk/RunningBehind';
 import { DeskNeedsYou } from '@/components/pos/desk/DeskNeedsYou';
+import { useBeforeTheVisit, BeforeTheVisitList } from '@/components/before/BeforeTheVisit';
+import { takesBookings } from '@/lib/business-shape';
 import { ScanSheet, useScanSheet } from '@/components/pos/desk/ScanSheet';
 import { delaySettings } from '@/lib/delay';
 import { extraMinutesFor } from '@/lib/client-timing';
@@ -125,6 +127,12 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [screenOpen, setScreenOpen] = useState(false);
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);   // Take a payment — anyone, everything they owe
+  // Now, and Coming up: the next 8 days of visits checked before they happen (Before the visit), with how many need a
+  // decision (design board L). /pos?tab=coming opens it, as the old Before the visit page and its notes do.
+  const books = takesBookings(e.selectedTenant);
+  const [deskTab, setDeskTab] = useState<'now' | 'coming'>('now');
+  const btv = useBeforeTheVisit(books);   // read only where the tab shows (a business that takes bookings)
+  useEffect(() => { try { const q = new URLSearchParams(window.location.search); if (q.get('tab') === 'coming') { setDeskTab('coming'); q.delete('tab'); const rest = q.toString(); window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`); } } catch { /* Now */ } }, []);
   // Opened from Today's quick actions: /pos?open=walkin adds a walk-in, /pos?open=pay takes a payment.
   useEffect(() => { try { const q = new URLSearchParams(window.location.search); const o = q.get('open');
     if (o === 'walkin') setWalkInOpen(true); else if (o === 'pay') setPayOpen(true);
@@ -716,6 +724,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     </section>
   );
   const toolItems = [
+    // The waitlist opens from here now that Appointments is just the Calendar and the Front desk (design board L).
+    books && { label: 'Waitlist', icon: 'clock', hint: 'Who is waiting for a time, and adding someone', onSelect: () => { window.location.href = '/waitlist'; } },
     { label: 'Log a call', icon: 'phone', onSelect: () => setLogCallOpen(true) },
     { label: 'Take a payment', icon: 'card', hint: 'Anyone, for anything they owe', onSelect: () => { setTakeFor(null); setPayOpen(true); } },
     kioskOn && { label: 'Find a client', icon: 'search', onSelect: () => e.setIsScanLookupOpen?.(true) },
@@ -775,6 +785,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         </div>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto px-4 md:px-8" style={{ paddingBottom: phone ? 'calc(env(safe-area-inset-bottom,0px) + 104px)' : 40 }}>
+        {mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
+        {mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
         <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} />
         <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
@@ -805,6 +817,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           {shown === 'mix' && <div className="space-y-6">{stations}<div><p className="mb-2 text-[14px] font-semibold">The day</p>{timeline}</div></div>}
         </LayoutGroup>}
         {mode === 'desk' && (shown !== 'day' || !wide) && alsoToday(false)}
+        </>}
       </main>
       {phone && <nav aria-label="Front desk actions" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1.5 px-3 pt-2"
         style={{ background: 'color-mix(in srgb, var(--paper) 90%, transparent)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', borderTop: '1px solid var(--line)', paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 8px)' }}>

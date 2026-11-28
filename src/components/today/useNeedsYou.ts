@@ -16,7 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { payPost } from '@/components/pay/pay-client';
 import { isManagerRole, can } from '@/lib/permissions';
 import { PLAYBOOKS } from '@/lib/opportunities';
-import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, gapItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
+import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, gapItems, strandedItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
 import { marksFor, isStartPage, type Claim, type Snooze, type DoneEntry, type DoneKind, type StartPage } from '@/lib/today-marks';
 import { isSolo } from '@/lib/today-solo';
 import { stageOf } from '@/lib/visit';
@@ -31,7 +31,7 @@ import type { Run, Marks } from '@/components/today/TodayView';
 const safeDate = (val: any): Date => { if (!val) return new Date(); if (val instanceof Date) return val; if (typeof val?.toDate === 'function') return val.toDate(); if (typeof val === 'string') return parseISO(val); return new Date(val); };
 
 /** What a manager's Today reads besides visits: the team, rentals and tasks, notes for them, cases and opportunities. */
-export function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean, seesAll = false) {
+export function useWaiting(tenantId: string | undefined, staffId: string | null, isManager: boolean, seesAll = false, bookings = false) {
   const { firestore } = useFirebase();
   const col = (name: string, ...q: any[]) => (firestore && tenantId ? (q.length ? query(collection(firestore, `tenants/${tenantId}/${name}`), ...q) : collection(firestore, `tenants/${tenantId}/${name}`)) : null);
   const m = isManager;
@@ -43,6 +43,8 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
   const { data: renters } = useCollection<any>(useMemoFirebase(() => (m ? col('renters') : null), [firestore, tenantId, m]));
   const { data: pendingRent } = useCollection<any>(useMemoFirebase(() => (m ? col('rentLedger', where('status', '==', 'pending')) : null), [firestore, tenantId, m]));
   const { data: cases } = useCollection<any>(useMemoFirebase(() => (m ? col('cases', where('status', 'in', ['heard', 'owned']), limit(50)) : null), [firestore, tenantId, m]));
+  // Online bookings that never reached the calendar, for whoever sees the whole calendar.
+  const { data: stranded } = useCollection<any>(useMemoFirebase(() => (bookings ? col('bookingRequests', where('status', '==', 'pending'), limit(50)) : null), [firestore, tenantId, bookings]));
   const { data: notes } = useCollection<any>(useMemoFirebase(() => (staffId ? col('notifications', where('userId', '==', staffId), where('read', '==', false), limit(30)) : null), [firestore, tenantId, staffId]));
   // Opportunities are read by the server only (api/opportunities, which already shows each person theirs).
   const [opps, setOpps] = React.useState<any[]>([]);
@@ -59,14 +61,14 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
     void load(); const id = setInterval(load, 60000); return () => { live = false; clearInterval(id); };
   }, [tenantId, seesAll, gapsTick]);
   const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
-  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps]);
+  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded]);
 }
 
 /** Who you are here, today's visits, and everything that waits on you, with the buttons' work. `via` names the page in
  *  the audit log when someone is checked in from it. */
 export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   const { firestore, user } = useFirebase();
-  const { selectedTenant, role: tenantRole, roleId, staffId } = useTenant() as any;
+  const { selectedTenant, role: tenantRole, roleId, staffId, viaPortal } = useTenant() as any;
   const { staff } = useInventory();
   const { appointments } = useAppointmentWindow();
   const tenantId: string | undefined = selectedTenant?.id;
@@ -80,7 +82,10 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   const [now, setNow] = useState(() => Date.now());
   React.useEffect(() => { const id = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(id); }, []);
   const [dayStart, dayEnd] = useToday();
-  const waitingData = useWaiting(tenantId, staffId || null, isManager, isManager && !solo);
+  // A device signed in with a team PIN can't read the manager's lists or online bookings directly (the rules ask for a
+  // full account), so those stay off there rather than showing a "couldn't load" notice.
+  const fullAccount = !viaPortal;
+  const waitingData = useWaiting(tenantId, staffId || null, isManager && fullAccount, isManager && !solo, seesAll && fullAccount);
 
   // Today's visits and the week ahead: all this page draws from the year the window holds. A renter's are the renter's.
   const visits = useMemo(() => {
@@ -107,6 +112,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...delayItems(visits.todays as any[], now, words),
       ...gapItems((w.gaps || []) as any[]),
       // Requests from the whole window (they can be weeks ahead), not only the week the page draws.
+      ...(seesAll ? strandedItems((w.stranded || []) as any[], now) : []),
       ...(seesAll ? requestItems(((appointments || []) as any[]).filter((a) => a.isRenterBooking !== true && String(a.status || '').toLowerCase() === 'requested'), now) : []),
       ...noteItems((w.notes || []) as any[]),
       ...(isManager ? caseItems((w.cases || []) as any[]) : []),
