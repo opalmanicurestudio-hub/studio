@@ -9,8 +9,9 @@
 //   unset    no hours set: Today reads as it always has.
 // Hours that run past midnight (5 PM to 2 AM) belong to the day they opened on.
 
-import { windowOn, hoursNow, type Window } from '@/lib/ahead-hours';
+import { windowOn, hoursNow, clockMinutes, type Window } from '@/lib/ahead-hours';
 import { todayIn, addDays, wallToUtc } from '@/lib/tenant-time';
+import { LIVE, shiftWindow } from '@/lib/shift-check';
 
 export type Phase = 'unset' | 'before' | 'open' | 'late' | 'after' | 'closed';
 /** `ended`: (closed) today had hours, and they're over; otherwise there are none today. `lastDay`: the day the last
@@ -113,4 +114,52 @@ export function salesDay(s: DayShape, week: Record<string, any> | null | undefin
   const start = prev && prev.close > mid ? prev.close : mid;
   const end = own && own.close > nextMid ? own.close : nextMid;
   return { start: new Date(start), end: new Date(end), lastNight, day };
+}
+
+const firstOf = (n: unknown) => String(n || '').trim().split(/\s+/)[0] || 'Someone';
+const andList = (xs: string[]) => (xs.length < 2 ? xs[0] || '' : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** This morning, before opening (design board H): who starts when (the published schedule's shifts for today: never a
+ *  draft, a canceled one or a day off, lib/shift-check LIVE; never a renter's), when you open, and the first visit; in
+ *  time order, from an hour ago on. */
+export function morningRows(x: { shifts: any[]; staff: any[]; visits: any[]; shape: DayShape; tz: string; now: number; seesVisits: boolean }): { at: number; label: string; sub?: string }[] {
+  const s = x.shape; if (s.phase !== 'before' || !s.window || !s.dayOf) return [];
+  const day = s.dayOf; const rows: { at: number; label: string; sub?: string }[] = [];
+  const name = (id: string) => firstOf(((x.staff || []) as any[]).find((m) => String(m.id) === String(id))?.name);
+  const starts = new Map<number, string[]>();
+  const renter = (id: string) => { const m: any = ((x.staff || []) as any[]).find((p) => String(p.id) === String(id)); return m?.role === 'renter' || m?.isRenter === true; };
+  for (const sh of x.shifts || []) {
+    if (String(sh?.date || '') !== day || !sh?.staffId || !LIVE(sh) || renter(sh.staffId)) continue;
+    const w = shiftWindow(sh, x.tz); const m = w ? null : clockMinutes(sh.startTime);
+    const at = w ? w.start : m === null ? NaN : wallToUtc(day, Math.floor(m / 60), m % 60, x.tz).getTime(); if (!Number.isFinite(at)) continue;
+    starts.set(at, [...(starts.get(at) || []), name(sh.staffId)]);
+  }
+  for (const [at, who] of starts) rows.push({ at, label: `${andList(Array.from(new Set(who)))} ${who.length === 1 ? 'starts' : 'start'}` });
+  rows.push({ at: s.window.open, label: 'You open' });
+  if (x.seesVisits) {
+    const gone = ['cancelled', 'canceled', 'no_show', 'declined', 'expired', 'requested'];
+    const first = ((x.visits || []) as any[]).filter((v) => !gone.includes(String(v?.status || '').toLowerCase()) && Date.parse(String(v?.startTime || '')) >= s.window!.open - 3600e3)
+      .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))[0];
+    if (first) rows.push({ at: Date.parse(first.startTime), label: `First visit, ${String(first.clientName || 'a client').trim()}`, sub: [first.serviceName, first.staffId ? `with ${name(first.staffId)}` : ''].filter(Boolean).join(' ') || undefined });
+  }
+  return rows.filter((r) => Number.isFinite(r.at) && r.at >= x.now - 3600e3).sort((a, b) => a.at - b.at).slice(0, 8);
+}
+
+/** After close (design board H): whoever is still clocked in half an hour after closing, a card each for a manager, to
+ *  clock them out now (asked first; they can ask to change the time if they left earlier). */
+export function stillClockedIn(staff: any[], s: DayShape, tz: string, now: number, me: string | null = null): import('@/lib/today-items').TodayItem[] {
+  const w = s.window; const closed = s.phase === 'after' && w ? w.close : null;
+  if (!closed || now - closed < 30 * 60000) return [];
+  const mins = Math.round((now - closed) / 60000); const ago = mins < 60 ? `${mins} minutes` : `${Math.floor(mins / 60)} ${Math.floor(mins / 60) === 1 ? 'hour' : 'hours'}${mins % 60 ? ` ${mins % 60} minutes` : ''}`;
+  return ((staff || []) as any[]).filter((m) => m?.active === true && m?.isRenter !== true && m?.role !== 'renter').slice(0, 5).map((m) => {
+    const first = firstOf(m.name);
+    // (Yourself: a reminder in your own words, to clock out when you leave.)
+    if (me && String(m.id) === me) return { id: `clockout_${m.id}_${s.dayOf}`, stream: 'team' as const, soon: true, forStaffId: String(m.id),
+      title: 'You’re still clocked in', sub: `You closed at ${timeOf(closed, tz)}, ${ago} ago. Clock out when you leave.`,
+      action: { kind: 'confirm' as const, label: 'Clock out', yes: 'Clock out', done: 'You’re clocked out', says: `Clock out now, at ${timeOf(now, tz)}?`, op: { type: 'clock-out' as const, staffId: String(m.id), name: String(m.name || first) } } };
+    return { id: `clockout_${m.id}_${s.dayOf}`, stream: 'team' as const, soon: true, share: true, forStaffId: String(m.id),
+      title: `${String(m.name || first).trim()} is still clocked in`, sub: `You closed at ${timeOf(closed, tz)}, ${ago} ago. If ${first} has left, clock them out.`,
+      action: { kind: 'confirm' as const, label: `Clock out ${first}`, yes: 'Clock out', done: `${first} is clocked out`,
+        says: `Clock ${first} out now, at ${timeOf(now, tz)}? If they left earlier, they can ask to change the time.`, op: { type: 'clock-out' as const, staffId: String(m.id), name: String(m.name || first) } } };
+  });
 }

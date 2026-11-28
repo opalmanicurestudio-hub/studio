@@ -18,7 +18,7 @@ export const STREAMS: Stream[] = ['bookings', 'shop', 'academy', 'rentals', 'mon
 
 /** What a button does once it goes ahead (the page carries it out). */
 export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tell'; visitId: string; expectedStartAt: string } | { type: 'delay-skip'; visitId: string } | { type: 'note-read'; key: string }
-  | { type: 'gap-leave'; openingId: string; what: string };
+  | { type: 'gap-leave'; openingId: string; what: string } | { type: 'clock-out'; staffId: string; name: string };
 export type TodayAction =
   | { kind: 'link'; label: string; href: string }
   /** `pending` shows for the six seconds, with Undo; `done` once it has happened. */

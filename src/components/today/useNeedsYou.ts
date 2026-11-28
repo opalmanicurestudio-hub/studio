@@ -23,7 +23,7 @@ import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { shopItems } from '@/lib/today-shop';
 import { moneyItems } from '@/lib/today-money';
 import { academyItems } from '@/lib/today-academy';
-import { dayShape, closeNightItem, closeDayOf } from '@/lib/day-shape';
+import { dayShape, closeNightItem, closeDayOf, stillClockedIn } from '@/lib/day-shape';
 import { houseWeek } from '@/lib/ahead-hours';
 import { navShown } from '@/lib/nav';
 import { openCheckOf } from '@/lib/money-needs';
@@ -214,6 +214,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
       ...closeNightItem(night, shape, zone, now),
+      // Still clocked in half an hour after closing: a manager can clock them out from here (asked first).
+      ...(isManager && fullAccount && !screen ? stillClockedIn((staff || []) as any[], shape, zone, now, staffId || null) : []),
       ...academyItems(w.school?.school, w.school?.sig),
       ...(w.moneyData ? moneyItems({ ...w.moneyData, billInstances: (billInstances || []) as any[], billDefinitions: (billDefinitions || []) as any[] }, nowD) : []),
       ...(w.shopData ? shopItems(w.shopData, now, { retailSettings: (selectedTenant as any)?.retailSettings, timeZone: tenantTimeZone(selectedTenant) }) : []),
@@ -227,7 +229,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
     ];
     return list;
-  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone]);
+  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen]);
 
   // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
   const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage } | null>(null);
@@ -297,6 +299,13 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() });
       logDone('done', rawItems.find((x) => x.id === `note_${op.key}`)?.title || 'a note'); return { ok: true }; }
     if (op.type === 'check-in') return checkIn(op.visitId);
+    if (op.type === 'clock-out') {
+      // The time clock's own route (api/timeclock/punch): a manager clocking someone else out, recorded as done by them.
+      const r: any = await payPost('/api/timeclock/punch', { tenantId, action: 'clock_out', staffId: op.staffId });
+      if (!r?.ok) return { ok: false, error: String(r?.error || 'That didn’t go through. Try again from the time clock.') };
+      // (Clocking yourself out isn't news for Done today; someone else, by name, is.)
+      if (op.staffId !== staffId) logDone('clocked_out', op.name); return { ok: true };
+    }
     if (op.type === 'gap-leave') {
       const r: any = await payPost('/api/tidy', { tenantId, action: 'decide', openingId: op.openingId, choice: 'leave' }); waitingData.reloadGaps();
       if (!r?.ok) { toast({ title: 'That didn’t go through', description: r?.error || 'Try again from Tidy my day.' }); return { ok: false, error: r?.error }; }
@@ -312,7 +321,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}`;
     toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
     return { ok: true, said, warn: r.via === 'none' };
-  }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData]);
+  }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData, staffId]);
 
   return { shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
 }

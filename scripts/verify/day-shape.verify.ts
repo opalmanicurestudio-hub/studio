@@ -51,6 +51,24 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('a night left open stays until it’s closed: the next morning, and on a closed day', D.closeDayOf(morning, at(SAT, 6, 30)) === FRI && D.closeDayOf(sunday, at(SUN, 12)) === SAT
     && D.closeNightItem({ day: FRI, closed: false, left: 2 }, morning, tz, at(SAT, 6, 30))[0]?.title === 'Close Friday’s night' && D.closeNightItem({ day: FRI, closed: false, left: 2 }, morning, tz, at(SAT, 6, 30))[0]?.soon === false);
 
+  console.log('This morning, and after close');
+  const staff = [{ id: 'lee', name: 'Lee Kim' }, { id: 'sam', name: 'Sam Diaz' }, { id: 'dev', name: 'Dev Rao', active: true }, { id: 'jo', name: 'Jo Park', active: true, role: 'renter' }];
+  const mShape = D.dayShape(week, tz, at(FRI, 6, 20));
+  const rows = D.morningRows({ shifts: [{ date: FRI, staffId: 'lee', startTime: '06:45', endTime: '15:00' }, { date: FRI, staffId: 'sam', startTime: '06:45', endTime: '15:00', status: 'published' }, { date: FRI, staffId: 'dev', startTime: '11:00', endTime: '19:00' }, { date: SAT, staffId: 'lee', startTime: '06:00', endTime: '14:00' },
+      { date: FRI, staffId: 'ana', startTime: '08:00', endTime: '16:00', status: 'cancelled' }, { date: FRI, staffId: 'ana', startTime: '09:00', endTime: '16:00', status: 'draft' }, { date: FRI, staffId: 'jo', startTime: '09:00', endTime: '16:00' }],
+    staff, visits: [{ id: 'v1', clientName: 'Mia Chen', serviceName: 'Gel set', staffId: 'sam', startTime: new Date(at(FRI, 7, 30)).toISOString(), status: 'confirmed' }, { id: 'v0', clientName: 'Ana Ruiz', startTime: new Date(at(FRI, 7, 15)).toISOString(), status: 'cancelled' }], shape: mShape, tz, now: at(FRI, 6, 20), seesVisits: true });
+  check('who starts when, you open, the first visit, in time order', rows.map((r) => r.label).join(' | ') === 'Lee and Sam start | You open | First visit, Mia Chen | Dev starts' && rows[2].sub === 'Gel set with Sam');
+  check('never a draft, a canceled shift (a day off) or a renter’s', !rows.some((r) => /Ana|Jo/.test(r.label)));
+  check('only before opening', D.morningRows({ shifts: [], staff, visits: [], shape: open, tz, now: at(FRI, 17), seesVisits: true }).length === 0);
+  const late30 = D.stillClockedIn(staff, after, tz, at(SAT, 1, 40)); const early = D.stillClockedIn(staff, D.dayShape(week, tz, at(SAT, 1, 10)), tz, at(SAT, 1, 10));
+  const self = D.stillClockedIn(staff, after, tz, at(SAT, 1, 40), 'dev');
+  check('a manager still clocked in gets a reminder in their own words', self[0]?.title === 'You’re still clocked in' && self[0]?.sub === 'You closed at 1:00 AM, 40 minutes ago. Clock out when you leave.' && (self[0]?.action as any).says === 'Clock out now, at 1:40 AM?');
+  check('still clocked in half an hour after close: a card each (not a renter), asking first', late30.length === 1 && late30[0].title === 'Dev Rao is still clocked in' && late30[0].sub === 'You closed at 1:00 AM, 40 minutes ago. If Dev has left, clock them out.' && late30[0].action.kind === 'confirm'
+    && (late30[0].action as any).says === 'Clock Dev out now, at 1:40 AM? If they left earlier, they can ask to change the time.' && (late30[0].action as any).op.type === 'clock-out' && early.length === 0);
+  const hook2 = src('components/today/useNeedsYou.ts');
+  check('the time clock’s own route does it, for a manager, and Done today says so', /payPost\('\/api\/timeclock\/punch', \{ tenantId, action: 'clock_out', staffId: op\.staffId \}\)/.test(hook2) && /isManager && fullAccount && !screen \? stillClockedIn\(/.test(hook2) && /if \(op\.staffId !== staffId\) logDone\('clocked_out', op\.name\)/.test(hook2) && (await import('../../src/lib/today-marks')).doneText('clocked_out', 'Dev Rao') === 'clocked Dev Rao out');
+  check('this morning on Today, before opening, for whoever sees the whole day', /const morning = shape\.phase === 'before' && seesAll && !solo;/.test(src('app/(app)/dashboard/page.tsx')) && /where\('date', '==', todayKey\)/.test(src('app/(app)/dashboard/page.tsx')) && /<MorningList rows=\{morningList\}/.test(src('app/(app)/dashboard/page.tsx')));
+
   console.log('On Today');
   const page = src('app/(app)/dashboard/page.tsx');
   check('past midnight the line gives the night’s sales, not tomorrow’s visits', /shape\.phase === 'late' \? dayRest\('late', 0, showMoney \? salesToday : null, false\)/.test(page) && I.dayRest('late', 4, 1284.5, true) === '$1,284.50 in so far.');

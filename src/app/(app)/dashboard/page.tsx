@@ -30,8 +30,8 @@ import { TidyPanel } from '@/components/tidy/TidyPanel';
 import { Coffee, Star, ArrowRight, XCircle, Eye, Loader, MapPin, User as UserIcon } from 'lucide-react';
 import { type RefreshmentRequest } from '@/lib/data';
 import { Button } from '@/components/ui/button';
-import { useFirebase, updateDocumentNonBlocking } from '@/firebase';
-import { doc } from 'firebase/firestore';
+import { useFirebase, updateDocumentNonBlocking, useCollection, useMemoFirebase } from '@/firebase';
+import { doc, collection, query, where } from 'firebase/firestore';
 import { startOfDay, parseISO, format, addDays } from 'date-fns';
 import { useInventory } from '@/context/InventoryContext';
 import { useTenant } from '@/context/TenantContext';
@@ -46,10 +46,10 @@ import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
 import { salesSplit } from '@/lib/today-sales';
-import { shapeLine, dayBar, salesDay } from '@/lib/day-shape';
+import { shapeLine, dayBar, salesDay, morningRows } from '@/lib/day-shape';
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
-import { TodayStyle, Greeting, DayBar, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
+import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
 import { delaySettings } from '@/lib/delay';
 import { soloDay } from '@/lib/today-solo';
@@ -263,6 +263,11 @@ export default function DashboardPage() {
   const weekTo = useMemo(() => new Date(Math.max(dayEnd.getTime(), bd.end.getTime())), [dayEnd, bd.end]);
   const { transactions: weekTx } = useTransactionsInRange(showMoney ? weekStart : null, showMoney ? weekTo : null);
   const { transactions: lastTx } = useTransactionsInRange(showMoney ? lastWeekDay : null, showMoney ? lastWeekEnd : null);
+  // This morning, before opening (design board H): today's published shifts, for whoever sees the whole day.
+  const morning = shape.phase === 'before' && seesAll && !solo;
+  const { data: todayShifts } = useCollection<any>(useMemoFirebase(() => (morning && firestore && tid ? query(collection(firestore, 'tenants', tid, 'shifts'), where('date', '==', todayKey)) : null), [morning, firestore, tid, todayKey]));
+  const morningList = useMemo(() => (morning ? morningRows({ shifts: todayShifts || [], staff: (staff || []) as any[], visits: visits.todays as any[], shape, tz: zone, now, seesVisits: takesBookings(selectedTenant) }) : []),
+    [morning, todayShifts, staff, visits.todays, shape, zone, now, selectedTenant]);
 
   const today = useMemo(() => startOfDay(dayStart), [dayStart]);   // moves to the new day at midnight on a screen left open
 
@@ -448,6 +453,7 @@ export default function DashboardPage() {
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
+        {!soloView && morningList.length > 0 && <MorningList rows={morningList} timeOf={(t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} />}
         {!soloView && view.bar && <DayBar bar={view.bar} title={shape.phase === 'before' ? `Opening at ${view.bar.openLabel}` : shape.phase === 'after' ? `Closed at ${view.bar.closeLabel}` : `Open now, until ${view.bar.closeLabel}`} />}
         {!soloView && <Numbers cells={view.cells} split={view.split} />}
         {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}

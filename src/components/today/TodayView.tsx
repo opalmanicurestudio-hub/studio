@@ -74,6 +74,24 @@ export function DayBar({ bar, title }: { bar: { open: [number, number]; now: num
   );
 }
 
+/** This morning, before opening (design board H, lib/day-shape morningRows): who starts, when you open, the first visit. */
+export function MorningList({ rows, timeOf }: { rows: { at: number; label: string; sub?: string }[]; timeOf: (t: number) => string }) {
+  if (!rows.length) return null;
+  return (
+    <Glass className="p-5 md:p-6" delay={0.09} label="This morning">
+      <h2 className="m-0 text-[17px] font-semibold" style={{ color: ink }}>This morning</h2>
+      <ol className="m-0 mt-3 list-none space-y-0 p-0">
+        {rows.map((r, i) => (
+          <li key={`${r.at}${r.label}`} className="flex gap-4 py-2.5" style={{ borderTop: i ? `1px solid ${line}` : undefined }}>
+            <span className="w-[88px] shrink-0 whitespace-nowrap text-[14px] tabular-nums" style={{ color: muted }}>{timeOf(r.at)}</span>
+            <span className="min-w-0"><span className="block text-[15px]" style={{ color: ink }}>{r.label}</span>{r.sub && <span className="block text-[13px]" style={{ color: muted }}>{r.sub}</span>}</span>
+          </li>
+        ))}
+      </ol>
+    </Glass>
+  );
+}
+
 /** The numbers row. `split`: today's sales by where they came from (in person, the online shop, the academy, rent),
  *  when more than one sold something (lib/today-sales). */
 export function Numbers({ cells, split }: { cells: { label: string; value: string; tone?: 'good' | 'warn' }[]; split?: { label: string; value: string }[] | null }) {
