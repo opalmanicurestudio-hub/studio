@@ -11,7 +11,8 @@
 // On the day (lib/prep-day) — the provider shows the client the change; the client answers in person:
 //   day_options { appointmentId } → add-ons, services they can switch to, the free time after, the business's rule
 //   day_change  { appointmentId, addOns[{id,qty}], addMinutes, switchServiceId?, answer:'yes'|'no', fee?, runOver? }
-// A provider can decide on their own visits; managers and the desk on any.
+// A provider can decide on their own visits; managers and the desk on any, except a renter's: a renter runs their own
+// business, so only that renter decides their visits (in their portal), never the business's desk or managers.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
@@ -28,7 +29,10 @@ export async function POST(req: NextRequest) {
   if (!who.ok) return j({ ok: false, error: who.error }, who.status);
   const a = who.actor; const caps = a.caps || []; const desk = a.isOwner || a.isManager || caps.includes('bookings.manage') || caps.includes('bookings.all');
   const snap = await db.doc(`tenants/${tenantId}/appointments/${id}`).get(); if (!snap.exists) return j({ ok: false, error: 'That visit is gone.' }, 404);
-  const appt: any = snap.data() || {}; const mine = String(appt.staffId || '') === a.staffId;
+  const appt: any = snap.data() || {};
+  const rv = await import('@/lib/prep-ctx').then((m) => m.renterVisit(db, tenantId, appt));
+  const mine = !!a.staffId && (String(appt.staffId || '') === a.staffId || rv.staffId === a.staffId);
+  if (rv.renter && !mine) return j({ ok: false, error: 'This is a renter’s own visit, so the renter decides it.' }, 403);
   const action = String(b.action || ''); const by = { name: a.name };
   if (['day_options', 'day_change'].includes(action)) {
     if (!(mine || desk)) return j({ ok: false, error: 'Only the provider or the desk can do this.' }, 403);
@@ -42,7 +46,7 @@ export async function POST(req: NextRequest) {
   if (action === 'providers' || action === 'move_provider') { if (!desk) return j({ ok: false, error: 'The front desk does this one.' }, 403);
     const r: any = action === 'providers' ? await otherProviders(db, tenantId, id) : await moveToProvider(db, tenantId, id, String(b.staffId || ''), by); return j(r, r.ok ? 200 : 409); }
   // A renter is their own desk: they move or cancel their own visits (never the studio's).
-  const ownRenterVisit = mine && (appt.isRenterBooking === true || (await import('@/lib/prep-ctx').then((m) => m.renterVisit(db, tenantId, appt))).renter);
+  const ownRenterVisit = mine && rv.renter;
   if (['move', 'cancel'].includes(action) && !desk && !ownRenterVisit) return j({ ok: false, error: 'The front desk decides this one.' }, 403);
   const r = action === 'approve' ? await applyPrep(db, tenantId, id, by) : action === 'keep' ? await keepPrep(db, tenantId, id, by) : action === 'desk' ? await toDesk(db, tenantId, id, by, b.why)
     : action === 'move' ? await askToMove(db, tenantId, id, by) : action === 'cancel' ? await cancelFree(db, tenantId, id, by) : { ok: false, error: 'Unknown action.' };
