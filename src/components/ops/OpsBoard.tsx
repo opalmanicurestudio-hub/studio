@@ -22,6 +22,7 @@ import { CallsPanel } from '@/components/ops/CallLog';
 import { ProviderShortlist, tickProviderAsks } from '@/components/ops/ProviderShortlist';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { viaWords } from '@/lib/pay-via';
+import { checkStuck } from '@/lib/money-needs';
 
 const hm = (v: any) => { if (!v) return ''; const d = new Date(v); return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
 const ago = (v: any) => { const t = Date.parse(v || ''); if (!Number.isFinite(t)) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
@@ -318,11 +319,9 @@ function SalesNotRecorded({ tenantId, role }: { tenantId: string; role: string }
     const r = await staffPost('/api/checkout/complete', { tenantId, action: 'reader_extra', pendingId: x.p.id, paymentIntentId: x.id, decision, reason: why[k] || '' }); setBusy(null);
     setMsg((m) => ({ ...m, [k]: r?.ok ? (r.state === 'refunded' ? `Refunded $${(x.cents / 100).toFixed(2)} to the card.` : r.state === 'kept' ? 'Kept.' : 'Already done.') : r?.error || 'That didn’t go through.' }));
   };
-  // A discard that stopped partway (its connection dropped) shows after a few minutes, to finish or record.
-  // A table's check paid at the table (lib/table-pay-server) is a meal still going on: it shows once it's been left two
-  // hours, and only when someone has paid on it.
-  const tableIdle = (p: any) => p.source === 'table' && p.status !== 'failed' && (!(Array.isArray(p.tenders) && p.tenders.some((x: any) => x && !x.refundedAt)) || now - Date.parse(p.updatedAt || p.preparedAt) < 2 * 3600000);
-  const list = (data || []).filter((p: any) => !tableIdle(p) || p.status === 'discarding').filter((p: any) => p.status === 'discarding' ? now - (Date.parse(p.discardingAt || p.updatedAt) || 0) > 3 * 60000 : p.status === 'failed' || (p.status === 'partial' && now - Date.parse(p.updatedAt || p.preparedAt) > 10 * 60000) || (p.status === 'paid_waiting' && now - Date.parse(p.paidAt || p.updatedAt) > 2 * 60000) || (now - Date.parse(p.updatedAt || p.preparedAt) > 10 * 60000 && now - Date.parse(p.preparedAt) < 24 * 3600000))
+  // Which show, and when (lib/money-needs checkStuck, the same rule as Today's money card): a failed one at once, the rest
+  // once they're clearly left (never while a checkout is still going on); a table's check only once the meal has ended.
+  const list = (data || []).filter((p: any) => checkStuck(p, now))
     .sort((x: any, y: any) => Number(y.status === 'failed') - Number(x.status === 'failed') || Date.parse(y.preparedAt) - Date.parse(x.preparedAt));
   if (!list.length && !extras.length) return null;
   const act = async (p: any, action: 'record' | 'discard', paidAs?: 'cash' | 'other') => {

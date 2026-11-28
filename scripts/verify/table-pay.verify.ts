@@ -354,7 +354,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
   check('the table’s tab shows it when it’s on (the code itself always: it’s the table’s guest pass), and hides the desk’s checkout once anything is paid at the table', /payOn=\{tab\.length > 0 && tablePayOf\(tenant\)\.on\}/.test(tt) && /paidHere > 0/.test(tt));
   check('settings: off until on, the ways, the tips, before or after tax, the one picked', /Let guests pay at the table/.test(set) && /Ways to split/.test(set) && /Tip choices/.test(set) && /Before tax/.test(set) && /Suggest a tip/.test(set));
   check('the check’s page is kept out of search, and its address isn’t passed on', /'\/bill\/'/.test(src('src/app/robots.ts')) && /referrer: 'no-referrer'/.test(src('src/app/bill/[tenantId]/[token]/layout.tsx')));
-  check('Needs attention waits two hours before showing a table’s check (the meal is still going on)', /tableIdle/.test(src('src/components/ops/OpsBoard.tsx')));
+  check('Needs attention waits two hours before showing a table’s check (the meal is still going on)', /checkStuck\(p, now\)/.test(src('src/components/ops/OpsBoard.tsx')) && /const tableIdle = p\?\.source === 'table'/.test(src('src/lib/money-needs.ts')));
   check('no emoji, no all caps, no niche words in the new screens', !/[\u{1F300}-\u{1FAFF}]/u.test(page + card) && !/\buppercase\b|font-black/.test(page + card) && !/\b(salon|stylist|booth|chair)\b/i.test(page + card));
 
   console.log(failures ? `\n${failures} FAILED` : '\nall passed');

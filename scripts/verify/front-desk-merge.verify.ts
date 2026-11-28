@@ -35,7 +35,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   const st = L.strandedItems([{ id: 'b1', status: 'pending', createdAt: new Date(nowMs - 3600e3).toISOString() }, { id: 'b2', status: 'pending', createdAt: new Date(nowMs - 5 * 60000).toISOString() }, { id: 'b3', status: 'pending', createdAt: new Date(nowMs - 4 * 86400e3).toISOString() }], nowMs);
   check('online bookings that never reached the calendar are a card in Waiting on you, to the requests page', st.length === 1 && st[0].title === 'An online booking needs an answer' && (st[0].action as any).href === '/appointments/requests' && /strandedItems\(\(w\.stranded \|\| \[\]\) as any\[\], now\)/.test(src('components/today/useNeedsYou.ts')));
 
-  check('a device signed in with a team PIN doesn’t try the reads the rules keep for full accounts', /const fullAccount = !viaPortal;/.test(src('components/today/useNeedsYou.ts')) && /isManager && fullAccount, isManager && !solo, seesAll && fullAccount, seesAll && !screen, shopper\)/.test(src('components/today/useNeedsYou.ts')));
+  check('a device signed in with a team PIN doesn’t try the reads the rules keep for full accounts', /const fullAccount = !viaPortal;/.test(src('components/today/useNeedsYou.ts')) && /isManager && fullAccount, isManager && !solo, seesAll && fullAccount, seesAll && !screen, shopper, moneyFlags\)/.test(src('components/today/useNeedsYou.ts')));
 
   console.log('Coming up in plain words');
   const ui = btv.split('\n').filter((l) => !/^\s*(\/\/|\/\*\*|\*)/.test(l)).join('\n');

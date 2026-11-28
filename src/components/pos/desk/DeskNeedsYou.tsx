@@ -10,8 +10,9 @@ import { NeedsYou, MarksContext, OpenHereContext } from '@/components/today/Toda
 /** `openAttention` opens Needs attention, at one case when given its visit's id. */
 export function DeskNeedsYou({ openAttention }: { openAttention: (caseId: string | null) => void }) {
   const ny = useNeedsYou('front desk');
-  // A later start to tell stays in the running-behind strip above, which shows it with the rest of the delay.
-  const items = React.useMemo(() => ny.items.filter((it) => !it.id.startsWith('delay_')), [ny.items]);
+  // A later start to tell stays in the running-behind strip above, which shows it with the rest of the delay. Money stays
+  // on Today, away from a screen the whole desk (and sometimes a client) can see, except a sale the desk left open.
+  const items = React.useMemo(() => ny.items.filter((it) => !it.id.startsWith('delay_') && (it.stream !== 'money' || it.id.startsWith('opencheck'))), [ny.items]);
   const openHere = React.useCallback((href: string) => {
     let u: URL; try { u = new URL(href, 'https://desk.local'); } catch { return false; }
     if (u.pathname !== '/pos') return false;

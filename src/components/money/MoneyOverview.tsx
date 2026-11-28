@@ -13,6 +13,7 @@ import { useInventory } from '@/context/InventoryContext';
 import { readDatedRange, useTransactionsInRange } from '@/hooks/use-transactions';
 import { booksSummary, lookupOf, netSalesOf, normalizeLine, isTeamPay } from '@/lib/books-summary';
 import { staffAuthHeader } from '@/lib/staff-fetch';
+import { billsDue, openCheckOf } from '@/lib/money-needs';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', GREEN = '#1f7a4d', AMBER = '#b45309';
 const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16171a] focus-visible:ring-offset-2';
@@ -120,8 +121,7 @@ export function MoneyOverview({ onNavigate, more, bankCount = null }: { onNaviga
     if (!firestore || !tenantId) return; let on = true;
     getDocs(query(collection(firestore, 'tenants', tenantId, 'pendingCheckouts'), where('status', 'in', ['partial', 'paid_waiting']))).then((q: any) => {
       if (!on) return;
-      const taken = (pc: any) => String(pc.status) === 'paid_waiting' ? Math.round(Number(pc.paidCents) || 0) : Math.round((Array.isArray(pc.tenders) ? pc.tenders : []).filter((x: any) => x && !x.refundedAt).reduce((n: number, x: any) => n + (Number(x.amount) || 0) + (Number(x.tip) || 0), 0) * 100);
-      setOpenChecks(q.docs.map((d: any) => d.data() || {}).filter((pc: any) => taken(pc) > 0).map((pc: any) => ({ name: String(pc.tableName ? `Table ${pc.tableName}` : pc.clientName || 'A check'), cents: taken(pc) })));
+      setOpenChecks(q.docs.map((d: any) => openCheckOf(d.data() || {}, Date.now())).filter(Boolean) as { name: string; cents: number }[]);   // lib/money-needs
     }).catch(() => {});
     // (A payroll worked out and waiting to be approved: managers only, so for anyone else it's left out.)
     getDocs(query(collection(firestore, 'tenants', tenantId, 'payrollDrafts'), where('status', '==', 'pending'), limit(1))).then((q: any) => {
@@ -136,13 +136,7 @@ export function MoneyOverview({ onNavigate, more, bankCount = null }: { onNaviga
     })();
     return () => { on = false; };
   }, [firestore, tenantId, dayKey]);
-  const bills = React.useMemo(() => {
-    const today = dayStart(now); const week = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 8);
-    const unpaid = (billInstances || []).filter((i: any) => i.status !== 'paid').map((i: any) => ({ def: (billDefinitions || []).find((d: any) => d.id === i.billDefinitionId), due: new Date(i.dueDate) })).filter((x: any) => x.def);
-    const sum = (l: any[]) => l.reduce((a: number, x: any) => a + (Number(x.def.amount) || 0), 0);
-    const overdue = unpaid.filter((x: any) => x.due < today); const soon = unpaid.filter((x: any) => x.due >= today && x.due < week);
-    return { overdue: overdue.length, overdueTotal: sum(overdue), soon: soon.length, soonTotal: sum(soon), next: soon.sort((a: any, b: any) => a.due.getTime() - b.due.getTime())[0] || null };
-  }, [billInstances, billDefinitions, now]);
+  const bills = React.useMemo(() => billsDue(billInstances, billDefinitions, now), [billInstances, billDefinitions, now]);   // lib/money-needs
   const needs: Need[] = [
     ...(bankCount ? [{ key: 'bank', title: `${bankCount} bank line${bankCount === 1 ? '' : 's'} to sort`, detail: 'Each has a category picked', onClick: () => onNavigate('bank') }] : []),
     ...openChecks.slice(0, 3).map((c, i) => ({ key: `chk${i}`, title: `${c.name} paid ${usd(c.cents / 100)}`, detail: 'Never closed, so it isn’t in your sales yet', tone: 'amber' as const, href: '/pos' })),
