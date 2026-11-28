@@ -23,6 +23,9 @@ import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { shopItems } from '@/lib/today-shop';
 import { moneyItems } from '@/lib/today-money';
 import { academyItems } from '@/lib/today-academy';
+import { dayShape, closeNightItem, closeDayOf } from '@/lib/day-shape';
+import { houseWeek } from '@/lib/ahead-hours';
+import { navShown } from '@/lib/nav';
 import { openCheckOf } from '@/lib/money-needs';
 import { ACTIVE_STAGES } from '@/lib/orders-view';
 import { moduleEnabled } from '@/lib/modules';
@@ -136,7 +139,7 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
 export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   const { firestore, user } = useFirebase();
   const { selectedTenant, role: tenantRole, roleId, staffId, viaPortal, screen } = useTenant() as any;
-  const { staff, billInstances, billDefinitions } = useInventory() as any;
+  const { staff, billInstances, billDefinitions, scheduleProfiles } = useInventory() as any;
   const { appointments } = useAppointmentWindow();
   const tenantId: string | undefined = selectedTenant?.id;
   const { toast } = useToast();
@@ -165,6 +168,19 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   // The Academy's cards: a licensed school's owners, managers and instructors (who the Academy's own home is for).
   const academyOn = !screen && moduleEnabled(selectedTenant, 'academy') && (selectedTenant as any)?.academy?.mode === 'school' && (isManager || role.toLowerCase() === 'instructor');
   const waitingData = useWaiting(tenantId, staffId || null, isManager && fullAccount, isManager && !solo, seesAll && fullAccount, seesAll && !screen, shopper, moneyFlags, academyOn);
+
+  // Where the day stands against the opening hours (design board H, lib/day-shape), and Close the night once it's near
+  // its end or over, for a manager where the business closes its nights (/close), until it's closed.
+  const zone = tenantTimeZone(selectedTenant);
+  const shape = useMemo(() => dayShape(houseWeek((scheduleProfiles || []) as any[]), zone, now), [scheduleProfiles, zone, now]);
+  // (Tonight's in its last hour and after close; before opening and on a closed day, the last night, until it's closed.)
+  const closeDay = isManager && fullAccount && !screen && navShown(selectedTenant, '/close') ? closeDayOf(shape, now) : null;
+  const [night, setNight] = useState<{ day: string; closed: boolean; left?: number; openTills?: number } | null>(null);
+  React.useEffect(() => {
+    if (!tenantId || !closeDay) { setNight(null); return; } let live = true;
+    const load = () => payPost('/api/close', { tenantId, action: 'state', day: closeDay, lite: true }).then((r: any) => { if (live && r?.ok) setNight({ day: String(r.day || closeDay), closed: !!r.closed, left: Number(r.left) || 0, openTills: Number(r.openTills) || 0 }); }).catch(() => {});
+    void load(); const id = setInterval(load, 5 * 60000); return () => { live = false; clearInterval(id); };
+  }, [tenantId, closeDay]);
 
   // Today's visits and the week ahead: all this page draws from the year the window holds. A renter's are the renter's.
   const visits = useMemo(() => {
@@ -196,6 +212,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...gapItems((w.gaps || []) as any[]),
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
+      ...closeNightItem(night, shape, zone, now),
       ...academyItems(w.school?.school, w.school?.sig),
       ...(w.moneyData ? moneyItems({ ...w.moneyData, billInstances: (billInstances || []) as any[], billDefinitions: (billDefinitions || []) as any[] }, nowD) : []),
       ...(w.shopData ? shopItems(w.shopData, now, { retailSettings: (selectedTenant as any)?.retailSettings, timeZone: tenantTimeZone(selectedTenant) }) : []),
@@ -209,7 +226,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
     ];
     return list;
-  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions]);
+  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone]);
 
   // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
   const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage } | null>(null);
@@ -296,5 +313,5 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     return { ok: true, said, warn: r.via === 'none' };
   }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData]);
 
-  return { tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
+  return { shape, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage };
 }

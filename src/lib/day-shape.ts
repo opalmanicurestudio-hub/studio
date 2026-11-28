@@ -1,0 +1,101 @@
+// src/lib/day-shape.ts — THE SHAPE OF THE DAY (design board H). Pure. Where the business stands against its opening
+// hours (Settings, Opening hours: the house week, lib/ahead-hours), so Today can say it:
+//   before   today's hours are still to come: "You open at 7:00 AM."
+//   open     open now: "You’re open until 7:00 PM."
+//   late     still open past midnight on last night's hours: "It’s 12:40 AM on Saturday, and you’re open until 1:00 AM."
+//   after    closed within the last few hours: "You closed at 1:00 AM." (with Close the night, where the business has it)
+//   closed   no hours today ("You’re closed today."), or today's ended a while ago ("You’ve closed for the day."), with
+//            when it opens again: "You open again Tuesday at 7:00 AM."
+//   unset    no hours set: Today reads as it always has.
+// Hours that run past midnight (5 PM to 2 AM) belong to the day they opened on.
+
+import { windowOn, hoursNow, type Window } from '@/lib/ahead-hours';
+import { todayIn, addDays, wallToUtc } from '@/lib/tenant-time';
+
+export type Phase = 'unset' | 'before' | 'open' | 'late' | 'after' | 'closed';
+/** `ended`: (closed) today had hours, and they're over; otherwise there are none today. `lastDay`: the day the last
+ *  hours that ended opened on, within a week: its night may still be waiting to be closed. */
+export type DayShape = { phase: Phase; window: Window | null; dayOf: string | null; next: number | null; ended?: boolean; lastDay?: string | null };
+
+/** How long after closing Today still reads as "after close" (the night's close-up). */
+export const AFTER_HOURS = 4;
+
+export function dayShape(week: Record<string, any> | null | undefined, tz: string, now: number): DayShape {
+  if (!week) return { phase: 'unset', window: null, dayOf: null, next: null };
+  const today = todayIn(tz, new Date(now)); const yday = addDays(today, -1);
+  const y = windowOn(week, yday, tz); const t = windowOn(week, today, tz);
+  let lastDay: string | null = null;
+  for (let i = 0; i <= 7 && !lastDay; i++) { const d = addDays(today, -i); const w = windowOn(week, d, tz); if (w && w.close <= now) lastDay = d; }
+  if (y && now >= y.open && now < y.close) return { phase: 'late', window: y, dayOf: yday, next: null, lastDay };
+  if (t && now >= t.open && now < t.close) return { phase: 'open', window: t, dayOf: today, next: null, lastDay };
+  const ended = [{ w: y, d: yday }, { w: t, d: today }].filter((x) => x.w && now >= x.w.close).sort((a, b) => b.w!.close - a.w!.close)[0];
+  const h = hoursNow(week, tz, now); const next = h.set ? h.next : null;
+  if (ended && now - ended.w!.close < AFTER_HOURS * 3600e3) return { phase: 'after', window: ended.w, dayOf: ended.d, next };
+  if (t && now < t.open) return { phase: 'before', window: t, dayOf: today, next: t.open, lastDay };
+  return { phase: 'closed', window: null, dayOf: null, next, ended: !!t && now >= t.close, lastDay };
+}
+
+const timeOf = (t: number, tz: string) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
+const weekdayOf = (t: number, tz: string) => new Date(t).toLocaleDateString('en-US', { weekday: 'long', timeZone: tz });
+const dateOf = (t: number, tz: string) => new Date(t).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: tz });
+/** "tomorrow at 7:00 AM", "Tuesday at 7:00 AM", "December 8 at 7:00 AM". */
+export function whenNext(t: number, now: number, tz: string): string {
+  const d = todayIn(tz, new Date(t)); const today = todayIn(tz, new Date(now));
+  const at = timeOf(t, tz);
+  if (d === today) return `today at ${at}`;
+  if (d === addDays(today, 1)) return `tomorrow at ${at}`;
+  if (t - now < 6 * 86400e3) return `${weekdayOf(t, tz)} at ${at}`;
+  return `${new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: tz })} at ${at}`;
+}
+
+/** The line under Today's greeting, from where the day stands. `rest`: what follows it (visits left, sales so far),
+ *  already worded, for the phases that are part of a working day. */
+export function shapeLine(s: DayShape, now: number, tz: string, rest = ''): string {
+  const w = s.window; const tail = rest ? ` ${rest}` : '';
+  switch (s.phase) {
+    case 'before': return `${dateOf(now, tz)}. You open at ${timeOf(w!.open, tz)}.${tail}`;
+    case 'open': return `${dateOf(now, tz)}. You’re open until ${timeOf(w!.close, tz)}${todayIn(tz, new Date(w!.close)) !== todayIn(tz, new Date(now)) ? ' tonight' : ''}.${tail}`;
+    case 'late': return `It’s ${timeOf(now, tz)} on ${weekdayOf(now, tz)}, and you’re open until ${timeOf(w!.close, tz)}.${tail}`;
+    case 'after': return `You closed at ${timeOf(w!.close, tz)}.${s.next ? ` You open again ${whenNext(s.next, now, tz)}.` : ''}`;
+    case 'closed': return `${dateOf(now, tz)}. ${s.ended ? 'You’ve closed for the day.' : 'You’re closed today.'}${s.next ? ` You open again ${whenNext(s.next, now, tz)}.` : ''}`;
+    default: return '';
+  }
+}
+
+/** The day's bar: from a little before opening to a little after closing (at least 6 AM to 10 PM of the day it opened),
+ *  with hour marks every three hours, the open stretch, and now when it's on the bar. Positions are 0 to 1. */
+export function dayBar(s: DayShape, now: number, tz: string): { from: number; to: number; open: [number, number]; now: number | null; nowLabel: string; ticks: { at: number; label: string }[]; openLabel: string; closeLabel: string } | null {
+  const w = s.window; if (!w || !s.dayOf) return null;
+  // (An hour of the day it opened on, on the business's clock; past 24 runs into the next morning.)
+  const hourOn = (h: number) => wallToUtc(addDays(s.dayOf!, Math.floor(h / 24)), ((h % 24) + 24) % 24, 0, tz).getTime();
+  const from = Math.min(hourOn(6), w.open - 3600e3); const to = Math.max(hourOn(22), w.close + 3600e3);
+  const pos = (t: number) => Math.max(0, Math.min(1, (t - from) / (to - from)));
+  // (Every third hour on the business's clock, so a day the clocks change still marks 6 AM.)
+  const ticks: { at: number; label: string }[] = [];
+  for (let h = -24; h <= 48; h += 3) {
+    const t = hourOn(h); if (t < from || t > to) continue; const hh = ((h % 24) + 24) % 24;
+    ticks.push({ at: pos(t), label: hh === 0 ? 'Midnight' : hh === 12 ? 'Noon' : `${hh % 12 || 12} ${hh < 12 ? 'AM' : 'PM'}` });
+  }
+  return { from, to, open: [pos(w.open), pos(w.close)], now: now >= from && now <= to ? pos(now) : null, nowLabel: timeOf(now, tz), ticks, openLabel: timeOf(w.open, tz), closeLabel: timeOf(w.close, tz) };
+}
+
+/** Close the night (the night-close page, /close), once the night is near its end or over, while it isn't closed:
+ *  what's left on the closing list and the drawers still open. `night`: api/close state (lite). */
+/** The night Close the night is about: tonight's in its last hour and after close; otherwise the last night that ended
+ *  (it stays until someone closes it, through the next day too). */
+export function closeDayOf(s: DayShape, now: number): string | null {
+  if (s.dayOf && s.window && (s.phase === 'after' || ((s.phase === 'open' || s.phase === 'late') && s.window.close - now <= 60 * 60000))) return s.dayOf;
+  return s.phase === 'unset' ? null : s.lastDay || null;
+}
+
+export function closeNightItem(night: { day: string; closed: boolean; left?: number; openTills?: number } | null, s: DayShape, tz: string, now = Date.now()): import('@/lib/today-items').TodayItem[] {
+  const which = closeDayOf(s, now);
+  if (!night || night.closed || !which || night.day !== which) return [];
+  const day = new Date(`${which}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const left = Math.max(0, Number(night.left) || 0); const tills = Math.max(0, Number(night.openTills) || 0);
+  const parts = [left ? `${left} closing ${left === 1 ? 'item' : 'items'} left` : '', tills ? `${tills} ${tills === 1 ? 'drawer' : 'drawers'} still open` : ''].filter(Boolean);
+  return [{ id: `close_night_${which}`, stream: 'team', share: true, soon: s.phase === 'after',
+    title: `Close ${day}’s night`,
+    sub: parts.length ? `${parts.join(', and ')}. Count the drawer, share the tips and close the night, in one list.` : 'Everything on the list is done. Close it to keep the night’s report.',
+    action: { kind: 'link', label: 'Close the night', href: '/close' } }];
+}

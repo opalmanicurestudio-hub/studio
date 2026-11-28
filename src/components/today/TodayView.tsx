@@ -56,6 +56,24 @@ export function Greeting({ hello, line: l }: { hello: string; line: string }) {
   );
 }
 
+/** The shape of the day (design board H, lib/day-shape dayBar): the hours open as a bar, with three-hourly marks and now. */
+export function DayBar({ bar, title }: { bar: { open: [number, number]; now: number | null; nowLabel: string; ticks: { at: number; label: string }[]; openLabel: string; closeLabel: string }; title: string }) {
+  const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
+  return (
+    <Glass className="p-5 md:p-6" delay={0.08} label="The shape of the day">
+      <p className="m-0 text-[15px]" style={{ color: ink }}>{title}</p>
+      <div role="img" aria-label={`Open from ${bar.openLabel} to ${bar.closeLabel}.${bar.now !== null ? ` Now ${bar.nowLabel}.` : ''}`} className="relative mt-4 h-3 rounded-full" style={{ background: soft }}>
+        <div className="absolute inset-y-0 rounded-full" style={{ left: pct(bar.open[0]), width: pct(Math.max(0.004, bar.open[1] - bar.open[0])), background: `${green}2e`, boxShadow: `inset 0 0 0 1px ${green}4d` }} />
+        {bar.now !== null && <div className="absolute -top-1.5 h-6 w-[2px] rounded-full" style={{ left: pct(bar.now), background: ink }} />}
+      </div>
+      <div aria-hidden className="relative mt-2 h-4 text-[11.5px] tabular-nums" style={{ color: muted }}>
+        {bar.ticks.map((t, i) => <span key={`${t.label}${i}`} className={`absolute ${i === 0 ? '' : '-translate-x-1/2'}`} style={{ left: pct(t.at) }}>{t.label}</span>)}
+      </div>
+      <p className="m-0 mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[13px]" style={{ color: muted }}><span>Open {bar.openLabel}</span><span>Close {bar.closeLabel}</span>{bar.now !== null && <span style={{ color: ink }}>Now, {bar.nowLabel}</span>}</p>
+    </Glass>
+  );
+}
+
 /** The numbers row. `split`: today's sales by where they came from (in person, the online shop, the academy, rent),
  *  when more than one sold something (lib/today-sales). */
 export function Numbers({ cells, split }: { cells: { label: string; value: string; tone?: 'good' | 'warn' }[]; split?: { label: string; value: string }[] | null }) {

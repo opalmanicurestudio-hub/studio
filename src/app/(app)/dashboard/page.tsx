@@ -44,9 +44,11 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
 import { MotionConfig } from 'framer-motion';
-import { greetingFor, dayLine, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
+import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
 import { salesSplit } from '@/lib/today-sales';
-import { TodayStyle, Greeting, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
+import { shapeLine, dayBar } from '@/lib/day-shape';
+import { takesBookings } from '@/lib/business-shape';
+import { TodayStyle, Greeting, DayBar, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { formsToSign } from '@/lib/visit-requests';
 import { delaySettings } from '@/lib/delay';
 import { soloDay } from '@/lib/today-solo';
@@ -230,7 +232,7 @@ export default function DashboardPage() {
   // Who you are here, today's visits, everything that waits on you and what its buttons do: the same as on the Front
   // desk (components/today/useNeedsYou). The whole calendar (a manager or the front desk) also gets the day by provider
   // and the quick actions; the team, rent and money stay with managers.
-  const { role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
+  const { shape, zone, role, isManager, seesAll, solo, now, dayStart, dayEnd, visits, words, waitingData, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage, setStartPage } = useNeedsYou('today');
   // Someone who opens on the Front desk goes there once a visit, as a food job's home does (hooks/use-my-job): as this
   // device last knew it (so the page needn't wait on the server), else the server's first answer. Only for people who
   // see the choice. Changing it later never moves you mid-page; it applies next time.
@@ -373,8 +375,11 @@ export default function DashboardPage() {
     const clocks = (staff || []).some((m: any) => m.active === true);
     const freeForWalkIn = clocks ? (staff || []).filter((m: any) => m.active === true && !m.onBreak && !m.isStudent && sees.has(String(m.id))).map((m: any) => ({ id: String(m.id), name: String(m.name || '') })) : null;
     const quick = seesAll ? quickActions(todays, now, lanes, formsLeft, freeForWalkIn) : null;
-    return { cells, split, todays, lanes, quick, rows: dayRows(todays, now), line: dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
-  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments]);
+    return { cells, split, todays, lanes, quick, rows: dayRows(todays, now), line: shape.phase === 'unset' ? dayLine(nowD, visitsLeft(todays, now), showMoney ? salesToday : null)
+      // (Past midnight, Today's numbers start again at midnight, so the late line says nothing about the night's sales.)
+      : shapeLine(shape, now, zone, shape.phase === 'before' || shape.phase === 'open' ? dayRest(shape.phase, visitsLeft(todays, now), showMoney ? salesToday : null, takesBookings(selectedTenant)) : ''),
+      bar: dayBar(shape, now, zone), week: weekAhead(all, (w.rentInvoices || []) as any[], nowD), low, later: isManager ? laterLine(low) : null, working };
+  }, [now, dayStart, dayEnd, visits, staff, isManager, seesAll, showMoney, weekTx, lastTx, lastWeekDay, lastWeekEnd, weekStart, clients, waitingData, inventory, formsLeft, appointments, shape, zone, selectedTenant]);
 
 
   // One person runs the business: the page follows their day (lib/today-solo). Who booked again and tomorrow come from
@@ -436,6 +441,7 @@ export default function DashboardPage() {
       <main className="relative mx-auto w-full max-w-[1240px] flex-1 space-y-5 p-4 pb-16 md:space-y-6 md:p-8">
         <MovingInCard tenantId={selectedTenant?.id || ''} tenant={selectedTenant} role={String(tenantRole || '')} />
         <Greeting hello={`${greetingFor(new Date(now))}${user?.displayName ? `, ${String(user.displayName).split(' ')[0]}` : ''}`} line={soloView ? soloView.line : view.line} />
+        {!soloView && view.bar && <DayBar bar={view.bar} title={shape.phase === 'before' ? `Opening at ${view.bar.openLabel}` : shape.phase === 'after' ? `Closed at ${view.bar.closeLabel}` : `Open now, until ${view.bar.closeLabel}`} />}
         {!soloView && <Numbers cells={view.cells} split={view.split} />}
         {view.quick && !soloView && <QuickActions actions={view.quick} open={quickOpen} onOpen={setQuickOpen} />}
         {quickList && <QuickList title={quickList.title} rows={quickList.rows} empty={quickList.empty} onClose={() => setQuickOpen(null)} run={run} />}

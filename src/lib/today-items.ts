@@ -48,6 +48,16 @@ const longDate = (day: any) => { const d = new Date(`${String(day).slice(0, 10)}
 export function greetingFor(now: Date): string { const h = now.getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 
 /** "Friday, November 27. Three visits left, and $1,284.50 in so far." Money only for people who may see it. */
+/** What follows the day's opening words on a working day (design board H): visits still to come (for a business that
+ *  books them) and sales so far (for whoever sees money). Before opening, just what's booked. */
+export function dayRest(phase: 'before' | 'open' | 'late', left: number, sales: number | null, books: boolean): string {
+  if (phase === 'before') return books && left > 0 ? `${count(left)} ${left === 1 ? 'visit' : 'visits'} booked.` : '';
+  const visits = books ? (left > 0 ? `${count(left)} ${left === 1 ? 'visit' : 'visits'} left` : 'No more visits today') : '';
+  const money = sales === null ? '' : sales < 0 ? `${$(-sales)} more refunded than sold so far` : `${$(sales)} in so far`;
+  if (!visits && !money) return '';
+  return `${visits && money ? `${visits}, and ${money}` : visits || `${money.charAt(0).toUpperCase()}${money.slice(1)}`}.`;
+}
+
 export function dayLine(now: Date, left: number, sales: number | null): string {
   const date = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const visits = left > 0 ? `${count(left)} ${left === 1 ? 'visit' : 'visits'} left` : 'No more visits today';
