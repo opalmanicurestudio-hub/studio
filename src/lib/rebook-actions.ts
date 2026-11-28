@@ -49,9 +49,19 @@ export async function rebookDay(db: any, tenantId: string, rb: any, date: string
   return { ok: true, date, times: openTimesOn(e, { date, serviceId: rb.serviceId, staffId: anyone ? null : rb.staffId || null, addOnIds: rb.addOnIds || [] }).slice(0, 30) };
 }
 
+/** From their own visit link, a client the business no longer books, or books only through the desk (lib/offboard),
+ *  is asked to contact the business instead. The team can still book them from the client screen. */
+const SELF_SERVE_STOPPED = 'We’re sorry, we’re unable to take this booking online. Please contact us directly.';
+async function selfServeStopped(db: any, ctx: RebookCtx, rb: any) {
+  if (rb?.via !== 'visit_link') return false;
+  const c: any = ((await db.doc(`tenants/${ctx.tenantId}/clients/${ctx.clientId}`).get()).data() as any) || {};
+  return c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'desk_only';
+}
+
 /** Book it — through the booking engine — then settle the deposit their way. `rb` is the plan from rebookStart. */
 export async function rebookBook(db: any, ctx: RebookCtx, rb: any, pick: { startIso: string; staffId?: string | null; deposit?: string | null; standing?: boolean }, internal: Internal, origin: string) {
   if (rb?.stage !== 'choose') return { ok: false, error: 'This booking is already done.', status: 409 };
+  if (await selfServeStopped(db, ctx, rb)) return { ok: false, error: SELF_SERVE_STOPPED, status: 403 };
   const when = Date.parse(String(pick.startIso || ''));
   if (!Number.isFinite(when) || when < Date.now() + 30 * 60000) return { ok: false, error: 'Pick a time.', status: 400 };
   const T = `tenants/${ctx.tenantId}`; const t: any = ((await db.doc(T).get()).data() as any) || {}; const rs = rebookSettingsOf(t);
@@ -92,6 +102,7 @@ export async function rebookBook(db: any, ctx: RebookCtx, rb: any, pick: { start
 
 /** Nothing fits → the provider's waitlist (the business's real waitlist, same as the booking page). */
 export async function rebookWaitlist(db: any, ctx: RebookCtx, rb: any, note: string, post: (path: string, body: any) => Promise<any>) {
+  if (await selfServeStopped(db, ctx, rb)) return { ok: false, error: SELF_SERVE_STOPPED };
   const client: any = ((await db.doc(`tenants/${ctx.tenantId}/clients/${ctx.clientId}`).get()).data() as any) || {};
   const r: any = await post('/api/waitlist', { tenantId: ctx.tenantId, action: 'join', name: client.name || 'Client', phone: client.phone || '', email: client.email || '', serviceId: rb.serviceId,
     note: `From ${rb.via === 'visit_link' ? 'their visit link' : rb.via === 'task' ? 'a follow-up task' : 'the client screen'}: wants ${rb.staffName ? `${rb.staffName}, ` : ''}${String(note || '').slice(0, 120) || `in ${rb.window?.min}–${rb.window?.max} weeks`}`, source: rb.via || 'client_screen' });

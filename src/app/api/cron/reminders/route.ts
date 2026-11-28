@@ -58,7 +58,7 @@ import { askOn, needsConfirm, confirmLine, confirmLink, nudgeDue, nudgeText } fr
 import { automationOn } from '@/lib/automation-switches';
 import { onTeam } from '@/lib/team-member';
 import { moduleEnabled } from '@/lib/modules';
-import { outreachHold, notBooked, RENTER_RULES } from '@/lib/outreach-guard';
+import { outreachHold, noneOptional, RENTER_RULES } from '@/lib/outreach-guard';
 /** A booking that took place (or was booked and held): not cancelled or missed, not waiting on payment, and not a request
  *  that was declined, ran out or was never accepted. Thank-you and review messages go only to these. */
 const NOT_A_VISIT = new Set(['cancelled', 'canceled', 'no_show', 'no-show', 'noshow', 'pending_payment', 'pending', 'requested', 'declined', 'provider_declined', 'asking_provider', 'expired', 'released', 'rejected']);
@@ -487,7 +487,7 @@ export async function GET(req: NextRequest) {
               // studio review link. Only if they turned it on.
               const rp = renterOf(a);
               if (!rp || rp.comms.thankYouEnabled === false) continue;
-              if (notBooked(await clientRec(a.clientId))) continue;   // a client the business no longer books: no booking link or review ask
+              if (noneOptional(await clientRec(a.clientId))) continue;   // a client the business no longer books, or stopped offers to: no booking link or review ask
               const { phone, email } = await contactFor(a);
               if (!phone && !email) continue;
               const signoff = String(rp.comms.signoff || '').trim();

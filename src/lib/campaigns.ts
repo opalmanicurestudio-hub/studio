@@ -61,7 +61,7 @@ export interface AudienceMember { id: string; name: string; first: string; email
 export type SkipReason = 'no_consent' | 'no_contact' | 'unsubscribed' | 'monthly_cap' | OutreachHold;
 export interface AudienceResult { members: AudienceMember[]; matched: number; skippedNoConsent: number; skippedNoContact: number; skippedUnsubscribed: number; skippedMonthlyCap: number;
   /** Left out by the outreach rules: not booked anymore, a balance owed, a record over the limit. */
-  skippedNotBooked: number; skippedOwes: number; skippedPolicy: number;
+  skippedNotBooked: number; skippedStopped: number; skippedOwes: number; skippedPolicy: number;
   /** WHO was left out and why — so the owner sees names, not just a number. */
   skipped: { id: string; name: string; reason: SkipReason }[] }
 
@@ -170,7 +170,7 @@ export async function resolveAudience(db: any, tenantId: string, audience: Audie
     }
   };
 
-  const out: AudienceResult = { members: [], matched: 0, skippedNoConsent: 0, skippedNoContact: 0, skippedUnsubscribed: 0, skippedMonthlyCap: 0, skippedNotBooked: 0, skippedOwes: 0, skippedPolicy: 0, skipped: [] };
+  const out: AudienceResult = { members: [], matched: 0, skippedNoConsent: 0, skippedNoContact: 0, skippedUnsubscribed: 0, skippedMonthlyCap: 0, skippedNotBooked: 0, skippedStopped: 0, skippedOwes: 0, skippedPolicy: 0, skipped: [] };
   const skip = (c: any, reason: SkipReason) => out.skipped.push({ id: c.id, name: String(c.name || 'Client').trim(), reason });
   const recent = channel === 'sms' ? await recentMarketingTexts(db, tenantId, now) : new Map<string, number>();
   const tenant = params.tenant || (await db.doc(`tenants/${tenantId}`).get().then((x: any) => x.data() || {}).catch(() => ({})));
@@ -182,6 +182,7 @@ export async function resolveAudience(db: any, tenantId: string, audience: Audie
     out.matched++;
     const hold = outreachHold(c, tenant, kind);
     if (hold === 'not_booked') { out.skippedNotBooked++; skip(c, hold); continue; }
+    if (hold === 'stopped') { out.skippedStopped++; skip(c, hold); continue; }
     if (c.marketingOptOut === true) { out.skippedUnsubscribed++; skip(c, 'unsubscribed'); continue; }
     if (hold === 'owes') { out.skippedOwes++; skip(c, hold); continue; }
     if (hold === 'policy') { out.skippedPolicy++; skip(c, hold); continue; }

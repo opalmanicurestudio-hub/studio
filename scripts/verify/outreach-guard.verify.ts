@@ -29,6 +29,7 @@ const ago = (d: number) => new Date(NOW - d * DAY).toISOString();
   check('the strikes the owner allows are the same ones the deposit rule uses', G.outreachHold(misses, { guardianPolicy: { riskThreshold: 5 } }) === null);
   check('the owner can turn off each of the two optional rules', G.outreachHold(owes, { outreachRules: { skipOwing: false } }) === null && G.outreachHold(misses, { outreachRules: { skipPoorHistory: false } }) === null
     && G.outreachHold(banned, { outreachRules: { skipOwing: false, skipPoorHistory: false } }) === 'not_booked');
+  check('offers stopped by a manager, or paused after booking them again, hold everything optional', G.outreachHold({ offboard: { level: 'no_offers' } }, {}, 'service') === 'stopped' && G.outreachHold({ offersPaused: true }, {}) === 'stopped' && G.noneOptional({ offboard: { level: 'desk_only' } }));
   check('a client in good standing is never held', G.outreachHold(fine, {}) === null && G.outreachHold(null, {}) === null);
 
   console.log('Campaigns');
@@ -109,12 +110,12 @@ const ago = (d: number) => new Date(NOW - d * DAY).toISOString();
   console.log('Every optional sender asks the same rule');
   const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', p), 'utf8');
   const uses = [['lib/campaigns.ts', 'outreachHold'], ['lib/opportunities.ts', 'outreachHold'], ['lib/reconnect.ts', 'outreachHold'], ['lib/loyalty-server.ts', 'outreachHold'], ['lib/reviews-server.ts', 'outreachHold'],
-    ['lib/gift-cards.ts', 'notBooked'], ['lib/waitlist-server.ts', 'notBooked'], ['app/api/import/tell/route.ts', 'notBooked']];
+    ['lib/gift-cards.ts', 'noneOptional'], ['lib/waitlist-server.ts', 'noneOptional'], ['app/api/import/tell/route.ts', 'noneOptional']];
   const missing = uses.filter(([f, fn]) => !src(f).includes(`${fn}(`)).map(([f]) => f);
   check('campaigns, opportunities, win-backs, loyalty, review asks, gift card notes, the waitlist and the switch-over notice', !missing.length, missing);
   const cron = src('app/api/cron/reminders/route.ts');
   check('the nightly run hands the business to its win-back reminders, and a renter’s get only the not-booked rule', /settings: studioSettings, tenant: tdata/.test(cron) && /settings: rSettings, tenant: RENTER_RULES/.test(cron));
-  check('the thank-you after a visit: nothing to a client let go but their aftercare; no booking link or review ask for anyone held', /if \(notBooked\(await clientRec\(a\.clientId\)\)\) continue;/.test(cron) && /if \(letGo && !careLink\) continue;/.test(cron)
+  check('the thank-you after a visit: nothing to a client let go but their aftercare; no booking link or review ask for anyone held', /if \(noneOptional\(await clientRec\(a\.clientId\)\)\) continue;/.test(cron) && /if \(letGo && !careLink\) continue;/.test(cron)
     && /book_link: held \? '' : bookLink/.test(cron) && /cfg\.bookingUrl && !held \?/.test(cron) && /cfg\.reviewUrl && !held \?/.test(cron));
   check('a renter’s own opportunities follow only the not-booked rule', /tenant: RENTER_RULES, openCaseClients/.test(src('lib/opportunities-server.ts')));
   check('the owner’s two choices are on Booking policies', /outreachRules\.skipOwing/.test(src('app/(app)/settings/policies/page.tsx')) && /outreachRules\.skipPoorHistory/.test(src('app/(app)/settings/policies/page.tsx')));

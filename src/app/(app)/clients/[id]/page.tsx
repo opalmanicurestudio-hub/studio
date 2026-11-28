@@ -7,6 +7,7 @@ import { ClientTimingCard } from '@/components/clients/ClientTimingCard';
 import { canSeeClientContact, canMessageClients, stripHiddenContact } from '@/lib/privacy';
 import { ClientTimeline, ClientMessages, ClientFormsNeeded, ClientPhotos, ClientNotes, useClientMessages } from '@/components/clients/ClientTabs';
 import { ClientHeader, NextVisitCard, ClientRail, ClientQuickFacts, clientFacts } from '@/components/clients/ClientProfileParts';
+import { StopBookingCard } from '@/components/clients/StopBookingCard';
 import { ContactStatus, HealthViewLog } from '@/components/clients/ClientPrivacyParts';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { SignedFormRow } from '@/components/consents/SignedFormRecord';
@@ -648,6 +649,7 @@ export default function ClientDetailPage() {
                     </div>
                   </CardContent>
                 </Card>
+                {isPrivacyManager && tenantId && <StopBookingCard tenantId={tenantId} client={client} />}
               </TabsContent>
 
               <TabsContent value="preferences" className="m-0 space-y-8 animate-in fade-in duration-500 text-left">

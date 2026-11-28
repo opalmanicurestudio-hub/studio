@@ -272,6 +272,11 @@ export type Client = {
   }[];
   waivedFees?: WaivedFee[];
   banReason?: string;
+  /** Stopped booking or offers (lib/offboard): the level, when and by whom. The reason is kept privately. */
+  offboard?: { level: 'no_offers' | 'desk_only' | 'not_booked'; at: string; by: string } | null;
+  offboardHistory?: { kind: string; level?: string; at: string; by?: string; told?: string }[];
+  /** Offers paused after booking them again, until a manager turns them back on. */
+  offersPaused?: boolean;
   bannedAt?: string;
   bannedBy?: string;
   address?: {

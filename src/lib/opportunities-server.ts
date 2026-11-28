@@ -5,7 +5,7 @@
 // server only (firestore.rules), so nobody can make or close one except through these checks.
 import { PLAYBOOKS, playbookFor, checkWording, OUTCOMES, FINDER_KINDS, oppSettingsOf, findCandidates, filterCandidates, gapAskList, isSolo, soloAdjust, renterOppOf, renterSettings, RENTER_KINDS, toolOn, bizCandidates, BIZ_KINDS, type Purchase, type Biz, isHoldout, assignee, pickVersion, fill, outcomeEffects, cameBack, historyOf, heldForRoom, creditFor, resultState, TOOL_OF, isYes, pickedNumber, ms, dollars, type OppKind, type OutcomeId, type OppSettings, type Candidate, type Pace, type Mode } from '@/lib/opportunities';
 import type { RequestActor } from '@/lib/request-actor';
-import { RENTER_RULES } from '@/lib/outreach-guard';
+import { RENTER_RULES, noneOptional } from '@/lib/outreach-guard';
 
 const T = (t: string) => `tenants/${t}`;
 const DAY = 864e5;
@@ -558,7 +558,7 @@ export async function textCheck(db: any, t: string, tenant: any, o: any, client:
   if (!phone) return { ok: false, error: 'There is no mobile number on file. Please call or email this client instead.' };
   if (client?.smsOptOut || client?.smsConsent === false) return { ok: false, error: 'This client has opted out of texts. Please call instead.' };
   if (client?.opportunityOptOut) return { ok: false, error: 'This client has asked not to be contacted in this way.' };
-  if (!opts.answering && (client?.status === 'banned' || client?.status === 'blocked')) return { ok: false, error: 'This client is marked as not booked anymore, so nothing optional goes to them. You can still answer if they write to you.' };
+  if (!opts.answering && noneOptional(client)) return { ok: false, error: client?.status === 'banned' || client?.status === 'blocked' ? 'This client is marked as not booked anymore, so nothing optional goes to them. You can still answer if they write to you.' : 'Offers to this client are stopped, so nothing optional goes to them. You can still answer if they write to you.' };
   if (pb.marketing && !opts.answering) {   // answering a client who wrote back is a conversation, not marketing
     if (client?.marketingOptOut || client?.smsMarketingOptIn !== true) return { ok: false, error: 'This client has not agreed to marketing texts, so please call instead.' };
     const { recentMarketingTexts, MARKETING_TEXTS_PER_30_DAYS } = await import('@/lib/campaigns');
