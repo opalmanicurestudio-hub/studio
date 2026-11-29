@@ -16,6 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { payPost } from '@/components/pay/pay-client';
 import { isManagerRole, can } from '@/lib/permissions';
 import { PLAYBOOKS } from '@/lib/opportunities';
+import { repairItems } from '@/lib/maintenance-routing';
 import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, gapItems, strandedItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
 import { marksFor, isStartPage, type Claim, type Snooze, type DoneEntry, type DoneKind, type StartPage } from '@/lib/today-marks';
 import { cleanArrange, type Arrange } from '@/lib/today-arrange';
@@ -135,7 +136,10 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
     void load(); const id = setInterval(load, 60000); return () => { live = false; clearInterval(id); };
   }, [tenantId, seesAll, gapsTick]);
   const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
-  return useMemo(() => ({ applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school]);
+  // Open problems (design board O): one gone unanswered, or with no one to fix it, comes to a manager. (The same query
+  // as Today's Maintenance part, so one listener serves both.)
+  const { data: problems } = useCollection<any>(useMemoFirebase(() => (m ? col('tickets', where('status', 'in', ['open', 'in_progress']), limit(100)) : null), [firestore, tenantId, m]));
+  return useMemo(() => ({ problems, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems]);
 }
 
 /** Who you are here, today's visits, and everything that waits on you, with the buttons' work. `via` names the page in
@@ -225,6 +229,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
       ...closeNightItem(night, shape, zone, now),
+      // A problem gone unanswered, or one no one is set up for (design board O, lib/maintenance-routing).
+      ...(isManager && fullAccount ? repairItems((w.problems || []) as any[], now, zone) : []),
       ...(quick && !rush.mode ? rushItem(busyOf(rush.data), shape.dayOf || todayIn(zone, nowD)) : []),
       // Still clocked in half an hour after closing: a manager can clock them out from here (asked first).
       ...(isManager && fullAccount && !screen ? stillClockedIn((staff || []) as any[], shape, zone, now, staffId || null) : []),

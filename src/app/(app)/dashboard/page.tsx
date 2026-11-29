@@ -52,6 +52,7 @@ import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
 import { HandledForYou, useSentToday } from '@/components/today/HandledForYou';
 import { FromYourTeam } from '@/components/today/FromYourTeam';
+import { MaintenanceToday } from '@/components/today/MaintenanceToday';
 import { can as canDo } from '@/lib/permissions';
 import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, OpenHereContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { RushMode } from '@/components/today/RushMode';
@@ -228,7 +229,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
 
 export default function DashboardPage() {
   const { firestore, user } = useFirebase();
-  const { selectedTenant, role: tenantRole, roleId } = useTenant() as any;
+  const { selectedTenant, role: tenantRole, roleId, viaPortal } = useTenant() as any;
   const { inventory, staff, services, consentForms, refreshmentRequests, isLoading: ctxLoading } = useInventory();
   const { clients } = useClientsOwing();   // only clients with a balance, for what's owed
   const { appointments, isLoading: apptLoading } = useAppointmentWindow();   // today's world and the year ahead, shared with the planner and desk
@@ -519,7 +520,7 @@ export default function DashboardPage() {
   // never one of them.
   const applies: PartId[] = [
     ...(!soloView ? ['day', 'numbers'] as PartId[] : []), ...(view.quick && !soloView ? ['quick'] as PartId[] : []), ...(view.lanes ? ['lanes'] as PartId[] : []),
-    ...(meId && tid ? ['team'] as PartId[] : []), 'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
+    ...(meId && tid ? ['team'] as PartId[] : []), ...(meId && tid && !viaPortal ? ['repairs'] as PartId[] : []), 'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
   ];
   const tops: Record<string, React.ReactNode> = {
     day: <React.Fragment key="day">
@@ -539,6 +540,8 @@ export default function DashboardPage() {
   const sides: Record<string, React.ReactNode> = {
     // What's new for you in Team chat (design board O): only your own conversations and mentions.
     team: meId && tid ? <FromYourTeam key="team" tenantId={tid} staff={(staff || []) as any[]} isManager={isManager} /> : null,
+    // Maintenance (design board O): report a problem, and the open ones as they go (a portal sign-in reports from its portal).
+    repairs: meId && tid && !viaPortal ? <MaintenanceToday key="repairs" tenantId={tid} me={meId} manager={isManager} timeZone={zone} now={now} /> : null,
     snoozed: <SnoozedForYou key="snoozed" list={marks.snoozed} now={now} onBring={bringBack} />,
     done: marksData ? <DoneToday key="done" list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} /> : null,
     handled: seesAll ? <HandledForYou key="handled" rows={sentToday} canChange={canDo(selectedTenant, { role: tenantRole }, 'settings.manage')} /> : null,

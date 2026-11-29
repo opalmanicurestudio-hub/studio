@@ -239,7 +239,8 @@ export const respondByFor = (priority: TicketPriority, fromIso?: string, rules?:
 export const ticketAcknowledged = (t: Pick<Ticket, 'assigneeId' | 'updates' | 'status'>): boolean => {
   if (t.status === 'resolved' || t.status === 'cancelled') return true;
   if (t.assigneeId) return true;
-  return (t.updates || []).some((u, i) => i > 0 && u.byType !== 'renter');
+  // (A note the app wrote on its own, like "No one is set up for plumbing", isn't anyone answering.)
+  return (t.updates || []).some((u, i) => i > 0 && u.byType !== 'renter' && u.byType !== 'system');
 };
 
 export const isResponseOverdue = (t: Pick<Ticket, 'status' | 'assigneeId' | 'updates' | 'respondBy'>, nowIso?: string): boolean =>

@@ -24,6 +24,7 @@ import { AppHeader } from '@/components/shared/AppHeader';
 import { LocationSwitcher } from '@/components/shared/LocationSwitcher';
 import { MaintenanceSection } from '@/components/booths/MaintenanceSection';
 import { InterruptionsCard } from '@/components/maintenance/InterruptionsCard';
+import { RoutingCard } from '@/components/maintenance/RoutingCard';
 import { isTicketOverdue, isResponseOverdue } from '@/lib/maintenance';
 import { Wrench, AlertTriangle, CircleDot, CalendarClock, Loader, MessageCircleWarning, CloudLightning } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -170,6 +171,8 @@ export default function MaintenancePage() {
       ) : !tenantId ? (
         <p className="text-xs font-bold text-muted-foreground">Sign in to see maintenance.</p>
       ) : (
+        <>
+        <RoutingCard tenantId={tenantId} routing={(tenant as any)?.maintenanceRouting || null} workers={(workers || []) as any[]} />
         <MaintenanceSection
           focus={focus}
           onFocusChange={setFocus}
@@ -187,6 +190,7 @@ export default function MaintenancePage() {
           studioName={tenant?.name || ''}
           rules={tenant?.maintenanceRules || null}
         />
+        </>
       )}
       </div>
     </div>

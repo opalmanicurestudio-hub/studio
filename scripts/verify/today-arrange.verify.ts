@@ -14,14 +14,14 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const all = A.PARTS.map((p) => p.id);
 
   console.log('the parts');
-  check('across the top and beside the list, and what waits on you is never one of them', A.PARTS.filter((p) => p.group === 'top').map((p) => p.id).join() === 'day,numbers,quick,lanes' && A.PARTS.filter((p) => p.group === 'side').map((p) => p.id).join() === 'team,snoozed,done,handled,week,lounge,working,low' && !all.some((id) => /waiting|need/.test(id)));
-  check('the usual way, with nothing saved', A.arranged('top', null, all).join() === 'day,numbers,quick,lanes' && A.arranged('side', null, all).join() === 'team,snoozed,done,handled,week,lounge,working,low');
+  check('across the top and beside the list, and what waits on you is never one of them', A.PARTS.filter((p) => p.group === 'top').map((p) => p.id).join() === 'day,numbers,quick,lanes' && A.PARTS.filter((p) => p.group === 'side').map((p) => p.id).join() === 'team,repairs,snoozed,done,handled,week,lounge,working,low' && !all.some((id) => /waiting|need/.test(id)));
+  check('the usual way, with nothing saved', A.arranged('top', null, all).join() === 'day,numbers,quick,lanes' && A.arranged('side', null, all).join() === 'team,repairs,snoozed,done,handled,week,lounge,working,low');
   check('only the parts that apply to the person here', A.arranged('top', null, ['numbers', 'day']).join() === 'day,numbers' && A.arranged('side', null, ['week']).join() === 'week');
 
   console.log('arranging');
-  let a = A.moved(null, 'week', -1, all); a = A.moved(a, 'week', -1, all); a = A.moved(a, 'week', -1, all); a = A.moved(a, 'week', -1, all);
-  check('a part moves up within its group, the rest keep their places', A.arranged('side', a, all).join() === 'week,team,snoozed,done,handled,lounge,working,low' && A.arranged('top', a, all).join() === 'day,numbers,quick,lanes');
-  check('…not past the top or the bottom', A.arranged('side', A.moved(a, 'week', -1, all), all).join() === 'week,team,snoozed,done,handled,lounge,working,low' && A.arranged('side', A.moved(a, 'low', 1, all), all).join() === 'week,team,snoozed,done,handled,lounge,working,low');
+  let a = A.moved(null, 'week', -1, all); for (let i = 0; i < 4; i++) a = A.moved(a, 'week', -1, all);
+  check('a part moves up within its group, the rest keep their places', A.arranged('side', a, all).join() === 'week,team,repairs,snoozed,done,handled,lounge,working,low' && A.arranged('top', a, all).join() === 'day,numbers,quick,lanes');
+  check('…not past the top or the bottom', A.arranged('side', A.moved(a, 'week', -1, all), all).join() === 'week,team,repairs,snoozed,done,handled,lounge,working,low' && A.arranged('side', A.moved(a, 'low', 1, all), all).join() === 'week,team,repairs,snoozed,done,handled,lounge,working,low');
   const some: any[] = ['snoozed', 'done', 'week', 'working'];
   check('…past a part that doesn’t apply here, never into a place nobody sees', A.arranged('side', A.moved(null, 'working', -1, some), some).join() === 'snoozed,done,working,week');
   const n = A.moved(null, 'numbers', -1, all);
@@ -29,7 +29,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const h = A.shownAs(n, 'lanes', false);
   check('hidden: off the page, still in the list to show again', A.arranged('top', h, all).join() === 'numbers,day,quick' && A.sequenceOf('top', h, all).join() === 'numbers,day,quick,lanes' && A.arranged('top', A.shownAs(h, 'lanes', true), all).join() === 'numbers,day,quick,lanes');
   check('how many that apply here are hidden', A.hiddenCount(h, all) === 1 && A.hiddenCount(h, ['day']) === 0);
-  check('a part added to Today later goes in after the parts that usually come before it', A.arranged('side', { order: ['week', 'done'], hidden: [] }, all).join() === 'team,snoozed,week,done,handled,lounge,working,low' && A.arranged('side', { order: ['done', 'snoozed', 'week', 'lounge', 'working'], hidden: [] }, all).join() === 'team,done,snoozed,handled,week,lounge,working,low');
+  check('a part added to Today later goes in after the parts that usually come before it', A.arranged('side', { order: ['week', 'done'], hidden: [] }, all).join() === 'team,repairs,snoozed,week,done,handled,lounge,working,low' && A.arranged('side', { order: ['done', 'snoozed', 'week', 'lounge', 'working'], hidden: [] }, all).join() === 'team,repairs,done,snoozed,handled,week,lounge,working,low');
   check('the usual order with nothing hidden is the usual way (saved as nothing)', A.isUsual(null) && A.isUsual(A.USUAL) && A.isUsual(A.moved(A.moved(null, 'week', -1, all), 'week', 1, all)) && !A.isUsual(n) && !A.isUsual(A.shownAs(null, 'low', false)));
 
   console.log('kept clean');
