@@ -9,6 +9,8 @@
 //   log { kind, what }                      → a line in Done today, worded here from what was done
 //   start { page }                          → where you open when you sign in: 'today' or 'front-desk'
 //   arrange { arrange }                     → how you arranged your Today page (lib/today-arrange), or null: the usual way
+//   sent                                    → what went out on its own today, word for word (lib/today-sent; a manager
+//                                             or the front desk: anyone else gets none)
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
@@ -23,6 +25,10 @@ export async function POST(req: NextRequest) {
   const a = w.actor; if (a.role === 'renter') return j({ ok: false, error: 'Your own Today is in your portal.' }, 403);
   try {
     if (String(b.action || 'list') === 'list') return j(await listMarks(db, tenantId, a, b.since));
+    if (b.action === 'sent') {
+      if (!(a.isManager || (a.caps || []).includes('bookings.all'))) return j({ ok: true, rows: [] });
+      const { sentToday } = await import('@/lib/today-sent-server'); return j(await sentToday(db, tenantId, { money: a.isOwner || (a.caps || []).includes('money.view'), renters: a.isManager }));
+    }
     const r = await actOnMarks(db, tenantId, a, b);
     return j(r, r.ok ? 200 : 400);
   } catch (e: any) { console.error('[today]', e); return j({ ok: false, error: 'That didn’t work. Try again.' }, 500); }

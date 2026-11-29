@@ -165,7 +165,7 @@ async function main() {
   ok(shell.includes('prefetch={false} onClick={guard(() => { setQ(\'\'); setHash(hashOfHref(r.page.href)); announceFind(r.label); })}') && home.includes('prefetch={false} onClick={() => announceFind(r.label)}'), 'single-setting results aren’t prefetched one by one, on a computer or a phone');
   ok(shell.includes("p.delete('find')") && shell.includes('samePage(first.href) || mayLeave()'), 'pointing at a setting on the page already open never asks about unsaved edits');
   const msgs = src('src/app/(app)/settings/messages/page.tsx');
-  ok(msgs.includes("const group = params?.get('group') || ''") && msgs.includes('<React.Suspense fallback={null}><FollowGroup onGroup={pickGroup} /></React.Suspense>') && !msgs.includes('setTimeout(read'), 'the messages page follows the address to a message’s group, even for a search made on that page');
+  ok(msgs.includes("const group = params?.get('group') || ''") && msgs.includes('<React.Suspense fallback={null}><FollowGroup onGroup={pickGroup} onKind={openKind} /></React.Suspense>') && !msgs.includes('setTimeout(read'), 'the messages page follows the address to a message’s group, even for a search made on that page');
 
   // From the review before
   ok(shell.includes('e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0'), 'opening a link in a new tab never asks about unsaved edits');

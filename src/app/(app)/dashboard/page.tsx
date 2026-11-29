@@ -50,6 +50,8 @@ import { goalForDay } from '@/lib/daily-goal';
 import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day-shape';
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
+import { HandledForYou, useSentToday } from '@/components/today/HandledForYou';
+import { can as canDo } from '@/lib/permissions';
 import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, OpenHereContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { RushMode } from '@/components/today/RushMode';
 import { ArrangeToday } from '@/components/today/ArrangeToday';
@@ -243,6 +245,8 @@ export default function DashboardPage() {
   // device last knew it (so the page needn't wait on the server), else the server's first answer. Only for people who
   // see the choice. Changing it later never moves you mid-page; it applies next time.
   const router = useRouter(); const tid: string | null = selectedTenant?.id || null; const startKey = tid ? `cf.start.${tid}` : '';
+  // What went out on its own today (design board N, part three), for a manager or the front desk.
+  const sentToday = useSentToday(tid || undefined, seesAll);
   const startTried = React.useRef(false);
   // (Opened to switch rush mode on, at /dashboard?rush=1, or with rush mode on for this device: Today it is. The
   // address is read once the page is in, when it's up to date.)
@@ -514,7 +518,7 @@ export default function DashboardPage() {
   // never one of them.
   const applies: PartId[] = [
     ...(!soloView ? ['day', 'numbers'] as PartId[] : []), ...(view.quick && !soloView ? ['quick'] as PartId[] : []), ...(view.lanes ? ['lanes'] as PartId[] : []),
-    'snoozed', ...(marksData ? ['done'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
+    'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
   ];
   const tops: Record<string, React.ReactNode> = {
     day: <React.Fragment key="day">
@@ -534,6 +538,7 @@ export default function DashboardPage() {
   const sides: Record<string, React.ReactNode> = {
     snoozed: <SnoozedForYou key="snoozed" list={marks.snoozed} now={now} onBring={bringBack} />,
     done: marksData ? <DoneToday key="done" list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} /> : null,
+    handled: seesAll ? <HandledForYou key="handled" rows={sentToday} canChange={canDo(selectedTenant, { role: tenantRole }, 'settings.manage')} /> : null,
     week: <WeekAhead key="week" days={view.week} />,
     lounge: usesLounge ? (
       <SideCard key="lounge" title="Lounge today">

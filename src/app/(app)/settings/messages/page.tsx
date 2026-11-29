@@ -37,10 +37,15 @@ const GROUPS = ['Booking', 'Money', 'Reminders', 'After the visit', 'Your team',
 /** Opened from the replies playbook (Settings → Replies) or a search for one message: straight to its group, whenever
  *  the address names one, including a search made while this page is open. Picking the same result again (the address
  *  doesn't change) says so with cf-find. */
-function FollowGroup({ onGroup }: { onGroup: (g: string) => void }) {
+function FollowGroup({ onGroup, onKind }: { onGroup: (g: string) => void; onKind?: (k: string) => void }) {
   const params = useSearchParams();
   const group = params?.get('group') || ''; const find = params?.get('find') || ''; const address = params?.toString() || '';
+  const kind = params?.get('kind') || '';
   useEffect(() => { if (group) onGroup(group); }, [group, address, onGroup]);
+  // ?kind=… (Today's Change this message): its group, with its wording open, once for each message it names (a later
+  // search on this page doesn't open it again).
+  const opened = React.useRef('');
+  useEffect(() => { if (kind && onKind && opened.current !== kind) { opened.current = kind; onKind(kind); } }, [kind, onKind]);
   useEffect(() => {
     const again = (e: Event) => { if (group && String((e as CustomEvent).detail || '').trim().toLowerCase() === find.trim().toLowerCase()) onGroup(group); };
     window.addEventListener('cf-find', again); return () => window.removeEventListener('cf-find', again);
@@ -69,6 +74,13 @@ export default function MessageSettingsPage() {
   const pickGroup = React.useCallback((q: string) => { if ((GROUPS as readonly string[]).includes(q)) setGroup(q as typeof GROUPS[number]); }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const openKind = React.useCallback((id: string) => {
+    const k = MESSAGE_KINDS.find((x) => x.id === id); if (!k) return;
+    setGroup(k.group as typeof GROUPS[number]); setEditing(k.id);
+    // (Scrolled to once its card is on the page: on a fresh load the list can take a moment.)
+    let tries = 0; const go = () => { const el = document.querySelector(`[data-message-kind="${k.id}"]`); if (el) { try { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch { /* still open */ } } else if (++tries < 25) setTimeout(go, 120); };
+    setTimeout(go, 60);
+  }, []);
   const [offsetDraft, setOffsetDraft] = useState<Record<string, string>>({});
 
   const kinds = useMemo(() => MESSAGE_KINDS.filter((k) => k.group === group), [group]);
@@ -101,7 +113,7 @@ export default function MessageSettingsPage() {
   return (
     <SettingsPage title="Messages" help={`Every automatic message — what goes out, when, and in your words.${isMgr ? '' : ' (View only.)'}`}
       actions={<Link href="/message-log" className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)' }}><Mail className="h-4 w-4" aria-hidden />Delivery log</Link>}>
-      <React.Suspense fallback={null}><FollowGroup onGroup={pickGroup} /></React.Suspense>
+      <React.Suspense fallback={null}><FollowGroup onGroup={pickGroup} onKind={openKind} /></React.Suspense>
       {(() => { const cn = (selectedTenant as any)?.clientNotify || {}; const d = Number.isFinite(Number(cn.daysBefore)) ? Number(cn.daysBefore) : 1;
         const when = d === 0 ? 'the same day' : d === 1 ? 'the day before' : d === 7 ? 'a week before' : `${d} days before`;
         return (<Link href="/settings/automations#sw:appt-reminders" className="cf-sheet cf-row" style={{ borderRadius: 18 }}>
@@ -251,7 +263,7 @@ export default function MessageSettingsPage() {
           const isEditing = editing === k.id;
 
           return (
-            <Card key={k.id} data-setting-row={k.label} className="border-2 rounded-[2rem] bg-card">
+            <Card key={k.id} data-setting-row={k.label} data-message-kind={k.id} className="border-2 rounded-[2rem] bg-card">
               <CardContent className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
