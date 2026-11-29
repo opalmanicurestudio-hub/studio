@@ -328,6 +328,19 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // Told from Today or the Front desk ("Tell Mia"), or by the delay check on its own (lib/delay-tick). The desk can
+    // change the words in the moment, and keep them for next time (design board N, part three).
+    id: 'visit_running_late', group: 'Booking', label: 'Running behind',
+    when: 'A client is told their visit will start late, from Today or the Front desk, or on its own when you let it.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'They would otherwise wait without knowing why.',
+    tokens: ['{{client_first}}', '{{late}}', '{{old_time}}', '{{new_time}}', '{{staff}}', '{{with_staff}}', '{{choice_line}}', '{{studio}}'],
+    requiredTokens: ['{{new_time}}'],
+    defaultSubject: 'An update on your appointment time from {{studio}}',
+    defaultBody: 'Hi {{client_first}}, we\'re running about {{late}} behind today, and we\'re sorry for the wait. Your {{old_time}} appointment {{with_staff}} is now expected to start at about {{new_time}}, so there\'s no need to rush. Thank you for your patience. {{choice_line}}',
+    timing: 'immediate',
+  },
+  {
     id: 'rent_charge_upcoming', group: 'Renters', label: 'Rent charge coming up',
     when: 'Ahead of an automatic rent charge, on the cadence for that renter.',
     channels: ['email', 'sms'], canDisable: true,

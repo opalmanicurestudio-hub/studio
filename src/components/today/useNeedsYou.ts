@@ -208,7 +208,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   const words: DelayWords = useMemo(() => ({
     providerFirst: (id?: string) => { const n = (staff || []).find((m: any) => m.id === id)?.name; return n ? String(n).split(' ')[0] : null; },
     choiceFromMin: delaySettings(selectedTenant).choiceFromMin, credit: Number((selectedTenant as any)?.bookingPolicies?.providerDelayCredit) || 0, timeZone: tenantTimeZone(selectedTenant),
-  }), [staff, selectedTenant]);
+    tenant: selectedTenant, canKeep: can(selectedTenant, { role, isOwner: isOwnerHere }, 'settings.manage'),   // (the server checks again)
+  }), [staff, selectedTenant, role, isOwnerHere]);
 
   // The grace time a late client has before it's a decision (Booking policies), and who rents (their visits are theirs).
   const grace = useMemo(() => Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0, [selectedTenant]);
@@ -330,13 +331,14 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       logDone('left_free', op.what); return { ok: true };
     }
     const skip = op.type === 'delay-skip';
-    const r: any = await payPost('/api/appointments/delay-tell', { tenantId, appointmentId: op.visitId, ...(skip ? { skip: true } : { expectedStartAt: op.expectedStartAt }) });
+    const r: any = await payPost('/api/appointments/delay-tell', { tenantId, appointmentId: op.visitId, ...(skip ? { skip: true } : { expectedStartAt: op.expectedStartAt, ...(op.type === 'delay-tell' && typeof op.text === 'string' ? { text: op.text, keep: op.keep === true } : {}) }) });
     if (!r?.ok) { if (skip) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from the calendar.' }); return { ok: false, error: r?.error || 'That didn’t send. Try again.' }; }
     const who = String(((appointments || []) as any[]).find((a: any) => a.id === op.visitId)?.clientName || 'the client').trim();
     if (skip) { logDone('not_told', who); return { ok: true }; }
     if (r.via !== 'none') logDone('told', who);
     // Nothing went (no phone or email, or both failed): said in amber, and the visit stays not told.
-    const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}`;
+    const said = r.via === 'none' ? 'It couldn’t be sent by text or email. Call them instead.' : `Sent by ${r.via === 'sms' ? 'text' : r.via === 'both' ? 'text and email' : 'email'}${r.kept === true ? '. Your wording is kept for next time' : ''}`;
+    if (r.kept === false && r.keptWhy) toast({ title: 'Not kept for next time', description: String(r.keptWhy) });
     toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
     return { ok: true, said, warn: r.via === 'none' };
   }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData, staffId]);

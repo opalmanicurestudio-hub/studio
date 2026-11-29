@@ -11,6 +11,7 @@ import { delayChain, delaySettings, delayMessage, worthTelling } from '@/lib/del
 import { attendantIds } from '@/lib/attendant';
 import { onTeam } from '@/lib/team-member';
 import { tenantTimeZone } from '@/lib/tenant-time';
+import { resolveMessage } from '@/lib/message-policy';
 
 const clock = (v: number, tz?: string) => new Date(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
 
@@ -66,12 +67,13 @@ export async function delayTick(db: any, tenantId: string, tenant: any, now = Da
 }
 
 /** Text (or email) one client that their visit will start late; updates their visit page; audited. */
-export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap: any, expectedMs: number, providerFirst: string | null, by: { uid?: string; name: string } | null, requestOrigin?: string | null): Promise<{ via: 'sms' | 'email' | 'both' | 'none'; message: string }> {
+export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap: any, expectedMs: number, providerFirst: string | null, by: { uid?: string; name: string } | null, requestOrigin?: string | null, said?: string | null): Promise<{ via: 'sms' | 'email' | 'both' | 'none'; message: string }> {
   const T = `tenants/${tenantId}`; const studio = tenant?.name || tenant?.businessName || 'the studio';
   const startMs = Date.parse(String(ap.startTime || '')) || 0;
   const late = Math.max(1, Math.round((expectedMs - startMs) / 60000)); const choiceFrom = delaySettings(tenant).choiceFromMin;
   const credit = Number(tenant?.bookingPolicies?.providerDelayCredit) || 0;
-  const message = delayMessage({ first: String(ap.clientName || '').split(' ')[0] || 'there', provider: providerFirst, startMs, expectedMs, timeZone: tenantTimeZone(tenant), choiceFromMin: choiceFrom, credit });
+  // The business's wording for it (Settings, Messages, Running behind) or ours; or what the desk wrote just now (`said`).
+  const message = String(said || '').trim() || delayMessage({ first: String(ap.clientName || '').split(' ')[0] || 'there', provider: providerFirst, startMs, expectedMs, timeZone: tenantTimeZone(tenant), choiceFromMin: choiceFrom, credit, tenant });
   let email = false, sms = false;
   try {
     const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(tenant, requestOrigin || null);
@@ -79,9 +81,9 @@ export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap
     const cl: any = ap.clientId ? (((await db.doc(`${T}/clients/${ap.clientId}`).get()).data() as any) || {}) : {};
     const em = String(cl.email || ap.clientEmail || '').trim(), phone = String(cl.phone || ap.clientPhone || '').trim();
     const { sendNotification } = await import('@/lib/notify');
-    if (phone) sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'delay_notice', text: `${message}${link ? ` Your visit link: ${link}` : ''}`, appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok;
+    if (phone) sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'visit_running_late', wordingDone: true, text: `${message}${link ? ` Your visit link: ${link}` : ''}`, appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok;
     if (!sms && em.includes('@')) { const { brandedEmailHtml } = await import('@/lib/email-template');
-      email = !!(await sendNotification(db, { tenantId, channel: 'email', to: em, subject: `An update on your appointment time from ${studio}`, kind: 'delay_notice', html: brandedEmailHtml({ studioName: studio, title: 'An update on your appointment time', bodyLines: [message, `Kind regards, ${studio}`], cta: link ? { label: 'My visit', url: link } : null }), appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok; }
+      email = !!(await sendNotification(db, { tenantId, channel: 'email', to: em, subject: resolveMessage(tenant, 'visit_running_late', { studio }, 'email').subject || `An update on your appointment time from ${studio}`, kind: 'visit_running_late', wordingDone: true, html: brandedEmailHtml({ studioName: studio, title: 'An update on your appointment time', bodyLines: [message, `Kind regards, ${studio}`], cta: link ? { label: 'My visit', url: link } : null }), appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok; }
     // Their visit page shows the same update. From the business's "offer a choice" point (default 15 min) it is the
     // usual provider-delay card — keep it / reschedule / cancel, no fee, plus any thank-you credit the business offers.
     // Below that it is a simple message from the studio.

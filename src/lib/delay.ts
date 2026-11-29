@@ -5,6 +5,7 @@
 // 15-minute overrun at 2pm shows up on the 3pm and the 4pm if there is no slack between them.
 // Used by the front desk ("Running behind"), the server tick (who to tell) and the visit's own timeline.
 import { visitSteps, liveTiming } from '@/lib/phase-timeline';
+import { resolveMessage } from '@/lib/message-policy';
 
 export interface DelaySettings { marginMin: number; clientMessages: 'desk' | 'auto' | 'off'; autoMaxMin: number; /** From this many minutes late the client is offered keep / reschedule / cancel (no fee). */ choiceFromMin: number }
 /** Per-business, with suggested defaults: 5 min margin; the desk confirms client messages first; auto-send only up to
@@ -61,20 +62,24 @@ export function delayChain(input: { appts: any[]; services: any[]; now: number; 
   return out.sort((x, y) => y.delayMin - x.delayMin);
 }
 
-/** The text a client gets when their visit will start late (kept short for a text message). */
-export function delayClientText(o: { first: string; studio?: string; provider?: string | null; startMs: number; expectedMs: number; timeZone?: string }): string {
+export type DelayFacts = { first: string; provider?: string | null; startMs: number; expectedMs: number; timeZone?: string; choiceFromMin: number; credit?: number };
+/** The details of a late start, as Settings, Messages names them (visit_running_late): who, how late, the booked time
+ *  and the new one, with whom, and from the business's "offer a choice" point the no-fee reschedule or cancel, with any
+ *  thank-you credit. */
+export function delayTokens(o: DelayFacts): Record<string, string> {
   const t = (v: number) => new Date(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: o.timeZone || undefined });
-  const late = Math.max(1, Math.round((o.expectedMs - o.startMs) / 60000));
-  return `Hi ${o.first}, ${o.provider ? `${o.provider} is` : "we're"} running about ${late} minutes behind today, and we're sorry for the wait. Your ${t(o.startMs)} appointment is now expected to start at about ${t(o.expectedMs)}, so there's no need to rush. Thank you for your patience.`;
+  const late = Math.max(1, Math.round((o.expectedMs - o.startMs) / 60000)); const credit = Number(o.credit) || 0;
+  // (The provider's name alone only when there is one: wording that names them falls back to ours without one.)
+  return { client_first: o.first, late: `${late} minute${late === 1 ? '' : 's'}`, old_time: t(o.startMs), new_time: t(o.expectedMs), ...(o.provider ? { staff: o.provider } : {}), with_staff: o.provider ? `with ${o.provider}` : '',
+    choice_line: late >= o.choiceFromMin ? `If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you are able to wait, we will add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}` : '' };
 }
 
 /** The whole message a client gets when told their visit will start late, as the server sends it (lib/delay-tick
- *  tellClientDelay) and as Today shows it before anyone sends it: the short text, and from the business's "offer a
- *  choice" point the no-fee reschedule or cancel, with any thank-you credit. A text also ends with the visit link. */
-export function delayMessage(o: { first: string; provider?: string | null; startMs: number; expectedMs: number; timeZone?: string; choiceFromMin: number; credit?: number }): string {
-  const late = Math.max(1, Math.round((o.expectedMs - o.startMs) / 60000)); const credit = Number(o.credit) || 0;
-  return delayClientText({ first: o.first, provider: o.provider, startMs: o.startMs, expectedMs: o.expectedMs, timeZone: o.timeZone })
-    + (late >= o.choiceFromMin ? ` If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you are able to wait, we will add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}` : '');
+ *  tellClientDelay) and as Today shows it before anyone sends it: the business's own wording when it has one
+ *  (Settings, Messages, Running behind), or ours. A text also ends with the visit link. */
+export function delayMessage(o: DelayFacts & { tenant?: any }): string {
+  const tokens = { ...delayTokens(o), studio: String(o.tenant?.name || o.tenant?.businessName || '') };
+  return resolveMessage(o.tenant || {}, 'visit_running_late', tokens, 'sms').body.replace(/\s*\n+\s*/g, ' ').trim();
 }
 
 /** Notify again only when the knock-on has grown by at least the margin since the last notice. */

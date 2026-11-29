@@ -222,22 +222,50 @@ function UndoAction({ a, run }: { a: Extract<TodayAction, { kind: 'undo' }>; run
   return <button ref={btn0} type="button" onClick={() => setPhase('pending')} className={`${btn} border bg-white`} style={{ borderColor: line, color: ink }}>{a.label}</button>;
 }
 
-/** The third kind: it reaches a client or moves money, so it shows exactly what it will send and asks first. */
+/** The third kind: it reaches a client or moves money, so it shows exactly what it will send and asks first. A message
+ *  whose words can change (`edit`, design board N part three) has Edit: the words in a box, sent as written, and for
+ *  those who run the settings, a box to tick to keep them as the wording from now on. */
 function ConfirmAction({ a, run, onOpen }: { a: Extract<TodayAction, { kind: 'confirm' }>; run: Run; onOpen?: (open: boolean) => void }) {
-  const [phase, setPhase] = React.useState<'idle' | 'ask' | 'busy' | 'done'>('idle'); const [err, setErr] = React.useState(''); const [msg, setMsg] = React.useState(''); const [warn, setWarn] = React.useState(false);
+  const [phase, setPhase] = React.useState<'idle' | 'ask' | 'edit' | 'busy' | 'done'>('idle'); const [err, setErr] = React.useState(''); const [msg, setMsg] = React.useState(''); const [warn, setWarn] = React.useState(false);
+  const [draft, setDraft] = React.useState(''); const [keep, setKeep] = React.useState(false); const editing = React.useRef(false);
+  // The words the box started from: what counts as changed. If the message moves on while the box is open (a longer
+  // delay, a new time), an untouched box follows it, and a changed one says so.
+  const [from, setFrom] = React.useState(''); const nowText = a.edit?.text || '';
+  React.useEffect(() => { if (phase === 'edit' && draft === from && nowText !== from) { setDraft(nowText); setFrom(nowText); } }, [nowText]); // eslint-disable-line react-hooks/exhaustive-deps
+  const moved = phase === 'edit' && draft !== from && nowText !== from;
   const alive = React.useRef(true); React.useEffect(() => () => { alive.current = false; }, []);
-  const says = React.useRef<HTMLParagraphElement>(null); const btn0 = React.useRef<HTMLButtonElement>(null); const back = React.useRef(false);
-  React.useEffect(() => { onOpen?.(phase === 'ask' || phase === 'busy'); if (phase === 'ask' && !err) says.current?.focus(); if (phase === 'idle' && back.current) { back.current = false; btn0.current?.focus(); } }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
-  const send = async () => { setPhase('busy'); setErr(''); const r = await run(a.op).catch(() => failed); if (!alive.current) return;
-    if (r.ok) { setMsg(r.said || a.done); setWarn(!!r.warn); setPhase('done'); } else { setErr(r.error || 'That didn’t go through. Try again.'); setPhase('ask'); } };
+  const says = React.useRef<HTMLParagraphElement>(null); const btn0 = React.useRef<HTMLButtonElement>(null); const box = React.useRef<HTMLTextAreaElement>(null); const back = React.useRef(false);
+  React.useEffect(() => { onOpen?.(phase === 'ask' || phase === 'edit' || phase === 'busy'); if (phase === 'ask' && !err) says.current?.focus(); if (phase === 'edit') box.current?.focus(); if (phase === 'idle' && back.current) { back.current = false; btn0.current?.focus(); } }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = async () => {
+    const own = editing.current && a.edit ? draft.replace(/\s+/g, ' ').trim() : null;
+    if (editing.current && !own) { setErr('Write something to send, or cancel.'); return; }
+    const changed = own !== null && own !== from.replace(/\s+/g, ' ').trim();
+    const op: any = changed || (own !== null && keep) ? { ...a.op, text: own, keep: keep && !!a.edit?.keep } : a.op;
+    setPhase('busy'); setErr(''); const r = await run(op).catch(() => failed); if (!alive.current) return;
+    if (r.ok) { setMsg(r.said || a.done); setWarn(!!r.warn); setPhase('done'); } else { setErr(r.error || 'That didn’t go through. Try again.'); setPhase(editing.current ? 'edit' : 'ask'); } };
+  const cancel = () => { back.current = true; editing.current = false; setErr(''); setKeep(false); setPhase('idle'); };
   if (phase === 'done') return <p role="status" className="m-0 inline-flex min-h-[44px] items-center text-[14px] font-semibold" style={{ color: warn ? amber : green }}>{msg}</p>;
+  if (phase === 'edit' || (phase === 'busy' && editing.current)) return (
+    <div role="group" aria-label={a.label} className="basis-full rounded-[16px] p-3" style={{ background: soft }}>
+      <label className="block"><span className="text-[13.5px] font-semibold" style={{ color: ink }}>{a.edit!.label}</span>
+        <textarea ref={box} value={draft} rows={5} disabled={phase === 'busy'} onChange={(e) => { setDraft(e.target.value); setErr(''); }} aria-invalid={!!err} aria-describedby={err || moved ? `edit-${a.label.replace(/\W+/g, '-')}` : undefined} className="mt-1 w-full rounded-xl border px-3 py-2.5 text-[15px] leading-relaxed outline-none focus:border-[#16171a]" style={{ borderColor: err ? amber : line, background: '#fff', color: ink }} /></label>
+      {a.edit!.keep ? (
+        <label className="mt-1 flex min-h-[44px] cursor-pointer items-center gap-2.5 text-[14px]" style={{ color: ink }}>
+          <input type="checkbox" checked={keep} disabled={phase === 'busy'} onChange={(e) => setKeep(e.target.checked)} className="h-5 w-5 shrink-0 accent-[#16171a]" />{a.edit!.keep}</label>) : null}
+      {err || moved ? <p id={`edit-${a.label.replace(/\W+/g, '-')}`} role={err ? 'alert' : 'status'} className="m-0 mt-1 text-[14px] font-semibold" style={{ color: amber }}>{err || `This changed while you were writing. It now reads: “${nowText}”`}</p> : null}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={phase === 'busy'} onClick={send} className={`${btn} text-white disabled:opacity-60`} style={{ background: ink }}>{phase === 'busy' ? 'Sending…' : a.yes}</button>
+        <button type="button" disabled={phase === 'busy'} onClick={cancel} className={`${btn} border bg-white disabled:opacity-60`} style={{ borderColor: line, color: ink }}>Cancel</button>
+      </div>
+    </div>);
   if (phase === 'ask' || phase === 'busy') return (
     <div role="group" aria-label={a.label} className="basis-full rounded-[16px] p-3" style={{ background: soft }}>
       <p ref={says} tabIndex={-1} className="m-0 text-[14px] leading-relaxed outline-none" style={{ color: ink }}>{a.says}</p>
       {err ? <p role="alert" className="m-0 mt-2 text-[14px] font-semibold" style={{ color: amber }}>{err}</p> : null}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" disabled={phase === 'busy'} onClick={send} className={`${btn} text-white disabled:opacity-60`} style={{ background: ink }}>{phase === 'busy' ? 'Sending…' : a.yes}</button>
-        <button type="button" disabled={phase === 'busy'} onClick={() => { back.current = true; setErr(''); setPhase('idle'); }} className={`${btn} border bg-white disabled:opacity-60`} style={{ borderColor: line, color: ink }}>Cancel</button>
+        {a.edit ? <button type="button" disabled={phase === 'busy'} onClick={() => { editing.current = true; setDraft(a.edit!.text); setFrom(a.edit!.text); setErr(''); setPhase('edit'); }} className={`${btn} border bg-white disabled:opacity-60`} style={{ borderColor: line, color: ink }}>Edit</button> : null}
+        <button type="button" disabled={phase === 'busy'} onClick={cancel} className={`${btn} border bg-white disabled:opacity-60`} style={{ borderColor: line, color: ink }}>Cancel</button>
       </div>
     </div>);
   return <button ref={btn0} type="button" onClick={() => setPhase('ask')} className={`${btn} text-white`} style={{ background: ink }}>{a.label}</button>;

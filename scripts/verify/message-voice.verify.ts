@@ -51,7 +51,7 @@ import { check, failures } from './fake-db';
 
   console.log('Running late');
   const H = 3600e3; const at = Date.parse('2026-10-14T15:00:00-04:00');
-  sms('an apology, the provider, the booked time and the new time', DL.delayClientText({ first: 'Ana', provider: 'Jo', startMs: at, expectedMs: at + H / 4, timeZone: 'America/New_York' }), ['Jo is running about 15 minutes behind', 'sorry', '3:00 PM', '3:15 PM']);
+  sms('an apology, the provider, the booked time and the new time', DL.delayMessage({ first: 'Ana', provider: 'Jo', startMs: at, expectedMs: at + H / 4, timeZone: 'America/New_York', choiceFromMin: 60 }), ['running about 15 minutes behind', 'sorry', '3:00 PM appointment with Jo', '3:15 PM']);
 
   console.log('Forms before a visit');
   sms('the reminder: the visit, what’s left and how long, the due time, what happens if it isn’t done, and the link',

@@ -17,14 +17,15 @@ export const STREAM_LABEL: Record<Stream, string> = { bookings: 'Bookings', shop
 export const STREAMS: Stream[] = ['bookings', 'shop', 'academy', 'rentals', 'money', 'team'];
 
 /** What a button does once it goes ahead (the page carries it out). */
-export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tell'; visitId: string; expectedStartAt: string } | { type: 'delay-skip'; visitId: string } | { type: 'note-read'; key: string }
+export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tell'; visitId: string; expectedStartAt: string; /** Words written in the moment, sent instead. */ text?: string; /** …kept as the wording from now on. */ keep?: boolean } | { type: 'delay-skip'; visitId: string } | { type: 'note-read'; key: string }
   | { type: 'gap-leave'; openingId: string; what: string } | { type: 'clock-out'; staffId: string; name: string };
 export type TodayAction =
   | { kind: 'link'; label: string; href: string }
   /** `pending` shows for the six seconds, with Undo; `done` once it has happened. */
   | { kind: 'undo'; label: string; pending: string; done: string; op: TodayOp }
-  /** `says` is exactly what will be sent; `yes` is the button that sends it. */
-  | { kind: 'confirm'; label: string; says: string; yes: string; done: string; op: TodayOp };
+  /** `says` is exactly what will be sent; `yes` is the button that sends it. `edit`: its words can be changed before they
+   *  go (design board N, part three), and with `keep`, also kept as the wording from now on. */
+  | { kind: 'confirm'; label: string; says: string; yes: string; done: string; op: TodayOp; edit?: { label: string; text: string; keep?: string } };
 export type TodayItem = { id: string; stream: Stream; title: string; sub?: string; soon?: boolean; forStaffId?: string | null; action: TodayAction; at?: number;
   /** A card for the team, not one person: anyone can take it (I'll take it, lib/today-marks). */ share?: boolean;
   /** A second button that clears the item (Done, or Don’t tell): it happens once the six seconds to undo have passed. */
@@ -240,19 +241,21 @@ export function laterLine(lowStock: { name?: string }[]): string | null {
 /** Visits pushed back by one running behind (lib/delay-tick), where the business has the front desk confirm before a
  *  client is told: "Tell Mia" shows the exact message first (lib/delay delayMessage, the one the server sends), and
  *  "Don’t tell" clears it after six seconds to undo. */
-export type DelayWords = { providerFirst: (staffId?: string) => string | null; choiceFromMin: number; credit?: number; timeZone?: string };
+export type DelayWords = { providerFirst: (staffId?: string) => string | null; choiceFromMin: number; credit?: number; timeZone?: string;
+  /** The business (its Running behind wording, Settings, Messages), and whether this person may keep new wording. */ tenant?: any; canKeep?: boolean };
 export function delayItems(visits: DayVisit[], now: number, o: DelayWords): TodayItem[] {
   return visits.filter((v) => v.delayToConfirm === true && stageOf(v) === 'booked' && ms(v.expectedStartAt) > ms(v.startTime) + MIN && ms(v.expectedStartAt) > now - 15 * MIN)
     .sort((a, b) => ms(a.startTime) - ms(b.startTime)).map((v) => {
       const start = ms(v.startTime); const exp = ms(v.expectedStartAt); const late = Math.max(1, Math.round((exp - start) / MIN));
       // Named exactly as the server names them when it sends (api/appointments/delay-tell), so the words shown are the words sent.
       const first = String(v.clientName || '').split(' ')[0]; const call = first || 'the client'; const prov = o.providerFirst(v.staffId);
-      const message = delayMessage({ first: first || 'there', provider: prov, startMs: start, expectedMs: exp, timeZone: o.timeZone, choiceFromMin: o.choiceFromMin, credit: o.credit });
+      const message = delayMessage({ first: first || 'there', provider: prov, startMs: start, expectedMs: exp, timeZone: o.timeZone, choiceFromMin: o.choiceFromMin, credit: o.credit, tenant: o.tenant });
       return { id: `delay_${v.id}`, stream: 'bookings' as Stream, soon: true, share: true, forStaffId: v.staffId || null, at: start,
         title: `${String(v.clientName || 'A client').trim()}’s ${timeOf(start)} visit will start about ${plural(late, 'minute')} late`,
         sub: `${prov ? `${prov} is running behind. ` : ''}Not told yet.`,
         action: { kind: 'confirm' as const, label: `Tell ${call}`, yes: 'Send it', done: `Sent to ${call}`, op: { type: 'delay-tell' as const, visitId: v.id, expectedStartAt: new Date(exp).toISOString() },
-          says: `Text ${call} this message? If there’s no phone number on file, it goes by email instead, and a text ends with the link to the visit. “${message}”` },
+          says: `Text ${call} this message? If there’s no phone number on file, it goes by email instead, and a text ends with the link to the visit. “${message}”`,
+          edit: { label: `The text to ${call}`, text: message, ...(o.canKeep ? { keep: 'Also use this wording for late starts from now on' } : {}) } },
         dismiss: { label: 'Don’t tell', pending: `Not telling ${call}`, op: { type: 'delay-skip' as const, visitId: v.id } } };
     });
 }

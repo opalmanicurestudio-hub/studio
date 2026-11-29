@@ -1,11 +1,19 @@
 // POST /api/appointments/delay-tell — the front desk confirms "Tell <client>" for a visit pushed back by a delay.
 // Body: { tenantId, appointmentId, expectedStartAt? } (defaults to the expected start the delay check recorded),
 // or { ..., skip: true } to dismiss without telling. Staff only; audited.
+// Changed in the moment (design board N, part three): { ..., text } sends the words the desk wrote instead, and
+// { ..., keep: true } also keeps them as the business's Running behind wording for next time, with this visit's details
+// turned back into details (lib/message-preview toWording). Keeping needs a role that runs the settings, and wording
+// that still says the new time.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
 import { tellClientDelay } from '@/lib/delay-tick';
 import { logAuditAdmin } from '@/lib/audit';
+import { delaySettings, delayTokens } from '@/lib/delay';
+import { tenantTimeZone } from '@/lib/tenant-time';
+import { MESSAGE_KIND_BY_ID, validateOverride } from '@/lib/message-policy';
+import { toWording, notKeepable } from '@/lib/message-preview';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +34,28 @@ export async function POST(req: NextRequest) {
   if (!expected || expected <= start) return NextResponse.json({ ok: false, error: 'This visit isn’t expected to start late any more.' }, { status: 409 });
   const tenant: any = ((await db.doc(T).get()).data() as any) || {};
   const prov: any = ap.staffId ? (((await db.doc(`${T}/staff/${ap.staffId}`).get()).data() as any) || {}) : {};
-  const r = await tellClientDelay(db, tenantId, tenant, { ...ap, id: appointmentId }, expected, prov?.name ? String(prov.name).split(' ')[0] : null, by, req.nextUrl.origin);
-  await ref.set({ delayToConfirm: false, delayTold: { min: Math.round((expected - start) / 60000), at, via: r.via, by: by.name } }, { merge: true });
-  return NextResponse.json({ ok: true, via: r.via, message: r.message });
+  const provFirst = prov?.name ? String(prov.name).split(' ')[0] : null;
+  // Their own words, written just now: sent as written (a person wrote them, so nothing is filled in).
+  const text = typeof b.text === 'string' ? b.text.replace(/\s+/g, ' ').trim().slice(0, 640) : '';
+  if (typeof b.text === 'string' && !text) return NextResponse.json({ ok: false, error: 'Write something to send, or cancel.' }, { status: 400 });
+  const r = await tellClientDelay(db, tenantId, tenant, { ...ap, id: appointmentId }, expected, provFirst, by, req.nextUrl.origin, text || null);
+  await ref.set({ delayToConfirm: false, delayTold: { min: Math.round((expected - start) / 60000), at, via: r.via, by: by.name, ...(text ? { ownWords: true } : {}) } }, { merge: true });
+  // …and kept for next time, when they asked and may.
+  let kept: boolean | null = null; let keptWhy = '';
+  if (text && b.keep === true) {
+    const a: any = auth.actor; const may = !!a.isTenantOwner || (Array.isArray(a.caps) && a.caps.includes('settings.manage'));
+    const tokens = { ...delayTokens({ first: String(ap.clientName || '').split(' ')[0] || 'there', provider: provFirst, startMs: start, expectedMs: expected, timeZone: tenantTimeZone(tenant), choiceFromMin: delaySettings(tenant).choiceFromMin, credit: Number(tenant?.bookingPolicies?.providerDelayCredit) || 0 }), studio: String(tenant.name || tenant.businessName || '') };
+    const def = MESSAGE_KIND_BY_ID.visit_running_late;
+    const wording = toWording(text, def, tokens); const ok = validateOverride('visit_running_late', wording);
+    const left = notKeepable(wording, def, tokens, String(ap.clientName || ''));   // (this visit's details left in it)
+    if (!may) { kept = false; keptWhy = 'Your role can’t change message wording, so it wasn’t kept for next time.'; }
+    else if (!ok.ok) { kept = false; keptWhy = 'It wasn’t kept for next time, because it doesn’t say the new time.'; }
+    else if (left) { kept = false; keptWhy = left; }
+    else {
+      await db.doc(T).update({ 'messagePolicy.visit_running_late.body': wording, 'messagePolicy.visit_running_late.smsBody': wording });
+      await logAuditAdmin(db, tenantId, { action: 'messages.settings', targetType: 'settings', targetId: 'messages', summary: 'Changed the Running behind wording, from Today', actor: { type: 'user', id: by.uid, name: by.name } }).catch(() => null);
+      kept = true;
+    }
+  }
+  return NextResponse.json({ ok: true, via: r.via, message: r.message, ...(kept !== null ? { kept, keptWhy } : {}) });
 }

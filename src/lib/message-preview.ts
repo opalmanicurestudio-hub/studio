@@ -22,6 +22,7 @@ const WORDS: Record<string, string> = {
   outcome: 'outcome', then: 'what happens next', team: 'team', status: 'status', revenue_yesterday: 'yesterday’s sales',
   open_maintenance: 'open repairs', overdue_maintenance: 'overdue repairs', note: 'note', hold_until: 'held until', fee: 'fee', due: 'due date',
   case_ref: 'case number', reference: 'reference', paid_at: 'paid on', count: 'count',
+  late: 'how late', old_time: 'booked time', new_time: 'new time', with_staff: 'with provider', choice_line: 'reschedule offer',
 };
 const nameOf = (token: string) => token.replace(/[{}\s]/g, '').toLowerCase();
 /** "{{when}}" → "[day and time]". */
@@ -60,6 +61,33 @@ export function checkFriendly(kindId: string, text: string): string | null {
   return null;
 }
 
+/** Wording sent in the moment, turned back into wording for next time (Today's "Also use this wording from now on"):
+ *  each of the message's details that appears in it, as it was filled in, becomes the detail again ("Mia" → its first
+ *  name, "5:15 PM" → its new time), the longest first, and only as whole words. What's left is kept as written. */
+export function toWording(text: string, def: Pick<MessageKindDef, 'tokens'> | null | undefined, tokens: Record<string, string | number | null | undefined>): string {
+  let out = String(text || '').trim();
+  const known = (def?.tokens || []).map((t) => ({ t, v: String(tokens[nameOf(t)] ?? '').trim() })).filter((x) => x.v.length >= 2).sort((a, b) => b.v.length - a.v.length);
+  for (const { t, v } of known) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu'), t);
+  return out;
+}
+
+/** Why wording turned back from words sent in the moment can't be kept for next time, or null when it can: it would
+ *  carry this visit's details to every client after (a time or a number still in it, another part of the client's
+ *  name), or one of its details stood for two (the client and the provider with the same first name), so the wrong
+ *  one would come back. */
+export function notKeepable(wording: string, def: Pick<MessageKindDef, 'tokens'> | null | undefined, tokens: Record<string, string | number | null | undefined>, fullName = ''): string | null {
+  const bare = String(wording || '').replace(/\{\{\s*[a-z0-9_]+\s*\}\}/gi, ' ');
+  const why = 'It wasn’t kept for next time, because it still has this visit’s details in it, like a time or a name. You can change the wording in Settings, Messages.';
+  if (/\d/.test(bare)) return why;
+  const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{M}'’-]+/u).filter(Boolean);
+  const rest = words(fullName).slice(1).filter((w) => w.length >= 2); const said = new Set(words(bare));
+  if (rest.some((w) => said.has(w))) return why;
+  const vals = (def?.tokens || []).map((t) => String(tokens[nameOf(t)] ?? '').trim().toLowerCase()).filter((v) => v.length >= 2);
+  const twice = vals.filter((v, i) => vals.indexOf(v) !== i);
+  if (twice.length) return why;
+  return null;
+}
+
 export type Example = 'regular' | 'first';
 export const EXAMPLES: { id: Example; name: string; label: string }[] = [{ id: 'regular', name: 'Ana', label: 'Ana, a regular' }, { id: 'first', name: 'Mia', label: 'Mia, first visit' }];
 
@@ -81,6 +109,8 @@ export function sampleTokens(who: Example, studio: string, now = Date.now()): Re
     then: 'We’ll be in touch within two days.', status: 'confirmed', revenue_yesterday: '$1,932.60', open_maintenance: '1', overdue_maintenance: '0',
     note: 'Please arrive five minutes early.', hold_until: 'Friday at 5:00 PM', due: 'December 5', case_ref: 'C-104', reference: 'R-2291',
     paid_at: 'November 27', count: '3',
+    late: '15 minutes', old_time: '5:00 PM', new_time: '5:15 PM', with_staff: 'with Dani',
+    choice_line: 'If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.',
   };
 }
 
