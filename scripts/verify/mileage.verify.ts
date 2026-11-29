@@ -45,7 +45,8 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const { POST } = await import('../../src/app/api/drivers/miles/route');
   const P = (b: any) => POST(req({ tenantId: 't1', ...b })) as any;
   let r: any = await P({ action: 'odometer', which: 'start', value: '45,210' });
-  const day = new Date().toISOString().slice(0, 10);
+  // (The driver's day is the business's night, cutover to cutover: just after midnight it's still the day before.)
+  const day = (await import('../../src/lib/night-close-server')).tonight(await get(T), new Date());
   const doc = await get(`${T}/private/mileage_${day}_d1`);
   check('the start of the day, saved on their own day (where only the server reads it)', r.body.ok && doc?.startOdo === 45210 && doc.kind === 'mileage' && doc.month === day.slice(0, 7) && doc.driverName === 'Sam Lee', { body: r.body, doc });
   r = await P({ action: 'odometer', which: 'end', value: '45,100' });

@@ -74,6 +74,8 @@ const req = (body: any) => ({ json: async () => body, headers: { get: () => null
   const SS = await import('../../src/lib/speed-server');
   await db.doc(T).set({ name: 'Linden', timezone: 'UTC', kitchenSettings: { targets: { 'drive-thru': 210 } } });
   const realNow = Date.now(); const day0 = new Date(realNow).toISOString().slice(0, 10); const y = new Date(realNow - 86400000).toISOString().slice(0, 10);
+  // (Read as if it's at least 3:00 AM today, so yesterday is "well over" whatever the clock says when this runs.)
+  const later = Math.max(realNow, Date.parse(`${day0}T03:00:00Z`));
   const at = (day: string, hh: number, s = 0) => new Date(Date.parse(`${day}T${String(hh).padStart(2, '0')}:00:00.000Z`) + s * 1000).toISOString();
   const put = (id: string, d: any) => db.doc(`${T}/driveThruCars/${id}`).set({ id, channel: 'drive-thru', stage: 'gone', ...d });
   await put('y1', { number: 'B10', arrivedAt: at(y, 12), goneAt: at(y, 12, 180), orderId: 'oy1', stageAt: { speaker: at(y, 12), pay: at(y, 12, 50), pickup: at(y, 12, 100) } });
@@ -84,20 +86,20 @@ const req = (body: any) => ({ json: async () => body, headers: { get: () => null
   await db.doc(`${T}/counterOrders/oy2`).set({ guestName: 'Lee Ann', channel: 'drive-thru' });
   await db.doc(`${T}/counterOrders/ay1`).set({ channel: 'ahead', day: y, status: 'done', number: 'A2', doneAt: at(y, 10, 100), ahead: { way: 'inside', hereAt: at(y, 10) } });
   await put('y7', { number: 'B15', arrivedAt: new Date(Date.parse(at(y, 0)) - 120000).toISOString(), goneAt: at(y, 0, 200) });
-  const sd = await SS.speedDay(db, 't1', await get(T), null, y, 'UTC');
+  const sd = await SS.speedDay(db, 't1', await get(T), null, y, 'UTC', later);
   check('a day: the drive-thru’s and the counter’s cars handed over, and the pickups ordered ahead; never a car that left',
     sd.ch.drive.r.length / 7 === 4 && sd.ch.counter.r.length / 7 === 1 && sd.ch.ahead.r.length / 7 === 1 && sd.ch.drive.long[0].number === 'B11' && sd.ch.drive.long[0].orderId === 'oy2', sd.ch.drive.long);
   const rows = (c: any) => Array.from({ length: c.r.length / 7 }, (_, i) => c.r.slice(i * 7, i * 7 + 7));
   check('…a car that got here before midnight and was served after: in that day, in no hour (never the day before’s late hour)', rows(sd.ch.drive).some((x: number[]) => x[0] === 320 && x[1] === -1), rows(sd.ch.drive));
   const keptDoc: any = await get(`${T}/private/speed_all_${y}`);
   check('…kept once the day is well over (so a month is thirty small reads), without guests’ names', !!keptDoc && keptDoc.v === S.SPEED_DAY_VERSION && keptDoc.ch.drive.long.every((w: any) => w.name === null) && !JSON.stringify(keptDoc).includes('Lee'));
-  const elm = await SS.speedDay(db, 't1', await get(T), 'elm', y, 'UTC');
+  const elm = await SS.speedDay(db, 't1', await get(T), 'elm', y, 'UTC', later);
   check('…at one location: its own cars, and those from before there were locations', elm.ch.drive.r.length / 7 === 4 && !!(await get(`${T}/private/speed_elm_${y}`)));
   await put('t1c', { number: 'B20', arrivedAt: new Date(realNow - 400000).toISOString(), goneAt: new Date(realNow - 100000).toISOString() });
   const sdt = await SS.speedDay(db, 't1', await get(T), null, day0, 'UTC');
   check('today: read as it happens, never kept', sdt.ch.drive.r.length >= 6 && !(await get(`${T}/private/speed_all_${day0}`)));
   await put('y6', { number: 'B14', arrivedAt: at(y, 14), goneAt: at(y, 14, 100) });
-  const again = await SS.speedDay(db, 't1', await get(T), null, y, 'UTC');
+  const again = await SS.speedDay(db, 't1', await get(T), null, y, 'UTC', later);
   check('…a kept day is read back as kept', again.ch.drive.r.length / 7 === 4);
   const rep7 = await SS.speedFor(db, 't1', await get(T), null, 'drive', '7', 'UTC');
   check('the report over seven days: yesterday’s and today’s, the business’s own target; the names of those who waited longest looked up as shown',
