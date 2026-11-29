@@ -323,7 +323,9 @@ export default function MessageSettingsPage() {
 
                 {isEditing ? (
                   <MessageEditor kindId={k.id} saved={{ body: cfg.body, subject: cfg.subject }} studio={String((selectedTenant as any)?.name || '')} canEdit={isMgr}
-                    onSave={(body, subject) => saveFields({ [`messagePolicy.${k.id}.body`]: body, [`messagePolicy.${k.id}.smsBody`]: k.channels.includes('sms') ? body : '', [`messagePolicy.${k.id}.subject`]: subject })} onClose={() => setEditing(null)} />
+                    onSave={(body, subject) => saveFields({ [`messagePolicy.${k.id}.body`]: body, [`messagePolicy.${k.id}.smsBody`]: k.channels.includes('sms') ? body : '', [`messagePolicy.${k.id}.subject`]: subject })} onClose={() => setEditing(null)}
+                    onTest={async (body, subject) => { const r = await fetch('/api/message-test', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await staffAuthHeader()) }, body: JSON.stringify({ tenantId, kind: k.id, body, subject }) });
+                      const d = await r.json().catch(() => ({})); if (!r.ok || d.ok === false) throw new Error(d.error || 'The test couldn’t be sent. Try again.'); return String(d.said || 'Sent.'); }} />
                 ) : (
                   <button type="button" onClick={() => setEditing(k.id)} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 text-[14px] font-semibold" style={{ borderColor: 'var(--line, #ececee)' }}>
                     <Pencil className="h-3.5 w-3.5" aria-hidden /> {isMgr ? 'See and change the wording' : 'See the wording'}

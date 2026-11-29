@@ -96,6 +96,15 @@ export type Preview = {
   email: { from: string; subject: string; lines: string[] };
 };
 
+/** A test of the wording for the person trying it (Send a test to me): the example details filled in, as a text and as an
+ *  email, each saying it's a test. The text's business name in front is added as it goes (lib/sms). */
+export function testOf(kindId: string, wording: { body: string; subject: string }, studio: string, now = Date.now()): { text: string; subject: string; lines: string[] } | null {
+  const p = previewOf(kindId, wording, studio, 'regular', now); if (!p) return null;
+  const name = studio || 'Your business'; const words = p.text.slice(name.length + 2);
+  const note = 'A test of your wording, with example details.';
+  return { text: `${words}\n\n(${note})`, subject: `Test: ${p.email.subject}`, lines: [...p.email.lines, note] };
+}
+
 /** What the example client gets, by text and by email, from this wording (plain words or not; empty: ours). */
 export function previewOf(kindId: string, wording: { body: string; subject: string }, studio: string, who: Example, now = Date.now()): Preview | null {
   const def = MESSAGE_KIND_BY_ID[kindId]; if (!def) return null;

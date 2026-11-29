@@ -15,9 +15,11 @@ type Props = {
   kindId: string; saved: { body?: string; subject?: string }; studio: string; canEdit: boolean;
   /** Saves the wording (with its details as the app reads them); empty is our wording. Throws to say it didn't. */
   onSave: (body: string, subject: string) => Promise<void>; onClose: () => void;
+  /** Sends this wording, with the example details, to the person trying it; resolves with where it went. */
+  onTest?: (body: string, subject: string) => Promise<string>;
 };
 
-export function MessageEditor({ kindId, saved, studio, canEdit, onSave, onClose }: Props) {
+export function MessageEditor({ kindId, saved, studio, canEdit, onSave, onClose, onTest }: Props) {
   const def = MESSAGE_KIND_BY_ID[kindId];
   const ours = { body: toFriendly(def?.defaultBody || '', def), subject: toFriendly(def?.defaultSubject || '', def) };
   const mine = String(saved.body || '').trim() ? { body: toFriendly(String(saved.body), def), subject: toFriendly(String(saved.subject || def?.defaultSubject || ''), def) } : null;
@@ -54,6 +56,13 @@ export function MessageEditor({ kindId, saved, studio, canEdit, onSave, onClose 
   const saveMine = () => { if (problem) { setErr(problem); return; } void save(body, subject, 'Your wording is saved. Messages from now on use it.'); };
   // (Undo brings back the wording that was saved, not edits that never were.)
   const backToOurs = () => { const was = mine; void save('', '', 'Back to our wording.', () => { setBody(ours.body); setSubject(ours.subject); setUndo(was); }); };
+  const testIt = async () => {
+    if (!onTest) return; if (problem) { setErr(problem); return; }
+    setBusy(true); setErr(''); setSaid('');
+    try { setSaid(await onTest(fromFriendly(body, def).trim(), fromFriendly(subject, def).trim())); }
+    catch (e: any) { setErr(String(e?.message || 'The test couldn’t be sent. Try again.')); }
+    setBusy(false);
+  };
   const undoIt = () => { if (!undo) return; const u = undo; const bad = checkFriendly(kindId, u.body); if (bad) { setErr(bad); return; } setUndo(null); void save(u.body, u.subject, 'Your wording is back.', () => { setBody(u.body); setSubject(u.subject); }); };
 
   return (
@@ -75,6 +84,7 @@ export function MessageEditor({ kindId, saved, studio, canEdit, onSave, onClose 
           </div>)}
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {canEdit && <button type="button" disabled={busy || !changed || !!problem} onClick={saveMine} className={`${btn} text-white`} style={{ background: ink }}>{busy ? 'Saving…' : 'Save my wording'}</button>}
+          {canEdit && onTest && <button type="button" disabled={busy || !!problem} onClick={testIt} className={`${btn} border`} style={{ borderColor: line, color: ink, background: '#fff' }}>Send a test to me</button>}
           {canEdit && mine && !undo && <button type="button" disabled={busy} onClick={backToOurs} className={`${btn} border`} style={{ borderColor: line, color: ink, background: '#fff' }}>Back to our wording</button>}
           <button type="button" onClick={onClose} className={btn} style={{ color: ink }}>Close</button>
         </div>
