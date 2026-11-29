@@ -386,7 +386,7 @@ const SIDE_CSS = `
 :root{--cf-search-bg:hsl(var(--secondary))}
 `;
 export function AppSidebar() {
-  const { selectedTenant, role, viaPortal, screen, can } = useTenant();
+  const { selectedTenant, role, viaPortal, screen, can, staffId: ctxStaffId } = useTenant() as any;
   const brandLogo = guestLogo(selectedTenant);
   const isHqAdmin = useIsHqAdmin();
   const tenantId = selectedTenant?.id;
@@ -424,7 +424,7 @@ export function AppSidebar() {
   // not sent by me), same heuristic used in the mobile portal's badge.
   const [messagesBadgeCount, setMessagesBadgeCount] = useState(0);
   useEffect(() => {
-    const activeStaffId = resolveActiveStaffId(currentUser?.uid);
+    const activeStaffId = resolveActiveStaffId(currentUser?.uid, ctxStaffId);
     if (!firestore || !tenantId || !activeStaffId) return;
     const clientThreadsQ = isOwnerOrAdmin
       ? query(collection(firestore, `tenants/${tenantId}/smsThreads`), where('status', '==', 'open'))
@@ -446,7 +446,7 @@ export function AppSidebar() {
     }, () => { /* non-fatal */ });
 
     return () => { unsubClient(); unsubStaff(); };
-  }, [firestore, tenantId, currentUser?.uid, isOwnerOrAdmin]);
+  }, [firestore, tenantId, currentUser?.uid, ctxStaffId, isOwnerOrAdmin]);
 
   /* Texts and emails from clients nobody has opened yet (the Inbox). Read through the server, refreshed every
    * two minutes and when you leave the Inbox, so reading messages there brings the number down. */

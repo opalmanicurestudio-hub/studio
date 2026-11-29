@@ -51,6 +51,7 @@ import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
 import { HandledForYou, useSentToday } from '@/components/today/HandledForYou';
+import { FromYourTeam } from '@/components/today/FromYourTeam';
 import { can as canDo } from '@/lib/permissions';
 import { TodayStyle, Greeting, DayBar, MorningList, Numbers, StreamChips, TheDay, NeedsYou, QuickActions, QuickList, ProviderLanes, VisitPanelView, PanelHint, WeekAhead, WorkingNow, SideCard, MotionChoice, useMotionPref, MarksContext, OpenHereContext, SnoozedForYou, DoneToday, StartChoice, glass } from '@/components/today/TodayView';
 import { RushMode } from '@/components/today/RushMode';
@@ -518,7 +519,7 @@ export default function DashboardPage() {
   // never one of them.
   const applies: PartId[] = [
     ...(!soloView ? ['day', 'numbers'] as PartId[] : []), ...(view.quick && !soloView ? ['quick'] as PartId[] : []), ...(view.lanes ? ['lanes'] as PartId[] : []),
-    'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
+    ...(meId && tid ? ['team'] as PartId[] : []), 'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
   ];
   const tops: Record<string, React.ReactNode> = {
     day: <React.Fragment key="day">
@@ -536,6 +537,8 @@ export default function DashboardPage() {
       </ProviderLanes>) : null,
   };
   const sides: Record<string, React.ReactNode> = {
+    // What's new for you in Team chat (design board O): only your own conversations and mentions.
+    team: meId && tid ? <FromYourTeam key="team" tenantId={tid} staff={(staff || []) as any[]} isManager={isManager} /> : null,
     snoozed: <SnoozedForYou key="snoozed" list={marks.snoozed} now={now} onBring={bringBack} />,
     done: marksData ? <DoneToday key="done" list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} /> : null,
     handled: seesAll ? <HandledForYou key="handled" rows={sentToday} canChange={canDo(selectedTenant, { role: tenantRole }, 'settings.manage')} /> : null,

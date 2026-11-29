@@ -32,12 +32,15 @@
 
 export const ACTIVE_STAFF_KEY = 'cf_active_staff_id';
 
-export function resolveActiveStaffId(authUid?: string | null): string | null {
+/** Who is messaging: the person signed in by PIN in this tab; else the sign-in's own staff id as the business knows it
+ *  (`contextStaffId`, TenantContext: a team member with their own account is their staff record, not their login, and
+ *  a staff portal sign-in is its staff id); else the login itself (the owner, whose staff record is their login). */
+export function resolveActiveStaffId(authUid?: string | null, contextStaffId?: string | null): string | null {
   if (typeof window !== 'undefined') {
     const stored = window.sessionStorage.getItem(ACTIVE_STAFF_KEY);
     if (stored) return stored;
   }
-  return authUid || null;
+  return contextStaffId || authUid || null;
 }
 
 export function setActiveStaffId(staffId: string) {

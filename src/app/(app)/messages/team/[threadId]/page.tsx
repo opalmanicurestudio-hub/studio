@@ -26,13 +26,13 @@ export default function TeamThreadPage() {
   const router = useRouter();
   const { firestore } = useFirebase();
   const { user: currentUser } = useUser();
-  const { selectedTenant } = useTenant();
+  const { selectedTenant, staffId: ctxStaffId } = useTenant() as any;
   const { staff } = useInventory();
   const { toast } = useToast();
   const tenantId = selectedTenant?.id;
   // v30 — same PIN-first identity resolution as the hub; see
   // lib/staff-identity.ts.
-  const activeStaffId = resolveActiveStaffId(currentUser?.uid);
+  const activeStaffId = resolveActiveStaffId(currentUser?.uid, ctxStaffId);
 
   const [messageText, setMessageText] = useState('');
   const [needsResponse, setNeedsResponse] = useState(false);
