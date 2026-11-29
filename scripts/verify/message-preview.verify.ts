@@ -46,7 +46,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('what’s wrong shows as you type, and it won’t save with it', /aria-invalid=\{!!problem\}/.test(ed) && /disabled=\{busy \|\| !changed \|\| !!problem\}/.test(ed));
   check('Save my wording, Back to our wording with Undo', />\{busy \? 'Saving…' : 'Save my wording'\}</.test(ed) && />Back to our wording</.test(ed) && />Undo</.test(ed) && /Messages from now on use it\./.test(ed));
   check('the preview: text or email, and a regular or a first visit, as pressed buttons', /role="group" aria-label="Text or email"/.test(ed) && /aria-pressed=\{tab === t\}/.test(ed) && /aria-pressed=\{who === e\.id\}/.test(ed) && /What \{ex\.name\} gets/.test(ed));
-  check('your wording goes out by text too, and Undo brings back only what was saved, checked', /\[`messagePolicy\.\$\{k\.id\}\.smsBody`\]: body/.test(page) && /const was = mine;/.test(ed) && /const bad = checkFriendly\(kindId, u\.body\)/.test(ed));
+  check('your wording goes out by text too, and Undo brings back only what was saved, checked', /\[`messagePolicy\.\$\{k\.id\}\.smsBody`\]: k\.channels\.includes\('sms'\) \? body : ''/.test(page) && /const was = mine;/.test(ed) && /const bad = checkFriendly\(kindId, u\.body\)/.test(ed));
   check('44px everywhere, and no “ · ”', !/min-h-\[40px\]/.test(ed) && !/className="h-[89] /.test(page) && !/ · /.test(page));
   check('Settings → Messages uses it, and the page is in the house style', /<MessageEditor kindId=\{k\.id\}/.test(page) && /See and change the wording/.test(page) && !/uppercase|font-black|tracking-widest/.test(page) && !/\{\/\*/.test(page + ed));
 

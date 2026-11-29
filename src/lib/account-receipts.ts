@@ -6,7 +6,7 @@
 // Autopay: a recurring card charge needs the person's own consent, and a card tapped on a reader can't be reused later
 // — so we never switch it on for them. We send THEIR link (their own phone/email; the renter's includes their sign-in)
 // or show a QR code on the desk screen (no sign-in in it — a shared screen can be photographed).
-import { MESSAGE_KINDS, resolveMessagePolicy, renderMessage } from '@/lib/message-policy';
+import { MESSAGE_KINDS, resolveMessage } from '@/lib/message-policy';
 import { linkOrigin } from '@/lib/app-origin';
 import { mintRenterLink } from '@/lib/renter-link';
 import { renterBusinessCard, spacePayAccount } from '@/lib/space-stripe';
@@ -23,12 +23,13 @@ async function send(db: any, tenantId: string, tenant: any, kind: string, to: { 
     : { clientId: to.clientId || null, clientName: to.name || null };
   for (const channel of ['sms', 'email'] as const) {
     const addr = channel === 'sms' ? to.phone : to.email; if (!addr || !(def.channels || []).includes(channel)) continue;
-    const p: any = resolveMessagePolicy(tenant, kind, channel); if (!p.enabled) continue;
-    const body = renderMessage(p.body || def.defaultBody || '', tokens).replace(/\s+\n/g, '\n').replace(/ {2,}/g, ' ').trim();
+    const m = resolveMessage(tenant, kind, tokens, channel); if (!m.send) continue;   // their wording or ours, filled in (Settings, Messages)
+    const body = m.body.replace(/\s+\n/g, '\n').replace(/ {2,}/g, ' ').trim();
+    const said = { tokens, wordingDone: true, ...(m.ownWordingSkipped ? { ownWordingSkipped: m.ownWordingSkipped } : {}) };
     try {
-      if (channel === 'sms') { const r: any = await sendNotification(db, { tenantId, channel, to: addr, kind, ...who, text: body } as any); if (r?.ok) sent.push('text'); }
-      else { const { brandedEmailHtml } = await import('@/lib/email-template'); const subject = renderMessage(p.subject || def.defaultSubject || 'Payment received', tokens);
-        const r: any = await sendNotification(db, { tenantId, channel, to: addr, kind, ...who, subject,
+      if (channel === 'sms') { const r: any = await sendNotification(db, { tenantId, channel, to: addr, kind, ...who, ...said, text: body } as any); if (r?.ok) sent.push('text'); }
+      else { const { brandedEmailHtml } = await import('@/lib/email-template'); const subject = m.subject || 'Payment received';
+        const r: any = await sendNotification(db, { tenantId, channel, to: addr, kind, ...who, ...said, subject,
           html: brandedEmailHtml({ studioName: tenant?.name || 'The studio', title: subject.split(' — ')[0], bodyLines: body.split('\n').filter(Boolean) } as any) } as any); if (r?.ok) sent.push('email'); }
     } catch { /* logged by the sender */ }
   }

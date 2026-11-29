@@ -36,7 +36,8 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { shapeOf } from '@/lib/business-shape';
 import { smsConfigured, sendTenantSms } from '@/lib/sms';
 import { sendNotification } from '@/lib/notify';
-import { resolveMessage, tidyBody } from '@/lib/message-policy';
+import { resolveMessage, tidyBody, resolveMessagePolicy, fillCustom } from '@/lib/message-policy';
+import { whenWords } from '@/lib/message-tokens';
 import { placeLine } from '@/lib/service-place';
 
 /** A custom message's link lines, when that link doesn't apply (no booking or review link), are dropped — never sent as "Book: ". */
@@ -112,6 +113,10 @@ export async function GET(req: NextRequest) {
       // though a default of -300 assumes a country.
       const tdata = (tDoc.data() as any) || {};
       const zone = tenantTimeZone(tdata);
+      // Settings, Messages: a reminder's text and its email each follow their own switch, and the business's own
+      // wording goes out for a single visit, with its details filled in and the "please confirm" line kept (board N).
+      const remSms = resolveMessagePolicy(tdata, 'appointment_reminder', 'sms'), remEmail = resolveMessagePolicy(tdata, 'appointment_reminder', 'email');
+      const remStudio = String(tdata.name || tdata.businessName || '');
       const hasZone = isValidTimeZone(tdata.timezone)
         || isValidTimeZone(tdata.timeZone)
         || isValidTimeZone(tdata.retailSettings?.timezone);
@@ -173,11 +178,15 @@ export async function GET(req: NextRequest) {
           const link = a.checkInToken && ownBase ? ` If you need to make a change, you can use your visit link: ${ownBase}/check-in/${a.checkInToken}` : '';
           const askOwn = askOn(tdata) && needsConfirm(a);
           const text = `Hi ${String(a.clientName || '').trim().split(/\s+/)[0] || 'there'}, we're looking forward to your ${svcDoc.name || a.serviceName || 'appointment'}${a.staffName ? ` with ${String(a.staffName).split(' ')[0]}` : ''} ${when}.${whereLine ? ` ${whereLine}` : ''}${askOwn ? confirmLine(confirmLink(ownBase, a.checkInToken), tdata) : ''}${link}`;
+          if (!remSms.enabled && !remEmail.enabled) continue;
+          const toks = { client_first: String(a.clientName || '').trim().split(/\s+/)[0] || 'there', service: svcDoc.name || a.serviceName || 'appointment', staff: String(a.staffName || ''), when: whenWords(at, zone), link: a.checkInToken && ownBase ? `${ownBase}/check-in/${a.checkInToken}` : '', studio: remStudio };
+          const ownText = remSms.custom ? fillCustom('appointment_reminder', { body: remSms.body }, toks) : null;
+          const smsText = ownText?.ok ? `${ownText.body}${askOwn ? confirmLine(confirmLink(ownBase, a.checkInToken), tdata) : ''}` : text;
           let ok = false;
-          if (phone && smsConfigured()) ok = (await sendTenantSms(db, tid, phone, text, { email, subject: 'Appointment reminder' }, { kind: 'appointment_reminder', appointmentId: d.id, recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null })).ok;
-          if (!ok && email.includes('@')) {
+          if (phone && smsConfigured() && remSms.enabled) ok = (await sendTenantSms(db, tid, phone, smsText, remEmail.enabled ? { email, subject: 'Appointment reminder' } : undefined, { kind: 'appointment_reminder', wordingDone: true, ...(ownText && !ownText.ok ? { ownWordingSkipped: ownText.missing } : {}), appointmentId: d.id, recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null })).ok;
+          if (!ok && email.includes('@') && remEmail.enabled) {
             const { sendNotification } = await import('@/lib/notify');
-            ok = !!(await sendNotification(db, { tenantId: tid, channel: 'email', to: email, subject: 'Appointment reminder', kind: 'appointment_reminder', text, appointmentId: d.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
+            ok = !!(await sendNotification(db, { tenantId: tid, channel: 'email', to: email, subject: 'Appointment reminder', kind: 'appointment_reminder', text, tokens: toks, appointmentId: d.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
           }
           if (ok) await d.ref.set({ reminderSentAt: new Date().toISOString(), reminderSentBy: 'own_timing', ...(askOwn ? { confirmAskedAt: new Date().toISOString() } : {}) }, { merge: true });
         }
@@ -396,12 +405,19 @@ export async function GET(req: NextRequest) {
               : `Hi ${firstNameOf(first.a.clientName)}, we're looking forward to your ${b.items.length} appointments ${daysBefore === 0 ? dayPart : `on ${dayPart}`}: ${lines}.${manage}`;
           }
 
+          if (!remSms.enabled && !remEmail.enabled) continue;
+          // The business's own wording, for one visit (a reminder listing several keeps ours, which lists each one).
+          const svc1 = svcNames.get(String(first.a.serviceId || '')) || first.a.serviceName || 'appointment';
+          const toks = { client_first: firstNameOf(first.a.clientName), service: svc1, staff: String(first.a.staffName || ''), when: whenWords(first.at, zone), link, studio: remStudio };
+          const ownSms = b.items.length === 1 && remSms.custom ? fillCustom('appointment_reminder', { body: remSms.body }, toks) : null;
+          const ownEmail = b.items.length === 1 && remEmail.custom ? fillCustom('appointment_reminder', { body: remEmail.body, subject: remEmail.subject }, toks) : null;
+          const smsWords = ownSms?.ok ? `${ownSms.body}${askPart}${depositDue || formsDue ? manage : ''}` : msg.replace(manage, '') + askPart + manage;
           let delivered = false;
-          if (b.phone && smsConfigured()) {
-            const r = await sendTenantSms(db, tid, b.phone, msg.replace(manage, '') + askPart + manage, { email: b.email, subject: 'Appointment reminder' }, { kind: 'appointment_reminder', appointmentId: b.items[0]?.id || null, recipientType: 'client', recipientId: b.items[0]?.a?.clientId || null, recipientName: b.items[0]?.a?.clientName || null });
+          if (b.phone && smsConfigured() && remSms.enabled) {
+            const r = await sendTenantSms(db, tid, b.phone, smsWords, remEmail.enabled ? { email: b.email, subject: 'Appointment reminder' } : undefined, { kind: 'appointment_reminder', wordingDone: true, ...(ownSms && !ownSms.ok ? { ownWordingSkipped: ownSms.missing } : {}), appointmentId: b.items[0]?.id || null, recipientType: 'client', recipientId: b.items[0]?.a?.clientId || null, recipientName: b.items[0]?.a?.clientName || null });
             delivered = r.ok;
           }
-          if (!delivered && b.email) {
+          if (!delivered && b.email && remEmail.enabled) {
             // The shared shell (lib/email-template, board 15G): when and what up top, one button for what's needed.
             const { brandedEmailHtml } = await import('@/lib/email-template');
             const { whatLine } = await import('@/lib/visit-email');
@@ -424,7 +440,8 @@ export async function GET(req: NextRequest) {
               title: one ? `${depositDue ? 'Held for you' : 'See you'} ${dayWord} at` : (daysBefore === 0 ? 'Your visits' : 'Your visits on'),
               titleBold: one ? timeOf(first.at) : (daysBefore === 0 ? 'today' : dayOf(first.at)),
               preheader: one ? `${dayOf(first.at)} at ${timeOf(first.at)}: ${whatLine(svcOf(first), first.a.staffName || null)}` : `${b.items.length} visits, ${dayOf(first.at)}`,
-              bodyLines: [group ? 'Hello, here are your group’s visits.' : `${fn ? `Hi ${fn}, w` : 'W'}e’re looking forward to seeing you.`, needLine],
+              bodyLines: ownEmail?.ok ? [...ownEmail.body.split(/\n{2,}/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean), needLine]
+                : [group ? 'Hello, here are your group’s visits.' : `${fn ? `Hi ${fn}, w` : 'W'}e’re looking forward to seeing you.`, needLine],
               details: one
                 ? { big: `${dayOf(first.at)} · ${timeOf(first.at)}`, lines: [whatLine(svcOf(first), first.a.staffName || null, minsOf(first)), whereRem].filter(Boolean) as string[] }
                 : { big: dayOf(first.at), lines: b.items.map((i) => `${timeOf(i.at)} · ${whatLine(svcOf(i), i.a.staffName || null)}${group ? nameOf(i) : ''}`) },
@@ -435,8 +452,10 @@ export async function GET(req: NextRequest) {
               notes: { title: 'Good to know', lines: bookingPolicyLines(tRem).filter((l, i) => i === 0 || /running late/i.test(l)) } });
             const r = await sendNotification(db, {
               tenantId: tid, channel: 'email', to: b.email,
-              subject: daysBefore === 0 ? 'Your appointment today' : 'Appointment reminder',
-              text: msg, html, kind: 'appointment_reminder',
+              subject: ownEmail?.ok && ownEmail.subject ? ownEmail.subject : daysBefore === 0 ? 'Your appointment today' : 'Appointment reminder',
+              text: ownEmail?.ok ? ownEmail.body : msg, html, kind: 'appointment_reminder',
+              // Settings, Messages is applied here, so the visit's details, its button and the policy notes stay around it.
+              wordingDone: true, ...(ownEmail && !ownEmail.ok ? { ownWordingSkipped: ownEmail.missing } : {}),
               appointmentId: first.id, clientId: first.a.clientId || null, clientName: first.a.clientName || null,
             });
             delivered = r.ok;

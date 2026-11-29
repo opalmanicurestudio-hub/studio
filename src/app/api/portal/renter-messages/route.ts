@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
       const { renterVoice } = await import('@/lib/renter-comms'); const v = await renterVoice(db, tenantId, renterId);
       const { sendTenantSms } = await import('@/lib/sms');
       const name = c?.name || mine.find((m: any) => m.clientName)?.clientName || null; const clientId = c?.id || mine.find((m: any) => m.clientId)?.clientId || null;
-      const r = await sendTenantSms(db, tenantId, `+1${key}`, `${v.renterName}: ${body}`, undefined, { kind: 'renter_message', recipientType: 'client', recipientId: clientId, recipientName: name, renterId } as any);
+      const r = await sendTenantSms(db, tenantId, `+1${key}`, `${v.renterName}: ${body}`, undefined, { kind: 'renter_message', wordingDone: true, recipientType: 'client', recipientId: clientId, recipientName: name, renterId } as any);   // the renter's own words, never a Settings template
       if (!r.ok) return j({ ok: false, error: 'The text could not be sent. Please try again, or call instead.' }, 502);
       for (const m of mine) if (m.direction === 'in' && !m.read) await m.ref.update({ read: true });
       return j({ ok: true });

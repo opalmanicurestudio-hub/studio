@@ -56,6 +56,11 @@ export type NotifyInput = {
   /** Merge values for owner-customized copy. Ignored when the shop has not
    *  written its own version of this message kind. */
   tokens?: Record<string, string | number | null | undefined>;
+  /** The sender applied the business's own wording itself (Settings, Messages), keeping its own parts around it, such
+   *  as a reminder's visit details and button. The switch still applies here. */
+  wordingDone?: boolean;
+  /** Their own wording needed these details, which this message didn't have, so ours went out. On the log. */
+  ownWordingSkipped?: string[];
   /** Sent at any hour: a code the person just asked for (verification). */
   essential?: boolean;
   /** Released from the quiet-hours queue (releaseHeldTexts) — already waited, so never held again. */
@@ -225,10 +230,21 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
   const suppressed = !policy.enabled;
 
   /* Owner copy wins over the caller's default wording. The caller still
-   * supplies the TOKENS; the owner supplies the sentence. */
-  if (policy.custom && policy.body) {
-    const { renderMessage } = await import('./message-policy');
-    const tokens = { ...((input as any).tokens || {}) };
+   * supplies the TOKENS; the owner supplies the sentence. What the caller
+   * didn't pass comes from the visit and the business (lib/message-tokens),
+   * and wording that needs a detail this message doesn't have goes out in our
+   * wording instead, with the log saying which (lib/message-policy fillCustom). */
+  let ownWordingSkipped: string[] | null = input.ownWordingSkipped?.length ? input.ownWordingSkipped : null;
+  let byChannel = true;   // (wording is the business's for a channel the message lists: an email-only one sent as a text keeps its words)
+  try { const { MESSAGE_KIND_BY_ID } = await import('./message-policy'); const d = kind ? MESSAGE_KIND_BY_ID[String(kind)] : null; if (d) byChannel = d.channels.includes(channel); } catch { /* as before */ }
+  if (policy.custom && policy.body && !input.wordingDone && byChannel) {
+    const { fillCustom } = await import('./message-policy');
+    let known: Record<string, string> = {};
+    try {
+      const { messageTokens } = await import('./message-tokens');
+      known = await messageTokens(db, tenantId, tenantDoc || {}, { kind: String(kind), appointmentId: input.appointmentId || null, clientName: input.clientName || null, recipientName: input.recipientName || null, recipientType: input.recipientType || (input.clientId ? 'client' : null) });
+    } catch { /* what the caller passed still fills it */ }
+    const tokens: Record<string, any> = { ...known, ...((input as any).tokens || {}) };
     // {{address}} is resolved here, never by the caller, so one setting
     // governs every message that mentions where you are.
     if (tokens.address === undefined) {
@@ -249,17 +265,17 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
         addressReason = decision.reason;
       } catch { tokens.address = ''; }
     }
-    const rendered = renderMessage(policy.body, tokens);
-    if (rendered) {
+    const filled = fillCustom(String(kind), { body: policy.body, subject: policy.subject }, tokens);
+    if (filled.ok && filled.body) {
       input = {
         ...input,
-        text: rendered,
+        text: filled.body,
         // Custom copy replaces the BODY; the branded shell is rebuilt around
         // it below, so a shop writing its own words still gets its own look.
         html: undefined,
-        ...(policy.subject ? { subject: renderMessage(policy.subject, tokens) } : {}),
+        ...(filled.subject ? { subject: filled.subject } : {}),
       };
-    }
+    } else if (!filled.ok) ownWordingSkipped = filled.missing;
   }
 
   /* WRONG NUMBER AND DISCREET MESSAGES. A number someone reported as "Not you?" gets nothing more until the desk fixes
@@ -389,6 +405,8 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
       } else {
         const r = await sendTenantSms(db, tenantId, to, input.text || '', undefined, {
           kind,
+          wordingDone: true,   // Settings, Messages already applied above (switched on, and the business's own wording)
+          ...(ownWordingSkipped ? { ownWordingSkipped } : {}),
           threadMessageId: input.threadMessageId || null,
           noticeKey: input.noticeKey || null,
           appointmentId: input.appointmentId || null,
@@ -437,6 +455,8 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
       body: words || null,
       fingerprint,
       ...(result.held ? { held: true } : {}),
+      // Their own wording needed a detail this message didn't have, so ours went out (lib/message-policy fillCustom).
+      ...(ownWordingSkipped ? { ownWordingSkipped } : {}),
       threadMessageId: input.threadMessageId || null,
       noticeKey: input.noticeKey || null,
       renterId: (input as any).renterId || null,

@@ -49,7 +49,9 @@ export interface SmsResult { ok: boolean; sid?: string; error?: string; via?: 's
   /** The message log entry this text was written to (tenants/{id}/messageLog). */
   logId?: string | null;
   /** Not sent because they replied STOP (and no email fallback took it). */
-  optedOut?: boolean }
+  optedOut?: boolean;
+  /** Not sent because the business switched this message's texts off (Settings, Messages). */
+  switchedOff?: boolean }
 
 
 // ── EMAIL FALLBACK — the secondary delivery method ─────────────────────
@@ -173,6 +175,13 @@ export type SmsMeta = {
    *  only, and `logBody` in place of the text (a link in it opens their order). The STOP list and first-text record keep
    *  the number, as for every text, so a STOP is honored. */
   forget?: boolean; logBody?: string;
+  /** Settings, Messages is already applied (lib/notify, or a sender that fills in the business's wording itself, like
+   *  the reminders that keep their "reply YES" line). Without it, a text of a kind listed there follows it here. */
+  wordingDone?: boolean;
+  /** Details for the business's own wording (lib/message-policy fillCustom); the visit and the business fill the rest. */
+  tokens?: Record<string, string | number | null | undefined>;
+  /** Their own wording needed these details, which this text didn't have, so ours went out. On the log. */
+  ownWordingSkipped?: string[];
 };
 
 async function resolveRecipient(db: any, tenantId: string, e164: string | null) {
@@ -219,6 +228,28 @@ export async function sendTenantSms(
     from = data?.sms?.fromNumber || undefined;
     messagingServiceSid = data?.sms?.messagingServiceSid || undefined;
   } catch { /* branding is best-effort */ }
+  // SETTINGS, MESSAGES, FOR A TEXT SENT STRAIGHT HERE (design board N, part two). A message the business switched off
+  // isn't texted, and its own wording goes out with this text's details filled in (or ours, when the wording needs a
+  // detail this text doesn't have). lib/notify has done this already for what it sends.
+  if (meta?.kind && !meta.wordingDone) {
+    try {
+      const { MESSAGE_KIND_BY_ID, resolveMessagePolicy, fillCustom } = await import('./message-policy');
+      if (MESSAGE_KIND_BY_ID[meta.kind]) {
+        const byText = MESSAGE_KIND_BY_ID[meta.kind].channels.includes('sms');   // (an email-only message sent as a text keeps its words)
+        const p = resolveMessagePolicy(tenantDoc || {}, meta.kind, 'sms');
+        if (!p.enabled) {
+          const off: SmsResult = { ok: false, switchedOff: true, error: `${meta.kind} texts are switched off in message settings` };
+          off.logId = await logText(db, tenantId, to, toE164(to), body, off, undefined, meta); return off;
+        }
+        if (byText && p.custom && p.body) {
+          const { messageTokens } = await import('./message-tokens');
+          const known = await messageTokens(db, tenantId, tenantDoc || {}, { kind: meta.kind, appointmentId: meta.appointmentId || null, recipientName: meta.recipientName || null, recipientType: meta.recipientType || null });
+          const filled = fillCustom(meta.kind, { body: p.body }, { ...known, ...(meta.tokens || {}) });
+          if (filled.ok && filled.body) body = filled.body; else if (!filled.ok) meta = { ...meta, ownWordingSkipped: filled.missing };
+        }
+      }
+    } catch { /* fail open: the text goes as written */ }
+  }
   const e164 = toE164(to);
   // They replied STOP: no more texts to this number from this business (the carrier would block them anyway). An email
   // fallback still goes. START or UNSTOP lifts it (/api/sms/inbound).
@@ -315,7 +346,8 @@ async function logText(db: any, tenantId: string, to: string, e164: string | nul
       renterId: (meta as any)?.renterId || null,
       threadMessageId: meta?.threadMessageId || null,
       noticeKey: meta?.noticeKey || null,
-      status: result.ok ? 'sent' : result.optedOut ? 'skipped_by_policy' : 'failed',
+      status: result.ok ? 'sent' : (result.optedOut || result.switchedOff) ? 'skipped_by_policy' : 'failed',
+      ...(meta?.ownWordingSkipped?.length ? { ownWordingSkipped: meta.ownWordingSkipped } : {}),
       error: result.ok ? null : (result.error || null),
       providerId: result.sid || null,
       appointmentId: meta?.appointmentId || null,

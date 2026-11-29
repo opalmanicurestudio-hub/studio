@@ -313,18 +313,18 @@ export function confirmationTokens(t: any, to: { name: string }, kind: OfferKind
  *  Says whether it went. */
 async function confirmToClient(db: Firestore, tenantId: string, t: any, to: { name: string; email: string; phone: string; clientId: string }, kind: OfferKind, item: string, charged: number, interval?: string, cardKept = true): Promise<boolean> {
   try {
-    const { MESSAGE_KINDS, resolveMessagePolicy, renderMessage } = await import('@/lib/message-policy');
+    const { MESSAGE_KINDS, resolveMessage } = await import('@/lib/message-policy');
     const { sendNotification } = await import('@/lib/notify');
     const def: any = (MESSAGE_KINDS as any[]).find((k) => k.id === 'online_purchase') || {};
     const tokens = confirmationTokens(t, to, kind, item, charged, interval, cardKept);
     for (const channel of ['email', 'sms'] as const) {
       const addr = channel === 'email' ? to.email : to.phone; if (!addr || !(def.channels || []).includes(channel)) continue;
-      const p: any = resolveMessagePolicy(t, 'online_purchase', channel); if (!p.enabled) continue;
-      const body = renderMessage(p.body || def.defaultBody || '', tokens);
+      const m = resolveMessage(t, 'online_purchase', tokens, channel); if (!m.send) continue;   // their wording or ours, filled in (Settings, Messages)
+      const body = m.body; const said = { tokens, wordingDone: true, ...(m.ownWordingSkipped ? { ownWordingSkipped: m.ownWordingSkipped } : {}) };
       let r: any;
-      if (channel === 'sms') r = await sendNotification(db, { tenantId, channel, to: addr, kind: 'online_purchase', tokens, clientId: to.clientId, clientName: to.name, text: body } as any);
-      else { const { brandedEmailHtml } = await import('@/lib/email-template'); const subject = renderMessage(p.subject || def.defaultSubject || 'Thank you', tokens);
-        r = await sendNotification(db, { tenantId, channel, to: addr, kind: 'online_purchase', tokens, clientId: to.clientId, clientName: to.name, subject, html: brandedEmailHtml({ studioName: t?.name || 'The studio', title: subject, bodyLines: body.split('\n').filter(Boolean) } as any) } as any); }
+      if (channel === 'sms') r = await sendNotification(db, { tenantId, channel, to: addr, kind: 'online_purchase', ...said, clientId: to.clientId, clientName: to.name, text: body } as any);
+      else { const { brandedEmailHtml } = await import('@/lib/email-template'); const subject = m.subject || 'Thank you';
+        r = await sendNotification(db, { tenantId, channel, to: addr, kind: 'online_purchase', ...said, clientId: to.clientId, clientName: to.name, subject, html: brandedEmailHtml({ studioName: t?.name || 'The studio', title: subject, bodyLines: body.split('\n').filter(Boolean) } as any) } as any); }
       if (r?.ok) return true;
     }
   } catch (e: any) { console.error('[offer-sale] confirmation not sent', tenantId, e?.message || e); }

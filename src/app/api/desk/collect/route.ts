@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (b.action === 'pay-link') {
-    const base = linkOrigin(tenant, req.nextUrl.origin); const { sendNotification } = await import('@/lib/notify'); const { MESSAGE_KINDS, resolveMessagePolicy, renderMessage } = await import('@/lib/message-policy');
+    const base = linkOrigin(tenant, req.nextUrl.origin); const { sendNotification } = await import('@/lib/notify'); const { resolveMessage } = await import('@/lib/message-policy');
     let to: { name: string; email?: string | null; phone?: string | null; clientId?: string | null } | null = null; let link = ''; let what = ''; let cents = 0;
     if (b.kind === 'rent' || b.kind === 'tuition') {
       const { accountContact, autopayLink } = await import('@/lib/account-receipts'); const id = String(b.kind === 'rent' ? b.renterId : b.planId || '');
@@ -60,12 +60,12 @@ export async function POST(req: NextRequest) {
     }
     if (!to?.phone && !to?.email) return NextResponse.json({ ok: false, error: 'No phone or email on file.' }, { status: 400 });
     if (!link) return NextResponse.json({ ok: false, error: 'This business’s web address isn’t set up.' }, { status: 400 });
-    const def: any = (MESSAGE_KINDS as any[]).find((k) => k.id === 'pay_link') || {}; const sent: string[] = [];
+    const sent: string[] = [];
     const toks = { first: String(to.name || 'there').split(' ')[0], amount: cents > 0 ? `$${(cents / 100).toFixed(2)}` : 'what you owe', what, link, studio: tenant.name || 'The studio' };
     for (const channel of ['sms', 'email'] as const) { const addr = channel === 'sms' ? to.phone : to.email; if (!addr) continue;
-      const p: any = resolveMessagePolicy(tenant, 'pay_link', channel); const body = renderMessage(p.body || def.defaultBody, toks);
-      try { const r: any = channel === 'sms' ? await sendNotification(db, { tenantId, channel, to: addr, kind: 'pay_link', clientId: to.clientId || null, clientName: to.name, text: body } as any)
-          : await (async () => { const { brandedEmailHtml } = await import('@/lib/email-template'); return sendNotification(db, { tenantId, channel, to: addr, kind: 'pay_link', clientId: to!.clientId || null, clientName: to!.name, subject: renderMessage(p.subject || def.defaultSubject, toks), html: brandedEmailHtml({ studioName: toks.studio, title: 'Your payment link', bodyLines: [body] } as any) } as any); })();
+      const m = resolveMessage(tenant, 'pay_link', toks, channel); if (!m.send) continue; const body = m.body;   // their wording or ours, filled in (Settings, Messages)
+      try { const r: any = channel === 'sms' ? await sendNotification(db, { tenantId, channel, to: addr, kind: 'pay_link', clientId: to.clientId || null, clientName: to.name, text: body, tokens: toks, wordingDone: true, ...(m.ownWordingSkipped ? { ownWordingSkipped: m.ownWordingSkipped } : {}) } as any)
+          : await (async () => { const { brandedEmailHtml } = await import('@/lib/email-template'); return sendNotification(db, { tenantId, channel, to: addr, kind: 'pay_link', clientId: to!.clientId || null, clientName: to!.name, subject: m.subject, tokens: toks, wordingDone: true, ...(m.ownWordingSkipped ? { ownWordingSkipped: m.ownWordingSkipped } : {}), html: brandedEmailHtml({ studioName: toks.studio, title: 'Your payment link', bodyLines: [body] } as any) } as any); })();
         if (r?.ok) sent.push(channel === 'sms' ? 'text' : 'email'); } catch { /* try the other */ }
     }
     return sent.length ? NextResponse.json({ ok: true, sentTo: `${toks.first} by ${sent.join(' and ')}` }) : NextResponse.json({ ok: false, error: 'It didn’t send — check their phone number or email.' }, { status: 502 });

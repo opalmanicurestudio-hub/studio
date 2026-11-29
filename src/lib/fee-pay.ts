@@ -309,7 +309,7 @@ export async function chargeFeesNow(db: any, stripe: any, tenantId: string, tena
   const reasons = r.settled.fees.map((f: any) => plain(f.reason)).join(', ') || claim.fees.map((f) => f.reason).join(', ');
   if (!r.settled.already) {
     try { const { recordCharge } = await import('@/lib/charge-records'); await recordCharge(db, tenantId, { kind: 'fees_card_on_file', clientId: x.clientId, cents: kept, reason: `Charged at the front desk — ${reasons}`, paymentIntentId: r.intent.id, receiptId: r.settled.receiptId, by: x.by, approvedBy: x.approvedBy || null, needs: ['booking_policies', 'card_on_file'] }); } catch { /* fine */ }
-    try { const { tellClient } = await import('@/lib/fee-collection'); await tellClient(db, tenantId, tenant, x.clientId, client, kept / 100, reasons); } catch { /* the charge stands */ }
+    try { const { tellClient } = await import('@/lib/fee-collection'); const visits = [...new Set(claim.fees.map((f: any) => f.appointmentId).filter(Boolean))]; await tellClient(db, tenantId, tenant, x.clientId, client, kept / 100, reasons, visits.length === 1 ? String(visits[0]) : null); } catch { /* the charge stands */ }
   }
   return { ok: true, paidCents: kept, receiptId: r.settled.receiptId, card: card.last4 ? `${card.brand || 'Card'} ••${card.last4}` : 'their card on file' };
 }

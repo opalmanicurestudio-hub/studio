@@ -102,10 +102,10 @@ export async function releaseUnpaidHolds(db: any, tenantId: string, opts: { orig
         html: brandedEmailHtml({ studioName: t.name || 'Your studio', title: "We weren't able to hold your appointment",
           bodyLines: [`Hi ${String(a.clientName || '').split(' ')[0] || 'there'},`, `We didn't receive the deposit for your ${svc} on ${when}, so we've had to release your appointment time. No payment has been taken.`, `We're sorry about that. We'd still love to see you, and you're welcome to book a new time${rebook ? ' using the button below' : ''}.`, 'Kind regards,', t.name || 'Your studio'],
           ...(rebook ? { cta: { label: 'Book a new time', url: rebook } } : {}) }),
-        recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null, appointmentId: d.id } as any).catch(() => null);
+        recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null, appointmentId: d.id, tokens: { link: rebook || '' } } as any).catch(() => null);   // (the link is booking again)
       if (phone) await sendNotification(db, { tenantId, channel: 'sms', to: String(phone), kind: 'payment_not_received',
         text: `Hi ${String(a.clientName || '').split(' ')[0] || 'there'}, we didn't receive the deposit for your ${svc} on ${when}, so we've had to release your appointment time. No payment has been taken. We're sorry about that.${rebook ? ` You're welcome to book a new time here: ${rebook}` : ''}`,
-        recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null, appointmentId: d.id } as any).catch(() => null);
+        recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null, appointmentId: d.id, tokens: { link: rebook || '' } } as any).catch(() => null);   // (the link is booking again)
     } catch (e) { console.error('[release-unpaid] client message failed (released anyway)', e); }
   }
   return { released };

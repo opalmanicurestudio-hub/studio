@@ -75,7 +75,7 @@ export async function collectFees(db: any, stripe: any, tenantId: string, tenant
           try { const { recordCharge } = await import('@/lib/charge-records'); await recordCharge(db, tenantId, { kind: 'fees_card_on_file', clientId: cDoc.id, cents, reason: `Collected automatically — ${reason}`, appointmentId: fee.appointmentId || null, paymentIntentId: r.intent.id, needs: ['booking_policies', 'card_on_file'] }); } catch { /* fine */ }
           await logTry({ status: 'paid', paymentIntentId: r.intent.id });
           out.paid++; await noteAutomation(db, tenantId, 'fee-collection');
-          await tellClient(db, tenantId, tenant, cDoc.id, client, cents / 100, reason).catch(() => null);
+          await tellClient(db, tenantId, tenant, cDoc.id, client, cents / 100, reason, fee.appointmentId || null).catch(() => null);
         }
       } else if ('unknown' in r) {
         // No answer from Stripe: the fee stays claimed, and the next run finds out what happened before anything else.
@@ -91,15 +91,25 @@ export async function collectFees(db: any, stripe: any, tenantId: string, tenant
   return out;
 }
 
-export async function tellClient(db: any, tenantId: string, tenant: any, clientId: string, client: any, amount: number, reason: string) {
-  const { resolveMessagePolicy, renderMessage } = await import('@/lib/message-policy'); const { sendNotification } = await import('@/lib/notify');
-  const studio = tenant?.name || 'Us'; const toks = { client_first: String(client.name || '').split(' ')[0] || 'there', amount: `$${amount.toFixed(2)}`, fee_reason: reason.toLowerCase(), studio, when: '', service: '', link: '' };
-  if (client.phone) { const p = resolveMessagePolicy(tenant, 'fee_charged', 'sms');
-    if (p.enabled) await sendNotification(db, { tenantId, channel: 'sms', to: client.phone, kind: 'fee_charged', clientId, clientName: client.name || null,
-      text: p.body ? renderMessage(p.body, toks) : `Hi ${toks.client_first}, we wanted to let you know that, under our booking policy, we've charged ${toks.amount} to your card on file for ${toks.fee_reason}. If you have any questions, please reply to this message and we'll be happy to help.` } as any); }
-  if (client.email) { const p = resolveMessagePolicy(tenant, 'fee_charged', 'email');
-    if (p.enabled) { const { brandedEmailHtml } = await import('@/lib/email-template');
-      await sendNotification(db, { tenantId, channel: 'email', to: client.email, kind: 'fee_charged', clientId, clientName: client.name || null,
-        subject: p.subject ? renderMessage(p.subject, toks) : `A ${toks.amount} fee from ${studio} has been charged to your card`,
-        html: brandedEmailHtml({ studioName: studio, title: 'A fee has been charged to your card', bodyLines: p.body ? [renderMessage(p.body, toks)] : [`Hi ${toks.client_first},`, `We wanted to let you know that, under our booking policy, we've charged ${toks.amount} to your card on file for ${toks.fee_reason}.`, "If you have any questions, just reply to this email and we'll be happy to help.", 'Kind regards,', studio] } as any) } as any); } }
+/** Tells the client a fee was charged (fee_charged), in the business's own wording when it has one (Settings, Messages),
+ *  or ours: the catalog's words when the fee is for one visit (its service and day), so what goes out is what Settings
+ *  shows; for fees from more than one visit, the same message without the visit. */
+export async function tellClient(db: any, tenantId: string, tenant: any, clientId: string, client: any, amount: number, reason: string, appointmentId?: string | null) {
+  const { MESSAGE_KIND_BY_ID, resolveMessagePolicy, renderMessage, tidyBody } = await import('@/lib/message-policy'); const { sendNotification } = await import('@/lib/notify');
+  const def = MESSAGE_KIND_BY_ID.fee_charged;
+  const studio = tenant?.name || 'Us';
+  const toks: Record<string, string> = { client_first: String(client.name || '').split(' ')[0] || 'there', amount: `$${amount.toFixed(2)}`, fee_reason: reason.replace(/\s*\([^)]*\)/g, '').trim().toLowerCase() || 'fee', studio };   // ("Late Cancellation Fee (self-service)" → "late cancellation fee")
+  // The visit it was for: its service, day and time, and its link.
+  if (appointmentId) {
+    try { const { messageTokens } = await import('@/lib/message-tokens'); const v = await messageTokens(db, tenantId, tenant, { kind: 'fee_charged', appointmentId });
+      for (const k of ['when', 'service', 'staff'] as const) if (v[k]) toks[k] = v[k]; } catch { /* said without the visit */ }
+  }
+  const oneVisit = !!(toks.when && toks.service);
+  const ours = oneVisit ? tidyBody(renderMessage(def.defaultBody, { link: '', ...toks }))
+    : `Hi ${toks.client_first},\n\nWe wanted to let you know that, under our booking policy, ${toks.amount} has been charged to your card on file for ${toks.fee_reason}.\n\nIf you have any questions, please reply to this message and we'll be happy to help.`;
+  const base = { tenantId, kind: 'fee_charged', clientId, clientName: client.name || null, appointmentId: appointmentId || null, tokens: toks };
+  if (client.phone && resolveMessagePolicy(tenant, 'fee_charged', 'sms').enabled) await sendNotification(db, { ...base, channel: 'sms', to: client.phone, text: ours } as any);
+  if (client.email && resolveMessagePolicy(tenant, 'fee_charged', 'email').enabled) { const { brandedEmailHtml } = await import('@/lib/email-template');
+    await sendNotification(db, { ...base, channel: 'email', to: client.email, subject: renderMessage(def.defaultSubject, toks), text: ours,
+      html: brandedEmailHtml({ studioName: studio, title: 'A fee has been charged to your card', bodyLines: [...ours.split(/\n{2,}/), 'Kind regards,', studio] } as any) } as any); }
 }

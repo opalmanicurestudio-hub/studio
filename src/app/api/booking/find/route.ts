@@ -14,7 +14,7 @@ import { linkOrigin } from '@/lib/app-origin';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { privacyOf } from '@/lib/health-privacy';
 import { usPhone } from '@/lib/us-phone';
-import { MESSAGE_KINDS, resolveMessagePolicy, renderMessage } from '@/lib/message-policy';
+import { resolveMessage } from '@/lib/message-policy';
 import { sendNotification } from '@/lib/notify';
 import { brandedEmailHtml } from '@/lib/email-template';
 
@@ -94,13 +94,12 @@ async function sendLinks(tenantId: string, to: { email?: string; d10?: string },
     const named = String([...ids.values()][0]?.name || '').trim().split(/\s+/)[0].replace(/[^\p{L}\p{M}'-]/gu, '').slice(0, 40);
     const first = named ? named[0].toUpperCase() + named.slice(1) : 'there';
     const tokens = { client_first: first, visits: lines.join('\n'), studio: t.name || 'us' };
-    const def: any = (MESSAGE_KINDS as any[]).find((k) => k.id === 'find_booking') || {};
     const channel = to.email ? 'email' : 'sms';
-    const p: any = resolveMessagePolicy(t, 'find_booking', channel);
-    const body = renderMessage(p.body || def.defaultBody || '', tokens);
+    const m = resolveMessage(t, 'find_booking', tokens, channel);   // their wording or ours, filled in (Settings, Messages); it can't be switched off
+    const body = m.body; const said = { tokens, wordingDone: true, ...(m.ownWordingSkipped ? { ownWordingSkipped: m.ownWordingSkipped } : {}) };
     const clientId = [...ids.keys()][0];
-    if (channel === 'sms') await sendNotification(db, { tenantId, channel, to: `+1${to.d10}`, kind: 'find_booking', tokens, essential: true, clientId, clientName: first, text: body } as any);
-    else { const subject = renderMessage(p.subject || def.defaultSubject || 'Your visits', tokens);
-      await sendNotification(db, { tenantId, channel, to: to.email, kind: 'find_booking', tokens, essential: true, clientId, clientName: first, subject, text: body, html: brandedEmailHtml({ studioName: t.name || 'The studio', title: subject, bodyHtml: linkedHtml(body) } as any) } as any); }
+    if (channel === 'sms') await sendNotification(db, { tenantId, channel, to: `+1${to.d10}`, kind: 'find_booking', ...said, essential: true, clientId, clientName: first, text: body } as any);
+    else { const subject = m.subject || 'Your visits';
+      await sendNotification(db, { tenantId, channel, to: to.email, kind: 'find_booking', ...said, essential: true, clientId, clientName: first, subject, text: body, html: brandedEmailHtml({ studioName: t.name || 'The studio', title: subject, bodyHtml: linkedHtml(body) } as any) } as any); }
   } catch (e: any) { console.error('[booking/find]', tenantId, e?.message || e); }
 }

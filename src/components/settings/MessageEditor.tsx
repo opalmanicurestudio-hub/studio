@@ -111,7 +111,7 @@ export function MessageEditor({ kindId, saved, studio, canEdit, onSave, onClose 
               <p className="m-0 mt-3 text-[12px]" style={{ color: muted }}>The email wears your business’s look, with a button for the link.</p>
             </div>
           )}
-          <p className="m-0 mt-3 text-[12.5px]" style={{ color: muted }}>Example details, filled in as they’d be for {ex.name}. Some messages add a little of their own around these words, like a code or a button. Changes apply to messages from now on.</p>
+          <p className="m-0 mt-3 text-[12.5px]" style={{ color: muted }}>Example details, filled in as they’d be for {ex.name}. Some messages add a little of their own around these words, like a button or a line asking them to confirm. If one goes out without a detail your wording uses, it goes in our wording instead, so it never has a gap. Changes apply to messages from now on.</p>
         </section>)}
     </div>
   );

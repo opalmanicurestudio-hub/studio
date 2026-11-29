@@ -388,7 +388,7 @@ export async function POST(req: NextRequest) {
       const er = await sendNotification(db, {
         tenantId, channel: 'email', to: email,
         subject: msg.subject,
-        html, kind: accepted ? 'request_accepted' : 'request_declined',
+        html, kind: accepted ? 'request_accepted' : 'request_declined', wordingDone: true, ...(msg.ownWordingSkipped ? { ownWordingSkipped: msg.ownWordingSkipped } : {}),
         appointmentId, clientId: apt.clientId || null, clientName: apt.clientName || null,
       });
       sendStatus.emailSent = !!er.ok;
@@ -398,7 +398,7 @@ export async function POST(req: NextRequest) {
       const sr = await sendNotification(db, {
         tenantId, channel: 'sms', to: phone,
         text: tidyBody(smsMsg.body),
-        kind: accepted ? 'request_accepted' : 'request_declined',
+        kind: accepted ? 'request_accepted' : 'request_declined', wordingDone: true, ...(smsMsg.ownWordingSkipped ? { ownWordingSkipped: smsMsg.ownWordingSkipped } : {}),
         appointmentId, clientId: apt.clientId || null, clientName: apt.clientName || null,
       });
       sendStatus.smsSent = !!sr.ok;

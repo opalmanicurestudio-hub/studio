@@ -1426,7 +1426,7 @@ export async function POST(req: NextRequest) {
                   bodyLines: tidyBody(sMsg.body).split('\n\n'),
                   cta: { label: 'Open the queue', url: queueUrl },
                 }),
-                kind: 'staff_new_request',
+                kind: 'staff_new_request', wordingDone: true, ...(sMsg.ownWordingSkipped ? { ownWordingSkipped: sMsg.ownWordingSkipped } : {}),
                 appointmentId: r.aptId, recipientType: 'staff', recipientName: 'Studio',
               });
             }
@@ -1435,7 +1435,7 @@ export async function POST(req: NextRequest) {
               await sendNotification(db, {
                 tenantId, channel: 'sms', to: ownerPhone,
                 text: tidyBody(sSms.body),
-                kind: 'staff_new_request',
+                kind: 'staff_new_request', wordingDone: true, ...(sSms.ownWordingSkipped ? { ownWordingSkipped: sSms.ownWordingSkipped } : {}),
                 appointmentId: r.aptId, recipientType: 'staff', recipientName: 'Studio',
               });
             }

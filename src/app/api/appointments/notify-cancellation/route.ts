@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
       });
       const er = await sendNotification(db, {
         tenantId, channel: 'email', to: email,
-        subject: msg.subject, html, kind,
+        subject: msg.subject, html, kind, wordingDone: true, ...(msg.ownWordingSkipped ? { ownWordingSkipped: msg.ownWordingSkipped } : {}),
         appointmentId, clientId: apt.clientId || null, clientName: apt.clientName || null,
         recipientType: 'client', recipientId: apt.clientId || null, recipientName: apt.clientName || null,
       });
@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
     if (smsMsg.send && phone) {
       const sr = await sendNotification(db, {
         tenantId, channel: 'sms', to: phone,
-        text: tidyBody(smsMsg.body), kind,
+        text: tidyBody(smsMsg.body), kind, wordingDone: true, ...(smsMsg.ownWordingSkipped ? { ownWordingSkipped: smsMsg.ownWordingSkipped } : {}),
         appointmentId, clientId: apt.clientId || null, clientName: apt.clientName || null,
         recipientType: 'client', recipientId: apt.clientId || null, recipientName: apt.clientName || null,
       });

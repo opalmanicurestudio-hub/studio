@@ -937,6 +937,28 @@ export function renderMessage(template: string, tokens: Record<string, string | 
   }).replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+/** The business's own wording with this message's details filled in (design board N, part two: every message sends
+ *  what Settings shows). When the wording uses a detail this message didn't bring (or leaves one it can't do without
+ *  empty), nothing is filled in and `missing` names them: the message goes out in our wording instead, never with a
+ *  hole where the time or the amount should be. lib/notify and lib/sms use it for every message they send. */
+export function fillCustom(
+  kind: string, wording: { body: string; subject?: string | null },
+  tokens: Record<string, string | number | null | undefined>,
+): { ok: true; body: string; subject: string } | { ok: false; missing: string[] } {
+  const def = MESSAGE_KIND_BY_ID[kind];
+  const body = String(wording.body || ''), subject = String(wording.subject || '');
+  const used = new Set<string>(); const re = /\{\{\s*([a-z0-9_]+)\s*\}\}/gi; let m: RegExpExecArray | null;
+  for (const t of [body, subject]) { re.lastIndex = 0; while ((m = re.exec(t))) used.add(String(m[1]).toLowerCase()); }
+  const missing: string[] = [];
+  for (const name of used) {
+    const v = tokens[name];
+    const needed = !!def && def.requiredTokens.includes(`{{${name}}}`);
+    if (v === undefined || v === null || (needed && !String(v).trim())) missing.push(`{{${name}}}`);
+  }
+  if (missing.length) return { ok: false, missing };
+  return { ok: true, body: tidyBody(renderMessage(body, tokens)), subject: subject ? renderMessage(subject, tokens) : '' };
+}
+
 /** Edit-time validation for the settings screen. */
 export function validateOverride(kind: string, body: string): { ok: boolean; error?: string } {
   const def = MESSAGE_KIND_BY_ID[kind];
@@ -1162,6 +1184,8 @@ export interface ResolvedMessage {
   /** True when the owner wrote this wording; false = the shipped default. */
   custom: boolean;
   timing: MessageTimingConfig;
+  /** The owner's wording needed these details, which this message didn't have, so ours went out (fillCustom). */
+  ownWordingSkipped?: string[];
 }
 
 /**
@@ -1181,15 +1205,21 @@ export function resolveMessage(
   if (!def) {
     return { send: policy.enabled, reason: 'unknown kind', subject: '', body: '', custom: false, timing };
   }
-  const subjectTpl = policy.subject || def.defaultSubject;
-  const bodyTpl = policy.custom && policy.body ? policy.body : def.defaultBody;
+  // The owner's wording, filled in, only when every detail it uses is here (fillCustom); otherwise ours, said in full.
+  const own = policy.custom && policy.body ? fillCustom(kind, { body: policy.body, subject: policy.subject }, tokens) : null;
+  if (own && own.ok) {
+    return { send: policy.enabled, reason: 'ok', subject: own.subject || renderMessage(def.defaultSubject, tokens), body: own.body, custom: true, timing };
+  }
+  // (A subject of their own with our words: kept when its details are here too.)
+  const ownSubject = !own && policy.subject ? fillCustom(kind, { body: '', subject: policy.subject }, tokens) : null;
   return {
     send: policy.enabled,
-    reason: policy.overrideRejected || 'ok',
-    subject: renderMessage(subjectTpl, tokens),
-    body: renderMessage(bodyTpl, tokens),
-    custom: policy.custom,
+    reason: policy.overrideRejected || (own && !own.ok ? `Your wording needs ${own.missing.join(', ')}, which this message doesn’t have, so ours went out.` : 'ok'),
+    subject: ownSubject && ownSubject.ok && ownSubject.subject ? ownSubject.subject : renderMessage(def.defaultSubject, tokens),
+    body: renderMessage(def.defaultBody, tokens),
+    custom: false,
     timing,
+    ...(own && !own.ok ? { ownWordingSkipped: own.missing } : {}),
   };
 }
 
