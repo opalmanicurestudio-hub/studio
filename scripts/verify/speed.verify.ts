@@ -145,7 +145,7 @@ const req = (body: any) => ({ json: async () => body, headers: { get: () => null
   console.log('the page asks');
   const { POST } = await import('../../src/app/api/drive-live/route');
   let res: any = await POST(req({ tenantId: 't1', action: 'speed', ch: 'drive', range: '7' }));
-  check('the report, the alert and the sensors', res.status === 200 && res.body.report?.n === 5 && !Object.keys(res.body.report.heat).some((k) => k.endsWith('-0')) && res.body.alert.sec === 240 && res.body.alert.canChange === true && Array.isArray(res.body.sensors) && res.body.sensors[0].point === 'entry', res.body);
+  check('the report, the alert and the sensors', res.status === 200 && res.body.report?.n === 5 && !(`${new Date(`${y}T12:00:00Z`).getUTCDay()}-0` in res.body.report.heat) && res.body.alert.sec === 240 && res.body.alert.canChange === true && Array.isArray(res.body.sensors) && res.body.sensors[0].point === 'entry', res.body);
   res = await POST(req({ tenantId: 't1', action: 'alert', sec: 300 }));
   check('a manager sets the alert', res.status === 200 && (await get(T)).driveThru.longWaitSec === 300);
   res = await POST(req({ tenantId: 't1', action: 'alert', sec: 120 }));

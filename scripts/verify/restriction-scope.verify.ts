@@ -9,6 +9,8 @@ import path from 'path';
 import { makeDb, check, failures } from './fake-db';
 
 const NOW = Date.parse('2026-11-28T15:00:00Z');
+// (A try is noted under the business’s own day when it happens, read off the real clock.)
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const T = 'tenants/t1';
 const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', p), 'utf8');
 const mgr = { uid: 'u1', name: 'Alex', isManager: true };
@@ -71,9 +73,9 @@ async function setup(tenant: any = TENANT) {
   check('someone else goes ahead', (await S.restrictedFor(db, 't1', { email: 'ana@example.com', phone: '5550109999' }, 'shop')) === null);
   const no = await S.declineIfRestricted(db, 't1', TENANT, { email: 'rob@example.com', name: 'Robert V.' }, 'tables');
   check('declined with the professional words and the business’s number', no === 'We’re sorry, we’re unable to complete this reservation online. Please contact us directly at (555) 010-2200.');
-  const own: any = (await db.doc(`${T}/notifications/offboard_try_rob_2026-11-28_own`).get()).data();
+  const own: any = (await db.doc(`${T}/notifications/offboard_try_rob_${DAY}_own`).get()).data();
   check('the owner is told, once a day, in plain words that never give the reason', !!own && own.message === 'Someone using Rob Vance’s email address tried to reserve a table online as Robert V. Rob is not to be booked, and this also applies to table reservations, so it was declined online and they were asked to contact you. If this is a different person, you can help them directly.');
-  check('the front desk isn’t told about a Not to be booked attempt', !(await db.doc(`${T}/notifications/offboard_try_rob_2026-11-28_desk`).get()).exists);
+  check('the front desk isn’t told about a Not to be booked attempt', !(await db.doc(`${T}/notifications/offboard_try_rob_${DAY}_desk`).get()).exists);
   check('someone not restricted goes ahead with nothing said', (await S.declineIfRestricted(db, 't1', TENANT, { email: 'ana@example.com' }, 'shop')) === null);
 
   console.log('The shop’s own flag');

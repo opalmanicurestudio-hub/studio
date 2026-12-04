@@ -106,10 +106,11 @@ const tx = async () => (await db.collection(`${T}/transactions`).get()).docs.map
   check('nothing due: nothing charged', run.charged === 0 && intents.length === n0);
   // A month on (a day other than today's, whose month was charged as it was added).
   const due = addDays(today, -5);
-  await db.doc(`${T}/renters/r1`).set({ addOns: { swaps: { nextBillOn: due, paidThrough: due } } }, { merge: true });
+  // (Its bill day is the day it falls on, as a real one's always is: billed on the 28th, it's billed on the 28th.)
+  await db.doc(`${T}/renters/r1`).set({ addOns: { swaps: { nextBillOn: due, paidThrough: due, billDay: Number(due.slice(8)) } } }, { merge: true });
   run = await B.billRenterAddOns(db, 't1', tenant0, { stripe });
   const r2 = (await get(`${T}/renters/r1`)).addOns.swaps;
-  const end2 = B.monthOn(due, Number(today.slice(8)));
+  const end2 = B.monthOn(due, Number(due.slice(8)));
   check('a month due is charged, once, and moves on a month, on the day it was added', run.charged === 1 && intents.length === n0 + 1 && r2.nextBillOn === end2 && r2.paidThrough === end2, { run, r2 });
   check('the month already charged (the day it was added) is never charged again', (await B.chargeAddOn(db, 't1', tenant0, 'r1', 'swaps', { stripe })).result === 'skipped');
   run = await B.billRenterAddOns(db, 't1', tenant0, { stripe });
