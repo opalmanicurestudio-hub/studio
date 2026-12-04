@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { receiptCall } from '@/lib/receipt-client';
 import { renderHtml, type PrintDoc } from '@/lib/printing';
 import { PRINT_FONT_HREF, PRINT_FONT_STACK } from '@/lib/print-style';
+import { cantPrintHere, printedHere, printSlot, type PrintSlot } from '@/lib/print-here';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', SOFT = '#f5f5f7', GREEN = '#1f7a4d', AMBER = '#b45309';
 const GREEN_TINT = '#ecf6f0', AMBER_TINT = '#fff7ed';
@@ -26,17 +27,11 @@ export type ReceiptSetup = { after: 'ask' | 'print' | 'none'; printers: { id: st
 export const RECEIPT_PRINTER_KEY = 'cf.receipt.printer';
 export const savedReceiptPrinter = () => { try { return localStorage.getItem(RECEIPT_PRINTER_KEY) || ''; } catch { return ''; } };
 
-/** The slip in this device's own print dialog (a hidden frame, so no pop-up has to be allowed). */
-export function printHere(doc: PrintDoc): boolean {
-  try {
-    const f = document.createElement('iframe'); f.setAttribute('aria-hidden', 'true'); f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
-    document.body.appendChild(f);
-    const w = f.contentWindow; if (!w) { f.remove(); return false; }
-    w.document.open(); w.document.write(renderHtml(doc, { font: PRINT_FONT_STACK, fontHref: PRINT_FONT_HREF })); w.document.close();
-    const go = () => { try { w.focus(); w.print(); } catch { /* this device can't print */ } setTimeout(() => f.remove(), 1500); };
-    const fonts = (w.document as any).fonts; if (fonts?.ready) fonts.ready.then(go, go); else setTimeout(go, 300);
-    return true;
-  } catch { return false; }
+/** The slip in this device's own print dialog: a hidden frame on a computer; on a phone, shown over the screen to print
+ *  (lib/print-here), since a phone won't print from a hidden frame. */
+export function printHere(doc: PrintDoc, slot?: PrintSlot): boolean {
+  const html = renderHtml(doc, { font: PRINT_FONT_STACK, fontHref: PRINT_FONT_HREF });
+  return (slot || printSlot('Receipt')).write(html);
 }
 
 /** How a screen asks about a receipt: signed in (api/receipts), or a lane screen with its own key (api/counter
@@ -45,13 +40,14 @@ export type ReceiptCall = (body: { action: 'link' | 'print' | 'drawer' | 'send';
 export const deskCall = (tenantId: string, receiptId: string): ReceiptCall => (x) => receiptCall({ tenantId, receiptId, ...x });
 
 /** Prints a receipt: on the receipt printer picked (or the only one), or here when there's none. The words to show. */
-export async function printReceipt(call: ReceiptCall, o: { printerId?: string | null; drawer?: boolean } = {}): Promise<{ ok: boolean; text: string; drawer?: boolean }> {
-  const r: any = await call({ action: 'print', ...(o.printerId ? { printerId: o.printerId } : {}), ...(o.drawer ? { drawer: true } : {}) });
-  if (!r?.ok) return { ok: false, text: r?.error || 'The receipt didn’t print. Try again.' };
+export async function printReceipt(call: ReceiptCall, o: { printerId?: string | null; drawer?: boolean; slot?: PrintSlot } = {}): Promise<{ ok: boolean; text: string; drawer?: boolean }> {
+  const r: any = await call({ action: 'print', ...(o.printerId ? { printerId: o.printerId } : {}), ...(o.drawer ? { drawer: true } : {}) }).catch(() => null);
+  if (!r?.ok) { o.slot?.cancel(); return { ok: false, text: r?.error || 'The receipt didn’t print. Try again.' }; }
   const drawer = r.drawer === true; const opened = drawer ? ' The drawer opened.' : '';
-  if (r.printer) return { ok: true, text: `Printing on ${r.printer}.${opened}`, drawer };
-  if (r.doc && printHere(r.doc)) return { ok: true, text: `It opened in this device’s print dialog.${opened}`, drawer };
-  return { ok: false, text: `This device couldn’t open its print dialog. Text or email it instead.${opened}`, drawer };
+  if (r.printer) { o.slot?.cancel(); return { ok: true, text: `Printing on ${r.printer}.${opened}`, drawer }; }
+  if (r.doc && printHere(r.doc, o.slot)) return { ok: true, text: `${printedHere()}${opened}`, drawer };
+  o.slot?.cancel();
+  return { ok: false, text: `${cantPrintHere()} Or text or email it instead.${opened}`, drawer };
 }
 
 type Props = {
@@ -84,8 +80,10 @@ export function ReceiptAsk({ tenantId, receiptId, title, cash, change, setup, la
   const say = (text: string, tone: 'good' | 'warn') => setMsg({ text, tone });
   const print = async (withDrawer: boolean) => {
     if (printers.length > 1 && !printer) { say('Pick this screen’s receipt printer first.', 'warn'); return; }
+    // (No receipt printer here: the slip prints on this device, lib/print-here.)
+    const slot = printer ? undefined : printSlot('Receipt');
     setBusy('print');
-    const r = await printReceipt(ask, { printerId: printer?.id || null, drawer: withDrawer && !drawerOpened.current });
+    const r = await printReceipt(ask, { printerId: printer?.id || null, drawer: withDrawer && !drawerOpened.current, slot });
     setBusy(null); if (r.drawer) drawerOpened.current = true;
     if (r.ok) setDone(true);
     say(r.text, r.ok ? 'good' : 'warn');

@@ -52,6 +52,7 @@ import { DrawerSheet } from '@/components/pos/DrawerMove';
 import { compWords } from '@/lib/counter-comp';
 import { useWedgeScanner } from '@/lib/use-wedge-scanner';
 import { BagLabelsSheet, BagScanSheet, printLabelsHere, scanReplyOf, type BagWait } from '@/components/drive-thru/BagSheets';
+import { cantPrintHere, printSlot } from '@/lib/print-here';
 
 /** Signed in on a device with no screen key: the location picked in the app (lib/here-server), with more than one. */
 const hereAsked = () => { try { const v = localStorage.getItem('selectedLocationId'); return v ? { locationId: v } : {}; } catch { return {}; } };
@@ -766,10 +767,12 @@ export default function DriveThru() {
   };
   const printBags = async (count: number, where: 'here' | 'printer') => {
     if (!labelsFor) return 'Pick the car again.';
+    // (Printed on this device: a computer's print dialog, or on a phone the labels on screen to print, lib/print-here.)
+    const slot = where === 'here' ? printSlot('Bag labels') : undefined;
     const { d } = await post({ action: 'bags', carId: labelsFor.carId, orderId: labelsFor.orderId, count, here: where === 'here' }).catch(() => ({ d: { ok: false, error: 'No connection. Try again.' } as any }));
-    if (!d.ok) return d.error || 'That didn’t print. Try again.';
-    if (where === 'here' && !(await printLabelsHere(d.labels || []))) return 'This device couldn’t open its print dialog.';
-    setNotice({ text: where === 'here' ? `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} sent to this device’s printer.` : `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} printing on ${d.printer}.`, tone: 'good' });
+    if (!d.ok) { slot?.cancel(); return d.error || 'That didn’t print. Try again.'; }
+    if (where === 'here' && !(await printLabelsHere(d.labels || [], slot))) return cantPrintHere();
+    setNotice({ text: where === 'here' ? `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} ready to print on this device.` : `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} printing on ${d.printer}.`, tone: 'good' });
     acted.current++; load(); return null;
   };
   // Handed over with an allergy the kitchen hasn't noted: refused; a manager can hand it over with their PIN (kept on record).

@@ -51,6 +51,7 @@ import { compWords } from '@/lib/counter-comp';
 import { useWedgeScanner } from '@/lib/use-wedge-scanner';
 import { RegisterTiles } from '@/components/pos/RegisterTiles';
 import { BagLabelsSheet, BagScanSheet, printLabelsHere, scanReplyOf, type BagWait } from '@/components/drive-thru/BagSheets';
+import { cantPrintHere, printSlot } from '@/lib/print-here';
 import { priceOf, type TileSetup } from '@/lib/register-tiles';
 
 /** A delivery app's order, sent (lib/app-orders): which app, the code it shows, and when its courier gets here. */
@@ -331,10 +332,12 @@ export default function CounterPage() {
   };
   const printBags = async (count: number, where: 'here' | 'printer') => {
     if (!labelsFor) return 'Pick the order again.';
+    // (Printed on this device: a computer's print dialog, or on a phone the labels on screen to print, lib/print-here.)
+    const slot = where === 'here' ? printSlot('Bag labels') : undefined;
     const d = await post({ action: 'bags', carId: labelsFor.carId, orderId: labelsFor.orderId, count, here: where === 'here' }).catch(() => ({ ok: false, error: 'No connection. Try again.' }));
-    if (!d.ok) return d.error || 'That didn’t print. Try again.';
-    if (where === 'here' && !(await printLabelsHere(d.labels || []))) return 'This device couldn’t open its print dialog.';
-    setNotice({ text: where === 'here' ? `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} sent to this device’s printer.` : `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} printing on ${d.printer}.`, tone: 'good' });
+    if (!d.ok) { slot?.cancel(); return d.error || 'That didn’t print. Try again.'; }
+    if (where === 'here' && !(await printLabelsHere(d.labels || [], slot))) return cantPrintHere();
+    setNotice({ text: where === 'here' ? `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} ready to print on this device.` : `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} printing on ${d.printer}.`, tone: 'good' });
     acted.current++; void load(); return null;
   };
   const allergyPinCheck = async (pin: string) => {

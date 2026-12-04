@@ -29,6 +29,7 @@ import { HandoverSheet } from './HandoverSheet';
 import { HereCard } from './PickupsScreen';
 import { useArrivalAlerts } from './use-arrival-alerts';
 import { BagLabelsSheet, BagScanSheet, printLabelsHere, scanReplyOf, type BagWait } from '@/components/drive-thru/BagSheets';
+import { cantPrintHere, printSlot } from '@/lib/print-here';
 import { atHere } from '@/lib/business-locations';
 
 /** With more than one location, the one picked in the app (lib/here-server). */
@@ -153,10 +154,12 @@ export function CurbsideScreen() {
   };
   const printBags = async (count: number, where: 'here' | 'printer') => {
     if (!labelsFor) return 'Pick the order again.';
+    // (Printed on this device: a computer's print dialog, or on a phone the labels on screen to print, lib/print-here.)
+    const slot = where === 'here' ? printSlot('Bag labels') : undefined;
     const d = await curb({ action: 'bags', orderId: labelsFor.id, count, here: where === 'here' });
-    if (!d.ok) return d.error || 'That didn’t print. Try again.';
-    if (where === 'here' && !(await printLabelsHere(d.labels || []))) return 'This device couldn’t open its print dialog.';
-    setToast(where === 'here' ? `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} sent to this device’s printer.` : `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} printing on ${d.printer}.`);
+    if (!d.ok) { slot?.cancel(); return d.error || 'That didn’t print. Try again.'; }
+    if (where === 'here' && !(await printLabelsHere(d.labels || [], slot))) return cantPrintHere();
+    setToast(where === 'here' ? `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} ready to print on this device.` : `${labelsFor.number}: ${d.count === 1 ? 'its label' : `${d.count} bag labels`} printing on ${d.printer}.`);
     void loadCafe(); return null;
   };
 

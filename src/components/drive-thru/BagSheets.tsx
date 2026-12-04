@@ -16,6 +16,7 @@ import { Check } from 'lucide-react';
 import { ScanGate } from '@/components/retail/ScanGate';
 import { esc, PRINT_FONT_HREF, PRINT_FONT_STACK } from '@/lib/print-style';
 import { initialOf } from '@/lib/printing';
+import { printSlot, type PrintSlot } from '@/lib/print-here';
 import { bagName, MAX_FOOD_BAGS, SKIP_REASONS, type BagLabel } from '@/lib/food-bags';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', SOFT = '#f5f5f7', GREEN = '#1f7a4d', GREEN_TINT = '#ecf6f0', AMBER = '#b45309', AMBER_TINT = '#fff7ed';
@@ -227,9 +228,10 @@ export function BagLabelsSheet({ number, start, printer, onPrint, onClose }: {
 }
 
 /** The labels through this device's own print dialog (a label or receipt printer set up on it): one to a page, each
- *  with its code to scan. False when it couldn't open. */
-export async function printLabelsHere(labels: BagLabel[]): Promise<boolean> {
-  if (typeof document === 'undefined' || !labels.length) return false;
+ *  with its code to scan. False when it couldn't open. A computer prints from a hidden frame; a phone shows the labels
+ *  over the screen to print (lib/print-here), since it won't print from a hidden frame. */
+export async function printLabelsHere(labels: BagLabel[], slot?: PrintSlot): Promise<boolean> {
+  if (typeof document === 'undefined' || !labels.length) { slot?.cancel(); return false; }
   const qr = await Promise.all(labels.map((l) => (l.code ? QRCode.toDataURL(l.code, { margin: 0, width: 220, errorCorrectionLevel: 'M' }).catch(() => '') : Promise.resolve(''))));
   // (In the app's look, as a printer's picture is: lib/print-picture. Black and white only.)
   const tile = (c: string) => `<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#000;color:#fff;font-weight:800;font-size:12px">${esc(c)}</span>`;
@@ -243,11 +245,5 @@ ${l.items.map((it) => `<div style="display:flex;gap:10px;font-size:15px;font-wei
 ${l.extras ? `<div style="border-top:1.5px solid #000;margin:8px 0 6px"></div><div style="font-size:14px;font-weight:700">Add: ${esc(l.extras)}</div>` : ''}
 ${l.allergy ? `<div style="background:#000;color:#fff;font-weight:700;padding:5px 9px;margin-top:8px;border-radius:8px;font-size:13px">${esc(l.allergy)}</div>` : ''}</section>`;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bag labels</title><link href="${PRINT_FONT_HREF}" rel="stylesheet"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:${PRINT_FONT_STACK};width:72mm;color:#000;background:#fff;line-height:1.35}@media print{@page{margin:0;size:80mm auto}body{width:80mm}}</style></head><body>${labels.map(one).join('')}</body></html>`;
-  const f = document.createElement('iframe'); f.setAttribute('aria-hidden', 'true'); f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
-  document.body.appendChild(f);
-  const w = f.contentWindow; if (!w) { f.remove(); return false; }
-  w.document.open(); w.document.write(html); w.document.close();
-  const go = () => { try { w.focus(); w.print(); } catch { /* the device can't print */ } setTimeout(() => f.remove(), 2000); };
-  const fonts = (w.document as any).fonts; if (fonts?.ready) fonts.ready.then(go, go); else setTimeout(go, 300);
-  return true;
+  return (slot || printSlot('Bag labels')).write(html);
 }

@@ -202,7 +202,7 @@ const order = (x: any = {}) => ({ number: 'C14', channel: 'counter', status: 'se
   check('ReceiptAsk: Print, Text, Email, No receipt (Done once one went)', /'Printing…' : 'Print'/.test(ask) && />Text<\/button>/.test(ask) && />Email<\/button>/.test(ask) && ask.includes("{done || later ? 'Done' : 'No receipt'}"));
   check('…“Print one” prints by itself on this screen’s printer; otherwise a cash sale just opens the drawer', ask.includes("if (setup.after === 'print' && printer) void print(cash);") && ask.includes('else if (cash && setup.drawer) void openDrawer();') && ask.includes('if (later || !auto || started.current || !setup) return;'));
   check('…several receipt printers: this screen picks its own, kept on it', ask.includes('aria-label="Receipt printer"') && ask.includes('localStorage.setItem(RECEIPT_PRINTER_KEY, id)') && ask.includes('Pick this screen’s receipt printer first.'));
-  check('…no networked printer: this device’s print dialog with the same slip', ask.includes('if (r.doc && printHere(r.doc))') && ask.includes("w.document.write(renderHtml(doc, { font: PRINT_FONT_STACK, fontHref: PRINT_FONT_HREF }))"));
+  check('…no networked printer: this device’s print dialog with the same slip', ask.includes('if (r.doc && printHere(r.doc, o.slot))') && ask.includes("const html = renderHtml(doc, { font: PRINT_FONT_STACK, fontHref: PRINT_FONT_HREF });") && ask.includes("return (slot || printSlot('Receipt')).write(html);"));
   check('…text and email send the private link', ask.includes("await ask({ action: 'send', channel: way, to: to.trim() })") && ask.includes('It sends a private link to the full receipt.'));
   const page = src('src/app/(app)/counter/page.tsx');
   check('…paid already (asked again): nothing prints or opens by itself', ask.includes('if (later || !auto || started.current || !setup) return;') && page.includes('auto={slip.auto !== false}'));
@@ -211,7 +211,7 @@ const order = (x: any = {}) => ({ number: 'C14', channel: 'counter', status: 'se
   check('…shown above the order, with the lane’s setting', page.includes('<ReceiptAsk key={`${slip.orderId}${slip.later ? \'-later\' : \'\'}`} tenantId={tenantId} receiptId={`co_${slip.orderId}`}') && page.includes('setup={lane?.receipt || null}'));
   check('…Waiting: Receipt again (not an app’s order or a staff meal), nothing printed by itself', page.includes("{o && !o.app?.code && o.paidAt && !o.staffMeal && <button") && page.includes('later: true })} className'));
   const ts = src('src/components/pos/desk/TodaysSales.tsx');
-  check('Today’s sales: Print on this screen’s receipt printer; a counter sale isn’t voided there', ts.includes("printReceipt(deskCall(tenantId, String(r.id)), { printerId: savedReceiptPrinter() || null })") && ts.includes("x.source === 'counter' && <p") && ts.includes("x.source === 'planner' || x.source === 'counter')"));
+  check('Today’s sales: Print on this screen’s receipt printer; a counter sale isn’t voided there', ts.includes("const printerId = savedReceiptPrinter() || null;") && ts.includes("printReceipt(deskCall(tenantId, String(r.id)), { printerId, slot })") && ts.includes("x.source === 'counter' && <p") && ts.includes("x.source === 'planner' || x.source === 'counter')"));
   const rp = src('src/app/r/[tenantId]/[id]/page.tsx');
   check('the receipt page: the order and where', rp.includes("r.orderNumber && row('Order', `${r.channelName ? `${r.channelName} ` : ''}${r.orderNumber}`)"));
   const sp = src('src/app/(app)/settings/printers/page.tsx');
