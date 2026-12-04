@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
   if (who.actor.role === 'renter') return NextResponse.json({ ok: false, error: 'Renters don’t have studio shifts.' }, { status: 403 });
   const r = b.action === 'submit' ? await submitRequest(db, tenantId, who.actor, b)
     : b.action === 'consent' ? await consentToSwap(db, tenantId, who.actor, String(b.requestId || ''), b.agree === true)
-    : b.action === 'decide' ? await decideRequest(db, tenantId, who.actor, String(b.requestId || ''), b.approve === true, String(b.note || ''))
+    : b.action === 'decide' ? await decideRequest(db, tenantId, who.actor, String(b.requestId || ''), b.approve === true, String(b.note || ''), undefined, { clientsHandled: b.clientsHandled === true })
     : { ok: false as const, error: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : 400 });
 }

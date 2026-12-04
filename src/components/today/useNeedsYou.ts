@@ -17,6 +17,7 @@ import { payPost } from '@/components/pay/pay-client';
 import { isManagerRole, can } from '@/lib/permissions';
 import { PLAYBOOKS } from '@/lib/opportunities';
 import { repairItems } from '@/lib/maintenance-routing';
+import { dayOffItems, dayOffSendItems } from '@/lib/today-timeoff';
 import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, gapItems, strandedItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
 import { marksFor, isStartPage, type Claim, type Snooze, type DoneEntry, type DoneKind, type StartPage } from '@/lib/today-marks';
 import { cleanArrange, type Arrange } from '@/lib/today-arrange';
@@ -32,7 +33,7 @@ import { openCheckOf } from '@/lib/money-needs';
 import { ACTIVE_STAGES } from '@/lib/orders-view';
 import { moduleEnabled } from '@/lib/modules';
 import { busyOf, rushItem, rushOn } from '@/lib/today-rush';
-import { todayIn } from '@/lib/tenant-time';
+import { todayIn, startOfDay as startOfDayIn, addDays as addDaysTo } from '@/lib/tenant-time';
 import { useRush } from '@/components/today/useRush';
 import { useLabelFlagOrders } from '@/components/orders/use-label-flags';
 import { resolvePolicy } from '@/lib/booking-policies';
@@ -138,8 +139,12 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
   const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
   // Open problems (design board O): one gone unanswered, or with no one to fix it, comes to a manager. (The same query
   // as Today's Maintenance part, so one listener serves both.)
+  // A day off asked for (design board O): approved from Needs you, with the clients booked that day asked to choose.
+  const { data: dayOffs } = useCollection<any>(useMemoFirebase(() => (m ? col('shiftRequests', where('status', '==', 'pending'), limit(50)) : null), [firestore, tenantId, m]));
+  // (A day off approved from Today whose clients' choices haven't finished sending: it comes back to be sent again.)
+  const { data: dayOffSends } = useCollection<any>(useMemoFirebase(() => (m ? col('shiftRequests', where('clientsSend.state', 'in', ['due', 'sending']), limit(20)) : null), [firestore, tenantId, m]));
   const { data: problems } = useCollection<any>(useMemoFirebase(() => (m ? col('tickets', where('status', 'in', ['open', 'in_progress']), limit(100)) : null), [firestore, tenantId, m]));
-  return useMemo(() => ({ problems, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems]);
+  return useMemo(() => ({ problems, dayOffs, dayOffSends, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems, dayOffs, dayOffSends]);
 }
 
 /** Who you are here, today's visits, and everything that waits on you, with the buttons' work. `via` names the page in
@@ -231,6 +236,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...closeNightItem(night, shape, zone, now),
       // A problem gone unanswered, or one no one is set up for (design board O, lib/maintenance-routing).
       ...(isManager && fullAccount ? repairItems((w.problems || []) as any[], now, zone) : []),
+      ...(isManager && fullAccount ? dayOffItems((w.dayOffs || []) as any[], Object.fromEntries(((staff || []) as any[]).map((s) => [String(s.id), String(s.name || '')])), todayIn(zone, nowD)) : []),
+      ...(isManager && fullAccount ? dayOffSendItems((w.dayOffSends || []) as any[], Object.fromEntries(((staff || []) as any[]).map((s) => [String(s.id), String(s.name || '')])), todayIn(zone, nowD), now) : []),
       ...(quick && !rush.mode ? rushItem(busyOf(rush.data), shape.dayOf || todayIn(zone, nowD)) : []),
       // Still clocked in half an hour after closing: a manager can clock them out from here (asked first).
       ...(isManager && fullAccount && !screen ? stillClockedIn((staff || []) as any[], shape, zone, now, staffId || null) : []),
@@ -331,6 +338,30 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       // (Clocking yourself out isn't news for Done today; someone else, by name, is.)
       if (op.staffId !== staffId) logDone('clocked_out', op.name); return { ok: true };
     }
+    if (op.type === 'dayoff-approve' || op.type === 'dayoff-send') {
+      // Approved (api/shifts/request), then anyone booked with them that day is sent their choices, as a callout does
+      // (api/appointments/disruption): a new time, someone else at the same time, or cancel with no fee. A send that
+      // didn't finish comes back to Needs you (lib/today-timeoff dayOffSendItems) and runs only this second half.
+      const who = String(((staff || []) as any[]).find((s: any) => s.id === op.staffId)?.name || 'Their').split(/\s+/)[0];
+      const again = op.type === 'dayoff-send';
+      if (!again) {
+        const r1: any = await payPost('/api/shifts/request', { tenantId, action: 'decide', requestId: op.requestId, approve: true, clientsHandled: true }).catch(() => null);
+        if (!r1?.ok) return { ok: false, error: String(r1?.error || 'That didn’t go through. Try again from the requests page.') };
+        logDone('day_off', who);
+      }
+      const head = again ? '' : 'Approved. '; const later = 'It comes back to Needs you to send again in a few minutes, and anyone who already has their choices isn’t texted twice.';
+      const from = startOfDayIn(op.date, zone).toISOString(); const to = new Date(startOfDayIn(addDaysTo(op.date, 1), zone).getTime() - 1000).toISOString();
+      // (A day off, not a callout: one record for this request, visits still to come only, nobody already here, and
+      // sending again never texts anyone twice.)
+      const pre: any = await payPost('/api/appointments/disruption', { tenantId, action: 'preview', kind: 'callout', staffId: op.staffId, from, to, dayOffRequestId: op.requestId }).catch(() => null);
+      if (!pre?.ok) return { ok: again ? false : true, ...(again ? { error: 'Who’s booked that day couldn’t be checked. Try again.' } : { said: `${head}Who’s booked that day couldn’t be checked yet. ${later}`, warn: true }) };
+      const booked = Array.isArray(pre.affected) ? pre.affected.length : 0;
+      if (!booked) return { ok: true, said: `${head}No one is booked with ${who} that day.` };
+      const sent: any = await payPost('/api/appointments/disruption', { tenantId, action: 'notify', kind: 'callout', staffId: op.staffId, from, to, reason: 'other', dayOffRequestId: op.requestId }).catch(() => null);
+      if (!sent?.ok) return again ? { ok: false, error: sent?.code === 'sending' ? String(sent.error) : 'Sending their choices didn’t finish. Try again; anyone who already has them isn’t texted twice.' } : { ok: true, said: `Approved, but sending the ${booked === 1 ? 'client' : `${booked} clients`} booked that day their choices didn’t finish. ${later}`, warn: true };
+      const told = (Array.isArray(sent.affected) ? sent.affected : []).filter((e: any) => e?.notifiedAt).length;
+      return { ok: true, said: told === booked ? `${head}${told === 1 ? 'The client' : `All ${told} clients`} booked that day ${told === 1 ? 'has' : 'have'} their choices.` : `${head}${told} of ${booked} clients have their choices; the rest have no phone or email, so they’re on the call list.`, warn: told !== booked };
+    }
     if (op.type === 'gap-leave') {
       const r: any = await payPost('/api/tidy', { tenantId, action: 'decide', openingId: op.openingId, choice: 'leave' }); waitingData.reloadGaps();
       if (!r?.ok) { toast({ title: 'That didn’t go through', description: r?.error || 'Try again from Tidy my day.' }); return { ok: false, error: r?.error }; }
@@ -347,7 +378,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     if (r.kept === false && r.keptWhy) toast({ title: 'Not kept for next time', description: String(r.keptWhy) });
     toast({ title: r.via === 'none' ? 'Not sent' : 'Sent', description: r.via === 'none' ? said : `${said}.` });
     return { ok: true, said, warn: r.via === 'none' };
-  }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData, staffId]);
+  }, [tenantId, firestore, checkIn, toast, logDone, rawItems, appointments, waitingData, staffId, staff, zone]);
 
   return { rush: quick ? rush : null, shape, week, zone, tenantId, role, isManager, seesAll, solo, now, dayStart, dayEnd, staffId: (staffId || null) as string | null, visits, words, waitingData, rawItems, items, marks, marksData, marksCtx, justMe, setJustMe, bringBack, run, startPage: (marksData?.startPage || null) as StartPage | null, setStartPage, arrange: (marksData?.arrange || null) as Arrange | null, arrangeLoaded: !!marksData, setArrange };
 }

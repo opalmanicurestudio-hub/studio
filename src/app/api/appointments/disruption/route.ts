@@ -140,9 +140,25 @@ export async function POST(req: NextRequest) {
     toMs = Date.parse(b.to || (interruption.endDate ? `${interruption.endDate}T23:59:59` : new Date(Date.now() + 7 * 864e5).toISOString()));
   }
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return NextResponse.json({ ok: false, error: 'Check the dates.' }, { status: 400 });
+  // A PLANNED DAY OFF approved from Today (`dayOffRequestId`, lib/today-timeoff): the same choices as a callout, kept on
+  // one record for that request (sending again never texts anyone twice), with no extra block (the approved day off is
+  // the block), only for visits still to come, and never for someone already here.
+  // Only a real one: that provider's day off, approved, and the window is that day (taken from the request, not the
+  // caller). Anything else is an ordinary callout.
+  let planned: string | null = null; let plannedRef: any = null;
+  if (kind === 'callout' && typeof b.dayOffRequestId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.dayOffRequestId)) {
+    const rRef = db.doc(`${T}/shiftRequests/${b.dayOffRequestId}`); const req: any = (await rRef.get()).data();
+    if (req && req.type === 'day_off' && req.status === 'approved' && req.staffId === staffId && /^\d{4}-\d{2}-\d{2}$/.test(String(req.date || ''))) {
+      const { startOfDay: dayStart, addDays: dayAfter, tenantTimeZone } = await import('@/lib/tenant-time'); const zone = tenantTimeZone(tenant);
+      planned = String(b.dayOffRequestId); plannedRef = rRef;
+      fromMs = Math.max(dayStart(req.date, zone).getTime(), Date.now()); toMs = dayStart(dayAfter(req.date, 1), zone).getTime() - 1000;
+      if (toMs <= fromMs) toMs = fromMs + 1;
+    }
+  }
 
   const q = kind === 'callout' ? await db.collection(`${T}/appointments`).where('staffId', '==', staffId).get() : await db.collection(`${T}/appointments`).get();
   let appts = q.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) })).filter((a: any) => { const s = Date.parse(a.startTime); return Number.isFinite(s) && s >= fromMs && s <= toMs && ACTIVE.includes(String(a.status || '')); });
+  if (planned) appts = appts.filter((a: any) => !['checked_in', 'waiting'].includes(String(a.status || '')) && !['arrived', 'checked_in', 'in_service'].includes(String(a.checkInStatus || '')));
   if (kind === 'interruption' && (interruption.affectedBoothIds || []).length) {     // only the spaces it took out
     const leases = (await db.collection(`${T}/leases`).get()).docs.map((d: any) => d.data() as any);
     const staffDocs = (await db.collection(`${T}/staff`).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
@@ -161,14 +177,29 @@ export async function POST(req: NextRequest) {
       notifiedAt: null, outcome: 'pending' });
   }
   const hoursLost = kind === 'callout' ? Math.round(appts.reduce((m: number, a: any) => m + Math.max(0, Date.parse(a.endTime || a.startTime) - Date.parse(a.startTime)), 0) / 360000) / 10 : 0;
-  if (action === 'preview') return NextResponse.json({ ok: true, affected: entries, totals: disruptionTotals(entries), hoursLost });
+  if (action === 'preview') {
+    if (plannedRef && !entries.length) await plannedRef.set({ clientsSend: { state: 'done', at: new Date().toISOString(), booked: 0, told: 0 } }, { merge: true }).catch(() => null);
+    return NextResponse.json({ ok: true, affected: entries, totals: disruptionTotals(entries), hoursLost });
+  }
   if (action !== 'notify') return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 });
 
   // ── record + tell ──
   const nowIso = new Date().toISOString();
   const reason: CalloutReason = (['illness', 'transport', 'family', 'other'].includes(b.reason) ? b.reason : 'other') as CalloutReason;
   let ref: any; let id: string;
-  if (kind === 'callout') { ref = db.collection(`${T}/providerCallouts`).doc(); id = ref.id;
+  let toldBefore: Record<string, any> = {};
+  if (kind === 'callout' && planned) {
+    // One send at a time for a day off (two managers, or a retry while a slow one is still going): claimed first, and
+    // a claim older than a few minutes is taken as stopped. Then who was already told is read, so nobody hears twice.
+    const { SEND_STUCK_MS } = await import('@/lib/today-timeoff');
+    const claimed = await db.runTransaction(async (tx: any) => { const s: any = ((await tx.get(plannedRef)).data() || {}).clientsSend || {};
+      if (s.state === 'sending' && Date.now() - (Date.parse(String(s.at || '')) || 0) < SEND_STUCK_MS) return false;
+      tx.set(plannedRef, { clientsSend: { state: 'sending', at: nowIso } }, { merge: true }); return true; });
+    if (!claimed) return NextResponse.json({ ok: false, code: 'sending', error: 'Their choices are being sent right now. Check back in a few minutes.' }, { status: 409 });
+    ref = db.doc(`${T}/providerCallouts/dayoff_${planned}`); id = ref.id; const had: any = (await ref.get()).data();
+    toldBefore = had?.affected || {};
+    if (!had) await ref.set({ id, tenantId, staffId, staffName: staff.name || null, reason, planned: true, dayOffRequestId: planned, from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), reportedBy: auth.actor.name, reportedById: auth.actor.uid, createdAt: nowIso, hoursLost, affected: {} });
+  } else if (kind === 'callout') { ref = db.collection(`${T}/providerCallouts`).doc(); id = ref.id;
     await ref.set({ id, tenantId, staffId, staffName: staff.name || null, reason, from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), reportedBy: auth.actor.name, reportedById: auth.actor.uid, createdAt: nowIso, hoursLost, affected: {} });
     // Their calendar is blocked while they're out — nobody can book them online or at the desk.
     // Whole days → an approved day off; part days → a timed block. Both are what the booking engine checks.
@@ -193,13 +224,15 @@ export async function POST(req: NextRequest) {
   const movedRoom = new Set<string>(Array.isArray(b.movedRoomIds) ? b.movedRoomIds.map(String) : []);
   for (const en of entries) {
     const a = appts.find((x: any) => x.id === en.appointmentId);
+    // (Told already, on an earlier send for the same day off: kept as it was, never texted twice.)
+    if (toldBefore[en.appointmentId]?.notifiedAt) { Object.assign(en, toldBefore[en.appointmentId]); continue; }
     if (movedRoom.has(en.appointmentId)) {
       en.outcome = 'moved_room'; en.outcomeAt = nowIso; en.by = auth.actor.name;
       await logAuditAdmin(db, tenantId, { action: 'disruption.moved_room', targetType: 'appointment', targetId: en.appointmentId, summary: `${interruption?.title || 'Interruption'}: moved to another room — no change for the client`, actor }).catch(() => {});
       continue;
     }
     const mark = { disruption: { kind, id, cause, reasonLabel: disruptionReason(kind, cause, pFirst), at: nowIso, status: 'pending' } };
-    if (en.isRenterBooking && en.renterId) { (byRenter.get(en.renterId) || byRenter.set(en.renterId, []).get(en.renterId)!).push(en); en.notifiedAt = nowIso; await db.doc(`${T}/appointments/${en.appointmentId}`).set(mark, { merge: true }); continue; }
+    if (en.isRenterBooking && en.renterId) { (byRenter.get(en.renterId) || byRenter.set(en.renterId, []).get(en.renterId)!).push(en); en.notifiedAt = nowIso; await db.doc(`${T}/appointments/${en.appointmentId}`).set(mark, { merge: true }); if (planned) await ref.set({ affected: { [en.appointmentId]: en } }, { merge: true }); continue; }
     await db.doc(`${T}/appointments/${en.appointmentId}`).set(mark, { merge: true });
     if (a?.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${a.checkInToken}`).set(mark, { merge: true }).catch(() => {}), db.doc(`${T}/appointmentCheckIns/${a.checkInToken}`).set(mark, { merge: true }).catch(() => {})]);
     if (b.tell !== false) {
@@ -212,11 +245,11 @@ export async function POST(req: NextRequest) {
         let ok = false;
         if (email.includes('@')) ok = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: `An important update about your appointment with ${studio}`, kind: 'disruption', html: brandedEmailHtml({ studioName: studio, title: 'An update about your appointment', bodyLines: [msg, 'Kind regards,', studio], cta: link ? { label: 'View my options', url: link } : null }), appointmentId: en.appointmentId, clientId: a?.clientId || null, clientName: en.clientName } as any))?.ok || ok;
         if (phone) ok = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'disruption', text: `${msg}${link ? ` ${link}` : ''}`, appointmentId: en.appointmentId, clientId: a?.clientId || null, clientName: en.clientName } as any))?.ok || ok;
-        if (ok) { en.notifiedAt = nowIso; told++; }
+        if (ok) { en.notifiedAt = nowIso; told++; await ref.set({ affected: { [en.appointmentId]: en } }, { merge: true }); }
       } catch (e) { console.error('[disruption] send failed', e); }
     }
     await logAuditAdmin(db, tenantId, { action: 'disruption.affected', targetType: 'appointment', targetId: en.appointmentId,
-      summary: `${kind === 'callout' ? `Provider callout (${CALLOUT_REASON_LABEL[reason]})` : `Business interruption — ${interruption?.title || cause}`}: client ${en.notifiedAt ? 'told and asked to choose (new time or cancel, no fee)' : 'not messaged'}`, actor }).catch(() => {});
+      summary: `${kind === 'callout' ? (planned ? 'Approved day off' : `Provider callout (${CALLOUT_REASON_LABEL[reason]})`) : `Business interruption — ${interruption?.title || cause}`}: client ${en.notifiedAt ? 'told and asked to choose (new time or cancel, no fee)' : 'not messaged'}`, actor }).catch(() => {});
   }
   // Renters are told about THEIR bookings — their clients, their call.
   for (const [renterId, list] of Array.from(byRenter.entries())) {
@@ -231,6 +264,7 @@ export async function POST(req: NextRequest) {
   let choices: any = null;
   if (kind === 'callout' && staffId) { try { const { prepareChoices } = await import('@/lib/callout-choices'); choices = await prepareChoices(db, tenantId, { calloutId: id, staffId, toMs, now: Date.now() }); } catch (e) { console.error('[disruption] choices', e); } }
   await logAuditAdmin(db, tenantId, { action: 'disruption.recorded', targetType: kind === 'callout' ? 'staff' : 'interruption', targetId: kind === 'callout' ? String(staffId) : id,
-    summary: `${kind === 'callout' ? `${staff?.name || 'Provider'} called out (${CALLOUT_REASON_LABEL[reason]})` : `Interruption “${interruption?.title}”`} — ${entries.length} appointment${entries.length === 1 ? '' : 's'} affected, ${told} client${told === 1 ? '' : 's'} told, ${byRenter.size} renter${byRenter.size === 1 ? '' : 's'} told`, actor }).catch(() => {});
+    summary: `${kind === 'callout' ? (planned ? `${staff?.name || 'Provider'}’s day off approved` : `${staff?.name || 'Provider'} called out (${CALLOUT_REASON_LABEL[reason]})`) : `Interruption “${interruption?.title}”`} — ${entries.length} appointment${entries.length === 1 ? '' : 's'} affected, ${told} client${told === 1 ? '' : 's'} told, ${byRenter.size} renter${byRenter.size === 1 ? '' : 's'} told`, actor }).catch(() => {});
+  if (plannedRef) await plannedRef.set({ clientsSend: { state: 'done', at: new Date().toISOString(), booked: entries.length, told: entries.filter((e) => e.notifiedAt).length } }, { merge: true }).catch(() => null);
   return NextResponse.json({ ok: true, id, affected: entries, totals: disruptionTotals(entries), told, rentersTold: byRenter.size, hoursLost, choices });
 }

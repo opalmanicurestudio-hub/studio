@@ -65,7 +65,9 @@ export async function dayOffClears(db: any, T: string, b: any, staffId: string, 
   return { shifts: shifts.length, visits };
 }
 
-export async function decideRequest(db: any, tenantId: string, me: RequestActor, requestId: string, approve: boolean, managerNote = '', now = new Date().toISOString()): Promise<Out> {
+/** `clientsHandled`: approved from Today, which sends the clients booked that day their choices, so the managers'
+ *  note says so instead of asking someone to move them. */
+export async function decideRequest(db: any, tenantId: string, me: RequestActor, requestId: string, approve: boolean, managerNote = '', now = new Date().toISOString(), o: { clientsHandled?: boolean } = {}): Promise<Out> {
   if (!me.isManager) return { ok: false, error: 'Only a manager can approve requests.' };
   const T = `tenants/${tenantId}`; const ref = db.doc(`${T}/shiftRequests/${requestId}`); const s = await ref.get();
   if (!s.exists) return { ok: false, error: 'This request is no longer available.' };
@@ -77,14 +79,17 @@ export async function decideRequest(db: any, tenantId: string, me: RequestActor,
     if (!a.exists || !c.exists || (a.data() as any).staffId !== r.staffId || (c.data() as any).staffId !== r.swapWithStaffId) return { ok: false, error: 'One of these shifts has changed since the request was made. Please ask them to request the swap again.' };
     b.update(a.ref, { staffId: r.swapWithStaffId, swappedAt: now, swapRequestId: requestId }); b.update(c.ref, { staffId: r.staffId, swappedAt: now, swapRequestId: requestId });
   }
-  b.update(ref, { status: approve ? 'approved' : 'denied', approvedBy: me.staffId, approvedByName: me.name, resolvedAt: now, managerNote: msgNote || null });
+  b.update(ref, { status: approve ? 'approved' : 'denied', approvedBy: me.staffId, approvedByName: me.name, resolvedAt: now, managerNote: msgNote || null,
+    // (Approved from Today: the clients booked that day are sent their choices next, and Today keeps an eye on it until
+    // that's done: api/appointments/disruption moves it to 'sending', then 'done'.)
+    ...(approve && o.clientsHandled && r.type === 'day_off' ? { clientsSend: { state: 'due', at: now } } : {}) });
   if (r.type === 'day_off') {
     const blocks = (await db.collection(`${T}/shiftDayOffBlocks`).where('requestId', '==', requestId).get()).docs;
     for (const d of blocks) b.update(d.ref, { status: approve ? 'approved' : 'denied', ...(approve ? { approvedAt: now } : {}) });
     if (approve) { const e = db.collection(`${T}/events`).doc(); const who = (await db.doc(`${T}/staff/${r.staffId}`).get()).data()?.name || 'Team member';
       b.set(e, { id: e.id, title: `${who} - Day Off`, type: 'blocked', allDay: true, startTime: `${r.date}T00:00:00`, endTime: `${r.date}T23:59:59`, staffIds: [r.staffId], source: 'day_off_approved', requestId, createdAt: now });
       const clash = await dayOffClears(db, T, b, r.staffId, String(r.date || '').slice(0, 10), requestId, now);
-      if (clash.visits) for (const m of await managers(db, T)) note(db, b, T, m, 'day_off_approved', `Action needed: ${who} has ${clash.visits} visit${clash.visits === 1 ? '' : 's'} booked on ${day(r.date)}, which is an approved day off. Please move ${clash.visits === 1 ? 'it' : 'them'} to another team member or another day.`, '/planner', now); }
+      if (clash.visits && !o.clientsHandled) for (const m of await managers(db, T)) note(db, b, T, m, 'day_off_approved', `Action needed: ${who} has ${clash.visits} visit${clash.visits === 1 ? '' : 's'} booked on ${day(r.date)}, which is an approved day off. Please move ${clash.visits === 1 ? 'it' : 'them'} to another team member or another day.`, '/planner', now); }
   }
   const what = r.type === 'swap' ? 'shift swap' : r.type === 'day_off' ? 'day off' : 'request';
   for (const uid of [r.staffId, ...(r.type === 'swap' ? [r.swapWithStaffId] : [])].filter(Boolean)) note(db, b, T, uid, approve ? 'request_approved' : 'request_denied', `Your ${what} for ${day(r.date)} has been ${approve ? 'approved' : 'declined'}.${msgNote ? ` Note: ${msgNote}` : ''}`, 'schedule', now);
