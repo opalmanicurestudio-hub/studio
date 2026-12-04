@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
       const trusted = !!a.clientId && await deviceTrusted(db, tenantId, String(a.clientId), String(body.device || ''));
       const c: any = a.clientId ? (await db.doc(`tenants/${tenantId}/clients/${a.clientId}`).get()).data() || {} : {};
       const V = await import('@/lib/client-verify');
-      return NextResponse.json({ ok: true, trusted, options: [c.phone && !c.phoneReportedWrongAt && c.smsOptOut !== true ? { channel: 'sms', label: `Text the number ${V.maskPhone(c.phone)}` } : null, c.email ? { channel: 'email', label: `Email ${V.maskEmail(c.email)}` } : null].filter(Boolean) });
+      return NextResponse.json({ ok: true, trusted, options: [smsConfigured() && c.phone && !c.phoneReportedWrongAt && c.smsOptOut !== true ? { channel: 'sms', label: `Text the number ${V.maskPhone(c.phone)}` } : null, c.email ? { channel: 'email', label: `Email ${V.maskEmail(c.email)}` } : null].filter(Boolean) });
     }
     if (action === 'verify_start') {
       if (!a.clientId) return NextResponse.json({ ok: false, error: 'Please contact us to confirm your details.' }, { status: 400 });

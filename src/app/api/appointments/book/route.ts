@@ -1451,7 +1451,7 @@ export async function POST(req: NextRequest) {
     // A new client, or a phone number never confirmed with a code: the confirmation screen offers "Confirm your number"
     // (lib/client-verify, through the visit link's /api/appt with checkInToken).
     let phoneUnconfirmed = false;
-    try { const cl: any = r.clientId ? (await db.doc(`tenants/${tenantId}/clients/${r.clientId}`).get()).data() : null; phoneUnconfirmed = !!cl?.phone && !cl.phoneVerifiedAt && !cl.phoneReportedWrongAt && cl.smsOptOut !== true; } catch { /* the offer is optional */ }
+    try { const cl: any = r.clientId ? (await db.doc(`tenants/${tenantId}/clients/${r.clientId}`).get()).data() : null; const { smsConfigured } = await import('@/lib/sms'); phoneUnconfirmed = smsConfigured() && !!cl?.phone && !cl.phoneVerifiedAt && !cl.phoneReportedWrongAt && cl.smsOptOut !== true; } catch { /* the offer is optional */ }
 
     // Before the visit (lib/prep-check): when the service asks a few questions, the client can answer them now —
     // the same page the reminder links to, so holds, quotes and approvals work exactly the same.

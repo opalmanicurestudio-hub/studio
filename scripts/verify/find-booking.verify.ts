@@ -9,6 +9,8 @@
 import Module from 'module';
 import { makeDb, check, failures } from './fake-db';
 process.env.TZ = 'UTC';   // as the server runs
+// (Texting set up, as on a live copy once it's approved; the part before that is checked on its own below.)
+process.env.TWILIO_ACCOUNT_SID = 'AC_test'; process.env.TWILIO_AUTH_TOKEN = 'tok_test'; process.env.TWILIO_MESSAGING_SERVICE_SID = 'MG_test';
 
 let db = makeDb();
 const sent: any[] = []; let later: Promise<any>[] = []; const bumps: Record<string, number> = {};
@@ -84,6 +86,11 @@ async function soonest(serviceIds: string[], pairs: any[]) {
     const r = await find(typed);
     check(`${typed} → a text to +12079460958 only`, r.msg?.channel === 'sms' && r.msg?.to === '+12079460958', r.msg?.to);
   }
+  { const keep = process.env.TWILIO_ACCOUNT_SID; delete process.env.TWILIO_ACCOUNT_SID;
+    const off = await find('2079460958'); const none = await find('(207) 555-0199');
+    check('before texting is set up, a number is asked for as an email instead, the same answer whether it has a booking or not, and nothing is sent',
+      off.status === 400 && !off.msg && none.status === 400 && JSON.stringify(off.body) === JSON.stringify(none.body) && /Enter the email you booked with instead/.test(String(off.body?.error)), { off, none });
+    process.env.TWILIO_ACCOUNT_SID = keep; }
   for (const typed of ['+44 20 7946 0958', '+91 2079460958', '0012079460958', '+44 7911 123456']) {
     const r = await find(typed);
     check(`${typed} → refused as not a US number, nothing sent`, r.status === 400 && !r.msg, { status: r.status, to: r.msg?.to });

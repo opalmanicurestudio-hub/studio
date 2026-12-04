@@ -37,6 +37,9 @@ export async function POST(req: NextRequest) {
   const tenantId = String(b?.tenantId || ''); const contact = String(b?.contact || '').trim().slice(0, 160);
   const isEmail = contact.includes('@'); const d10 = isEmail ? '' : usPhone(contact);
   if (!ID.test(tenantId) || (isEmail ? !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) : !d10)) return NextResponse.json({ ok: false, error: 'Enter the phone number (a US number) or email you booked with.' }, { status: 400 });
+  // (Before texting is set up, a link can only go by email. Said the same way whoever typed the number, so it never
+  // tells anyone whether that number has a booking.)
+  if (!isEmail) { const { smsConfigured } = await import('@/lib/sms'); if (!smsConfigured()) return NextResponse.json({ ok: false, error: 'We can’t send texts just yet. Enter the email you booked with instead.' }, { status: 400 }); }
   const sent = NextResponse.json({ ok: true, channel: isEmail ? 'email' : 'text' }, { headers: { 'Cache-Control': 'no-store' } });
   const limited = await limitPublic(req, 'find-booking', tenantId, { perHour: 10, perDay: 300 }); if (limited) return limited;
   // Three per phone or email in any half hour (two hourly counts, half an hour apart, and both must allow it), so

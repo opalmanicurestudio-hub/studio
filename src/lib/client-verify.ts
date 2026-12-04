@@ -22,13 +22,17 @@ type Send = (m: any) => Promise<any>;
 const defaultSend: Send = async (m) => { const { sendNotification } = await import('@/lib/notify'); return sendNotification(m.db, m.msg); };
 
 /** Send a code to the client's phone (or email) on record. Returns where it went, masked. */
-export async function startVerify(db: any, t: string, clientId: string, o: { channel?: 'sms' | 'email'; purpose?: string; now?: number; send?: Send } = {}) {
+export async function startVerify(db: any, t: string, clientId: string, o: { channel?: 'sms' | 'email'; purpose?: string; now?: number; send?: Send; texting?: boolean } = {}) {
   const now = o.now ?? Date.now(); const T = `tenants/${t}`;
   const c: any = (await db.doc(`${T}/clients/${clientId}`).get()).data(); if (!c) return { ok: false, error: 'We couldn’t find your details.' };
-  if (c.phoneReportedWrongAt && (o.channel || 'sms') === 'sms') return { ok: false, error: 'We can’t send a code to this number. Please reply to one of our emails, or let us know at your next visit, so we can update your details.' };
-  const ch: 'sms' | 'email' = o.channel === 'email' ? 'email' : c.phone && c.smsOptOut !== true ? 'sms' : 'email';
-  const to = ch === 'sms' ? String(c.phone || '') : String(c.email || '');
-  if (!to || (ch === 'email' && !to.includes('@'))) return { ok: false, error: 'There’s no phone number or email on your record. Please let us know at your next visit so we can add one.' };
+  // A text when they have a phone and texting is set up; otherwise their email (before texting is approved, a code
+  // only reaches anyone by email).
+  const texting = o.texting ?? (await import('@/lib/sms')).smsConfigured();
+  // (A number reported wrong is never texted: their email is used instead when they have one.)
+  let ch: 'sms' | 'email' = o.channel === 'email' ? 'email' : c.phone && c.smsOptOut !== true && texting && !(c.phoneReportedWrongAt && String(c.email || '').includes('@')) ? 'sms' : 'email';
+  if (c.phoneReportedWrongAt && ch === 'sms') return { ok: false, error: 'We can’t send a code to this number. Please reply to one of our emails, or let us know at your next visit, so we can update your details.' };
+  let to = ch === 'sms' ? String(c.phone || '') : String(c.email || '');
+  if (!to || (ch === 'email' && !to.includes('@'))) return { ok: false, error: c.phone && !texting ? 'We can’t send texts just yet, and there’s no email on your record. Please let us know at your next visit so we can add one.' : 'There’s no phone number or email on your record. Please let us know at your next visit so we can add one.' };
   // At most 5 codes an hour for a client.
   const recent = (await db.collection(`${T}/clientVerifications`).where('clientId', '==', clientId).limit(50).get()).docs.map((d: any) => d.data())
     .filter((v: any) => Date.parse(v.createdAt) > now - 60 * MIN);
@@ -37,7 +41,14 @@ export async function startVerify(db: any, t: string, clientId: string, o: { cha
   await ref.set({ id: ref.id, clientId, channel: ch, codeHash: hash(`${ref.id}:${code}`), createdAt: iso(now), expiresAt: iso(now + CODE_MIN * MIN), tries: 0, usedAt: null, purpose: o.purpose || 'device' });
   const tenant: any = (await db.doc(T).get()).data() || {};
   const text = `Your ${tenant.name || 'verification'} code is ${code}. It expires in ${CODE_MIN} minutes. If you didn’t ask for this, you can ignore it.`;
-  await (o.send || defaultSend)({ db, msg: { tenantId: t, channel: ch, to, kind: 'verify_code', text, subject: `Your code: ${code}`, clientId, recipientType: 'client', recipientId: clientId, recipientName: c.name || null, essential: true } });
+  const msg = { tenantId: t, kind: 'verify_code', text, subject: `Your code: ${code}`, clientId, recipientType: 'client', recipientId: clientId, recipientName: c.name || null, essential: true };
+  const r: any = await (o.send || defaultSend)({ db, msg: { ...msg, channel: ch, to } });
+  // A text that didn't go (the number can't take texts, say) goes to their email instead, when they have one.
+  const email = String(c.email || '');
+  if (ch === 'sms' && r && r.ok === false && email.includes('@')) {
+    ch = 'email'; to = email; await ref.set({ channel: 'email' }, { merge: true });
+    await (o.send || defaultSend)({ db, msg: { ...msg, channel: 'email', to } });
+  }
   return { ok: true, verificationId: ref.id, sentTo: ch === 'sms' ? `the number ${maskPhone(to)}` : `the email ${maskEmail(to)}`, channel: ch };
 }
 
