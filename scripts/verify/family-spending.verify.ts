@@ -8,6 +8,7 @@ import { check, failures, makeDb } from './fake-db';
 import { centsOf, money, readBudgets, monthSummary, levelOf, DEFAULT_CATEGORIES } from '../../src/lib/life';
 import { addSpend, updateSpend, removeSpend, saveBudgets, budgetLines, budgetNote } from '../../src/lib/life-spend';
 import { morningNote } from '../../src/lib/life-reminders';
+import { notBankMoney } from '../../src/lib/bank-match';
 
 const src = (f: string) => readFileSync(f, 'utf8');
 const Z = 'America/Chicago';
@@ -77,6 +78,7 @@ const Z = 'America/Chicago';
   check('it goes to Books as a business meal paid personally, for the owner to check, and not to family spending', b1.ok && b1.books && lines2.length === 1 && t.type === 'expense' && t.context === 'Business' && t.category === 'Meals & Entertainment' && t.amountCents === 3820 && t.amount === 38.2 && t.paidPersonally === true && t.date === '2026-12-20'
     && t.description === 'Lunch with a supplier' && (await db.collection('users/u1/lifeSpend').get()).docs.every((x: any) => x.data().amountCents !== 3820), t);
   check('nothing about the family goes with it', !JSON.stringify(t).includes('maya') && !JSON.stringify(t).includes('p1') && !('personId' in t) && !('planId' in t));
+  check('the bank feed never takes it for money that left a business account', /paid with your own money/.test(notBankMoney(t, 'out')) && notBankMoney({ ...t, paidPersonally: false, paymentMethod: 'Card' }, 'out') === '');
   const s5 = (await addSpend(db, { amount: '20', category: 'eating_out', note: 'Coffee' }, ctx)) as any;
   const moved = await updateSpend(db, s5.id, { business: true }, ctx);
   check('a family entry can be moved to Books later; it leaves family spending', moved.ok && !(await db.doc(`users/u1/lifeSpend/${s5.id}`).get()).exists && (await db.collection('tenants/t1/transactions').get()).size === 2);
@@ -87,7 +89,7 @@ const Z = 'America/Chicago';
   console.log('Where it’s wired');
   const rules = src('firestore.rules'); const route = src('src/app/api/life/route.ts'); const sheet = src('src/components/planner/FamilySheet.tsx'); const spend = src('src/components/planner/FamilySpending.tsx');
   const page = src('src/app/(app)/planner/page.tsx'); const plan = src('src/components/planner/FamilyPlanCard.tsx'); const tier = src('src/lib/push-tier.ts'); const prefs = src('src/lib/notify-prefs.ts');
-  check('your spending is yours alone to read, written only by the server', /'lifeSettings', 'lifeSpend'\]/.test(rules) && /action === 'spend\.add' \? await addSpend\(db, spendInput\(b\), \{ uid, tenantId, actor: who\.actor \}\)/.test(route) && /action === 'budgets\.save'/.test(route));
+  check('your spending is yours alone to read, written only by the server', /'lifeSettings', 'lifeSpend'(, 'lifeBills')?\]/.test(rules) && /action === 'spend\.add' \? await addSpend\(db, spendInput\(b\), \{ uid, tenantId, actor: who\.actor \}\)/.test(route) && /action === 'budgets\.save'/.test(route));
   check('budget buzzes are for today, and part of Family plans in alert settings', /family_budget: 'today'/.test(tier) && /family_changed family_budget'\)/.test(prefs));
   check('Family has Plans and Spending; the month as bars; Spent with what for, who for, a note and the day; budgets; what a save does to its budget', /\(\['plans', 'spending'\] as const\)/.test(sheet) && /<SpendingMonth /.test(sheet) && /<SpendForm /.test(sheet) && /<BudgetEditor /.test(sheet)
     && /this puts you \$\{money\(after - cat\.monthlyCents\)\} over for/.test(spend) && /Over by \$\{money\(row\.spentCents - b\)\}\. Next month starts fresh on the 1st\./.test(spend) && /on pace for \$\{money\(row\.paceCents\)\}/.test(spend));

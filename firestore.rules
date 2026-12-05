@@ -558,7 +558,8 @@ service cloud.firestore {
       allow create, delete: if false;
     }
     match /tenants/{tenantId}/lifestyleProfiles/{pId} {
-      allow read, write: if isManager(tenantId);
+      // The personal side of Pricing foundation: the account owner's own pay and household bills, for no one else.
+      allow read, write: if isSignedIn() && request.auth.uid == tenantDoc(tenantId).data.userId;
     }
     match /tenants/{tenantId}/businessProfiles/{pId} {
       allow read, write: if isManager(tenantId);
@@ -1197,13 +1198,13 @@ service cloud.firestore {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
     // FAMILY CALENDARS (lib/life-server, canvas PL-09): the people in your life, the calendars you linked and their plans,
-    // your family reminders and their settings (lib/life-reminders), and your family spending and budgets (lib/life-spend,
-    // canvas PL-11). Yours alone to read, with your own sign-in (never
+    // your family reminders and their settings (lib/life-reminders), your family spending and budgets (lib/life-spend,
+    // canvas PL-11), and your personal bills (lib/life-bills). Yours alone to read, with your own sign-in (never
     // the team's shared portal sign-in, never a teammate or the business); only the server writes them, so a plan and the
     // "Away" block it holds always match. The pasted link itself is kept server only (tenants/{t}/private), and so is
     // the record of which reminders were sent (lifeSent).
     match /users/{userId}/{lifeCol}/{docId} {
-      allow read: if isSignedIn() && request.auth.uid == userId && lifeCol in ['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings', 'lifeSpend'];
+      allow read: if isSignedIn() && request.auth.uid == userId && lifeCol in ['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings', 'lifeSpend', 'lifeBills'];
       allow write: if false;
     }
     match /staffDirectory/{userId} {

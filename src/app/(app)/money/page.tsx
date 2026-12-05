@@ -2,6 +2,7 @@
 
 import { hourlyRate, planCost, stationMinutes } from '@/lib/product-cost';
 import { getAuth } from 'firebase/auth';
+import { callLife } from '@/components/planner/family-kit';
 import { payPost } from '@/components/pay/pay-client';
 import { PayStatement } from '@/components/staff/PayStatement';
 import { serviceCommission, earnsCommission, rateFor, serviceEarnings, paidPerService, payExtras, reversalsFor } from '@/lib/commission';
@@ -1248,6 +1249,13 @@ const BillsTab = () => {
     const bill: any = unpaid.find((b: any) => String(b.instance.id) === id);
     if (!bill || !firestore || !tenantId) return false;
     const { instance, definition } = bill;
+    // A personal bill is the owner's own (lib/life-bills): marked paid on their account, never in the business's books.
+    if (definition.life) {
+      const r = await callLife({ tenantId, action: 'bill.pay', id: definition.lifeId, due: format(safeDate(instance.dueDate), 'yyyy-MM-dd'), method: payMethod });
+      if (!r?.ok) { toast({ variant: 'destructive', title: 'The bill wasn’t marked paid', description: r?.error || 'Nothing changed. Try again.' }); return false; }
+      toast(r.already ? { title: 'That bill is already paid', description: 'Nothing was added twice.' } : { title: 'Bill paid', description: `${definition.name}, ${fmtCurrency(definition.amount || 0)}. It stays with your personal bills, private to you.` });
+      return true;
+    }
     const now = new Date().toISOString();
     const instRef = doc(firestore, `tenants/${tenantId}/billInstances`, instance.id);
     const txnRef = doc(collection(firestore, `tenants/${tenantId}/transactions`));

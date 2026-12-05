@@ -49,11 +49,9 @@ import { PhoneHeader, NeedsYouLine, PhoneBottomBar, MoreSheet, PhoneBell } from 
 import { DayList } from '@/components/planner/DayList';
 import { DayTimeline } from '@/components/planner/DayTimeline';
 import { WeeklyKpiSheet } from '@/components/planner/WeeklyKpiSheet';
-import { BillsDueSheet } from '@/components/planner/BillsDueSheet';
 import { WaitlistSheet } from '@/components/planner/WaitlistSheet';
 import { AppointmentDetailsSheet } from '@/components/planner/AppointmentDetailsSheet';
 import { useSkipStaleLayers } from '@/hooks/use-back-layers';
-import { LogPaymentDialog } from '@/components/bills/LogPaymentDialog';
 import { OverrideCancellationDialog } from '@/components/planner/OverrideCancellationDialog';
 import { CancelAppointmentDialog } from '@/components/planner/CancelAppointmentDialog';
 import { TechnicianReviewDialog } from '@/components/planner/TechnicianReviewDialog';
@@ -110,7 +108,7 @@ const sanitizeForFirestore = (obj: any): any => {
 const IMPORT_CHECK: Record<string, any> = {
   AppHeader, Button, Badge, Label, Separator, ScrollArea, ScrollBar,
   RadioGroup, RadioGroupItem, Tooltip, TooltipProvider, TooltipTrigger, TooltipContent, EditAppointmentDialog, AddEventDialog, DayTimeline,
-  WeeklyKpiSheet, BillsDueSheet, WaitlistSheet, AppointmentDetailsSheet, LogPaymentDialog, OverrideCancellationDialog, CancelAppointmentDialog,
+  WeeklyKpiSheet, WaitlistSheet, AppointmentDetailsSheet, OverrideCancellationDialog, CancelAppointmentDialog,
   TechnicianReviewDialog, DebugErrorBoundary,
 };
 const UNDEFINED_IMPORTS = Object.entries(IMPORT_CHECK)
@@ -493,14 +491,12 @@ function PlannerPageContent() {
   const [bookAway, setBookAway] = useState(false);   // the booking waits, as it was, while Block time or Event is up
   const [isEditEventOpen, setIsEditEventOpen] = useState(false);
   const [isKpiSheetOpen, setIsKpiSheetOpen] = useState(false);
-  const [isBillsSheetOpen, setIsBillsSheetOpen] = useState(false);
   const [isWaitlistSheetOpen, setIsWaitlistSheetOpen] = useState(false);
   const [isOverrideOpen, setIsOverrideOpen] = useState(false);
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
   useEffect(() => { setExtraClientId((selectedAppointment as any)?.clientId || null); }, [(selectedAppointment as any)?.clientId]);   // the open visit's client, even from another month
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
-  const [selectedBill, setSelectedBill] = useState<any | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
 
   const [clientForNewApt, setClientForNewApt] = useState<Client | null>(null);
@@ -1514,6 +1510,8 @@ function PlannerPageContent() {
     return res;
   }, [firestore, tenantId, currentUser, decidingStaffName, reportDecision, linkedParts]);
 
+  // Bills due: the Bills screen in Money lists them and marks them paid (the owner's personal ones included, private to them).
+  const openBills = useCallback(() => router.push('/money?tab=bills'), [router]);
   const billInstancesWithDefinitions = useMemo(() => {
     if (!billInstances || !billDefinitions) return [];
     const today = startOfDay(new Date());
@@ -1560,7 +1558,7 @@ function PlannerPageContent() {
   const unconfirmedItem = unconfirmedTomorrow.length ? [{ key: 'unconfirmed', label: `${unconfirmedTomorrow.length} visit${unconfirmedTomorrow.length === 1 ? '' : 's'} tomorrow not confirmed`, onClick: () => setUnconfOpen(true) }] : [];
   const needsYouOthers = [
     ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
-    ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: () => setIsBillsSheetOpen(true), tone: 'warn' as const }] : []),
+    ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: openBills, tone: 'warn' as const }] : []),
     ...unconfirmedItem,
   ];
   const phoneProviders = (allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st));
@@ -1642,14 +1640,14 @@ function PlannerPageContent() {
           ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
           ...unconfirmedItem,
           ...(awaitingUpcoming.length ? [{ key: 'awaiting', label: `${awaitingUpcoming.length} booking${awaitingUpcoming.length === 1 ? '' : 's'} awaiting your answer`, onClick: jumpToNextAwaiting, tone: 'warn' as const }] : []),
-          ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: () => setIsBillsSheetOpen(true), tone: 'warn' as const }] : []),
+          ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: openBills, tone: 'warn' as const }] : []),
           ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []),
           ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) })),
         ]}
         onBook={() => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('one'); setIsAddAppointmentOpen(true); }}
         onScan={() => setIsScannerOpen(true)} onWaitlist={() => setIsWaitlistSheetOpen(true)} waitlistCount={openWaitlistCount}
         moreItems={[
-          ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? `, ${billInstancesWithDefinitions.length}` : ''}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : []),
+          ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? `, ${billInstancesWithDefinitions.length}` : ''}`, openBills] as [string, () => void]] : []),
           ['Find a time', () => setFindOpen(true)], ['Family', () => openFamily()], ['Classes and events', () => router.push('/events')], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
           [density === 'compact' ? 'Roomy cards' : 'Compact cards', () => setDensity((d) => { const n = d === 'compact' ? 'roomy' : 'compact'; try { localStorage.setItem('cf_planner_density', n); } catch { /* fine */ } return n; })],
         ]}
@@ -1738,7 +1736,7 @@ function PlannerPageContent() {
           ['Scan check-in', () => setIsScannerOpen(true)],
           ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })],
           ['Classes and events', () => router.push('/events')],
-          ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due, ${billInstancesWithDefinitions.length}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : [])] : []),
+          ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due, ${billInstancesWithDefinitions.length}`, openBills] as [string, () => void]] : [])] : []),
           ['Month', () => choosePhoneView('month')],
           ...((resourcesData || []).length ? [[activeView === 'resources' ? 'Day by people' : 'Day by rooms', () => { setActiveView(activeView === 'resources' ? 'staff' : 'resources'); setMobileSelectedColumnId(''); choosePhoneView('grid'); }] as [string, () => void]] : []),
           ['View settings', () => setPrefsOpen(true)],
@@ -1888,7 +1886,6 @@ function PlannerPageContent() {
         onPrintTicket={handlePrintTicket}
       />
 
-      <BillsDueSheet open={isBillsSheetOpen} onOpenChange={setIsBillsSheetOpen} billInstances={billInstancesWithDefinitions} isMobile={isMobile || false} onLogPaymentClick={(instance: any) => { setSelectedBill(instance); setIsBillsSheetOpen(false); }} />
       {isKpiSheetOpen && can('money.view') && <ThisWeekSheet n={weekNums} label={`${format(startOfWeek(currentDate), 'MMM d')} – ${format(addDays(startOfWeek(currentDate), 6), 'MMM d')}`} onClose={() => setIsKpiSheetOpen(false)} />}
       <WaitlistSheet
         open={isWaitlistSheetOpen}
@@ -1909,7 +1906,6 @@ function PlannerPageContent() {
           setIsAddAppointmentOpen(true);
         }}
       />
-      {selectedBill && <LogPaymentDialog open={!!selectedBill} onOpenChange={(isOpen) => !isOpen && setSelectedBill(null)} billInstance={selectedBill} onConfirm={() => {}} />}
     </div>
   );
 }

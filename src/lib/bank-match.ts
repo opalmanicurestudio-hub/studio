@@ -35,6 +35,8 @@ export function notBankMoney(t: any, dir: 'in' | 'out', context = 'Business'): s
   // (A correction to a line in a closed month moves nothing at the bank.)
   if (t.correctionOf) return `${what(t)} is a correction in your books, not money that moved.`;
   const pm = String(t.paymentMethod || ''); const b = bucketOf(t);
+  // (A business cost paid with the owner's own money, sent from Family spending: it never left a business account.)
+  if (t.paidPersonally === true || /^paid personally$/i.test(pm)) return `${what(t)} was paid with your own money, so it didn’t leave this account.`;
   if (b === 'adjustment' || NOT_MONEY_PM.test(pm) || NOT_MONEY_CATS.has(canonicalCategory(String(l.category)).toLowerCase())) return `${what(t)} isn’t money that moved (a discount, a credit or the like).`;
   if (dir === 'out' && b === 'processing_fee') return 'Card fees come off your card payouts, not out of the bank.';
   if (dir === 'in' && CARD_PM.test(pm)) return `${what(t)} was paid by card: its money comes in with your card payout.`;

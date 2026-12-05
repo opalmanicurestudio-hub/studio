@@ -202,7 +202,7 @@ END:VEVENT
 
   console.log('Who can read it');
   const rules = src('firestore.rules'); const route = src('src/app/api/life/route.ts'); const vercel = JSON.parse(src('vercel.json'));
-  check('people, calendars and plans: yours alone to read, written only by the server', /match \/users\/\{userId\}\/\{lifeCol\}\/\{docId\} \{\n\s+allow read: if isSignedIn\(\) && request\.auth\.uid == userId && lifeCol in \['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings', 'lifeSpend'\];\n\s+allow write: if false;/.test(rules));
+  check('people, calendars and plans: yours alone to read, written only by the server', /match \/users\/\{userId\}\/\{lifeCol\}\/\{docId\} \{\n\s+allow read: if isSignedIn\(\) && request\.auth\.uid == userId && lifeCol in \['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings', 'lifeSpend', 'lifeBills'\];\n\s+allow write: if false;/.test(rules));
   check('the team’s shared sign-in can’t keep family plans, and reading links is limited per person', /if \(who\.actor\.portal\) return NextResponse\.json\(\{ ok: false, error: 'Family calendars need your own sign-in/.test(route) && /limitByKey\('life_read', uid/.test(route));
   check('the hourly job is scheduled and guarded', vercel.crons.some((c: any) => c.path === '/api/cron/family-calendars' && c.schedule === '20 * * * *') && /process\.env\.CRON_SECRET/.test(src('src/app/api/cron/family-calendars/route.ts')));
   check('no capitals, dots or dashes in what people read', ![src('src/lib/life.ts'), src('src/lib/life-server.ts'), route, pf].some((f) => /error: '[^']*( · | — )[^']*'/.test(f)));

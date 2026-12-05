@@ -11,7 +11,7 @@ const FILES = [
   ...readdirSync('src/components/planner').filter((f) => f.endsWith('.tsx') && f !== 'FloatingActionButton.tsx').map((f) => `src/components/planner/${f}`),
   'src/app/(app)/planner/page.tsx',
   ...['visit/VisitFlow', 'visit/AddOnSheet', 'staff-portal/PrepSummary', 'staff-portal/DayChange', 'visit/VisitWork', 'visit/ProductsUsed', 'visit/VisitTicket',
-    'appointments/RequestDecisionPanel', 'visit/ContactProof', 'ops/LeftOpen', 'bills/LogPaymentDialog'].map((f) => `src/components/${f}.tsx`),
+    'appointments/RequestDecisionPanel', 'visit/ContactProof', 'ops/LeftOpen'].map((f) => `src/components/${f}.tsx`),
 ];
 // Opening tags, read with their braces, so an arrow function inside doesn't end the tag.
 function tags(src: string, names: string) {

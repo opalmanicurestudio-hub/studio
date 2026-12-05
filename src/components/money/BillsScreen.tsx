@@ -93,7 +93,7 @@ export function BillsScreen({ bills, paid, month, onPay, now = new Date() }: {
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[24px] font-semibold leading-tight">Bills</h2>
-          <p className="text-[14px]" style={{ color: MUTED }}>Every unpaid bill, business and personal, by when it’s due. Mark one paid and it’s added to your books.</p>
+          <p className="text-[14px]" style={{ color: MUTED }}>Every unpaid bill by when it’s due. A business bill marked paid is added to your books; your personal bills show only to you and stay out of them.</p>
         </div>
         <Link href="/financials" className={btn} style={plain}>Add or change bills</Link>
       </div>
@@ -141,7 +141,7 @@ export function BillsScreen({ bills, paid, month, onPay, now = new Date() }: {
           <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="pay-title" onClick={(e) => e.stopPropagation()}
             className="w-full max-w-[440px] rounded-t-3xl bg-[#fff] p-5 focus:outline-none md:rounded-3xl" style={{ color: INK }}>
             <h3 id="pay-title" className="text-[19px] font-semibold">Mark {paying.name} paid</h3>
-            <p className="mt-1 text-[14px]" style={{ color: MUTED }}>{usd(paying.amount)}, due {day(paying.due)}. It’s added to your {paying.personal ? 'personal' : 'business'} books as a cost, dated today.</p>
+            <p className="mt-1 text-[14px]" style={{ color: MUTED }}>{usd(paying.amount)}, due {day(paying.due)}. {paying.personal ? 'It’s kept with your personal bills, private to you, and stays out of the business’s books.' : 'It’s added to your books as a cost, dated today.'}</p>
             <p className="mb-2 mt-4 text-[14px]" style={{ color: MUTED }}>How was it paid?</p>
             <div className="flex flex-wrap gap-2" role="group" aria-label="How was it paid">
               {PAY_WAYS.map(([v, l]) => (

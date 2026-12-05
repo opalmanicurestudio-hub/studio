@@ -10,6 +10,8 @@ import { useCheckInsFor } from '@/hooks/use-checkins';
 import { mergeVisits, liveTokens } from '@/lib/appointment-merge';
 import { useTenant } from '@/context/TenantContext';
 import { collection, doc, query, where, collectionGroup } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
+import { lifeBillPairs } from '@/lib/life-bills';
 import {
     type InventoryItem, 
     type StockCorrection,
@@ -109,7 +111,7 @@ const InventoryContext = createContext<InventoryContextType | undefined>(undefin
 const NONE: any[] = [];
 
 export const InventoryProvider = ({ children }: { children: ReactNode }) => {
-  const { firestore } = useFirebase();
+  const { firestore, user } = useFirebase();
   const { selectedTenant, role, roleId } = useTenant() as any;
   // CONTACT PRIVACY (Settings → privacy → client contact details): for people who may not see them, phone numbers,
   // emails and addresses are removed HERE, so every screen fed from this context follows the setting — including
@@ -134,9 +136,12 @@ export const InventoryProvider = ({ children }: { children: ReactNode }) => {
   const { data: locations, isLoading: locationsLoading } = useCollection<LocationType>(useMemoFirebase(() => tenantId ? collection(firestore, 'tenants', tenantId, 'locations') : null, [firestore, tenantId]));
   const { data: locationTypes, isLoading: locationTypesLoading } = useCollection<LocType>(useMemoFirebase(() => tenantId ? collection(firestore, 'tenants', tenantId, 'locationTypes') : null, [firestore, tenantId]));
   
-  const { data: billDefinitionsData, isLoading: billDefinitionsLoading } = useCollection<Bill>(useMemoFirebase(() => tenantId ? collection(firestore, 'tenants', tenantId, 'bills') : null, [firestore, tenantId]));
+  // BILLS (lib/bills-join): the business's bills, kept by Pricing foundation and the nightly scheduler; and for the
+  // account owner only, their personal bills, private under their own account (lib/life-bills), shown beside them.
+  const { data: billDefinitionsData, isLoading: billDefinitionsLoading } = useCollection<Bill>(useMemoFirebase(() => tenantId ? collection(firestore, 'tenants', tenantId, 'billDefinitions') : null, [firestore, tenantId]));
   const { data: rawBillInstances, isLoading: billInstancesLoading } = useCollection<BillInstance>(useMemoFirebase(() => tenantId ? collection(firestore, 'tenants', tenantId, 'billInstances') : null, [firestore, tenantId]));
-  const { data: lifestyleProfiles, isLoading: lifestyleLoading } = useCollection<any>(useMemoFirebase(() => tenantId ? collection(firestore, `tenants/${tenantId}/lifestyleProfiles`) : null, [firestore, tenantId]));
+  const accountOwnerUid = user?.uid && selectedTenant?.userId === user.uid ? user.uid : '';
+  const { data: lifeBills, isLoading: lifeBillsLoading } = useCollection<any>(useMemoFirebase(() => accountOwnerUid ? collection(firestore, 'users', accountOwnerUid, 'lifeBills') : null, [firestore, accountOwnerUid]));
   const { data: businessProfiles, isLoading: businessLoading } = useCollection<any>(useMemoFirebase(() => tenantId ? collection(firestore, `tenants/${tenantId}/businessProfiles`) : null, [firestore, tenantId]));
 
   const { data: rawTransactions, isLoading: transactionsLoading, error: transactionsError } = useCollection<Transaction>(useMemoFirebase(() => tenantId && wanted.transactions ? collection(firestore, 'tenants', tenantId, 'transactions') : null, [firestore, tenantId, wanted.transactions]));
@@ -201,80 +206,33 @@ export const InventoryProvider = ({ children }: { children: ReactNode }) => {
   const { data: staffReplenishmentRequests, isLoading: staffReplenishmentRequestsLoading } = useCollection<StaffReplenishmentRequest>(useMemoFirebase(() => tenantId ? collection(firestore, 'tenants', tenantId, 'staffReplenishmentRequests') : null, [firestore, tenantId]));
   const { data: overflowEvents, isLoading: overflowEventsLoading, error: overflowEventsError } = useCollection<OverflowEvent>(useMemoFirebase(() => tenantId && wanted.overflowEvents ? collection(firestore, 'tenants', tenantId, 'overflowEvents') : null, [firestore, tenantId, wanted.overflowEvents]));
 
-  const billDefinitions = useMemo(() => {
-    const rawDefs = billDefinitionsData || [];
-    const activeL = (lifestyleProfiles || []).find((p: any) => p.isActive);
-    const activeB = (businessProfiles || []).find((p: any) => p.isActive);
-    
-    const sanitizeId = (title: string) => title.replace(/[^a-z0-9]/gi, '-').toLowerCase();
-
-    const profileBills = [
-        ...(activeL?.categories || []).flatMap((c: any) => (c.bills || []).map((b: any) => ({ 
-            ...b, 
-            id: `bill-${sanitizeId(b.title)}-personal`, 
-            context: 'Personal', 
-            category: c.name 
-        }))),
-        ...(activeB?.categories || []).flatMap((c: any) => (c.bills || []).map((b: any) => ({ 
-            ...b, 
-            id: `bill-${sanitizeId(b.title)}-business`, 
-            context: 'Business', 
-            category: c.name 
-        })))
-    ].filter((pb: any) => pb.amount > 0);
-
-    const merged = [...rawDefs];
-    profileBills.forEach(pb => {
-        if (!merged.some(m => m.id === pb.id)) {
-            merged.push({
-                id: pb.id,
-                name: pb.title,
-                amount: pb.amount,
-                dueDay: pb.dueDay || 1,
-                billingCycle: 'monthly',
-                context: pb.context as any,
-                category: pb.category,
-                startDate: new Date().toISOString(),
-            } as any);
-        }
-    });
-    return merged;
-  }, [billDefinitionsData, lifestyleProfiles, businessProfiles]);
-
+  const lifePairs = useMemo(() => lifeBillPairs(lifeBills || [], tenantId), [lifeBills, tenantId]);
+  // (A personal bill an earlier Sync left in the business's bills is the owner's: it moves to their account once, and
+  // until then it isn't shown here.)
+  const billDefinitions = useMemo(() => [...(billDefinitionsData || []).filter((d: any) => d?.context !== 'Personal'), ...lifePairs.definitions] as Bill[],
+    [billDefinitionsData, lifePairs]);
+  // Each bill's due dates that are its own: one still to pay, and the ones paid. (Notes left by the earlier screens,
+  // with no bill named on them, are put on their bills once and then gone: lib/bills-join.)
   const billInstances = useMemo(() => {
-    const existingInstances = (rawBillInstances || []).map(instance => ({ ...instance, dueDate: safeDate(instance.dueDate).toISOString() }));
-    const now = new Date();
-    
-    const generatedInstances: BillInstance[] = [];
+    const ids = new Set(billDefinitions.map((d: any) => d.id));
+    return [...(rawBillInstances || []).filter((i: any) => ids.has(i.billDefinitionId)).map((i) => ({ ...i, dueDate: safeDate(i.dueDate).toISOString() })),
+      ...lifePairs.instances.map((i: any) => ({ ...i, dueDate: safeDate(i.dueDate).toISOString() }))]
+      .sort((a, b) => safeDate(b.dueDate).getTime() - safeDate(a.dueDate).getTime()) as BillInstance[];
+  }, [rawBillInstances, billDefinitions, lifePairs]);
 
-    billDefinitions.forEach(def => {
-        const start = safeDate(def.startDate || '2024-01-01');
-        let currentIterMonth = startOfMonth(start);
-        const endIterMonth = startOfMonth(now);
-
-        while (currentIterMonth <= endIterMonth) {
-            const monthStr = format(currentIterMonth, 'yyyy-MM');
-            const hasInstance = existingInstances.some(ei => ei.billDefinitionId === def.id && ei.dueDate.startsWith(monthStr));
-            
-            if (!hasInstance) {
-                const dueDate = new Date(currentIterMonth.getFullYear(), currentIterMonth.getMonth(), (def as any).dueDay || 1);
-                const isOverdue = isBefore(dueDate, startOfDay(now)) && !isToday(dueDate);
-                
-                generatedInstances.push({ 
-                    id: `virtual-${def.id}-${monthStr}`, 
-                    billDefinitionId: def.id, 
-                    dueDate: dueDate.toISOString(), 
-                    status: isOverdue ? 'overdue' : 'unpaid', 
-                    amountDue: (def as any).amount, 
-                    amountPaid: 0 
-                } as BillInstance);
-            }
-            currentIterMonth = addMonths(currentIterMonth, 1);
-        }
-    });
-    
-    return [...existingInstances, ...generatedInstances].sort((a,b) => safeDate(b.dueDate).getTime() - safeDate(a.dueDate).getTime());
-  }, [rawBillInstances, billDefinitions]);
+  // Once per business, the first time someone who runs it opens the app after this change (and the nightly job if no one
+  // does): the bills join up (lib/bills-join).
+  const joinAsked = useRef('');
+  useEffect(() => {
+    if (!tenantId || !selectedTenant || selectedTenant.billsJoinedAt || joinAsked.current === tenantId) return;
+    if (!accountOwnerUid && !['owner', 'admin', 'manager'].includes(String(role || ''))) return;
+    joinAsked.current = tenantId;
+    (async () => {
+      const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
+      if (!tk) return;
+      await fetch('/api/bills', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk}` }, body: JSON.stringify({ tenantId, action: 'join' }) }).catch(() => null);
+    })();
+  }, [tenantId, selectedTenant, accountOwnerUid, role]);
 
   const subscriptionInstances = useMemo(() => {
     const existing = rawSubInstances || [];
@@ -343,7 +301,7 @@ export const InventoryProvider = ({ children }: { children: ReactNode }) => {
     return rawStudioEvents || [];
   }, [rawStudioEvents]);
 
-  const eagerLoading = inventoryLoading || locationsLoading || locationTypesLoading || billDefinitionsLoading || billInstancesLoading || servicesLoading || staffLoading || membershipsLoading || packagesLoading || consentFormsLoading || resourcesLoading || discountsLoading || pricingTiersLoading || scheduleProfilesLoading || lifestyleLoading || businessLoading || subInstancesLoading || assetUnitsLoading || stationAllocationsLoading || staffReplenishmentRequestsLoading;
+  const eagerLoading = inventoryLoading || locationsLoading || locationTypesLoading || billDefinitionsLoading || billInstancesLoading || lifeBillsLoading || servicesLoading || staffLoading || membershipsLoading || packagesLoading || consentFormsLoading || resourcesLoading || discountsLoading || pricingTiersLoading || scheduleProfilesLoading || businessLoading || subInstancesLoading || assetUnitsLoading || stationAllocationsLoading || staffReplenishmentRequestsLoading;
   const lazyLoading = (k: string, flag: boolean) => !!wantedRef.current[k] && (!wanted[k] || flag);
   // Still starting: loading, or asked for but no answer yet (and no error).
   const lazyFlags: Record<string, boolean> = { clients: clientsLoading || (rawClients == null && !clientsError), appointments: appointmentsLoading || (appointmentsFromDB == null && !appointmentsError), apptWindow: apptWin.isLoading, transactions: transactionsLoading || (rawTransactions == null && !transactionsError), activityLogs: activityLogsLoading || (rawActivityLogs == null && !activityLogsError), stockCorrections: stockCorrectionsLoading || (stockCorrections == null && !stockCorrectionsError), tillSessions: tillSessionsLoading || (tillSessions == null && !tillSessionsError), redemptions: redemptionsLoading || (redemptions == null && !redemptionsError), refreshmentRequests: refreshmentRequestsLoading || refreshRecentLoading || (refreshOpen == null && !refreshmentRequestsError), overflowEvents: overflowEventsLoading || (overflowEvents == null && !overflowEventsError), reviews: reviewsLoading || (reviews == null && !reviewsError), walkIns: walkInsLoading || walkInsRecentLoading || (walkInsOpen == null && !walkInsError), events: eventsLoading || (rawEvents == null && !eventsError), studioEvents: studioEventsLoading || (rawStudioEvents == null && !studioEventsError) };
@@ -421,7 +379,7 @@ export const InventoryProvider = ({ children }: { children: ReactNode }) => {
     discounts: discounts || [],
     pricingTiers: pricingTiers || [],
     scheduleProfiles: scheduleProfiles || [],
-    lifestyleProfiles: lifestyleProfiles || [],
+    lifestyleProfiles: NONE,
     businessProfiles: businessProfiles || [],
     // ── Staff custody & replenishment ────────────────────────────────────────
     assetUnits: assetUnits || [],

@@ -140,7 +140,7 @@ const people = new Map<string, LifePerson>([['maya', { id: 'maya', name: 'Maya',
 
   console.log('Where it’s wired');
   const rules = src('firestore.rules'); const vercel = JSON.parse(src('vercel.json')); const cron = src('src/app/api/cron/family-calendars/route.ts');
-  check('your notes and reminder settings are yours alone to read; what was sent is the server’s own', /lifeCol in \['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings', 'lifeSpend'\]/.test(rules));
+  check('your notes and reminder settings are yours alone to read; what was sent is the server’s own', /lifeCol in \['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings', 'lifeSpend', 'lifeBills'\]/.test(rules));
   check('the reminders run every five minutes, and the hourly read tells changes', vercel.crons.some((c: any) => c.path === '/api/cron/family-reminders' && c.schedule === '*/5 * * * *') && /await tellChanges\(db, r\.moved\)/.test(cron));
   const tier = src('src/lib/push-tier.ts'); const prefs = src('src/lib/notify-prefs.ts');
   check('leaving and changes can buzz right away; the notes are for today; people can turn family off in their alert settings', /family_leave: 'now', family_changed: 'now', family_morning: 'today', family_evening: 'today', family_budget: 'today'/.test(tier) && /put\('family', 'family_morning family_evening family_leave family_changed family_budget'\)/.test(prefs) && /\{ id: 'family', label: 'Family plans'/.test(prefs));

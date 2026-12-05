@@ -28,12 +28,13 @@ import {
   useFirebase, useCollection, useMemoFirebase,
   deleteDocumentNonBlocking, updateDocumentNonBlocking,
 } from '@/firebase';
-import { collection, doc, writeBatch, query, where, setDoc, getDocs } from 'firebase/firestore';
+import { collection, doc, writeBatch, query, where, setDoc } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import { nanoid } from 'nanoid';
 import { useTenant } from '@/context/TenantContext';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  CADENCE_OPTIONS, monthlyEquivalent, cadenceShort, nextDueDate, normalizeCadence,
+  CADENCE_OPTIONS, monthlyEquivalent, cadenceShort, normalizeCadence,
 } from '@/lib/bills-recurrence';
 
 const CATEGORY_ICON_MAP: Record<string, React.ReactNode> = {
@@ -321,7 +322,7 @@ const FinancialProfileManager = ({ activeTab, profiles, setProfiles, isEditing, 
   );
 };
 
-const TmhrBreakdownCard = ({ lifestyleTotal, businessTotal, totalHours, firestore, selectedTenant, taxBurden, setTaxBurden, isEditing }: any) => {
+const TmhrBreakdownCard = ({ lifestyleTotal, businessTotal, totalHours, firestore, selectedTenant, taxBurden, setTaxBurden, isEditing, canSet }: any) => {
   const { toast } = useToast();
   // What running-cost items and equipment wear would add per hour (lib/product-cost rateAddOns), for the owner to include
   // or not; the choice is kept with the rate.
@@ -336,6 +337,8 @@ const TmhrBreakdownCard = ({ lifestyleTotal, businessTotal, totalHours, firestor
   useEffect(() => { setIncRunning(selectedTenant?.rateIncludes?.runningCosts === true); setIncWear(selectedTenant?.rateIncludes?.equipmentWear === true); }, [selectedTenant?.id, selectedTenant?.rateIncludes?.runningCosts, selectedTenant?.rateIncludes?.equipmentWear]);
   const base = totalHours > 0 ? (lifestyleTotal + businessTotal) / totalHours : 0;
   const tmhr = base + (incRunning ? extra.runningPerHour : 0) + (incWear ? extra.wearPerHour : 0);
+  // The floor includes the owner's own pay, from their private budget: someone else on the team sees the one saved.
+  const shown = canSet ? tmhr : Number(selectedTenant?.tmhr) || 0;
 
   return (
     <Card className="border-4 border-primary/20 bg-primary/5 rounded-[2.5rem] shadow-2xl shadow-primary/5 overflow-hidden relative group">
@@ -349,7 +352,7 @@ const TmhrBreakdownCard = ({ lifestyleTotal, businessTotal, totalHours, firestor
       <CardContent className="p-5 sm:p-8 pt-0 space-y-6 sm:space-y-8 text-left">
         <div className="text-center space-y-2">
           <p className="text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-primary/60">Minimum Yield / Hour</p>
-          <p className="text-4xl sm:text-7xl font-black text-primary tracking-tighter font-mono leading-none">${tmhr.toFixed(2)}</p>
+          <p className="text-4xl sm:text-7xl font-black text-primary tracking-tighter font-mono leading-none">${shown.toFixed(2)}</p>
           {totalHours === 0 && <p className="text-[9px] font-bold text-amber-600 uppercase tracking-widest">Set a schedule profile to calculate</p>}
         </div>
         <div className="p-5 rounded-[1.5rem] border-2 border-primary/10 bg-card/50 space-y-4 shadow-inner">
@@ -365,10 +368,10 @@ const TmhrBreakdownCard = ({ lifestyleTotal, businessTotal, totalHours, firestor
           </div>
         </div>
         <div className="space-y-3 pt-4 border-t-2 border-dashed border-primary/10">
-          <div className="flex justify-between text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-muted-foreground opacity-60">
+          {canSet && <div className="flex justify-between text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-muted-foreground opacity-60">
             <span>Personal Draw / Hr</span>
             <span className="font-mono text-foreground">${(totalHours > 0 ? lifestyleTotal / totalHours : 0).toFixed(2)}</span>
-          </div>
+          </div>}
           <div className="flex justify-between text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-muted-foreground opacity-60">
             <span>OpEx Load / Hr</span>
             <span className="font-mono text-foreground">${(totalHours > 0 ? businessTotal / totalHours : 0).toFixed(2)}</span>
@@ -397,11 +400,13 @@ const TmhrBreakdownCard = ({ lifestyleTotal, businessTotal, totalHours, firestor
           </div>
         </div>
       </CardContent>
-      <CardFooter className="p-5 sm:p-8 pt-0">
+      <CardFooter className="p-5 sm:p-8 pt-0 flex-col gap-3">
+        {!canSet && <p className="m-0 w-full text-[13px] normal-case tracking-normal text-muted-foreground">Only the owner can change the floor, since it includes their own pay.</p>}
         <Button
+          disabled={!canSet}
           className="w-full h-12 sm:h-14 rounded-2xl text-[9px] sm:text-[10px] font-black uppercase tracking-tight shadow-xl shadow-primary/20 active:scale-95"
           onClick={async () => {
-            if (!selectedTenant || !firestore) return;
+            if (!selectedTenant || !firestore || !canSet) return;
             // No billable hours: there's no rate to work out, and saving $0 would make every fee and floor free of time.
             if (!(totalHours > 0)) { toast({ variant: 'destructive', title: 'Set your hours first', description: 'Add a schedule profile so the hourly cost can be worked out.' }); return; }
             try {
@@ -432,7 +437,10 @@ export default function FinancialFoundationPage() {
   const [taxBurden, setTaxBurden] = useState(10);
   const { toast } = useToast();
 
-  const lifestyleQ = useMemoFirebase(() => (tenantId ? collection(firestore, `tenants/${tenantId}/lifestyleProfiles`) : null), [firestore, tenantId]);
+  // The personal side is the account owner's alone (their own pay and household bills): no one else on the team reads it.
+  const isAccountOwner = !!user?.uid && selectedTenant?.userId === user.uid;
+  const tab = isAccountOwner ? activeTab : 'business';
+  const lifestyleQ = useMemoFirebase(() => (tenantId && isAccountOwner ? collection(firestore, `tenants/${tenantId}/lifestyleProfiles`) : null), [firestore, tenantId, isAccountOwner]);
   const businessQ  = useMemoFirebase(() => (tenantId ? collection(firestore, `tenants/${tenantId}/businessProfiles`)  : null), [firestore, tenantId]);
   const scheduleQ  = useMemoFirebase(() => (tenantId ? query(collection(firestore, `tenants/${tenantId}/scheduleProfiles`), where('isActive', '==', true)) : null), [firestore, tenantId]);
 
@@ -504,77 +512,11 @@ export default function FinancialFoundationPage() {
     return ((weekMin / 60) * 52 / 12) * pct;
   }, [activeSchedule]);
 
-  // v70 — the bridge that fixes the split-model gap: Foundation bills now
-  // publish into the Money Hub's Bill Tracker (billDefinitions +
-  // billInstances), so everything with an amount gets real due-date
-  // tracking on its own cadence. Lifestyle → Personal, Business → Business.
-  const [isSyncing, setIsSyncing] = useState(false);
-  const handleSyncBillTracker = async () => {
-    if (!firestore || !tenantId || isSyncing) return;
-    setIsSyncing(true);
-    try {
-      const defsToWrite: any[] = [];
-      const collect = (profile: any, context: 'Personal' | 'Business') => {
-        (profile?.categories || []).forEach((cat: any) => (cat.bills || []).forEach((b: any) => {
-          if ((b.amount || 0) <= 0) return;
-          defsToWrite.push({
-            id: b.id, name: b.title, amount: b.amount, context,
-            category: cat.name, cadence: normalizeCadence(b.cadence),
-            dueDay: b.dueDay ?? 1, lateFee: b.lateFee || 0,
-            paymentUrl: b.paymentUrl || '', source: 'foundation',
-            updatedAt: new Date().toISOString(),
-          });
-        }));
-      };
-      collect(activeLifestyle, 'Personal');
-      collect(activeBusiness, 'Business');
-      if (defsToWrite.length === 0) {
-        toast({ title: 'Nothing to sync yet', description: 'Add amounts to your bills first.' });
-        setIsSyncing(false);
-        return;
-      }
-
-      const instSnap = await getDocs(collection(firestore, `tenants/${tenantId}/billInstances`));
-      const instances = instSnap.docs.map(d => d.data() as any);
-      const batch = writeBatch(firestore);
-      const nowIso = new Date().toISOString();
-      let newInstances = 0;
-
-      defsToWrite.forEach(def => {
-        batch.set(doc(firestore, `tenants/${tenantId}/billDefinitions`, def.id), def, { merge: true });
-        const hasPending = instances.some(i => i.billDefinitionId === def.id && i.status !== 'paid');
-        if (!hasPending) {
-          const due = nextDueDate(def.cadence, { dueDay: def.dueDay, anchor: nowIso }, new Date());
-          const iRef = doc(collection(firestore, `tenants/${tenantId}/billInstances`));
-          batch.set(iRef, {
-            id: iRef.id, billDefinitionId: def.id, dueDate: due.toISOString(),
-            status: 'unpaid', createdAt: nowIso, generatedBy: 'foundation-sync',
-          });
-          newInstances++;
-        }
-      });
-
-      const aRef = doc(collection(firestore, `tenants/${tenantId}/auditLogs`));
-      batch.set(aRef, {
-        id: aRef.id, action: 'bill.sync', targetType: 'bill',
-        summary: `Synced ${defsToWrite.length} bills from Foundation to the Bill Tracker (${newInstances} new due dates scheduled)`,
-        actor: { type: 'user' }, at: nowIso,
-      });
-
-      await batch.commit();
-      toast({ title: 'Bill Tracker synced ✓', description: `${defsToWrite.length} bills published · ${newInstances} upcoming due dates created. The nightly scheduler keeps them recurring.` });
-    } catch (e) {
-      console.error(e);
-      toast({ variant: 'destructive', title: 'Sync failed — try again' });
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
   const handleSave = async () => {
     if (!firestore || !tenantId) { setIsEditing(false); return; }
     const allWrites: Promise<any>[] = [];
-    ['lifestyleProfiles', 'businessProfiles'].forEach((key) => {
+    // The personal budget is the owner's own: only they can see or change it (firestore.rules).
+    (isAccountOwner ? ['lifestyleProfiles', 'businessProfiles'] : ['businessProfiles']).forEach((key) => {
       (profiles[key] as any[]).forEach((p: any) => {
         allWrites.push(setDoc(doc(firestore, `tenants/${tenantId}/${key}/${p.id}`), p));
       });
@@ -582,12 +524,18 @@ export default function FinancialFoundationPage() {
     allWrites.push(setDoc(doc(firestore, 'tenants', tenantId), { employerTaxBurdenPct: taxBurden }, { merge: true }));
     try {
       await Promise.all(allWrites);
-      toast({ title: 'Foundation saved ✓' });
     } catch (e) {
       console.error(e);
-      toast({ variant: 'destructive', title: 'Save failed — please try again' });
+      toast({ variant: 'destructive', title: 'Save failed, please try again' });
+      setIsEditing(false);
+      return;
     }
     setIsEditing(false);
+    // The bills follow what was saved: business costs in Bills for the team who pay them, personal ones private to the
+    // owner (lib/bills-join). No separate step.
+    const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
+    const r = tk ? await fetch('/api/bills', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk}` }, body: JSON.stringify({ tenantId, action: 'sync' }) }).then((x) => x.json()).catch(() => null) : null;
+    toast(r?.ok ? { title: 'Saved', description: 'Your bills are up to date in Bills.' } : { variant: 'destructive', title: 'Saved, but Bills didn’t update', description: 'Save again to try once more.' });
   };
 
   // v70 — TMHR now uses cadence-normalized monthly equivalents, so a $50
@@ -613,20 +561,17 @@ export default function FinancialFoundationPage() {
               </>
             ) : (
               <>
-                <Button variant="outline" onClick={handleSyncBillTracker} disabled={isSyncing} className="flex-1 sm:flex-none h-12 sm:h-14 px-4 sm:px-6 rounded-2xl border-2 font-black uppercase tracking-widest text-[9px] sm:text-[10px] bg-card">
-                  <LinkIcon className="mr-2 h-4 w-4 text-primary opacity-60" /> {isSyncing ? 'Syncing…' : 'Sync Bill Tracker'}
-                </Button>
                 <Button onClick={() => setIsEditing(true)} className="flex-1 sm:flex-none h-12 sm:h-14 px-6 sm:px-8 rounded-2xl shadow-xl font-black uppercase tracking-widest text-[9px] sm:text-[10px] shadow-primary/20"><Pencil className="mr-2 h-4 w-4" /> Edit Profiles</Button>
               </>
             )}
           </div>
         </div>
 
-        <Tabs defaultValue="lifestyle" className="w-full" onValueChange={setActiveTab}>
+        <Tabs value={tab} className="w-full" onValueChange={setActiveTab}>
           <div className="flex flex-col space-y-6 sm:space-y-8">
             <div className="w-full overflow-x-auto pb-2">
               <TabsList className="inline-flex bg-muted/30 p-1 rounded-2xl border-2 border-muted shadow-inner gap-1.5">
-                <TabsTrigger value="lifestyle" className="px-4 sm:px-8 h-10 sm:h-11 rounded-xl font-black text-[9px] sm:text-[10px] uppercase tracking-widest data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-md">1. Lifestyle Target</TabsTrigger>
+                {isAccountOwner && <TabsTrigger value="lifestyle" className="px-4 sm:px-8 h-10 sm:h-11 rounded-xl font-black text-[9px] sm:text-[10px] uppercase tracking-widest data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-md">1. Lifestyle Target</TabsTrigger>}
                 <TabsTrigger value="business"  className="px-4 sm:px-8 h-10 sm:h-11 rounded-xl font-black text-[9px] sm:text-[10px] uppercase tracking-widest data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-md">2. Studio Overhead</TabsTrigger>
               </TabsList>
             </div>
@@ -634,14 +579,14 @@ export default function FinancialFoundationPage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-8 md:gap-10 items-start">
               <div className="lg:col-span-1 space-y-6 sm:space-y-8">
                 <FinancialProfileManager
-                  activeTab={activeTab} profiles={profiles} setProfiles={setProfiles} isEditing={isEditing}
+                  activeTab={tab} profiles={profiles} setProfiles={setProfiles} isEditing={isEditing}
                   renamingProfileId={renamingProfileId} setRenamingProfileId={setRenamingProfileId}
                   onResetToDefaults={handleResetToDefaults}
                   onDeleteProfile={(id: string) => {
                     if (!tenantId) return;
-                    deleteDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/${activeTab}Profiles/${id}`));
+                    deleteDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/${tab}Profiles/${id}`));
                     setProfiles((prev: any) => {
-                      const key = `${activeTab}Profiles`;
+                      const key = `${tab}Profiles`;
                       const remaining = prev[key].filter((p: any) => p.id !== id);
                       if (remaining.length === 0) return prev;
                       const hasActive = remaining.some((p: any) => p.isActive);
@@ -652,7 +597,7 @@ export default function FinancialFoundationPage() {
                 <TmhrBreakdownCard
                   lifestyleTotal={lifestyleTotal} businessTotal={businessTotal} totalHours={totalBillableHours}
                   firestore={firestore} selectedTenant={selectedTenant}
-                  taxBurden={taxBurden} setTaxBurden={setTaxBurden} isEditing={isEditing}
+                  taxBurden={taxBurden} setTaxBurden={setTaxBurden} isEditing={isEditing} canSet={isAccountOwner}
                 />
               </div>
               <div className="lg:col-span-2 xl:col-span-3">
