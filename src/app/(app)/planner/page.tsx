@@ -28,7 +28,7 @@ import { cn, safeNumber } from '@/lib/utils';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { EditAppointmentDialog } from '@/components/planner/EditAppointmentDialog';
 import { Badge } from '@/components/ui/badge';
-import { AddEventDialog, EditEventDialog } from '@/components/planner/EventsDialog';
+import { AddEventDialog, EditEventDialog, type EventPreset } from '@/components/planner/EventsDialog';
 import { saveNewEvents, laterInSeries, laterUpdates, writeUpdates, deleteEvents } from '@/lib/event-series';
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { useFirebase, useCollection, useMemoFirebase, deleteDocumentNonBlocking, setDocumentNonBlocking, updateDocumentNonBlocking, useUser } from '@/firebase';
@@ -42,7 +42,7 @@ import { ThisWeekSheet } from '@/components/planner/ThisWeekSheet';
 import { dayInfo } from '@/components/planner/PlannerHeader';
 import { UnconfirmedSheet } from '@/components/planner/UnconfirmedSheet';
 import { TidySheet } from '@/components/tidy/TidySheet';
-import { PhoneHeader, NeedsYouLine, PhoneBottomBar, BookSheet, MoreSheet, PhoneBell } from '@/components/planner/PhonePlanner';
+import { PhoneHeader, NeedsYouLine, PhoneBottomBar, MoreSheet, PhoneBell } from '@/components/planner/PhonePlanner';
 import { DayList } from '@/components/planner/DayList';
 import { DayTimeline } from '@/components/planner/DayTimeline';
 import { WeeklyKpiSheet } from '@/components/planner/WeeklyKpiSheet';
@@ -423,7 +423,7 @@ function PlannerPageContent() {
     openedVisitParam.current = visitParam; try { setCurrentDate(safeDate(a.startTime)); } catch { /* fine */ } setSelectedAppointment(a); setIsDetailsOpen(true); }, [visitParam, appointments]);
   const [phoneView, setPhoneView] = useState<'now' | 'grid' | 'list' | 'week' | 'month'>(() => { try { const v = localStorage.getItem('cf_planner_phone_view'); if (v === 'now' || v === 'grid' || v === 'list' || v === 'week' || v === 'month') return v as any; } catch { /* fine */ } return 'now'; });
   const [unconfOpen, setUnconfOpen] = useState(false);
-  const [phoneBookOpen, setPhoneBookOpen] = useState(false); const [phoneMoreOpen, setPhoneMoreOpen] = useState(false);
+  const [phoneMoreOpen, setPhoneMoreOpen] = useState(false);
   // The day as a grid or a list, whichever the person used last: a day opened from the week or month, or the Day tab from Today, opens that way.
   const [phoneDayPick, setPhoneDayPick] = useState<'grid' | 'list'>(() => { try { return typeof window !== 'undefined' && localStorage.getItem('cf_planner_phone_day') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } });
   const choosePhoneView = (v: 'now' | 'grid' | 'list' | 'week' | 'month') => { setPhoneView(v); if (v === 'grid' || v === 'list') setPhoneDayPick(v); try { localStorage.setItem('cf_planner_phone_view', v); if (v === 'grid' || v === 'list') localStorage.setItem('cf_planner_phone_day', v); } catch { /* fine */ } };
@@ -474,6 +474,9 @@ function PlannerPageContent() {
   };
   const [isEditAppointmentOpen, setIsEditAppointmentOpen] = useState(false);
   const [isAddEventOpen, setIsAddEventOpen] = useState(false);
+  // New (canvas PL-07): the Block time and Event tabs open the event page with this start, carried over from the booking.
+  const [eventPreset, setEventPreset] = useState<EventPreset | null>(null);
+  const [bookAway, setBookAway] = useState(false);   // the booking waits, as it was, while Block time or Event is up
   const [isEditEventOpen, setIsEditEventOpen] = useState(false);
   const [isKpiSheetOpen, setIsKpiSheetOpen] = useState(false);
   const [isBillsSheetOpen, setIsBillsSheetOpen] = useState(false);
@@ -1500,6 +1503,7 @@ function PlannerPageContent() {
 
 
 
+  const closeBooking = () => { setIsAddAppointmentOpen(false); setClientForNewApt(null); setAppointmentToRebook(null); setBookPreset(null); setBookMode('one'); setBookGuests(null); setBookAway(false); };
   const openBook = (mode: 'one' | 'group' | 'steps' | 'repeat' = 'one', preset: any = null) => { setBookPreset(preset); setAppointmentToRebook(null); setClientForNewApt(null); setBookGuests(null); setBookMode(mode); setIsAddAppointmentOpen(true); };
   // Tomorrow's visits nobody has confirmed (lib/confirm-ask) — one line, a sheet to ask them.
   const unconfirmedTomorrow = unconfirmedOn(appointments || [], addDays(startOfDay(new Date()), 1));
@@ -1589,19 +1593,10 @@ function PlannerPageContent() {
           ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) })),
         ]}
         onBook={() => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('one'); setIsAddAppointmentOpen(true); }}
-        bookMenu={[
-          ['Appointment', () => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('one'); setIsAddAppointmentOpen(true); }],
-          ['Group booking', () => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('group'); setIsAddAppointmentOpen(true); }],
-          ['Several providers, one client', () => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('steps'); setIsAddAppointmentOpen(true); }],
-          ['Repeat booking', () => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('repeat'); setIsAddAppointmentOpen(true); }],
-          ['Event or blocked time', () => setIsAddEventOpen(true)],
-          ['Class or workshop', () => router.push('/events')],
-          ['Find a time', () => setFindOpen(true)],
-        ]}
         onScan={() => setIsScannerOpen(true)} onWaitlist={() => setIsWaitlistSheetOpen(true)} waitlistCount={openWaitlistCount}
         moreItems={[
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? ` · ${billInstancesWithDefinitions.length}` : ''}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : []),
-          ['Find a time', () => setFindOpen(true)], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
+          ['Find a time', () => setFindOpen(true)], ['Classes and events', () => router.push('/events')], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
           [density === 'compact' ? 'Roomy cards' : 'Compact cards', () => setDensity((d) => { const n = d === 'compact' ? 'roomy' : 'compact'; try { localStorage.setItem('cf_planner_density', n); } catch { /* fine */ } return n; })],
         ]}
         onFindTime={() => setFindOpen(true)}
@@ -1678,16 +1673,16 @@ function PlannerPageContent() {
       {visitPage && <DebugErrorBoundary>{visitDetails(true)}</DebugErrorBoundary>}
       {tidyFor && tenantId && <TidySheet tenantId={tenantId} staffId={tidyFor.staffId} date={tidyFor.date} onClose={() => setTidyFor(null)} />}
       {unconfOpen && tenantId && <UnconfirmedSheet tenantId={tenantId} visits={unconfirmedTomorrow} staff={allStaff || []} onClose={() => setUnconfOpen(false)} onOpenVisit={(a: any) => { setUnconfOpen(false); setSelectedAppointment(a); setIsDetailsOpen(true); }} />}
-      {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={(v) => { if (v === 'now') setCurrentDate(startOfDay(new Date())); choosePhoneView(v === 'grid' && phoneView !== 'grid' && phoneView !== 'list' ? phoneDayPick : v); }} onToday={isToday(currentDate)} onBook={() => setPhoneBookOpen(true)} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
-      {isMobile && phoneBookOpen && <BookSheet onClose={() => setPhoneBookOpen(false)} onVisit={() => openBook()} onFind={() => setFindOpen(true)} onBlock={() => setIsAddEventOpen(true)}
-        others={[['Group', () => openBook('group')], ['Repeat', () => openBook('repeat')], ['Several providers', () => openBook('steps')], ['Class', () => router.push('/events')]]} />}
+      {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={(v) => { if (v === 'now') setCurrentDate(startOfDay(new Date())); choosePhoneView(v === 'grid' && phoneView !== 'grid' && phoneView !== 'list' ? phoneDayPick : v); }} onToday={isToday(currentDate)} onBook={() => openBook()} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
       {isMobile && phoneMoreOpen && <MoreSheet onClose={() => setPhoneMoreOpen(false)} requests={awaitingUpcoming} staff={allStaff || []}
         onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline}
         others={[...needsYouOthers, ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []), ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) }))]}
         items={[
           [openWaitlistCount ? `Waiting list, ${openWaitlistCount}` : 'Waiting list', () => setIsWaitlistSheetOpen(true)],
+          ['Find a time', () => setFindOpen(true)],
           ['Scan check-in', () => setIsScannerOpen(true)],
           ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })],
+          ['Classes and events', () => router.push('/events')],
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due, ${billInstancesWithDefinitions.length}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : [])] : []),
           ['Month', () => choosePhoneView('month')],
           ...((resourcesData || []).length ? [[activeView === 'resources' ? 'Day by people' : 'Day by rooms', () => { setActiveView(activeView === 'resources' ? 'staff' : 'resources'); setMobileSelectedColumnId(''); choosePhoneView('grid'); }] as [string, () => void]] : []),
@@ -1725,7 +1720,7 @@ function PlannerPageContent() {
       {selectedAppointment && <CancelAppointmentDialog open={isCancelDialogOpen} onOpenChange={setIsCancelDialogOpen} appointment={selectedAppointment} tenant={selectedTenant} onConfirm={handleConfirmCancellation} />}
       {selectedAppointment && <TechnicianReviewDialog open={isTechnicianReviewOpen} onOpenChange={setIsTechnicianReviewOpen} appointmentData={{ appointment: selectedAppointment, client: (clients || []).find(c => c.id === selectedAppointment.clientId), service: (services || []).find(s => s.id === selectedAppointment.serviceId) }} onTakePayment={(id: string) => router.push(`/pos?checkout_id=${id}`)} staff={allStaff || []} onSendToFrontDesk={handleSendToFrontDesk} />}
 
-      <StaffBookSheet open={isAddAppointmentOpen} onClose={() => { setIsAddAppointmentOpen(false); setClientForNewApt(null); setAppointmentToRebook(null); setBookPreset(null); setBookMode('one'); setBookGuests(null); }}
+      <StaffBookSheet open={isAddAppointmentOpen} onClose={closeBooking} away={bookAway}
         tenantId={tenantId || ''} tenant={selectedTenant} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))}
         appointments={appointments || []} role={role} uid={currentUser?.uid || null}
         prefill={{
@@ -1735,11 +1730,18 @@ function PlannerPageContent() {
           staffId: bookPreset?.staffId || (appointmentToRebook as any)?.staffId || null,
           date: bookPreset ? format(bookPreset.date, 'yyyy-MM-dd') : !appointmentToRebook && currentDate > new Date() ? format(currentDate, 'yyyy-MM-dd') : null,
           time: bookPreset?.time || null, mode: bookMode, guests: bookGuests || undefined,
-        }} />
+        }}
+        onFindTime={() => { closeBooking(); setFindOpen(true); }}
+        onSwitch={(to, at) => { setBookAway(true);
+          setEventPreset({ type: to === 'block' ? 'blocked' : 'business', date: new Date(`${at.date}T00:00:00`), ...(at.time ? { time: at.time } : {}), ...(at.staffId ? { staffIds: [at.staffId] } : {}) }); setIsAddEventOpen(true); }} />
 
       <AddEventDialog
         open={isAddEventOpen}
-        onOpenChange={setIsAddEventOpen}
+        onOpenChange={(o) => { setIsAddEventOpen(o); if (!o) { setEventPreset(null); if (bookAway) closeBooking(); } }}
+        preset={eventPreset}
+        onSwitch={(at) => { setIsAddEventOpen(false); setEventPreset(null);
+          if (bookAway) setBookAway(false);   // the booking comes back as it was left
+          else openBook('one', { date: new Date(`${at.date}T00:00:00`), ...(at.start ? { time: at.start } : {}), ...(at.staffIds.length === 1 ? { staffId: at.staffIds[0] } : {}) }); }}
         onConfirm={async (data) => {
           if (!firestore || !tenantId) return;
           /* A BLOCK GOES THROUGH THE POLICY, an event does not. Blocking a
@@ -1754,7 +1756,7 @@ function PlannerPageContent() {
             });
             const n = data.occurrences.length;
             if (res.added + res.requested === 0) { toast({ variant: 'destructive', title: res.reason || 'Nothing was added.' }); return; }
-            setIsAddEventOpen(false);
+            setIsAddEventOpen(false); setEventPreset(null); if (bookAway) closeBooking();
             const parts = [
               res.added ? `${res.added} ${data.type === 'blocked' ? (res.added === 1 ? 'block' : 'blocks') : (res.added === 1 ? 'event' : 'events')} added` : '',
               res.requested ? `${res.requested} sent to a manager` : '',

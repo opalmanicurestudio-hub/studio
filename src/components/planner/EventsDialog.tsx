@@ -10,6 +10,7 @@
 // leave any of them out. Events added together share a series, so a later change or delete can cover the rest.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { NewTabs } from '@/components/planner/NewTabs';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet';
@@ -159,11 +160,15 @@ export type EventPreset = { type?: 'personal' | 'business' | 'blocked'; date?: D
 
 const WEEKDAYS: [number, string, string][] = [[0, 'S', 'Sunday'], [1, 'M', 'Monday'], [2, 'T', 'Tuesday'], [3, 'W', 'Wednesday'], [4, 'T', 'Thursday'], [5, 'F', 'Friday'], [6, 'S', 'Saturday']];
 
-const AddEventForm = ({ onConfirm, staff, preset, onSummary }: {
+const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
   onConfirm: (input: NewEventsInput) => void;
   staff: Staff[];
   preset?: EventPreset | null;
   onSummary?: (s: { count: number; ready: boolean }) => void;
+  /** The New page's tab: Block time makes it a block, Event makes it an event; what's typed stays as it is. */
+  kind?: 'block' | 'event';
+  /** The day, start and people as they stand, so the Booking tab can carry them over. */
+  onWhere?: (w: { date: string; start: string; staffIds: string[] }) => void;
 }) => {
   const { user, selectedTenant, can } = useTenant();
   const { firestore } = useFirebase();
@@ -183,6 +188,9 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary }: {
   const [how, setHow] = useState<'once' | 'repeat' | 'dates'>('once');
   const [date, setDate] = useState(preset?.date ? format(preset.date, 'yyyy-MM-dd') : todayStr());
   const [start, setStart] = useState(preset?.time || '09:00');
+  useEffect(() => { if (kind) setType((t) => (kind === 'block' ? 'blocked' : t === 'blocked' ? 'business' : t)); }, [kind]);
+  // A start only when it came with the page or was changed, so the default 9:00 isn't handed on as a choice.
+  useEffect(() => { onWhere?.({ date, start: preset?.time || start !== '09:00' ? start : '', staffIds }); }, [date, start, staffIds, onWhere, preset?.time]);
   const [end, setEnd] = useState(plusMinutes(preset?.time || '09:00', preset?.duration || 60));
   const [allDay, setAllDay] = useState(!!preset?.allDay);
   const [weekdays, setWeekdays] = useState<number[]>(() => [(preset?.date || new Date()).getDay()]);
@@ -272,9 +280,10 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary }: {
         {tried && !title.trim() && <p className="text-[12px] text-[#b45309]">Give it a name.</p>}
       </Field>
 
-      <Field label="Kind" hint={KIND_HINT[type]}>
-        <Segmented label="Kind" value={type} onChange={setType} options={[['business', 'Business'], ['personal', 'Personal'], ['blocked', 'Blocked']]} />
-      </Field>
+      {kind !== 'block' && <Field label="Kind" hint={KIND_HINT[type]}>
+        {kind ? <Segmented label="Kind" value={type} onChange={setType} options={[['business', 'Business'], ['personal', 'Personal']]} />
+          : <Segmented label="Kind" value={type} onChange={setType} options={[['business', 'Business'], ['personal', 'Personal'], ['blocked', 'Blocked']]} />}
+      </Field>}
 
       <WhoPicker staff={staff} value={staffIds} onChange={setStaffIds} canPickOthers={canPickOthers} meId={user?.uid} />
 
@@ -551,31 +560,42 @@ function Shell({ open, onOpenChange, title, desc, children, footer }: { open: bo
   );
 }
 
-export const AddEventDialog = ({ open, onOpenChange, onConfirm, staff, preset }: {
+export const AddEventDialog = ({ open, onOpenChange, onConfirm, staff, preset, onSwitch }: {
   preset?: EventPreset | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: (input: NewEventsInput) => void | Promise<void>;
   staff: Staff[];
+  /** The planner's New page (canvas PL-07): Booking, Block time and Event tabs across the top. Booking hands back, with
+   *  the day, start and person as they stand here. */
+  onSwitch?: (at: { date: string; start: string; staffIds: string[] }) => void;
 }) => {
   const [summary, setSummary] = useState({ count: 1, ready: false });
   const [saving, setSaving] = useState(false);
   const onSummary = React.useCallback((s: { count: number; ready: boolean }) => setSummary(s), []);
-  const blocking = preset?.type === 'blocked';
+  const where = useRef<{ date: string; start: string; staffIds: string[] } | null>(null);
+  const onWhere = React.useCallback((w: { date: string; start: string; staffIds: string[] }) => { where.current = w; }, []);
+  // The tab it opens on comes from how it was opened; set as it opens, so the form never starts on the last one.
+  const openKey = open ? JSON.stringify(preset || {}) : '';
+  const [openedFor, setOpenedFor] = useState('');
+  const [tab, setTab] = useState<'block' | 'event'>(preset?.type === 'blocked' ? 'block' : 'event');
+  if (openKey !== openedFor) { setOpenedFor(openKey); setTab(preset?.type === 'blocked' ? 'block' : 'event'); }
+  const blocking = tab === 'block';
   return (
     <Shell open={open} onOpenChange={onOpenChange}
-      title={blocking ? 'Block time' : 'New event'}
+      title={onSwitch ? 'New' : blocking ? 'Block time' : 'New event'}
       desc={blocking ? 'Nobody can book this time.' : 'One event, or a whole schedule at once.'}
       footer={(
         <div className="flex w-full gap-3">
           <button type="button" onClick={() => onOpenChange(false)} className="h-11 flex-1 rounded-full border border-[#ececee] px-5 text-[14px] font-medium text-[#16171a] hover:bg-[#f5f5f7]">Cancel</button>
           <button type="submit" form="add-event-form" disabled={saving} className="h-11 flex-[2] rounded-full bg-[#16171a] px-5 text-[14px] font-medium text-white disabled:opacity-40">
-            {saving ? 'Adding…' : summary.count > 1 ? `Add ${summary.count} events` : 'Add event'}
+            {saving ? 'Adding…' : blocking ? (summary.count > 1 ? `Block ${summary.count} dates` : 'Block this time') : summary.count > 1 ? `Add ${summary.count} events` : 'Add event'}
           </button>
         </div>
       )}>
+      {open && onSwitch && <NewTabs className="mb-5" on={tab} onPick={(k) => (k === 'booking' ? onSwitch(where.current || { date: preset?.date ? format(preset.date, 'yyyy-MM-dd') : todayStr(), start: preset?.time || '', staffIds: preset?.staffIds || [] }) : setTab(k))} />}
       {open && (
-        <AddEventForm key={JSON.stringify(preset || {})} preset={preset} staff={staff} onSummary={onSummary}
+        <AddEventForm key={openKey} preset={preset} kind={onSwitch ? tab : undefined} staff={staff} onSummary={onSummary} onWhere={onWhere}
           onConfirm={async (data) => { setSaving(true); try { await onConfirm(data); } finally { setSaving(false); } }} />
       )}
     </Shell>

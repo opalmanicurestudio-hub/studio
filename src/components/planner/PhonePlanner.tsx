@@ -143,22 +143,7 @@ export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge, onToda
     </nav>);
 }
 
-/** The Book sheet: a visit, find a time, block time, then the other kinds, each a row with an icon (canvas PL-06). */
-const BOOK_ROWS: Record<string, [string, string]> = { Group: ['user', 'Friends booked together'], Repeat: ['cal', 'Every few weeks'], 'Several providers': ['user', 'One visit, more than one person'], Class: ['list', 'In Events'] };
-const BOOK_NAMES: Record<string, string> = { Group: 'A group', Repeat: 'Repeat visits', Class: 'A class' };
-export function BookSheet({ onClose, onVisit, onFind, onBlock, others }: { onClose: () => void; onVisit: () => void; onFind: () => void; onBlock: () => void; others: [string, () => void][] }) {
-  const go = (f: () => void) => () => { onClose(); f(); };
-  return (
-    <Sheet label="Book" onClose={onClose}>
-      <p className="px-4 pb-2 text-[20px] font-semibold tracking-[-0.01em]">Book</p>
-      <SheetRow first icon="user" label="A visit" sub="Client, service, time" onClick={go(onVisit)} />
-      <SheetRow icon="cal" label="Find a time" sub="Six weeks at a glance, what fits and what’s close" onClick={go(onFind)} />
-      <SheetRow icon="tidy" label="Block time" sub="A break, an errand or time off" onClick={go(onBlock)} />
-      {others.map(([l, f]) => <SheetRow key={l} icon={(BOOK_ROWS[l] || ['list'])[0]} label={BOOK_NAMES[l] || l} sub={(BOOK_ROWS[l] || ['', ''])[1]} onClick={go(f)} />)}
-    </Sheet>);
-}
-
-const MORE_ROWS: [RegExp, string, string][] = [[/^Waiting list/, 'wait', 'People waiting for a time'], [/^Scan/, 'scan', 'A client’s code from their visit link'], [/^Tidy/, 'tidy', 'Close what’s open, check what’s left'],
+const MORE_ROWS: [RegExp, string, string][] = [[/^Find a time/, 'cal', 'Six weeks at a glance, what fits and what’s close'], [/^Classes and events/, 'list', 'Sign-ups and tickets, in Events'], [/^Waiting list/, 'wait', 'People waiting for a time'], [/^Scan/, 'scan', 'A client’s code from their visit link'], [/^Tidy/, 'tidy', 'Close what’s open, check what’s left'],
   [/^This week/, 'chart', 'Visits, money and how full'], [/^Bills/, 'bill', 'What the business owes'], [/^Month/, 'week', 'Every day of the month'], [/^Day by/, 'room', 'People or rooms'], [/^View settings/, 'gear', 'Just for you, on this device']];
 /** More: what needs you first (booking requests answered right here), then the rest of the planner's tools. */
 export function MoreSheet({ onClose, requests, onOpenVisit, onApprove, onDecline, canDecline, staff, others, items }: {

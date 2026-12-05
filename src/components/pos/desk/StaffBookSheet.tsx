@@ -6,6 +6,9 @@
 //   service · add-ons · custom length · price · real open times · any time (managers may book over a clash, with a reason)
 //   repeat · group · several providers · deposit (link / charge / paid / waive) · package · promo · how to meet · notes
 //   save for a call-back at any point · resume one · confirmation: copy link, resend, share, print
+// ONE BOOK BUTTON (canvas PL-07): nothing is picked first. Add someone makes it a group, Add a service makes it several
+// services (with other people, on a team), Repeat is a switch. On the solo plan there are no provider choices and a
+// group is booked one after another. The planner shows Booking, Block time and Event tabs across the top (onSwitch).
 import { extraMinutesFor, extraChargeCents, minutesLabel } from '@/lib/client-timing';
 import * as React from 'react';
 import { useClient, useClientSearch, useDebounced } from '@/hooks/use-clients';
@@ -20,6 +23,8 @@ import { hasRealCard } from '@/lib/card-on-file';
 import { callbackReasonsFor, callbackReason } from '@/lib/callback-reasons';
 import { pageAccent } from '@/lib/studio-page';
 import { onTeam } from '@/lib/team-member';
+import { soloBusiness } from '@/lib/solo-business';
+import { NewTabs } from '@/components/planner/NewTabs';
 
 export type Mode = 'one' | 'repeat' | 'group' | 'steps';
 type Guest = { name: string; phone: string; serviceId: string; staffId: string };
@@ -29,6 +34,17 @@ type Step = { serviceId: string; staffId: string };
 const H = ({ children }: { children: React.ReactNode }) => <p className="text-[13px] font-semibold">{children}</p>;
 const Chip = ({ on, children, onClick }: { on: boolean; children: React.ReactNode; onClick: () => void }) =>
   <button type="button" aria-pressed={on} onClick={onClick} className="rounded-full px-3 py-1.5 text-[13px] font-medium transition" style={on ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{children}</button>;
+// One of the three things a booking can grow into (Add someone, Add a service, Repeat), as a row; Repeat is a switch.
+const Extra = ({ title, sub, onClick, on }: { title: string; sub: string; onClick: () => void; on?: boolean }) => (
+  <button type="button" onClick={onClick} role={on === undefined ? undefined : 'switch'} aria-checked={on === undefined ? undefined : on} className="flex min-h-14 w-full items-center gap-3 rounded-2xl py-2 text-left">
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full" style={on === undefined ? { border: '1.5px dashed var(--line)', color: 'var(--muted)' } : { background: 'var(--soft)' }}>
+      {on === undefined ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 11a6 6 0 0 1 10.5-4l2 2M19 13a6 6 0 0 1-10.5 4l-2-2" /><path d="M17.5 5v4h-4M6.5 19v-4h4" /></svg>}
+    </span>
+    <span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold">{title}</span><span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{sub}</span></span>
+    {on !== undefined && <span aria-hidden="true" className="relative h-[30px] w-[50px] shrink-0 rounded-full" style={{ background: on ? 'var(--ink)' : 'var(--line)' }}><span className="absolute top-[3px] h-6 w-6 rounded-full" style={{ background: 'var(--paper)', left: on ? 23 : 3 }} /></span>}
+  </button>
+);
 const Card = ({ children }: { children: React.ReactNode }) => <section className="space-y-3 rounded-3xl p-4" style={{ background: 'var(--card)', boxShadow: '0 1px 2px rgba(0,0,0,.05)' }}>{children}</section>;
 
 async function staffJson(url: string, body: any) {
@@ -42,10 +58,17 @@ const money = (n: number) => `$${Number(n || 0).toFixed(2)}`;
 const addMinutes = (date: string, time: string, min: number) => new Date(new Date(`${date}T${time}:00`).getTime() + min * 60000);
 
 export type BookPrefill = { clientId?: string | null; serviceId?: string | null; staffId?: string | null; date?: string | null; time?: string | null; addOnIds?: string[]; mode?: Mode; guests?: { serviceId: string; staffId: string }[] };
-export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, services, staff, appointments, role, uid, resume, prefill }: {
+export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, services, staff, appointments, role, uid, resume, prefill, onSwitch, onFindTime, away }: {
   open: boolean; onClose: () => void; tenantId: string; tenant: any; clients: any[]; services: any[]; staff: any[];
   appointments?: any[]; role?: string | null; uid?: string | null; resume?: any | null;
   prefill?: BookPrefill | null;   // where the sheet starts: a client (book again), a provider and time (a gap, Find a time), or a mode (group, several providers)
+  /** Show Booking, Block time and Event tabs; picking Block time or Event hands over to the planner's event page, with
+   *  the day, time and person picked so far. */
+  onSwitch?: (to: 'block' | 'event', at: { date: string; time: string | null; staffId: string | null }) => void;
+  /** Hidden while the event page is up, keeping everything picked for when Booking is tapped again. */
+  away?: boolean;
+  /** Show “See six weeks” beside the times, opening Find a time. */
+  onFindTime?: () => void;
 }) {
   const isManager = ['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase());
   // ── client ──
@@ -66,10 +89,14 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const [every, setEvery] = React.useState('2'); const [count, setCount] = React.useState('4');
   const [groupName, setGroupName] = React.useState(''); const [guests, setGuests] = React.useState<Guest[]>([]);
   const [steps, setSteps] = React.useState<Step[]>([]);
+  const [groupAfter, setGroupAfter] = React.useState(false);   // a group: everyone together, or one after another
   // ── payment & notes ──
   const [deposit, setDeposit] = React.useState<'link' | 'charge' | 'paid' | 'waive'>('link');
   // How a deposit paid at the desk came in (cash, or a card machine that isn't connected here), for the books.
   const [depVia, setDepVia] = React.useState<'terminal' | 'cash' | 'other'>('terminal');
+  // The deposit choice before a group, several services or "take every deposit now" forced a charge, to put back when
+  // that's taken back. A choice made by hand wins and clears it.
+  const depBefore = React.useRef<'link' | 'charge' | 'paid' | 'waive' | null>(null);
   const [pkg, setPkg] = React.useState(''); const [promo, setPromo] = React.useState(''); const [place, setPlace] = React.useState('');
   const [notes, setNotes] = React.useState(''); const [privateNotes, setPrivateNotes] = React.useState('');
   const [reminder, setReminder] = React.useState('');   // '' = the business's usual reminder
@@ -86,8 +113,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
     setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
-    setClash(null); setOverrideReason(''); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
-    setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null);
+    setClash(null); setOverrideReason(''); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
+    setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
   }, []);
 
   // A client chosen by id (prefill, a saved call-back): taken from the screen's list when it has them, else read on its own.
@@ -143,6 +170,9 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     setLenAdj(clientExtra); if (clientExtraCents > 0) setPrice(String(((Number(svc?.price) || 0) + clientExtraCents / 100).toFixed(2))); setTimingApplied(key);
   }, [client?.id, serviceId, clientExtra, clientExtraCents]); // eslint-disable-line react-hooks/exhaustive-deps
   const qualified = React.useMemo(() => (staff || []).filter((m: any) => onTeam(m) && (!svc?.staffIds?.length || svc.staffIds.includes(m.id))), [staff, svc]);
+  // THE SOLO PLAN (or a team of one): no provider choices anywhere, and a group is booked one after another.
+  const solo = soloBusiness(tenant, staff || []);
+  const after = solo || groupAfter;
   // Finding the client: searched on the server (hooks/use-clients), plus any list the screen already had.
   const qSettled = useDebounced(q.trim().length >= 2 ? q : '', 200);
   const { clients: found } = useClientSearch(qSettled, 6);
@@ -184,15 +214,20 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   }, [open, tenantId, serviceId, staffId, date, addOnIds.join(','), lenAdj]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clientBody = () => (client ? { id: client.id } : { name: nName.trim(), phone: nPhone.trim(), email: nEmail.trim() });
+  const first = String(client?.name || nName || '').trim().split(' ')[0] || 'them';
+  // Growing the booking into a group, several services or a repeat. A group or several services can't wait on a pay link.
+  const toMode = (v: Mode, init?: () => void) => { setMode(v); init?.(); if ((v === 'group' || v === 'steps') && deposit === 'link') { depBefore.current = deposit; setDeposit('charge'); } };
+  // Back to a single booking: the extra people, services or repeat go, and so does a deposit choice they forced.
+  const backToOne = () => { setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setAllNow(false); if (depBefore.current) { setDeposit(depBefore.current); depBefore.current = null; } };
   const validate = (): string | null => {
     if (!client && !(isNew && nName.trim())) return 'Choose a client, or add a new one.';
     if (!client && isNew && digits(nPhone).length < 7 && !/@/.test(nEmail)) return 'Add a phone number or email for the new client.';
     if (owesBlocks) return `${client?.name?.split(' ')[0] || 'They'} owe ${money(owes)}, and your policy is to take it before booking again. Take the payment${isManager ? ', or book anyway with a reason' : ', or ask a manager'}.`;
     if (!svc) return 'Choose a service.';
     if (!time) return 'Choose a time.';
-    if (mode === 'group' && !guests.length) return 'Add at least one guest, or choose “Just this one”.';
-    if (mode === 'group' && guests.some((g) => !g.name.trim() || !g.serviceId)) return 'Each guest needs a name and a service.';
-    if (mode === 'steps' && (!steps.length || steps.some((s) => !s.serviceId || !s.staffId))) return 'Each extra step needs a service and a provider.';
+    if (mode === 'group' && !guests.length) return 'Add someone, or remove the group.';
+    if (mode === 'group' && guests.some((g) => !g.name.trim() || !g.serviceId)) return 'Each person needs a name and a service.';
+    if (mode === 'steps' && (!steps.length || steps.some((s) => !s.serviceId || (!solo && !s.staffId)))) return solo ? 'Each added service needs a service.' : 'Each added service needs a service and a person.';
     if (clash && !overrideReason.trim()) return 'Add a reason to book over the clash, or pick another time.';
     return null;
   };
@@ -221,13 +256,16 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       if (!out?.ok && out?.needsCard) { setBusy(false); setError(out.error); return; }
     } else if (mode === 'group') {
       const main = oneBody(); delete (main as any).tenantId;
-      const items = [main, ...guests.map((g) => ({ source: 'front-desk', serviceId: g.serviceId, staffId: g.staffId || 'any', startTime: main.startTime, client: { name: g.name.trim(), phone: g.phone.trim() } }))];
+      // Together: everyone at the same time. One after another (always, on the solo plan): each starts when the last ends.
+      let at = new Date(main.startTime).getTime() + length * 60000;
+      const items = [main, ...guests.map((g) => { const sv = (services || []).find((x: any) => x.id === g.serviceId); const st = after ? new Date(at).toISOString() : main.startTime; if (after) at += (Number(sv?.duration) || 60) * 60000;
+        return { source: 'front-desk', serviceId: g.serviceId, staffId: solo ? staffId : (g.staffId || 'any'), startTime: st, client: { name: g.name.trim(), phone: g.phone.trim() } }; })];
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'group', items, groupName: groupName.trim() || null });
     } else {
       const main = oneBody(); delete (main as any).tenantId;
       let at = new Date(main.startTime).getTime() + length * 60000;
       const items = [main, ...steps.map((s) => { const sv = (services || []).find((x: any) => x.id === s.serviceId); const st = new Date(at); at += (Number(sv?.duration) || 60) * 60000;
-        return { source: 'front-desk', serviceId: s.serviceId, staffId: s.staffId, startTime: st.toISOString(), client: clientBody() }; })];
+        return { source: 'front-desk', serviceId: s.serviceId, staffId: solo ? staffId : s.staffId, startTime: st.toISOString(), client: clientBody() }; })];
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'visit', items });
     }
     if (!out?.ok) {
@@ -296,15 +334,16 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const visitLink = done?.checkInToken || done?.appointments?.[0]?.checkInToken ? `${window.location.origin}/check-in/${done.checkInToken || done.appointments[0].checkInToken}` : null;
 
   return (
-    <div className="desk fixed inset-0 z-50 flex justify-end" style={{ background: 'rgba(28,25,23,.45)', ...deskAccent(accent) }} onClick={onClose}>
+    <div className="desk fixed inset-0 z-50 flex justify-end" style={{ background: 'rgba(28,25,23,.45)', ...deskAccent(accent), ...(away ? { display: 'none' } : {}) }} onClick={onClose}>
       <style>{DESK_CSS}</style>
       <div role="dialog" aria-modal="true" aria-label="Book an appointment" onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-xl flex-col" style={{ background: 'var(--paper)', color: 'var(--ink)', fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif" }}>
         <header className="flex items-center justify-between gap-2 px-5 pb-3 pt-5">
-          <div><p className="text-[20px] font-semibold">{done?.waitlist ? 'On the waitlist' : done?.callback ? 'Saved for a call-back' : done ? 'Booked' : resume?.fromCheckout ? 'Book the next visit' : resume ? 'Resume call-back' : 'Book'}</p>
-            {!done && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Checked and saved by the same booking system as online bookings.</p>}</div>
+          <div><p className="text-[20px] font-semibold">{done?.waitlist ? 'On the waitlist' : done?.callback ? 'Saved for a call-back' : done ? 'Booked' : resume?.fromCheckout ? 'Book the next visit' : resume ? 'Resume call-back' : onSwitch ? 'New' : 'Book'}</p>
+            {!done && !onSwitch && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Checked and saved by the same booking system as online bookings.</p>}</div>
           <Btn quiet onClick={onClose} label="Close">Close</Btn>
         </header>
+        {onSwitch && !done && !resume && <div className="px-5 pb-3"><NewTabs on="booking" onPick={(v) => { if (v !== 'booking') onSwitch(v, { date, time: time || null, staffId: staffId !== 'any' ? staffId : null }); }} /></div>}
 
         {done ? (
           <div className="flex-1 space-y-4 overflow-y-auto px-5 pb-6">
@@ -313,9 +352,9 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
               <Card>
                 <p className="text-[17px] font-semibold">{done.who || 'Client'} · {svc?.name}</p>
                 <p className="text-[15px]">{done.when.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })} at {done.when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</p>
-                {mode === 'repeat' && <p className="text-[14px]">{done.booked} of {done.results?.length} dates booked{done.results?.some((x: any) => !x.ok) ? ` — not free: ${done.results.filter((x: any) => !x.ok).map((x: any) => new Date(x.startTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })).join(', ')}` : ''}.</p>}
-                {mode === 'group' && <p className="text-[14px]">{done.booked} guests booked together{groupName ? ` — ${groupName}` : ''}.</p>}
-                {mode === 'steps' && <p className="text-[14px]">{done.booked} providers, one after another.</p>}
+                {mode === 'repeat' && <p className="text-[14px]">{done.booked} of {done.results?.length} dates booked{done.results?.some((x: any) => !x.ok) ? `. Not free: ${done.results.filter((x: any) => !x.ok).map((x: any) => new Date(x.startTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })).join(', ')}` : ''}.</p>}
+                {mode === 'group' && <p className="text-[14px]">{done.booked} people booked {after ? 'one after another' : 'together'}{groupName ? `, ${groupName}` : ''}.</p>}
+                {mode === 'steps' && <p className="text-[14px]">{done.booked} services, one after another.</p>}
                 {done.packageRedeemed === false && <p className="text-[14px]" style={{ color: 'var(--warn)' }}>The package had no sessions left — nothing was taken off it.</p>}
                 {done.depositNote && <p className="text-[14px]">{done.depositNote}</p>}
                 <p className="text-[13px]" style={{ color: 'var(--muted)' }}>They’ve been sent a confirmation with their visit link.</p>
@@ -401,7 +440,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                 </select>
                 {addOnChoices.length > 0 && <div className="flex flex-wrap gap-1.5">{addOnChoices.map((a: any) => <Chip key={a.id} on={addOnIds.includes(a.id)} onClick={() => setAddOnIds((x) => (x.includes(a.id) ? x.filter((y) => y !== a.id) : [...x, a.id]))}>+ {a.name}</Chip>)}</div>}
                 {svc && <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[14px]">Length <b>{length} min</b>{lenAdj ? <span style={{ color: 'var(--muted)' }}> (usually {baseLen})</span> : null}</span>
+                  <span className="text-[14px]">Length <b>{length} minutes</b>{lenAdj ? <span style={{ color: 'var(--muted)' }}> (usually {baseLen})</span> : null}</span>
                   <Btn quiet onClick={() => setLenAdj((x) => Math.max(5 - baseLen, x - 15))} label="15 minutes shorter">−15</Btn>
                   <Btn quiet onClick={() => setLenAdj((x) => Math.min(600 - baseLen, x + 15))} label="15 minutes longer">+15</Btn>
                   {timingApplied?.endsWith('|off') && clientExtra !== 0 && <span className="basis-full text-[13px]" style={{ color: 'var(--muted)' }}>Standard length. <button type="button" onClick={() => { setLenAdj(clientExtra); if (clientExtraCents > 0) setPrice(String(((Number(svc?.price) || 0) + clientExtraCents / 100).toFixed(2))); setTimingApplied(`${client?.id}|${serviceId}`); }} className="font-semibold underline underline-offset-2">Apply {String(client?.name || 'their').split(' ')[0]}’s usual {minutesLabel(clientExtra)}</button></span>}
@@ -413,11 +452,11 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
               {svc && <Card>
                 <H>When</H>
-                <div className="grid grid-cols-2 gap-2">
-                  <select value={staffId} onChange={(e) => { setStaffId(e.target.value); setTime(''); setClash(null); }} className={inp} style={inpS}>
+                <div className={solo ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
+                  {!solo && <select value={staffId} onChange={(e) => { setStaffId(e.target.value); setTime(''); setClash(null); }} className={inp} style={inpS}>
                     <option value="any">Anyone available</option>
                     {qualified.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                  </select>
+                  </select>}
                   <input type="date" value={date} min={todayStr()} onChange={(e) => { setDate(e.target.value); setTime(''); setClash(null); }} className={inp} style={inpS} />
                 </div>
                 {!ownTime ? <>
@@ -427,6 +466,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                   {times && times.length > 0 && <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto">{times.map((t: any) => <Chip key={t.time} on={time === t.time} onClick={() => { setTime(t.time); setClash(null); }}>{t.label}</Chip>)}</div>}
                   {time && staffId === 'any' && times?.find((t: any) => t.time === time)?.staff?.length ? <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Free then: {times.find((t: any) => t.time === time).staff.map((s: any) => String(s.name).split(' ')[0]).join(', ')}</p> : null}
                   <div className="flex flex-wrap gap-3">
+                    {onFindTime && <button type="button" className="min-h-11 text-[13px] font-semibold underline" onClick={onFindTime}>See six weeks</button>}
                     <button type="button" className="text-[13px] underline" onClick={() => setOwnTime(true)}>Type a time instead</button>
                     <button type="button" className="text-[13px] underline" onClick={joinWaitlist}>Add to the waitlist instead</button>
                   </div>
@@ -438,42 +478,51 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
               </Card>}
 
               {svc && <Card>
-                <H>Booking type</H>
-                <Seg label="Booking type" value={mode} onChange={(v) => { setMode(v); if ((v === 'group' || v === 'steps') && deposit === 'link') setDeposit('charge'); }} options={[['one', 'Just this one'], ['repeat', 'Repeat'], ['group', 'Group'], ['steps', 'More providers']]} />
-                {mode === 'repeat' && <div className="flex flex-wrap items-center gap-2 text-[14px]">Every
-                  <select value={every} onChange={(e) => setEvery(e.target.value)} className="h-9 rounded-xl px-2" style={inpS}>{['1', '2', '3', '4', '6', '8'].map((w) => <option key={w} value={w}>{w} week{w === '1' ? '' : 's'}</option>)}</select>
-                  for <select value={count} onChange={(e) => setCount(e.target.value)} className="h-9 rounded-xl px-2" style={inpS}>{['2', '3', '4', '6', '8', '10', '12'].map((c) => <option key={c} value={c}>{c} visits</option>)}</select>
-                  <span className="w-full text-[13px]" style={{ color: 'var(--muted)' }}>Same time and provider. Any date that isn’t free is skipped and listed. Only the first sends a confirmation.</span>
-                  {hasDeposit && <span className="w-full space-y-1 text-[13px]">
-                    <span className="block">{allNow || seriesPolicy === 'all_now' ? `Every visit’s deposit is taken now (${count} visits).` : seriesPolicy === 'before_each' ? `First deposit now; each later visit’s is taken ${seriesDays} days before it. Needs a card on file.` : seriesPolicy === 'none' ? 'No deposits — their card on file holds the series.' : 'First visit’s deposit now; their card on file holds the rest.'}</span>
-                    {seriesPolicy !== 'all_now' && <label className="flex items-center gap-2"><input type="checkbox" checked={allNow} onChange={(e) => { setAllNow(e.target.checked); if (e.target.checked && deposit === 'link') setDeposit('charge'); }} style={{ accentColor: 'var(--accent)' }} /> Take every visit’s deposit now instead</label>}
-                  </span>}</div>}
+                {mode === 'one' && <div className="space-y-1">
+                  <Extra title="Add someone" sub={`A friend or a group with ${first}`} onClick={() => toMode('group', () => setGuests([{ name: '', phone: '', serviceId, staffId: 'any' }]))} />
+                  <Extra title="Add a service" sub={solo ? 'Straight after, with you' : 'With the same person or someone else'} onClick={() => toMode('steps', () => setSteps([{ serviceId: '', staffId: !solo && staffId !== 'any' ? staffId : '' }]))} />
+                  <Extra title="Repeat" sub="Every few weeks, same time" on={false} onClick={() => toMode('repeat')} />
+                </div>}
+                {mode === 'repeat' && <div className="space-y-2">
+                  <Extra title="Repeat" sub="Same time, same person" on onClick={backToOne} />
+                  <div className="flex flex-wrap items-center gap-2 text-[14px]">Every
+                    <select value={every} onChange={(e) => setEvery(e.target.value)} className="h-11 rounded-xl px-2" style={inpS}>{['1', '2', '3', '4', '6', '8'].map((w) => <option key={w} value={w}>{w} week{w === '1' ? '' : 's'}</option>)}</select>
+                    for <select value={count} onChange={(e) => setCount(e.target.value)} className="h-11 rounded-xl px-2" style={inpS}>{['2', '3', '4', '6', '8', '10', '12'].map((c) => <option key={c} value={c}>{c} visits</option>)}</select></div>
+                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Any date that isn’t free is skipped and listed. Only the first sends a confirmation.</p>
+                  {hasDeposit && <div className="space-y-1 text-[13px]">
+                    <p>{allNow || seriesPolicy === 'all_now' ? `Every visit’s deposit is taken now (${count} visits).` : seriesPolicy === 'before_each' ? `First deposit now; each later visit’s is taken ${seriesDays} days before it. Needs a card on file.` : seriesPolicy === 'none' ? 'No deposits; their card on file holds the series.' : 'First visit’s deposit now; their card on file holds the rest.'}</p>
+                    {seriesPolicy !== 'all_now' && <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={allNow} onChange={(e) => { setAllNow(e.target.checked); if (e.target.checked && deposit === 'link') { depBefore.current = deposit; setDeposit('charge'); } }} style={{ accentColor: 'var(--accent)' }} /> Take every visit’s deposit now instead</label>}
+                  </div>}
+                </div>}
                 {mode === 'group' && <div className="space-y-2">
-                  <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Group name (optional) — e.g. Ana’s bridal party" className={inp} style={inpS} />
+                  <div className="flex items-center justify-between gap-2"><H>{`Booking for ${guests.length + 1} people`}</H><button type="button" className="min-h-11 text-[13px] underline" onClick={backToOne}>Remove the group</button></div>
+                  <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Group name (optional), like a birthday" className={inp} style={inpS} />
                   {guests.map((g, i) => <div key={i} className="space-y-1.5 rounded-2xl p-3" style={{ background: 'var(--soft)' }}>
-                    <div className="grid grid-cols-2 gap-1.5"><input value={g.name} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} placeholder="Guest name" className="h-10 rounded-xl px-3 text-[14px] outline-none" style={inpS} />
-                      <input value={g.phone} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, phone: e.target.value } : y)))} placeholder="Phone (optional)" className="h-10 rounded-xl px-3 text-[14px] outline-none" style={inpS} /></div>
-                    <div className="grid grid-cols-2 gap-1.5"><select value={g.serviceId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, serviceId: e.target.value } : y)))} className="h-10 rounded-xl px-2 text-[14px]" style={inpS}><option value="">Service</option>{bookable.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-                      <select value={g.staffId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, staffId: e.target.value } : y)))} className="h-10 rounded-xl px-2 text-[14px]" style={inpS}><option value="any">Anyone available</option>{(staff || []).filter((m: any) => m.isActive !== false).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
-                    <button type="button" className="text-[13px] underline" onClick={() => setGuests((x) => x.filter((_, j) => j !== i))}>Remove guest</button>
+                    <div className="grid grid-cols-2 gap-1.5"><input value={g.name} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} placeholder="Name" className="h-11 rounded-xl px-3 text-[14px] outline-none" style={inpS} />
+                      <input value={g.phone} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, phone: e.target.value } : y)))} placeholder="Phone (optional)" className="h-11 rounded-xl px-3 text-[14px] outline-none" style={inpS} /></div>
+                    <div className={solo ? 'grid grid-cols-1 gap-1.5' : 'grid grid-cols-2 gap-1.5'}><select value={g.serviceId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, serviceId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="">Service</option>{bookable.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                      {!solo && <select value={g.staffId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, staffId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="any">Anyone available</option>{(staff || []).filter((m: any) => m.isActive !== false).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</div>
+                    <button type="button" className="min-h-11 text-[13px] underline" onClick={() => { const left = guests.filter((_, j) => j !== i); if (left.length) setGuests(left); else backToOne(); }}>Remove {g.name.trim() || 'this person'}</button>
                   </div>)}
-                  <Btn quiet onClick={() => setGuests((x) => [...x, { name: '', phone: '', serviceId: serviceId, staffId: 'any' }])}>+ Add a guest</Btn>
-                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Everyone starts at the same time. All or nothing: if anyone can’t be booked, nobody is.</p>
+                  <Btn quiet onClick={() => setGuests((x) => [...x, { name: '', phone: '', serviceId: serviceId, staffId: 'any' }])}>Add someone</Btn>
+                  {!solo && <Seg label="Start" value={groupAfter ? 'after' : 'together'} onChange={(v) => setGroupAfter(v === 'after')} options={[['together', 'Together'], ['after', 'One after another']]} />}
+                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{solo ? 'Just you, so everyone is booked one after another, in the order listed here.' : after ? 'Each person starts when the one before ends.' : 'Everyone starts at the same time.'} All or nothing: if anyone can’t be booked, nobody is.</p>
                 </div>}
                 {mode === 'steps' && <div className="space-y-2">
-                  {steps.map((s, i) => <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5">
-                    <select value={s.serviceId} onChange={(e) => setSteps((x) => x.map((y, j) => (j === i ? { ...y, serviceId: e.target.value } : y)))} className="h-10 rounded-xl px-2 text-[14px]" style={inpS}><option value="">Then…</option>{bookable.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
-                    <select value={s.staffId} onChange={(e) => setSteps((x) => x.map((y, j) => (j === i ? { ...y, staffId: e.target.value } : y)))} className="h-10 rounded-xl px-2 text-[14px]" style={inpS}><option value="">With…</option>{(staff || []).filter((m: any) => m.isActive !== false).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
-                    <button type="button" aria-label="Remove step" className="px-2 text-[18px]" onClick={() => setSteps((x) => x.filter((_, j) => j !== i))}>×</button></div>)}
-                  <Btn quiet onClick={() => setSteps((x) => [...x, { serviceId: '', staffId: '' }])}>+ Add a step</Btn>
-                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Each step starts when the one before it ends. All or nothing — one confirmation for the whole visit.</p>
+                  <div className="flex items-center justify-between gap-2"><H>{`${steps.length + 1} services, one after another`}</H><button type="button" className="min-h-11 text-[13px] underline" onClick={backToOne}>Remove the added ones</button></div>
+                  {steps.map((st, i) => <div key={i} className={solo ? 'grid grid-cols-[1fr_auto] items-center gap-1.5' : 'grid grid-cols-[1fr_1fr_auto] items-center gap-1.5'}>
+                    <select value={st.serviceId} onChange={(e) => setSteps((x) => x.map((y, j) => (j === i ? { ...y, serviceId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="">Then</option>{bookable.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
+                    {!solo && <select value={st.staffId} onChange={(e) => setSteps((x) => x.map((y, j) => (j === i ? { ...y, staffId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="">With</option>{(staff || []).filter((m: any) => m.isActive !== false).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}
+                    <button type="button" aria-label="Remove this service" className="flex h-11 w-11 items-center justify-center rounded-full" onClick={() => { const left = steps.filter((_, j) => j !== i); if (left.length) setSteps(left); else backToOne(); }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>)}
+                  <Btn quiet onClick={() => setSteps((x) => [...x, { serviceId: '', staffId: '' }])}>Add another service</Btn>
+                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{solo ? 'Each starts when the one before it ends, with you.' : 'Each starts when the one before it ends.'} One confirmation for the whole visit. All or nothing: if one can’t be booked, none are.</p>
                 </div>}
               </Card>}
 
               {svc && <Card>
                 <H>Payment &amp; notes</H>
                 {hasDeposit && <><p className="text-[13px]" style={{ color: 'var(--muted)' }}>This service takes a deposit.</p>
-                  <Seg label="Deposit" value={deposit} onChange={(v) => setDeposit(v)} options={[
+                  <Seg label="Deposit" value={deposit} onChange={(v) => { depBefore.current = null; setDeposit(v); }} options={[
                     ...((mode === 'group' || mode === 'steps' || (mode === 'repeat' && (allNow || seriesPolicy === 'all_now'))) ? [] : [['link', 'Send a pay link'] as ['link', string]]),
                     ['charge', 'Charge card on file'], ['paid', 'Paid at the desk'], ...(isManager ? [['waive', 'Waive'] as ['waive', string]] : [])]} />
                   {deposit === 'paid' && <Seg label="Paid at the desk by" value={depVia} onChange={(v) => setDepVia(v)} options={[['terminal', 'Card machine'], ['cash', 'Cash'], ['other', 'Other']]} />}</>}
@@ -513,7 +562,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
               {error && <p role="alert" className="text-[14px] font-semibold" style={{ color: 'var(--warn)' }}>{error}</p>}
               {!cbOpen && <div className="grid grid-cols-[auto_1fr] gap-2">
                 <Btn quiet big onClick={() => { setCbOpen(true); setError(null); }}>Save for a call-back</Btn>
-                <Btn big onClick={book} disabled={busy}>{busy ? 'Booking…' : mode === 'repeat' ? `Book ${count} visits` : mode === 'group' ? `Book ${guests.length + 1} guests` : mode === 'steps' ? `Book ${steps.length + 1} steps` : 'Book'}</Btn>
+                <Btn big onClick={book} disabled={busy}>{busy ? 'Booking…' : mode === 'repeat' ? `Book ${count} visits` : mode === 'group' ? `Book ${guests.length + 1} people` : mode === 'steps' ? `Book ${steps.length + 1} services` : 'Book'}</Btn>
               </div>}
             </footer>
           </>
