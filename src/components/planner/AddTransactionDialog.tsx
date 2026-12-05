@@ -219,7 +219,7 @@ export const AddTransactionDialog: React.FC<AddTransactionDialogProps> = ({
     onOpenChange(false);
   };
   
-  const title = "Log Expense for Event";
+  const title = "Log an expense for this event";
   const description = `Create a new transaction linked to "${event.title}".`;
   const formId = `add-transaction-form-${event.id}`;
 
@@ -239,8 +239,8 @@ export const AddTransactionDialog: React.FC<AddTransactionDialogProps> = ({
                         </form>
                     </ScrollArea>
                     <SheetFooter className="p-6 pt-4 border-t bg-background">
-                        <Button variant="outline" onClick={() => onOpenChange(false)} type="button">Cancel</Button>
-                        <Button type="submit" form={formId}>Log Expense</Button>
+                        <Button className="min-h-11 rounded-full px-5 font-semibold" variant="outline" onClick={() => onOpenChange(false)} type="button">Cancel</Button>
+                        <Button className="min-h-11 rounded-full px-5 font-semibold" type="submit" form={formId}>Log expense</Button>
                     </SheetFooter>
                 </SheetContent>
             </Sheet>
@@ -263,8 +263,8 @@ export const AddTransactionDialog: React.FC<AddTransactionDialogProps> = ({
                     </div>
                 </ScrollArea>
                 <DialogFooter className="pt-6">
-                    <Button variant="outline" onClick={() => onOpenChange(false)} type="button">Cancel</Button>
-                    <Button type="submit" form={formId}>Log Expense</Button>
+                    <Button className="min-h-11 rounded-full px-5 font-semibold" variant="outline" onClick={() => onOpenChange(false)} type="button">Cancel</Button>
+                    <Button className="min-h-11 rounded-full px-5 font-semibold" type="submit" form={formId}>Log expense</Button>
                 </DialogFooter>
             </form>
         </FormProvider>

@@ -52,7 +52,7 @@ export function ResolveIssueSheet({
       <DialogContent className="cf-settings cf-legacy rounded-2xl border-2 sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-black tracking-tight">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+            <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: 'var(--warn-ink)' }} aria-hidden="true" />
             {issue?.label || 'Issue raised'}
           </DialogTitle>
           <DialogDescription className="text-[12px] font-bold leading-snug text-muted-foreground">
@@ -123,7 +123,7 @@ export function ResolveIssueSheet({
         <DialogFooter className="flex-col gap-2 sm:flex-col sm:gap-2">
           <Button
             disabled={!!busy || !picked}
-            className="h-11 w-full rounded-xl font-black uppercase text-[10px] tracking-widest"
+            className="h-11 w-full rounded-full font-semibold text-[13.5px]"
             onClick={() => picked && onResolve('reassigned', { newStaffId: picked.id, newStaffName: picked.name, note })}
           >
             {busy ? <Loader className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -133,7 +133,7 @@ export function ResolveIssueSheet({
           <Button
             variant="outline"
             disabled={!!busy}
-            className="h-11 w-full rounded-xl border-2 font-black uppercase text-[10px] tracking-widest"
+            className="h-11 w-full rounded-full border font-semibold text-[13.5px]"
             onClick={() => onResolve('rescheduled', { note })}
           >
             <CalendarClock className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
@@ -143,7 +143,7 @@ export function ResolveIssueSheet({
           <Button
             variant="outline"
             disabled={!!busy}
-            className="h-11 w-full rounded-xl border-2 font-black uppercase text-[10px] tracking-widest"
+            className="h-11 w-full rounded-full border font-semibold text-[13.5px]"
             onClick={() => onResolve('kept', { note })}
           >
             <Check className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
@@ -154,11 +154,11 @@ export function ResolveIssueSheet({
             <Button
               variant="ghost"
               disabled={!!busy}
-              className="h-10 w-full rounded-xl font-black uppercase text-[10px] tracking-widest text-destructive"
+              className="min-h-11 w-full rounded-full font-semibold text-[13.5px] text-destructive"
               onClick={() => setConfirmDecline(true)}
             >
               <UserX className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-              No cover — cancel the client
+              No one can cover, cancel the visit
             </Button>
           ) : (
             <div className="w-full space-y-2">
@@ -190,14 +190,14 @@ export function ResolveIssueSheet({
               </span>
               <Button
                 disabled={!!busy}
-                className="h-10 rounded-xl bg-destructive px-3 font-black uppercase text-[10px] tracking-widest text-white"
+                className="min-h-11 rounded-full bg-destructive px-3 font-semibold text-[13.5px] text-white"
                 onClick={() => onResolve('declined', { note })}
               >
                 Yes
               </Button>
               <Button
                 variant="outline"
-                className="h-10 rounded-xl border-2 px-3 font-black uppercase text-[10px] tracking-widest"
+                className="min-h-11 rounded-full border px-3 font-semibold text-[13.5px]"
                 onClick={() => setConfirmDecline(false)}
               >
                 Keep

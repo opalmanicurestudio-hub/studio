@@ -369,7 +369,7 @@ export const AddAndConfigurePartsDialog: React.FC<AddAndConfigurePartsDialogProp
   if (isMobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="h-[95vh] p-0 border-none rounded-t-[3rem] overflow-hidden bg-background flex flex-col">
+        <SheetContent side="bottom" className="cf-settings cf-legacy h-[95vh] p-0 border-none rounded-t-[22px] overflow-hidden bg-background flex flex-col">
           <SheetHeader className="text-left p-6 border-b bg-muted/5 flex-shrink-0">
             <div className="flex items-center gap-3 mb-1.5">
               <Sparkles className="w-4 h-4 text-primary" />
@@ -386,11 +386,11 @@ export const AddAndConfigurePartsDialog: React.FC<AddAndConfigurePartsDialogProp
               <Button 
                 onClick={handleSave} 
                 disabled={selectedIds.size === 0}
-                className="w-full h-14 sm:h-16 rounded-2xl text-lg sm:text-xl font-black uppercase shadow-2xl shadow-primary/20"
+                className="w-full h-[50px] rounded-full text-[15px] font-semibold"
               >
-                Apply Selection ({selectedIds.size})
+                Add {selectedIds.size} selected
               </Button>
-              <Button variant="ghost" onClick={() => onOpenChange(false)} className="w-full h-10 rounded-xl font-bold uppercase text-[9px] sm:text-[10px] tracking-widest text-muted-foreground">Cancel</Button>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} className="w-full min-h-11 rounded-full font-semibold text-[13.5px] text-muted-foreground">Cancel</Button>
             </div>
           </SheetFooter>
         </SheetContent>
@@ -400,7 +400,7 @@ export const AddAndConfigurePartsDialog: React.FC<AddAndConfigurePartsDialogProp
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl p-0 border-4 rounded-[3rem] overflow-hidden shadow-3xl bg-background h-[90vh] max-h-[90vh] flex flex-col">
+      <DialogContent className="cf-settings cf-legacy sm:max-w-xl p-0 border rounded-[22px] overflow-hidden bg-background h-[90vh] max-h-[90vh] flex flex-col">
         <DialogHeader className="p-8 pb-4 border-b bg-muted/5 flex-shrink-0 text-left">
           <div className="flex items-center gap-3 mb-2">
             <Sparkles className="w-5 h-5 text-primary" />
@@ -417,11 +417,11 @@ export const AddAndConfigurePartsDialog: React.FC<AddAndConfigurePartsDialogProp
             <Button 
               onClick={handleSave} 
               disabled={selectedIds.size === 0}
-              className="w-full h-16 rounded-2xl text-xl font-black uppercase shadow-2xl shadow-primary/20"
+              className="w-full h-[50px] rounded-full text-[15px] font-semibold"
             >
-              Apply Selection ({selectedIds.size})
+              Add {selectedIds.size} selected
             </Button>
-            <Button variant="ghost" onClick={() => onOpenChange(false)} className="w-full h-12 rounded-xl font-bold uppercase text-[10px] tracking-widest text-muted-foreground">Cancel</Button>
+            <Button variant="ghost" onClick={() => onOpenChange(false)} className="w-full h-12 rounded-full font-semibold text-[13.5px] text-muted-foreground">Cancel</Button>
           </div>
         </DialogFooter>
       </DialogContent>

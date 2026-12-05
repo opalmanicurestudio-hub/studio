@@ -167,8 +167,8 @@ export const PickingListDialog: React.FC<PickingListDialogProps> = ({
           </div>
         </ScrollArea>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
-          <Button onClick={() => window.print()}>Print List</Button>
+          <Button className="min-h-11 rounded-full px-5 font-semibold" variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+          <Button className="min-h-11 rounded-full px-5 font-semibold" onClick={() => window.print()}>Print list</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

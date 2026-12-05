@@ -59,7 +59,7 @@ function Segmented<T extends string>({ value, onChange, options, label }: { valu
     <div role="radiogroup" aria-label={label} className="grid gap-1 rounded-xl bg-[#f5f5f7] p-1" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
       {options.map(([v, l]) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
-          className={cn('h-11 rounded-lg px-2 text-[14px] font-medium transition-colors', value === v ? 'bg-white text-[#16171a] shadow-sm' : 'text-[#6d7075] hover:text-[#16171a]')}>
+          className={cn('h-11 rounded-full px-2 text-[14px] font-medium transition-colors', value === v ? 'bg-white text-[#16171a]' : 'text-[#6d7075] hover:text-[#16171a]')}>
           {l}
         </button>
       ))}
@@ -526,7 +526,7 @@ function Shell({ open, onOpenChange, title, desc, children, footer }: { open: bo
   if (isMobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="flex h-[95vh] flex-col overflow-hidden rounded-t-[20px] border-none bg-background p-0">
+        <SheetContent side="bottom" className="cf-settings cf-legacy flex h-[95vh] flex-col overflow-hidden rounded-t-[20px] border-none bg-background p-0">
           <SheetHeader className="flex-shrink-0 border-b border-[#ececee] px-5 py-4 text-left">
             <SheetTitle className="text-[20px] font-semibold tracking-tight text-[#16171a]">{title}</SheetTitle>
             <SheetDescription className="text-[13px] text-[#6d7075]">{desc}</SheetDescription>
@@ -539,7 +539,7 @@ function Shell({ open, onOpenChange, title, desc, children, footer }: { open: bo
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden rounded-2xl border border-[#ececee] bg-background p-0 sm:max-w-xl">
+      <DialogContent className="cf-settings cf-legacy flex max-h-[90vh] flex-col gap-0 overflow-hidden rounded-2xl border border-[#ececee] bg-background p-0 sm:max-w-xl">
         <DialogHeader className="flex-shrink-0 border-b border-[#ececee] px-6 py-5 text-left">
           <DialogTitle className="text-[20px] font-semibold tracking-tight text-[#16171a]">{title}</DialogTitle>
           <DialogDescription className="text-[13px] text-[#6d7075]">{desc}</DialogDescription>

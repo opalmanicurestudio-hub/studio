@@ -521,9 +521,9 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
                   variant="ghost" 
                   size="sm" 
                   onClick={() => setIsMarkupOpen(true)}
-                  className="h-7 px-3 text-[9px] font-black uppercase tracking-widest text-primary border border-primary/20 rounded-lg hover:bg-primary/5 shadow-sm"
+                  className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5"
               >
-                  <Edit className="w-3 h-3 mr-1.5" /> Markup Tool
+                  <Edit className="w-3 h-3 mr-1.5" /> Mark up the photo
               </Button>
           </div>
           <div 
@@ -615,8 +615,8 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
                       </div>
                   ))}
               </div>
-              <Button variant="outline" size="sm" onClick={() => setIsAddOnSelectorOpen(true)} className="w-full h-14 rounded-2xl border-2 border-dashed font-black uppercase text-[10px] tracking-widest shadow-inner bg-muted/5 mt-2">
-                  <PlusCircle className="mr-2 h-4 w-4 text-primary opacity-40" /> Append Add-on Enhancement
+              <Button variant="outline" size="sm" onClick={() => setIsAddOnSelectorOpen(true)} className="w-full h-[50px] rounded-full border border-dashed font-semibold text-[13.5px] bg-muted/5 mt-2">
+                  <PlusCircle className="mr-2 h-4 w-4 text-primary opacity-40" /> Add an add-on
               </Button>
           </div>
 
@@ -660,8 +660,8 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
                                       </SelectContent>
                                   </Select>
                               )}
-                              <Button variant="ghost" size="sm" type="button" onClick={() => setIsProductBrowserOpen(true)} className="h-7 px-3 text-[9px] font-black uppercase tracking-widest text-primary border border-primary/20 rounded-lg hover:bg-primary/5 shadow-sm">
-                                  <PlusCircle className="w-3 h-3 mr-1.5" /> Append Inventory
+                              <Button variant="ghost" size="sm" type="button" onClick={() => setIsProductBrowserOpen(true)} className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5">
+                                  <PlusCircle className="w-3 h-3 mr-1.5" /> Add a product
                               </Button>
                           </div>
                       </div>
@@ -690,7 +690,7 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
                                                       />
                                                       <span className="text-[9px] font-black uppercase text-muted-foreground w-10 opacity-60 truncate text-left">{item.unit}</span>
                                                   </div>
-                                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => removeProduct(item.id)}>
+                                                  <Button variant="ghost" size="icon" className="h-11 w-11 text-destructive sm:opacity-0 sm:group-hover:opacity-100 transition-opacity rounded-full font-semibold" onClick={() => removeProduct(item.id)}>
                                                       <Trash2 className="w-4 h-4" />
                                                   </Button>
                                               </div>
@@ -734,8 +734,8 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
               <SectionHeader icon={Coffee} title="Hospitality Audit" step={3} />
               <div className="flex items-center justify-between px-1 text-left">
                   <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Refreshments Served</Label>
-                  <Button variant="ghost" size="sm" onClick={() => setIsRefreshmentBrowserOpen(true)} className="h-7 px-3 text-[9px] font-black uppercase tracking-widest text-primary border border-primary/20 rounded-lg hover:bg-primary/5 shadow-sm">
-                      <PlusCircle className="w-3 h-3 mr-1.5" /> Append Amenity
+                  <Button variant="ghost" size="sm" onClick={() => setIsRefreshmentBrowserOpen(true)} className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5">
+                      <PlusCircle className="w-3 h-3 mr-1.5" /> Add an extra
                   </Button>
               </div>
               
@@ -761,7 +761,7 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
                                   ) : (
                                       <p className="font-black font-mono text-xs text-primary">${safeNumber(ref.price).toFixed(2)}</p>
                                   )}
-                                  <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => setRefreshments(prev => prev.filter((_, i) => i !== idx))}><Trash2 className="w-4 h-4" /></Button>
+                                  <Button variant="ghost" size="icon" className="h-11 w-11 text-destructive sm:opacity-0 sm:group-hover:opacity-100 transition-opacity rounded-full font-semibold" onClick={() => setRefreshments(prev => prev.filter((_, i) => i !== idx))}><Trash2 className="w-4 h-4" /></Button>
                               </div>
                           </div>
                       ))}
@@ -920,11 +920,11 @@ export const TechnicianReviewDialog: React.FC<TechnicianReviewDialogProps> = ({
                     <Button 
                         onClick={handleCompleteMyPart} 
                         disabled={completedServiceIds.length === 0 || afterPhotoMissing || (saveAsCustomFormula && !customFormulaName.trim())}
-                        className="w-full h-14 sm:h-16 rounded-[1.5rem] md:rounded-[2rem] text-xs sm:text-sm md:text-xl font-black uppercase shadow-3xl shadow-primary/30 active:scale-95 transition-all group whitespace-normal leading-tight px-4"
+                        className="w-full h-[50px] rounded-full text-[13.5px] sm:text-sm font-semibold active:scale-95 transition-all group whitespace-normal leading-tight px-4"
                     >
                         {buttonLabel} <ArrowRight className="ml-2 sm:ml-3 w-4 h-4 sm:w-6 sm:h-6 transition-transform group-hover:translate-x-2 shrink-0" />
                     </Button>
-                    <Button variant="ghost" onClick={() => onOpenChange(false)} className="w-full h-10 font-black uppercase tracking-tighter text-[10px] text-muted-foreground">Abort Review</Button>
+                    <Button variant="ghost" onClick={() => onOpenChange(false)} className="w-full min-h-11 font-semibold text-[13.5px] text-muted-foreground rounded-full">Cancel</Button>
                 </div>
             </DialogFooter>
         </ContentComponent>

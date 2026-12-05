@@ -99,7 +99,7 @@ export function AttentionStrip({ items, className }: AttentionStripProps) {
               <button
                 key={item.id}
                 onClick={item.onClick}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-amber-300 shrink-0 hover:bg-amber-50 transition-all active:scale-95"
+                className="flex items-center gap-2 px-3 py-2 rounded-full bg-white border border-amber-300 shrink-0 hover:bg-amber-50 transition-all active:scale-95"
               >
                 <div className={cn('w-2 h-2 rounded-full shrink-0', dotClass, pulse && 'animate-pulse')} />
                 <div className="text-left">

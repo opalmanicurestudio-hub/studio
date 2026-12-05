@@ -92,7 +92,7 @@ export function ReportIssueDialog({
                     onClick={() => setCode(r.code)}
                     aria-pressed={code === r.code}
                     className={cn(
-                      'w-full rounded-xl border-2 px-3 py-2.5 text-left text-[12px] font-bold leading-snug transition-colors active:scale-[0.99]',
+                      'w-full min-h-11 rounded-xl border px-3.5 py-2.5 text-left text-[14px] font-semibold leading-snug transition-colors active:scale-[0.99]',
                       code === r.code
                         ? 'border-primary bg-primary/[0.06] text-foreground'
                         : 'border-border bg-card text-muted-foreground hover:bg-muted/40',
@@ -130,14 +130,14 @@ export function ReportIssueDialog({
         <DialogFooter className="gap-2 sm:gap-2">
           <Button
             variant="outline"
-            className="h-10 rounded-xl border-2 font-black uppercase text-[10px] tracking-widest"
+            className="min-h-11 rounded-full border font-semibold text-[13.5px]"
             onClick={() => onOpenChange(false)}
           >
             Cancel
           </Button>
           <Button
             disabled={!!busy}
-            className="h-10 rounded-xl font-black uppercase text-[10px] tracking-widest"
+            className="min-h-11 rounded-full font-semibold text-[13.5px]"
             onClick={submit}
           >
             {busy ? <Loader className="h-4 w-4 animate-spin" aria-hidden="true" /> : 'Send to a manager'}

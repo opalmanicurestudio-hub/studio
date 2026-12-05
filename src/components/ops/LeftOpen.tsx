@@ -43,10 +43,10 @@ export function LeftOpen({ firestore, tenantId, items, staff = [], who = 'Front 
           </div>
           <p className="text-[13px]" style={{ color: MUTED }}>{[name(a.staffId) && `With ${name(a.staffId)}`, WAS[String(a.statusBefore)] || 'never arrived or was never checked in'].filter(Boolean).join(' · ')}</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'came')} className="h-10 rounded-[12px] text-[13px] font-bold text-background disabled:opacity-50" style={{ background: INK }}>They came — check out</button>
-            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'no_show')} className="h-10 rounded-[12px] border text-[13px] font-semibold disabled:opacity-50" style={{ borderColor: 'hsl(var(--border))' }}>No-show</button>
-            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'cancelled')} className="h-10 rounded-[12px] border text-[13px] font-semibold disabled:opacity-50" style={{ borderColor: 'hsl(var(--border))' }}>Cancelled</button>
-            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'clear')} className="h-10 rounded-[12px] border text-[13px] font-semibold disabled:opacity-50" style={{ borderColor: 'hsl(var(--border))', color: MUTED }}>Just clear it</button>
+            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'came')} className="min-h-11 rounded-[12px] text-[13px] font-semibold text-background disabled:opacity-50" style={{ background: INK }}>They came, check out</button>
+            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'no_show')} className="min-h-11 rounded-[12px] border text-[13px] font-semibold disabled:opacity-50" style={{ borderColor: 'hsl(var(--border))' }}>No-show</button>
+            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'cancelled')} className="min-h-11 rounded-[12px] border text-[13px] font-semibold disabled:opacity-50" style={{ borderColor: 'hsl(var(--border))' }}>Canceled</button>
+            <button type="button" disabled={busy === a.id} onClick={() => settle(a, 'clear')} className="min-h-11 rounded-[12px] border text-[13px] font-semibold disabled:opacity-50" style={{ borderColor: 'hsl(var(--border))', color: MUTED }}>Just clear it</button>
           </div>
         </div>); })}
     </div>);

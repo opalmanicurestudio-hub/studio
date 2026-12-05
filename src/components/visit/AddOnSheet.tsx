@@ -272,7 +272,7 @@ export function MidServiceAddOnSheet({ apt, service, allServices, allStaff, allS
     return (
       <div className="p-6 text-center space-y-3">
         <p className="text-[12px] font-semibold text-muted-foreground opacity-40">No compatible add-ons available</p>
-        <button onClick={onClose} className="text-[12px] font-semibold text-primary">Close</button>
+        <button onClick={onClose} className="inline-flex min-h-11 items-center text-[13.5px] font-semibold text-primary">Close</button>
       </div>
     );
   }
@@ -305,13 +305,13 @@ export function MidServiceAddOnSheet({ apt, service, allServices, allStaff, allS
             else if (assignedTechId) commitAddOn(assignedTechId, false);
           }}
           disabled={saving || (isSelfConflict ? !currentStaffId : !assignedTechId)}
-          className="w-full h-12 rounded-2xl bg-amber-500 text-white font-semibold text-[11px] tracking-wide flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.97] transition-all"
+          className="w-full h-12 rounded-full bg-amber-700 text-white font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.97] transition-all"
         >
-          {saving ? <Loader className="w-4 h-4 animate-spin" /> : 'Proceed Anyway'}
+          {saving ? <Loader className="w-4 h-4 animate-spin" /> : 'Add it anyway'}
         </button>
         <button
           onClick={() => { setShowConflictWarning(false); setPendingSubmit(false); }}
-          className="w-full h-10 rounded-2xl border border-[#ececee] font-semibold text-[12px] text-[#6d7075] active:scale-[0.97]"
+          className="w-full min-h-11 rounded-2xl border border-[#ececee] font-semibold text-[13.5px] text-[#6d7075] active:scale-[0.97]"
         >
           Go Back
         </button>
@@ -465,9 +465,9 @@ export function MidServiceAddOnSheet({ apt, service, allServices, allStaff, allS
                   <button
                     onClick={handleAssignTech}
                     disabled={saving}
-                    className="w-full h-14 rounded-2xl bg-primary text-white font-semibold text-[12px] tracking-wide flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.97] transition-all shadow-lg shadow-primary/20"
+                    className="w-full h-[50px] rounded-2xl bg-primary text-white font-semibold text-[13.5px] flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.97] transition-all"
                   >
-                    {saving ? <Loader className="w-4 h-4 animate-spin" /> : <><PlusCircle className="w-5 h-5" />Assign & Notify Tech</>}
+                    {saving ? <Loader className="w-4 h-4 animate-spin" /> : <><PlusCircle className="w-5 h-5" />Assign and let them know</>}
                   </button>
                 </motion.div>
               )}
@@ -478,7 +478,7 @@ export function MidServiceAddOnSheet({ apt, service, allServices, allStaff, allS
 
       <button
         onClick={onClose}
-        className="w-full h-10 rounded-2xl border border-[#ececee] font-semibold text-[12px] text-[#6d7075] active:scale-[0.97]"
+        className="w-full min-h-11 rounded-2xl border border-[#ececee] font-semibold text-[13.5px] text-[#6d7075] active:scale-[0.97]"
       >
         Cancel
       </button>

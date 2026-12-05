@@ -39,8 +39,8 @@ export function MonthView({ date, appointments, services, staff, events = [], bl
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:p-4" aria-label={`${format(m0, 'MMMM yyyy')}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" aria-label="Previous month" onClick={() => onMonth(addMonths(m0, -1))} className="h-9 w-9 rounded-full" style={{ background: 'var(--soft)' }}>‹</button>
-        <button type="button" aria-label="Next month" onClick={() => onMonth(addMonths(m0, 1))} className="h-9 w-9 rounded-full" style={{ background: 'var(--soft)' }}>›</button>
+        <button type="button" aria-label="Previous month" onClick={() => onMonth(addMonths(m0, -1))} className="h-11 w-11 rounded-full" style={{ background: 'var(--soft)' }}>‹</button>
+        <button type="button" aria-label="Next month" onClick={() => onMonth(addMonths(m0, 1))} className="h-11 w-11 rounded-full" style={{ background: 'var(--soft)' }}>›</button>
         <h2 className="px-1 text-[22px] font-light">{format(m0, 'MMMM yyyy')}</h2>
         <p className="text-[13px]" style={muted}>{totalVisits} visits{showMoney && totalBooked ? `, ${money(totalBooked)} booked` : ''}{busiest >= 0 && byWd[busiest] > 0 ? `. ${format(addDays(first, busiest), 'EEEE')}s are busiest.` : ''}</p>
       </div>

@@ -37,7 +37,7 @@ export function PrepSummary({ apt, tenantId, solo = false }: { apt: any; tenantI
           {p?.fits ? <button type="button" disabled={!!busy} onClick={() => decide('approve')} className="h-11 rounded-full text-[14px] font-semibold text-background" style={{ background: INK }}>{busy === 'approve' ? 'Approving…' : 'Approve'}</button>
             : solo ? <button type="button" disabled={!!busy} onClick={() => decide('move')} className="h-11 rounded-full text-[14px] font-semibold text-background" style={{ background: INK }}>{busy === 'move' ? 'Sending…' : 'Ask them to pick a new time'}</button>
             : <button type="button" disabled={!!busy} onClick={() => decide('desk')} className="h-11 rounded-full text-[14px] font-semibold text-background" style={{ background: INK }}>{busy === 'desk' ? 'Sending…' : 'Send to the desk'}</button>}</div>
-        {solo && !p?.fits && <button type="button" disabled={!!busy} onClick={() => decide('cancel')} className="h-10 text-[13px]" style={{ color: RED }}>{busy === 'cancel' ? 'Cancelling…' : 'Cancel it — no fee'}</button>}
+        {solo && !p?.fits && <button type="button" disabled={!!busy} onClick={() => decide('cancel')} className="min-h-11 text-[13px]" style={{ color: RED }}>{busy === 'cancel' ? 'Cancelling…' : 'Cancel it — no fee'}</button>}
         {p?.status !== 'agreed' && <p className="text-[12px]" style={{ color: MUTED }}>{first} hasn’t tapped “Looks right” yet — approving still tells them the final plan.</p>}</>}
       {st === 'approved' && <p className="text-[12.5px]" style={{ color: MUTED }}>{p?.auto ? 'Approved on its own — it fitted your free time.' : 'Approved'} — {first} has been told the final plan.</p>}
       {msg && <p className="text-[13px]" style={{ color: RED }}>{msg}</p>}

@@ -606,7 +606,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                                         onClick={() => { field.onChange('new'); setClientSearch(''); }}
                                                         className={cn(
                                                             "flex items-center gap-3 p-3.5 rounded-xl border transition-all text-left",
-                                                            field.value === 'new' ? "border-primary bg-primary/5 shadow-md" : "border-dashed hover:border-primary/20"
+                                                            field.value === 'new' ? "border-primary bg-primary/5" : "border-dashed hover:border-primary/20"
                                                         )}
                                                     >
                                                         <div className="p-3 bg-muted rounded-xl shadow-inner"><UserPlus className="w-5 h-5 text-muted-foreground" /></div>
@@ -624,7 +624,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                                                 onClick={() => { field.onChange(c.id); setClientSearch(''); }}
                                                                 className={cn(
                                                                     "flex items-center gap-3 p-3.5 rounded-xl border transition-all text-left",
-                                                                    isSel ? "border-primary bg-primary/5 shadow-md" : "border-transparent bg-muted/10 hover:bg-muted/20"
+                                                                    isSel ? "border-primary bg-primary/5" : "border-transparent bg-muted/10 hover:bg-muted/20"
                                                                 )}
                                                             >
                                                                 <div className="relative shrink-0">
@@ -790,9 +790,9 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                             </div>
                             <div className="rounded-2xl border bg-muted/10 p-3.5 sm:p-5 space-y-5 text-center max-w-full">
                                 <div className="flex items-center justify-between">
-                                    <Button variant="outline" size="icon" onClick={() => setValue('date', subWeeks(watchDate, 1))} type="button" className="h-10 w-10 rounded-full bg-background shadow-md border-none"><ChevronLeft className="w-5 h-5" /></Button>
+                                    <Button variant="outline" size="icon" onClick={() => setValue('date', subWeeks(watchDate, 1))} type="button" className="h-11 w-11 rounded-full bg-background border-none font-semibold"><ChevronLeft className="w-5 h-5" /></Button>
                                     <span className="font-semibold text-sm">{format(watchDate, 'MMMM yyyy')}</span>
-                                    <Button variant="outline" size="icon" onClick={() => setValue('date', addWeeks(watchDate, 1))} type="button" className="h-10 w-10 rounded-full bg-background shadow-md border-none"><ChevronRight className="w-5 h-5" /></Button>
+                                    <Button variant="outline" size="icon" onClick={() => setValue('date', addWeeks(watchDate, 1))} type="button" className="h-11 w-11 rounded-full bg-background border-none font-semibold"><ChevronRight className="w-5 h-5" /></Button>
                                 </div>
                                 <div className="grid grid-cols-7 gap-1 sm:gap-2">
                                     {weekDays.map(day => {
@@ -803,7 +803,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                         return (
                                             <button key={day.toISOString()} onClick={() => setValue('date', day)} disabled={past}
                                                 className={cn("flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl border transition-all aspect-square",
-                                                    sel ? "bg-primary text-primary-foreground border-primary shadow-md" : "bg-background border-transparent hover:border-primary/30",
+                                                    sel ? "bg-primary text-primary-foreground border-primary" : "bg-background border-transparent hover:border-primary/30",
                                                     past && "opacity-25 cursor-not-allowed",
                                                     !openThatDay && !sel && !past && "opacity-45")}
                                                 type="button">
@@ -823,7 +823,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                                 <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground mt-4 mb-2">{groupLabel}</p>
                                                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                                                     {group.map(time => (
-                                                        <Button key={time} variant={watchStartTime === time ? 'default' : 'outline'} onClick={() => setValue('startTime', time)} className={cn("h-11 font-semibold text-sm rounded-xl border transition-all", watchStartTime === time ? "shadow-md" : "bg-background")}>
+                                                        <Button key={time} variant={watchStartTime === time ? 'default' : 'outline'} onClick={() => setValue('startTime', time)} className={cn("h-11 font-semibold text-sm rounded-full border transition-all", watchStartTime === time ? "" : "bg-background")}>
                                                             {format(timeStringToDate(time, new Date()), 'h:mm a')}
                                                         </Button>
                                                     ))}
@@ -927,7 +927,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                         <div role="group" aria-label="How they paid" className="flex flex-wrap gap-2">
                                             {DESK_VIA.map((v) => (
                                                 <button key={v.id} type="button" aria-pressed={deskVia === v.id} onClick={() => setDeskVia(v.id)}
-                                                    className={cn('h-10 rounded-full px-4 text-sm font-semibold border transition-all', deskVia === v.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-900 border-border')}>{v.label}</button>
+                                                    className={cn('min-h-11 rounded-full px-4 text-sm font-semibold border transition-all', deskVia === v.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-900 border-border')}>{v.label}</button>
                                             ))}
                                         </div>
                                         <p className="text-xs text-muted-foreground">Take it before you book. It’s recorded as income and comes off their bill at the visit.</p>
@@ -978,7 +978,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                     </div>
                                     <div className="pt-4 border-t border-white/50 space-y-3">
                                         <p className="text-[11px] font-medium uppercase tracking-wider text-primary/70">Check-in link</p>
-                                        <Button variant="outline" size="sm" onClick={handleCopyLink} className="w-full h-10 rounded-lg border font-medium text-xs bg-white shadow-sm">
+                                        <Button variant="outline" size="sm" onClick={handleCopyLink} className="w-full min-h-11 rounded-full border font-medium text-[13.5px] bg-white">
                                             <PlusCircle className="w-3.5 h-3.5 mr-2" /> Copy check-in link
                                         </Button>
                                         <div className="p-3 bg-white/50 rounded-xl border-2 border-dashed border-primary/10 flex items-start gap-2">
@@ -989,7 +989,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                 </Card>
                             </div>
                             
-                            <Button className="w-full h-12 text-sm font-semibold rounded-xl shadow-lg shadow-primary/10 transition-all active:scale-[0.98]" onClick={() => onOpenChange(false)}>Done</Button>
+                            <Button className="w-full h-12 text-sm font-semibold rounded-full transition-all active:scale-[0.98]" onClick={() => onOpenChange(false)}>Done</Button>
                         </motion.div>
                     )}
                 </AnimatePresence>
@@ -1035,7 +1035,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                 </div>
                 <div className="flex w-full gap-3">
                     {currentStepIndex > 0 && (
-                        <Button variant="ghost" onClick={handlePrevStep} className="flex-1 h-12 md:h-14 rounded-xl font-medium text-sm text-slate-500">
+                        <Button variant="ghost" onClick={handlePrevStep} className="flex-1 h-12 rounded-full font-medium text-sm text-slate-500">
                             Back
                         </Button>
                     )}
@@ -1043,7 +1043,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                         onClick={handleNext} 
                         disabled={isSubmitting || (step === 'details' && (!watchClientId || !watchServiceId))}
                         className={cn(
-                            "h-12 md:h-14 font-semibold text-sm rounded-xl shadow-md shadow-primary/20 group transition-all",
+                            "h-12 font-semibold text-sm rounded-full group transition-all",
                             currentStepIndex === 0 ? "w-full" : "flex-[2.5]"
                         )}
                     >

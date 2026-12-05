@@ -39,15 +39,15 @@ export function DayChange({ apt, tenantId, staffName, solo = false }: { apt: any
       {!open && !done && <button type="button" onClick={load} className="flex w-full items-center justify-between text-left"><span><span className="block text-[15.5px] font-semibold">More to do than booked?</span><span className="block text-[13px]" style={{ color: MUTED }}>Show {first} the change and the price first — they can say no.</span></span><span className="text-[20px]" style={{ color: MUTED }}>›</span></button>}
       {done && <p className="text-[14px]" style={{ color: done.answer === 'yes' ? GREEN : INK }}>{outcomeText(done)}</p>}
       {open && !done && <>
-        <div className="flex items-center justify-between"><p className="text-[15.5px] font-semibold">On the day</p><button type="button" onClick={() => setOpen(false)} className="text-[13px]" style={{ color: MUTED }}>Close</button></div>
+        <div className="flex items-center justify-between"><p className="text-[15.5px] font-semibold">On the day</p><button type="button" onClick={() => setOpen(false)} className="inline-flex min-h-11 items-center text-[13px]" style={{ color: MUTED }}>Close</button></div>
         {!o && !err && <p className="text-[13.5px]" style={{ color: MUTED }}>Loading…</p>}
         {o && <>
           {o.before && <p className="rounded-[12px] px-3 py-2 text-[13px]" style={{ background: SOFT }}>{o.before}.</p>}
           {o.addOns.length > 0 && <div className="space-y-1.5"><p className="text-[12px] tracking-[0.08em]" style={{ color: MUTED }}>add-ons</p>
             {o.addOns.map((x: any) => <div key={x.id} className="flex items-center justify-between gap-2 text-[14px]"><span>{x.name} <span style={{ color: MUTED }}>· {money(x.price)}</span></span>
-              <span className="flex items-center gap-1.5"><button type="button" aria-label={`One fewer ${x.name}`} disabled={!qty[x.id]} onClick={() => step(x.id, -1)} className="h-9 w-9 rounded-full disabled:opacity-30" style={{ background: SOFT }}>−</button><span className="w-6 text-center">{qty[x.id] || 0}</span><button type="button" aria-label={`One more ${x.name}`} onClick={() => step(x.id, 1)} className="h-9 w-9 rounded-full" style={{ background: SOFT }}>+</button></span></div>)}</div>}
+              <span className="flex items-center gap-1.5"><button type="button" aria-label={`One fewer ${x.name}`} disabled={!qty[x.id]} onClick={() => step(x.id, -1)} className="h-11 w-11 rounded-full disabled:opacity-30" style={{ background: SOFT }}>−</button><span className="w-6 text-center">{qty[x.id] || 0}</span><button type="button" aria-label={`One more ${x.name}`} onClick={() => step(x.id, 1)} className="h-11 w-11 rounded-full" style={{ background: SOFT }}>+</button></span></div>)}</div>}
           <div className="space-y-1.5"><p className="text-[12px] tracking-[0.08em]" style={{ color: MUTED }}>extra time</p>
-            <div className="flex flex-wrap gap-1.5">{[0, 15, 30, 45, 60].map((m) => <button key={m} type="button" aria-pressed={mins === m} onClick={() => setMins(m)} className="h-9 rounded-full px-3.5 text-[13.5px]" style={mins === m ? { background: INK, color: 'hsl(var(--background))' } : { background: SOFT }}>{m ? `+${m} min` : 'None'}</button>)}</div></div>
+            <div className="flex flex-wrap gap-1.5">{[0, 15, 30, 45, 60].map((m) => <button key={m} type="button" aria-pressed={mins === m} onClick={() => setMins(m)} className="min-h-11 rounded-full px-3.5 text-[13.5px]" style={mins === m ? { background: INK, color: 'hsl(var(--background))' } : { background: SOFT }}>{m ? `+${m} min` : 'None'}</button>)}</div></div>
           {o.switches.length > 0 && <label className="block space-y-1.5"><span className="block text-[12px] tracking-[0.08em]" style={{ color: MUTED }}>a different service instead</span>
             <select value={sw} onChange={(e) => setSw(e.target.value)} className="h-11 w-full rounded-[12px] border bg-card px-3 text-[14px]" style={{ borderColor: LINE }}><option value="">Keep {o.serviceName}</option>{o.switches.map((s: any) => <option key={s.id} value={s.id}>{s.name} · {money(s.price)}</option>)}</select></label>}
           {q?.changed && <div className="space-y-1.5 rounded-[12px] px-3 py-2.5 text-[13.5px]" style={{ background: 'color-mix(in srgb, #b45309 10%, transparent)', color: 'var(--warn-ink)' }}>
@@ -72,9 +72,9 @@ export function DayChange({ apt, tenantId, staffName, solo = false }: { apt: any
           </div>
           <p className="mt-4 text-[15.5px]" style={{ color: fits || runOver ? INK : AMBER }}>{fits ? `It takes about ${extra} more minutes — until about ${until}.` : ruleText}</p>
           <div className="mt-auto grid gap-2 pt-6">
-            <button type="button" disabled={!!busy} onClick={() => answer('yes')} className="h-14 rounded-full text-[17px] font-semibold text-white" style={{ background: GREEN }}>{busy === 'yes' ? 'Saving…' : 'Yes, go ahead'}</button>
-            <button type="button" disabled={!!busy} onClick={() => answer('no')} className="h-14 rounded-full border text-[17px]" style={{ borderColor: LINE }}>{busy === 'no' ? 'Saving…' : 'No, keep it as booked'}</button>
-            <button type="button" onClick={() => setShow(false)} className="h-10 text-[13.5px]" style={{ color: MUTED }}>Back</button>
+            <button type="button" disabled={!!busy} onClick={() => answer('yes')} className="h-[50px] rounded-full text-[17px] font-semibold text-white" style={{ background: GREEN }}>{busy === 'yes' ? 'Saving…' : 'Yes, go ahead'}</button>
+            <button type="button" disabled={!!busy} onClick={() => answer('no')} className="h-[50px] rounded-full border text-[17px]" style={{ borderColor: LINE }}>{busy === 'no' ? 'Saving…' : 'No, keep it as booked'}</button>
+            <button type="button" onClick={() => setShow(false)} className="min-h-11 text-[13.5px]" style={{ color: MUTED }}>Back</button>
             {err && <p className="text-center text-[13px]" style={{ color: RED }}>{err}</p>}
             <p className="text-center text-[12px]" style={{ color: MUTED }}>Your answer is kept with your visit{fits || runOver ? ' and sent to you in writing' : ''}.</p>
           </div>

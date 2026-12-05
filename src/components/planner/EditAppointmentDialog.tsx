@@ -417,8 +417,8 @@ const EditAppointmentForm = ({
                 <div className="space-y-8">
                     <div className="flex items-center justify-between px-1">
                         <SectionHeader icon={FlaskConical} title="Product Formula" />
-                        <Button variant="ghost" size="sm" onClick={() => setIsProductBrowserOpen(true)} type="button" className="h-7 px-3 text-[9px] font-black uppercase tracking-widest text-primary border border-primary/20 rounded-lg hover:bg-primary/5 shadow-sm">
-                            <PlusCircle className="w-3 h-3 mr-1.5" /> Append Inventory
+                        <Button variant="ghost" size="sm" onClick={() => setIsProductBrowserOpen(true)} type="button" className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5">
+                            <PlusCircle className="w-3 h-3 mr-1.5" /> Add a product
                         </Button>
                     </div>
                     <div className="space-y-3">
@@ -442,7 +442,7 @@ const EditAppointmentForm = ({
                                                 />
                                                 <span className="text-[9px] font-black uppercase text-muted-foreground w-10 opacity-60 truncate">{item.unit}</span>
                                             </div>
-                                            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => setEditableFormula(prev => prev.filter(p => p.id !== item.id))}><Trash2 className="w-4 h-4" /></Button>
+                                            <Button variant="ghost" size="icon" className="h-11 w-11 text-destructive sm:opacity-0 sm:group-hover:opacity-100 transition-opacity rounded-full font-semibold" onClick={() => setEditableFormula(prev => prev.filter(p => p.id !== item.id))}><Trash2 className="w-4 h-4" /></Button>
                                         </div>
                                     </div>
                                 ))}
@@ -483,9 +483,9 @@ const EditAppointmentForm = ({
                         <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Schedule Picker</Label>
                         <div className="rounded-[2.5rem] border-2 bg-muted/10 p-4 md:p-6 space-y-6 md:space-y-8 shadow-inner">
                             <div className="flex justify-between items-center px-2">
-                                <Button variant="outline" size="icon" onClick={() => setDate(prev => addDays(prev, -7))} type="button" className="h-8 w-8 md:h-10 md:w-10 rounded-full bg-background shadow-md border-none"><ChevronLeft className="w-4 h-4 md:w-5 md:h-5" /></Button>
+                                <Button variant="outline" size="icon" onClick={() => setDate(prev => addDays(prev, -7))} type="button" className="h-11 w-11 rounded-full bg-background border-none font-semibold"><ChevronLeft className="w-4 h-4 md:w-5 md:h-5" /></Button>
                                 <span className="font-black uppercase tracking-widest text-xs md:text-sm">{format(date, 'MMMM yyyy')}</span>
-                                <Button variant="outline" size="icon" onClick={() => setDate(prev => addDays(prev, 7))} type="button" className="h-8 w-8 md:h-10 md:w-10 rounded-full bg-background shadow-md border-none"><ChevronRight className="w-4 h-4 md:w-5 md:h-5" /></Button>
+                                <Button variant="outline" size="icon" onClick={() => setDate(prev => addDays(prev, 7))} type="button" className="h-11 w-11 rounded-full bg-background border-none font-semibold"><ChevronRight className="w-4 h-4 md:w-5 md:h-5" /></Button>
                             </div>
                             <div className="grid grid-cols-7 gap-1.5 md:gap-3">
                                 {weekDays.map(day => (
@@ -495,7 +495,7 @@ const EditAppointmentForm = ({
                                         disabled={!overrideBusinessHours && isBefore(day, startOfDay(new Date())) && !isToday(day)} 
                                         className={cn(
                                             "flex flex-col items-center justify-center p-2 md:p-3 rounded-xl md:rounded-2xl border-2 transition-all aspect-square", 
-                                            isSameDay(day, date) ? "bg-primary text-primary-foreground border-primary shadow-2xl scale-110" : "bg-background border-transparent hover:border-primary/30", 
+                                            isSameDay(day, date) ? "bg-primary text-primary-foreground border-primary scale-110" : "bg-background border-transparent hover:border-primary/30", 
                                             (!overrideBusinessHours && isBefore(day, startOfDay(new Date())) && !isToday(day)) && "opacity-20 cursor-not-allowed"
                                         )} 
                                         type="button"
@@ -513,8 +513,8 @@ const EditAppointmentForm = ({
                                         onClick={() => setStartTime(time)} 
                                         type="button"
                                         className={cn(
-                                            "h-10 md:h-14 font-black uppercase text-[10px] md:text-xs tracking-widest rounded-xl md:rounded-2xl border-2 transition-all", 
-                                            startTime === time ? "shadow-2xl shadow-primary/20 scale-105" : "bg-background"
+                                            "min-h-11 font-semibold text-[13.5px] rounded-full border transition-all", 
+                                            startTime === time ? "scale-105" : "bg-background"
                                         )}
                                     >
                                         {format(timeStringToDate(time, new Date()), 'h:mm a')}
@@ -564,16 +564,16 @@ const EditAppointmentForm = ({
                 initialSelected={selectedAddOns}
             />
             <AlertDialog open={showConfirmation} onOpenChange={setShowConfirmation}>
-                <AlertDialogContent className="cf-settings cf-legacy rounded-[3rem] border-4 shadow-3xl">
+                <AlertDialogContent className="cf-settings cf-legacy rounded-[22px] border">
                     <AlertDialogHeader className="p-6 pb-0 text-center sm:text-left">
-                        <AlertDialogTitle className="font-black uppercase tracking-tighter text-xl md:text-2xl">Confirm Logic Violation</AlertDialogTitle>
-                        <AlertDialogDescription className="font-bold text-sm text-foreground/80 leading-relaxed uppercase text-left">
-                            This modification results in a conflict with {clashingItem?.details || 'an existing item'}. Force this record update?
+                        <AlertDialogTitle className="text-[20px] font-semibold">This overlaps another booking</AlertDialogTitle>
+                        <AlertDialogDescription className="text-left text-[14px] leading-relaxed text-muted-foreground">
+                            This change overlaps {clashingItem?.details || 'another booking'}. Save it anyway?
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter className="p-6 pt-4 flex flex-col gap-3">
-                        <Button onClick={(e) => { handleLocalSubmit(e as any); setShowConfirmation(false); }} className="w-full h-16 rounded-2xl font-black uppercase tracking-widest shadow-2xl shadow-primary/30">Acknowledge & Force</Button>
-                        <AlertDialogCancel onClick={() => setShowConfirmation(false)} className="w-full h-12 rounded-xl font-bold uppercase text-[9px] md:text-[10px] tracking-widest border-none bg-transparent">Cancel</AlertDialogCancel>
+                        <Button onClick={(e) => { handleLocalSubmit(e as any); setShowConfirmation(false); }} className="w-full h-[50px] rounded-full font-semibold">Save anyway</Button>
+                        <AlertDialogCancel onClick={() => setShowConfirmation(false)} className="mt-0 min-h-11 w-full rounded-full border-none bg-transparent text-[13.5px] font-semibold">Go back</AlertDialogCancel>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
@@ -614,11 +614,11 @@ export const EditAppointmentDialog = ({ open, onOpenChange, appointment, clients
         </ScrollArea>
         <DialogFooter className="p-8 pt-4 border-t bg-background flex-shrink-0 shadow-2xl">
           <div className="flex w-full gap-4">
-            <Button variant="ghost" onClick={() => onOpenChange(false)} className="h-12 font-black uppercase tracking-tighter text-[10px] text-muted-foreground flex-1">Cancel</Button>
+            <Button variant="ghost" onClick={() => onOpenChange(false)} className="h-12 font-semibold text-[13.5px] text-muted-foreground flex-1 rounded-full">Cancel</Button>
             <Button onClick={() => {
                 const form = document.getElementById('edit-appointment-form') as HTMLFormElement;
                 if (form) form.dispatchEvent(new globalThis.Event('submit', { cancelable: true, bubbles: true }));
-            }} className="flex-[2.5] h-12 font-black uppercase tracking-widest text-[10px] rounded-[2rem] shadow-2xl shadow-primary/30">Commit Refinements</Button>
+            }} className="flex-[2.5] h-12 font-semibold text-[13.5px] rounded-full">Save changes</Button>
           </div>
         </DialogFooter>
       </ContentComponent>

@@ -21,7 +21,7 @@ export function ThisWeekSheet({ n, label, onClose }: { n: ReturnType<typeof impo
       <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] p-5 sm:rounded-[28px]" style={{ background: 'var(--card, #fff)', paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div><p className="text-[13px]" style={muted}>{label}</p><p className="text-[24px] font-light">This week</p></div>
-          <button type="button" onClick={onClose} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft, #f5f5f7)' }}>Close</button>
+          <button type="button" onClick={onClose} className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft, #f5f5f7)' }}>Close</button>
         </div>
         <div className="mt-3">
           <p className="text-[13px]" style={muted}>Taken so far</p>

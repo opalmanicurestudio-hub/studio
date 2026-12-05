@@ -609,7 +609,7 @@ export const CancelAppointmentDialog: React.FC<CancelAppointmentDialogProps> = (
                           )}
                         >
                           <RefreshCw className={cn('w-4 h-4', depositDisposition === 'refund' ? 'text-primary' : 'text-muted-foreground opacity-40')} />
-                          <span className="text-[10px] font-black uppercase tracking-widest leading-none">Refund to Card</span>
+                          <span className="text-[12.5px] font-semibold leading-none">Refund to card</span>
                           <span className="text-[12px] opacity-60 leading-tight">5 to 10 business days once sent</span>
                         </div>
                       </label>
@@ -875,14 +875,14 @@ export const CancelAppointmentDialog: React.FC<CancelAppointmentDialogProps> = (
           </div>
           <Button
             onClick={handleAction}
-            className="w-full h-16 rounded-[2rem] text-xl font-black uppercase shadow-2xl shadow-primary/30 group"
+            className="w-full h-[50px] rounded-full text-[15px] font-semibold group"
             disabled={isSubmitting || (isOtherSelected && !customReason.trim())}
           >
             {isSubmitting ? (
               <Loader className="w-6 h-6 animate-spin" />
             ) : (
               <>
-                Finalize Reversal{' '}
+                Cancel the visit{' '}
                 <ArrowRight className="ml-3 w-5 h-5 transition-transform group-hover:translate-x-1" />
               </>
             )}
@@ -890,9 +890,9 @@ export const CancelAppointmentDialog: React.FC<CancelAppointmentDialogProps> = (
           <Button
             variant="ghost"
             onClick={() => onOpenChange(false)}
-            className="w-full h-10 font-black uppercase tracking-widest text-[10px] text-muted-foreground"
+            className="w-full min-h-11 font-semibold text-[13.5px] text-muted-foreground rounded-full"
           >
-            Abort Protocol
+            Keep the visit
           </Button>
         </DialogFooter>
       </DialogContent>

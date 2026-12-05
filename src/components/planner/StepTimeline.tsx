@@ -73,8 +73,8 @@ export function StepTimeline({ service, appointment, extraMinutes = 0, tenantId,
           </li>); })}
       </ol>
       {cur && tenantId && <div className="mt-3 flex flex-wrap gap-2">
-        {nextIdx !== undefined && <button type="button" disabled={busy} onClick={nextStep} className="h-11 rounded-xl bg-foreground px-4 text-[14px] font-[700] text-background disabled:opacity-50">Next: {lt.steps[nextIdx].label}</button>}
-        {[5, 10].map((m) => <button key={m} type="button" disabled={busy} onClick={() => more(m)} className="h-11 rounded-xl border px-4 text-[14px] font-[600] disabled:opacity-50">{m} more minutes</button>)}
+        {nextIdx !== undefined && <button type="button" disabled={busy} onClick={nextStep} className="h-11 rounded-full bg-foreground px-4 text-[14px] font-semibold text-background disabled:opacity-50">Next: {lt.steps[nextIdx].label}</button>}
+        {[5, 10].map((m) => <button key={m} type="button" disabled={busy} onClick={() => more(m)} className="h-11 rounded-full border px-4 text-[14px] font-semibold disabled:opacity-50">{m} more minutes</button>)}
       </div>}
     </section>);
 }

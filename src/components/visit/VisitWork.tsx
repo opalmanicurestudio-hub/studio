@@ -37,7 +37,7 @@ export function LastFormula({ appointment, client, allAppointments, onUse }: { a
   return (
     <section className="space-y-2 rounded-2xl p-4" style={card} aria-label="Last formula">
       <div className="flex items-baseline justify-between gap-3"><p className="text-[14px] font-semibold">Last formula{last.date ? <span className="font-normal" style={muted}> · {new Date(last.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}{last.from === 'saved' ? ' (saved)' : ''}</span> : null}</p>
-        {inUse ? <span className="text-[13px] font-semibold" style={{ color: 'var(--ok, #15803d)' }}>Using it ✓</span> : <button type="button" onClick={() => onUse(last.items)} className="h-9 rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Use again</button>}</div>
+        {inUse ? <span className="text-[13px] font-semibold" style={{ color: 'var(--ok, #15803d)' }}>Using it</span> : <button type="button" onClick={() => onUse(last.items)} className="min-h-11 rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Use again</button>}</div>
       <p className="text-[14px]">{last.items.map((i) => `${i.name} ${qty(i)}${i.note ? ` (${i.note})` : ''}`).join(' · ')}</p>
     </section>);
 }
@@ -61,19 +61,19 @@ export function PartsPlan({ appointment, service, allServices, staff }: { appoin
 export function AddAsYouGo({ inventory, onAdd }: { inventory: any[]; onAdd: (productId: string, quantity: number) => void }) {
   const [open, setOpen] = React.useState(false); const [q, setQ] = React.useState(''); const [pick, setPick] = React.useState<any>(null); const [amount, setAmount] = React.useState('1');
   const list = React.useMemo(() => inventory.filter((i) => i.type === 'professional' || i.type === 'retail').filter((i) => !q || String(i.name).toLowerCase().includes(q.toLowerCase())).slice(0, 8), [inventory, q]);
-  if (!open) return <button type="button" onClick={() => setOpen(true)} className="h-10 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>+ Add a product used</button>;
+  if (!open) return <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>+ Add a product used</button>;
   return (
     <section className="space-y-2 rounded-2xl p-4" style={card} aria-label="Add a product used">
       <p className="text-[14px] font-semibold">Add a product used <span className="font-normal" style={muted}>· goes into this visit's formula</span></p>
       {!pick ? <>
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products" className="h-11 w-full rounded-xl border px-3 text-[15px]" style={{ borderColor: 'hsl(var(--border))' }} />
-        <div className="flex flex-wrap gap-2">{list.map((i) => <button key={i.id} type="button" onClick={() => setPick(i)} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>{i.name}</button>)}{!list.length && <span className="text-[13px]" style={muted}>No match.</span>}</div>
+        <div className="flex flex-wrap gap-2">{list.map((i) => <button key={i.id} type="button" onClick={() => setPick(i)} className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>{i.name}</button>)}{!list.length && <span className="text-[13px]" style={muted}>No match.</span>}</div>
       </> : <div className="flex flex-wrap items-center gap-2 text-[14px]">
         <b>{pick.name}</b><input type="number" min={0} step={0.1} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" className="h-10 w-20 rounded-xl border px-2 text-right" style={{ borderColor: 'hsl(var(--border))' }} />
         <span style={muted}>{unitLabel(pick)}</span>
-        <button type="button" onClick={() => { const v = n(amount); if (v > 0) { onAdd(pick.id, v); setPick(null); setQ(''); setAmount('1'); setOpen(false); } }} className="h-10 rounded-full px-4 font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Add</button>
-        <button type="button" onClick={() => setPick(null)} className="h-10 rounded-full px-3" style={muted}>Back</button></div>}
-      <button type="button" onClick={() => { setOpen(false); setPick(null); }} className="text-[13px] underline underline-offset-2" style={muted}>Close</button>
+        <button type="button" onClick={() => { const v = n(amount); if (v > 0) { onAdd(pick.id, v); setPick(null); setQ(''); setAmount('1'); setOpen(false); } }} className="min-h-11 rounded-full px-4 font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Add</button>
+        <button type="button" onClick={() => setPick(null)} className="min-h-11 rounded-full px-3" style={muted}>Back</button></div>}
+      <button type="button" onClick={() => { setOpen(false); setPick(null); }} className="inline-flex min-h-11 items-center text-[13px] underline underline-offset-2" style={muted}>Close</button>
     </section>);
 }
 
@@ -83,7 +83,7 @@ export function ThisVisitFormula({ appointment, onClear }: { appointment: any; o
     <section className="space-y-2 rounded-2xl p-4" style={card} aria-label="This visit's formula">
       <p className="text-[14px] font-semibold">This visit's formula <span className="font-normal" style={muted}>· {f.length ? (recorded ? 'as recorded at the hand-off' : 'so far — the hand-off review opens with this') : 'nothing recorded yet — the service recipe is used until it is'}</span></p>
       {f.map((i, k) => <div key={i.id + k} className="flex justify-between gap-3 border-t pt-2 text-[14px]" style={{ borderColor: 'hsl(var(--border))' }}><span>{i.name}{i.note ? <span style={muted}> · {i.note}</span> : null}</span><span>{qty(i)}</span></div>)}
-      {f.length > 0 && !recorded && onClear && <button type="button" onClick={onClear} className="text-[13px] underline underline-offset-2" style={muted}>Start again from the recipe</button>}
+      {f.length > 0 && !recorded && onClear && <button type="button" onClick={onClear} className="inline-flex min-h-11 items-center text-[13px] underline underline-offset-2" style={muted}>Start again from the recipe</button>}
     </section>);
 }
 

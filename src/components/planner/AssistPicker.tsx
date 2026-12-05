@@ -32,7 +32,7 @@ export function AssistPicker({ tenantId, appointment, staff = [], defaultPct = 2
   if (!open) return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-[14px]" style={{ borderColor: line }}>
       <span>{cur?.staffId ? <><b className="font-[700]">Assisted by {name(cur.staffId)}</b> · {shares(cur.staffId) ? `${cur.pct}% of the service’s commission` : 'paid by the hour — the provider keeps the full commission'}</> : <span className="text-muted-foreground">Did someone help with this service?</span>}</span>
-      {!done && <button type="button" onClick={() => setOpen(true)} className="h-9 rounded-full border px-3 text-[13px] font-[600]" style={{ borderColor: line }}>{cur?.staffId ? 'Change' : 'Add an assistant'}</button>}
+      {!done && <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-full border px-3 text-[13px] font-semibold" style={{ borderColor: line }}>{cur?.staffId ? 'Change' : 'Add an assistant'}</button>}
     </div>);
   return (
     <div className="space-y-2 rounded-2xl border p-4 text-[14px]" style={{ borderColor: line }}>
@@ -46,9 +46,9 @@ export function AssistPicker({ tenantId, appointment, staff = [], defaultPct = 2
       <p className="text-[12px] text-muted-foreground">{who && !shares(who) ? `${name(who)} is paid by the hour, so they’re already paid for this time — the provider keeps the full commission. It’s still noted that they helped.` : 'Their share of the service’s commission; the provider keeps the rest. Their hourly pay (if any) carries on as usual.'}</p>
       {err && <p role="alert" className="text-[13px] font-[600] text-[#B42318]">{err}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => save(false)} className="h-10 rounded-full bg-foreground px-4 text-[13px] font-[700] text-background">Save</button>
-        {cur?.staffId && <button type="button" disabled={busy} onClick={() => save(true)} className="h-10 rounded-full border px-4 text-[13px] font-[600]" style={{ borderColor: line }}>No assistant</button>}
-        <button type="button" onClick={() => setOpen(false)} className="h-10 rounded-full px-4 text-[13px] font-[600]">Cancel</button>
+        <button type="button" disabled={busy} onClick={() => save(false)} className="min-h-11 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background">Save</button>
+        {cur?.staffId && <button type="button" disabled={busy} onClick={() => save(true)} className="min-h-11 rounded-full border px-4 text-[13px] font-semibold" style={{ borderColor: line }}>No assistant</button>}
+        <button type="button" onClick={() => setOpen(false)} className="min-h-11 rounded-full px-4 text-[13px] font-semibold">Cancel</button>
       </div>
     </div>);
 }

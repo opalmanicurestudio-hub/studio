@@ -206,7 +206,7 @@ export function useReschedule(props: Props) {
       {providers.length > 1 && <section className="space-y-2" aria-label="Provider">
         <p className="text-sm font-bold">With</p>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">{providers.map((p) => { const on = p.id === staffId; return (
-          <button key={p.id} type="button" onClick={() => { setStaffId(p.id); setTime(''); setReason(null); setOverride(false); }} aria-pressed={on} className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-sm transition active:scale-95 ${on ? 'border-primary bg-primary text-primary-foreground shadow' : 'bg-background hover:bg-muted/40'}`}>
+          <button key={p.id} type="button" onClick={() => { setStaffId(p.id); setTime(''); setReason(null); setOverride(false); }} aria-pressed={on} className={`flex min-h-11 shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-sm transition active:scale-95 ${on ? 'border-primary bg-primary text-primary-foreground ' : 'bg-background hover:bg-muted/40'}`}>
             {p.avatarUrl ? <img src={p.avatarUrl} alt="" className="h-7 w-7 rounded-full object-cover" /> : <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${on ? 'bg-card/25' : 'bg-muted'}`}>{p.name.charAt(0)}</span>}
             {p.name.split(' ')[0]}{p.id === appointment?.staffId && <span className={`text-[12px] ${on ? 'opacity-80' : 'text-muted-foreground'}`}>now</span>}
           </button>
@@ -227,9 +227,9 @@ export function useReschedule(props: Props) {
 
       <section className="space-y-2 rounded-2xl border p-3" aria-label="Pick a day">
         <div className="flex items-center justify-between">
-          <button type="button" onClick={() => setMonth((m) => addMonths(m, -1))} disabled={isSameMonth(month, today)} aria-label="Previous month" className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-muted disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
+          <button type="button" onClick={() => setMonth((m) => addMonths(m, -1))} disabled={isSameMonth(month, today)} aria-label="Previous month" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
           <p className="text-sm font-bold">{format(month, 'MMMM yyyy')} {loading && <Loader className="ml-1 inline h-3 w-3 animate-spin" />}</p>
-          <button type="button" onClick={() => setMonth((m) => addMonths(m, 1))} aria-label="Next month" className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-muted"><ChevronRight className="h-4 w-4" /></button>
+          <button type="button" onClick={() => setMonth((m) => addMonths(m, 1))} aria-label="Next month" className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted"><ChevronRight className="h-4 w-4" /></button>
         </div>
         <div className="grid grid-cols-7 text-center text-[11px] text-muted-foreground">{['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((x, i) => <span key={i}>{x}</span>)}</div>
         <div className="grid grid-cols-7 gap-1">{cells.map((d, i) => { if (!d) return <span key={i} />;
@@ -237,7 +237,7 @@ export function useReschedule(props: Props) {
           const dot = n <= 0 ? null : n >= 8 ? 'w-4 opacity-100' : n >= 4 ? 'w-3 opacity-80' : 'w-1.5 opacity-60';
           return (
             <button key={k} type="button" disabled={past} onClick={() => { setDay(k); setTime(''); setCustom(''); setReason(null); setOverride(false); }} aria-pressed={on} aria-label={`${format(d, 'EEEE, MMMM d')}${n >= 0 ? `, ${n} open time${n === 1 ? '' : 's'}` : ''}`}
-              className={`relative flex h-11 flex-col items-center justify-center rounded-xl text-sm transition active:scale-95 ${on ? 'bg-primary font-bold text-primary-foreground shadow' : past ? 'text-muted-foreground/40' : n === 0 ? 'text-muted-foreground/60' : 'hover:bg-muted/50'} ${isOrig && !on ? 'ring-1 ring-primary/40' : ''}`}>
+              className={`relative flex h-11 flex-col items-center justify-center rounded-xl text-sm transition active:scale-95 ${on ? 'bg-primary font-semibold text-primary-foreground' : past ? 'text-muted-foreground/40' : n === 0 ? 'text-muted-foreground/60' : 'hover:bg-muted/50'} ${isOrig && !on ? 'ring-1 ring-primary/40' : ''}`}>
               {format(d, 'd')}{dot && <span className={`mt-0.5 h-1 rounded-full ${dot} ${on ? 'bg-card' : 'bg-emerald-600'}`} />}
             </button>
           ); })}</div>
@@ -259,7 +259,7 @@ export function useReschedule(props: Props) {
 
       {reason && <p className="rounded-xl p-3 text-sm" style={{ background: 'var(--warn-soft)', color: 'var(--warn-ink)' }} role="alert">{reason}</p>}
       <div className="space-y-1.5 rounded-xl border p-3"><p className="text-sm font-semibold">Who asked for this change?</p>
-        <div className="flex gap-2">{([['client', 'The client'], ['studio', 'We did']] as const).map(([v, l]) => <Button key={v} type="button" variant={initiatedBy === v ? 'default' : 'outline'} aria-pressed={initiatedBy === v} className="h-11 rounded-full px-4" onClick={() => setInitiatedBy(v)}>{l}</Button>)}</div>
+        <div className="flex gap-2">{([['client', 'The client'], ['studio', 'We did']] as const).map(([v, l]) => <Button key={v} type="button" variant={initiatedBy === v ? 'default' : 'outline'} aria-pressed={initiatedBy === v} className="h-11 rounded-full px-4 font-semibold" onClick={() => setInitiatedBy(v)}>{l}</Button>)}</div>
         {initiatedBy === 'studio' && <p className="text-xs text-muted-foreground">Our change: no reschedule fee, it doesn’t count toward their change limit, and their notice deadline starts from the new time.</p>}</div>
       {grace && initiatedBy === 'client' && <div className="space-y-1 rounded-xl border p-3"><p className="text-sm"><b>Grace allowance:</b> {grace.remaining} of {grace.allowance} left, every {grace.periodMonths} months. No reschedule fee.</p>
         {grace.remaining > 0 ? (grace.canApply ? <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" checked={graceOn} onChange={(ev) => setGraceOn(ev.target.checked)} className="h-5 w-5" /> Use grace for this</label> : <p className="text-xs text-muted-foreground">A manager approves grace for this.</p>) : <p className="text-xs text-muted-foreground">None left, so the reschedule fee applies.</p>}</div>}
@@ -277,8 +277,8 @@ export function useReschedule(props: Props) {
       {time && day && !override && <p className="text-center text-sm"><span className="text-muted-foreground">From {format(original, 'EEE, MMM d, h:mm a')} to </span><b>{format(parseISO(day), 'EEE, MMM d')}, {clock(time)}</b>{who ? `, with ${who.split(' ')[0]}` : ''}</p>}
       {override ? <>
         <p className="text-center text-xs text-muted-foreground">As a manager you can move it anyway. It’s recorded.</p>
-        <Button onClick={() => move(true)} disabled={busy} className="h-12 w-full rounded-2xl font-bold" style={{ background: '#b45309', color: '#fff' }}>{busy ? <Loader className="h-5 w-5 animate-spin" /> : whole && groupOthers.length && groupShift !== 0 ? 'Move everyone anyway' : 'Move anyway'}</Button>
-        <Button onClick={() => { setOverride(false); setReason(null); setTime(''); setCustom(''); }} variant="outline" className="h-11 w-full rounded-2xl">Pick another time</Button>
+        <Button onClick={() => move(true)} disabled={busy} className="h-12 w-full rounded-full font-semibold" style={{ background: '#b45309', color: '#fff' }}>{busy ? <Loader className="h-5 w-5 animate-spin" /> : whole && groupOthers.length && groupShift !== 0 ? 'Move everyone anyway' : 'Move anyway'}</Button>
+        <Button onClick={() => { setOverride(false); setReason(null); setTime(''); setCustom(''); }} variant="outline" className="h-11 w-full rounded-full font-semibold">Pick another time</Button>
       </> : <Button onClick={() => move(false)} disabled={busy || !time || !day} className="h-[50px] w-full rounded-full text-[15px] font-semibold">{busy ? <Loader className="h-5 w-5 animate-spin" /> : time && day ? (whole && groupOthers.length && groupShift !== 0 ? (groupPeople > 1 ? 'Move everyone' : 'Move all visits') : `Move ${first} to ${clock(time)}`) : 'Pick a day and time'}</Button>}
     </div>
   );

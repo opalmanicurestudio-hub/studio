@@ -26,7 +26,7 @@ export function ContactProof({ appointment, messages, studio, tz }: { appointmen
         <p className="text-[12px] text-muted-foreground mt-0.5 truncate">{line}</p>
         <p className="text-[12px] text-muted-foreground mt-0.5">{s.sent} sent · {s.delivered} delivered · {s.acted} client action{s.acted === 1 ? '' : 's'}{s.problems ? ` · ${s.problems} not delivered` : ''}</p>
       </div>
-      <button type="button" onClick={open} className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-full border text-[12px] font-semibold hover:bg-muted">
+      <button type="button" onClick={open} className="shrink-0 inline-flex items-center gap-1.5 min-h-11 px-3 rounded-full border text-[13.5px] font-semibold hover:bg-muted">
         <FileText className="w-3.5 h-3.5" /> Contact record
       </button>
     </div>

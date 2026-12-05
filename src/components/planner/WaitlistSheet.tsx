@@ -338,7 +338,7 @@ export function WaitlistSheet({
               size="sm"
               onClick={() => handleNotify(row)}
               disabled={busy}
-              className="h-9 min-h-[36px] rounded-xl font-bold"
+              className="min-h-11 rounded-full font-semibold"
             >
               {busy ? <Loader className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
               <span className="ml-1.5">{row.status === 'notified' ? 'Tell them again' : 'Tell them'}</span>
@@ -349,7 +349,7 @@ export function WaitlistSheet({
                 variant="outline"
                 onClick={() => onBookClient(row.client, e)}
                 disabled={busy}
-                className="h-9 min-h-[36px] rounded-xl border-2 font-bold"
+                className="min-h-11 rounded-full border font-semibold"
               >
                 <CalendarDays className="h-3.5 w-3.5" />
                 <span className="ml-1.5">Book</span>
@@ -360,7 +360,7 @@ export function WaitlistSheet({
               variant="outline"
               onClick={() => handleClose(row, 'booked')}
               disabled={busy}
-              className="h-9 min-h-[36px] rounded-xl border-2 font-bold"
+              className="min-h-11 rounded-full border font-semibold"
             >
               <Check className="h-3.5 w-3.5" />
               <span className="ml-1.5">Booked</span>
@@ -370,7 +370,7 @@ export function WaitlistSheet({
               variant="ghost"
               onClick={() => handleClose(row, 'closed')}
               disabled={busy}
-              className="h-9 min-h-[36px] rounded-xl font-bold text-muted-foreground"
+              className="min-h-11 rounded-full font-semibold text-muted-foreground"
             >
               <X className="h-3.5 w-3.5" />
               <span className="ml-1.5">Remove</span>
@@ -431,7 +431,7 @@ export function WaitlistSheet({
                 <button
                   type="button"
                   onClick={() => setShowClosed((v) => !v)}
-                  className="w-full text-[10px] font-black uppercase tracking-[0.3em] text-muted-foreground py-3"
+                  className="w-full text-[13.5px] font-semibold text-muted-foreground py-3"
                 >
                   {showClosed ? 'Hide' : 'Show'} handled ({closedRows.length})
                 </button>

@@ -31,9 +31,9 @@ export function ProductsUsed({ tenantId, visitId, className, style }: { tenantId
             <p className="text-[12px]" style={{ color: 'var(--muted)' }}>Expected {l.expected} {l.unit}{l.actual !== undefined && l.actual !== l.expected ? ` · actual ${l.actual}` : ''}{l.shortfall ? ` · stock ran short by ${l.shortfall}` : ''}</p></div>
           <input inputMode="decimal" value={edit[l.productId] ?? ''} onChange={(e) => setEdit({ ...edit, [l.productId]: e.target.value.replace(/[^0-9.]/g, '').slice(0, 8) })} placeholder={String(l.actual ?? l.expected)} className="h-9 w-20 rounded-lg border px-2 text-center text-[14px]" aria-label={`Actual ${l.name}`} />
           <span className="text-[12px]" style={{ color: 'var(--muted)' }}>{l.unit}</span>
-          <button type="button" disabled={busy} onClick={() => finished(l)} className="h-9 rounded-full border px-3 text-[12px]">Bottle finished</button>
+          <button type="button" disabled={busy} onClick={() => finished(l)} className="min-h-11 rounded-full border px-3 text-[13.5px]">Bottle finished</button>
         </div>))}
-      {changed && <button type="button" disabled={busy} onClick={save} className="h-10 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background disabled:opacity-40">{busy ? 'Saving…' : 'Save actual amounts'}</button>}
+      {changed && <button type="button" disabled={busy} onClick={save} className="min-h-11 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background disabled:opacity-40">{busy ? 'Saving…' : 'Save actual amounts'}</button>}
       {msg && <p role="status" className="text-[13px]">{msg}</p>}
     </section>
   );

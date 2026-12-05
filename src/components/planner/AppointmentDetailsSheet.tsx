@@ -580,7 +580,7 @@ const SessionNotePanel = ({
               </span>
             </div>
             <Button variant="ghost" size="sm" onClick={() => { setDraft(existing); setEditing(true); }}
-              className="relative h-8 px-2.5 text-[12px] font-semibold rounded-lg shrink-0 after:absolute after:-inset-2 after:content-['']">
+              className="relative min-h-11 px-2.5 text-[13.5px] font-semibold rounded-full shrink-0 after:absolute after:-inset-2 after:content-['']">
               <Edit className="w-2.5 h-2.5 mr-1" /> Edit
             </Button>
           </div>
@@ -597,11 +597,11 @@ const SessionNotePanel = ({
           />
           <div className="flex gap-2">
             <Button size="sm" onClick={handleSave} disabled={saving || !draft.trim()}
-              className="h-8 flex-1 rounded-lg text-[12px] font-semibold">
-              {saving ? <Loader className="w-3 h-3 animate-spin" /> : 'Save Note'}
+              className="min-h-11 flex-1 rounded-full text-[13.5px] font-semibold">
+              {saving ? <Loader className="w-3 h-3 animate-spin" /> : 'Save note'}
             </Button>
             <Button size="sm" variant="outline" onClick={() => setEditing(false)}
-              className="h-8 px-3 rounded-lg text-[12px] font-semibold border">
+              className="min-h-11 px-3 rounded-full text-[13.5px] font-semibold border">
               Cancel
             </Button>
           </div>
@@ -726,11 +726,11 @@ const EditableNoteRow = ({
         />
         <div className="flex gap-2">
           <Button size="sm" onClick={handleSave} disabled={saving}
-            className="h-9 flex-1 rounded-lg text-[12px] font-semibold">
+            className="min-h-11 flex-1 rounded-full text-[13.5px] font-semibold">
             {saving ? <Loader className="w-3 h-3 animate-spin" /> : 'Save'}
           </Button>
           <Button size="sm" variant="outline" onClick={() => { setDraft(value || ''); setEditing(false); }}
-            className="h-9 px-3 rounded-lg text-[12px] font-semibold border">
+            className="min-h-11 px-3 rounded-full text-[13.5px] font-semibold border">
             Cancel
           </Button>
         </div>
@@ -761,7 +761,7 @@ const EditableNoteRow = ({
           </div>
         </div>
         <Button variant="ghost" size="sm" onClick={() => { setDraft(value); setEditing(true); }}
-          className="relative h-8 px-2.5 text-[12px] font-semibold rounded-lg shrink-0 after:absolute after:-inset-2 after:content-['']">
+          className="relative min-h-11 px-2.5 text-[13.5px] font-semibold rounded-full shrink-0 after:absolute after:-inset-2 after:content-['']">
           <Edit className="w-2.5 h-2.5 mr-1" /> Edit
         </Button>
       </div>
@@ -884,7 +884,7 @@ const VisitOutcomePanel = ({
             </span>
           </div>
           <Button variant="ghost" size="sm" onClick={() => { setText(existing.text); setRating(existing.satisfactionRating); setRetail(existing.retailPurchased); setAdverse(existing.adverseReaction); setEditing(true); }}
-            className="h-6 px-2 text-[12px] font-semibold rounded-lg">
+            className="min-h-11 px-2 text-[13.5px] font-semibold rounded-full">
             <Edit className="w-2.5 h-2.5 mr-1" /> Edit
           </Button>
         </div>
@@ -936,18 +936,18 @@ const VisitOutcomePanel = ({
           <button
             type="button"
             onClick={() => setAdverse(v => !v)}
-            className={cn('flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-semibold  transition-all', adverse ? 'border-destructive bg-destructive/5 text-destructive' : 'border-muted text-muted-foreground')}
+            className={cn('flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[13.5px] font-semibold transition-all', adverse ? 'border-amber-600 bg-amber-50 text-amber-700' : 'border-muted text-muted-foreground')}
           >
             <AlertTriangle className="w-3 h-3" /> Adverse reaction
           </button>
         </div>
         <div className="flex gap-2">
           <Button size="sm" onClick={handleSave} disabled={saving}
-            className="h-8 flex-1 rounded-lg text-[12px] font-semibold">
-            {saving ? <Loader className="w-3 h-3 animate-spin" /> : 'Save Outcome'}
+            className="min-h-11 flex-1 rounded-full text-[13.5px] font-semibold">
+            {saving ? <Loader className="w-3 h-3 animate-spin" /> : 'Save outcome'}
           </Button>
           <Button size="sm" variant="outline" onClick={() => setEditing(false)}
-            className="h-8 px-3 rounded-lg text-[12px] font-semibold border">
+            className="min-h-11 px-3 rounded-full text-[13.5px] font-semibold border">
             Cancel
           </Button>
         </div>
@@ -1010,8 +1010,8 @@ const AfterPhotoPanel = ({ appointment, tenantId, firestore }: { appointment: an
         onClick={() => inputRef.current?.click()}
         disabled={uploading}
         className={cn(
-          'w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-2xl border transition-all',
-          afterPhotos.length > 0 ? 'border-green-200 bg-green-50/50 hover:bg-green-50' : 'border-primary/15 bg-primary/[0.015] hover:bg-primary/[0.04] hover:border-primary/30'
+          'w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-full border transition-all',
+          afterPhotos.length > 0 ? 'border-[color:var(--ok)] bg-[color:var(--ok-soft)]' : 'border-primary/15 bg-primary/[0.015] hover:bg-primary/[0.04] hover:border-primary/30'
         )}>
         {uploading ? <Loader className="w-4 h-4 animate-spin text-primary/40" /> : <ImagePlus className="w-3.5 h-3.5 text-primary/40" />}
         <span className="text-[12px] font-semibold text-primary/40">
@@ -1085,7 +1085,7 @@ const CancellationRecord = ({
       <div className="rounded-[1.75rem] bg-destructive/5 border border-destructive/20 overflow-hidden p-5">
         <div className="flex items-center gap-2.5">
           <Ban className="w-5 h-5 text-destructive shrink-0" />
-          <p className="text-[11px] font-semibold text-destructive leading-tight">Cancelled</p>
+          <p className="text-[12.5px] font-semibold leading-tight text-muted-foreground">Canceled</p>
         </div>
         <p className="text-[12px] font-bold text-muted-foreground tracking-tight mt-2 pl-7 opacity-60">No further cancellation detail was recorded for this appointment.</p>
       </div>
@@ -1146,11 +1146,11 @@ const CancellationRecord = ({
               <Wallet className="w-3.5 h-3.5" /> Deposit refund pending — ${safeNumber(depositDecision.amountDollars).toFixed(2)}
             </p>
             <div className="flex gap-2">
-              <Button size="sm" onClick={onProcessRefund} disabled={isProcessingRefund} className="h-8 flex-1 rounded-lg text-[12px] font-semibold">
-                {isProcessingRefund ? <Loader className="w-3 h-3 animate-spin" /> : 'Refund to Card'}
+              <Button size="sm" onClick={onProcessRefund} disabled={isProcessingRefund} className="min-h-11 flex-1 rounded-full text-[13.5px] font-semibold">
+                {isProcessingRefund ? <Loader className="w-3 h-3 animate-spin" /> : 'Refund to card'}
               </Button>
-              <Button size="sm" variant="outline" onClick={onKeepAsCredit} disabled={isProcessingRefund} className="h-8 flex-1 rounded-lg text-[12px] font-semibold border">
-                Keep as Credit
+              <Button size="sm" variant="outline" onClick={onKeepAsCredit} disabled={isProcessingRefund} className="min-h-11 flex-1 rounded-full text-[13.5px] font-semibold border">
+                Keep as credit
               </Button>
             </div>
           </div>
@@ -1451,7 +1451,7 @@ const MidServiceHandoffDialog = ({
       <DialogContent className="cf-settings cf-legacy rounded-3xl border max-w-md">
         <DialogHeader>
           <DialogTitle className="text-sm font-semibold tracking-tight flex items-center gap-2">
-            <Repeat2 className="w-4 h-4 text-primary" /> Mid-Session Handoff
+            <Repeat2 className="w-4 h-4 text-primary" /> Hand off to someone else
           </DialogTitle>
           <DialogDescription className="text-[12px] font-bold tracking-wide text-muted-foreground leading-relaxed">
             Reassign a provider while the session is already underway. This is logged with its own timestamp on the activity timeline.
@@ -1530,11 +1530,11 @@ const MidServiceHandoffDialog = ({
           </div>
         </div>
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)} className="rounded-xl font-semibold text-[12px] border">
+          <Button variant="outline" onClick={() => onOpenChange(false)} className="rounded-full font-semibold text-[13.5px] border min-h-11">
             Cancel
           </Button>
-          <Button onClick={handleSubmit} disabled={!selectedServiceId || !selectedStaffId || submitting} className="rounded-xl font-semibold text-[12px]">
-            {submitting ? <Loader className="w-3.5 h-3.5 animate-spin" /> : 'Confirm Handoff'}
+          <Button onClick={handleSubmit} disabled={!selectedServiceId || !selectedStaffId || submitting} className="rounded-full font-semibold text-[13.5px] min-h-11">
+            {submitting ? <Loader className="w-3.5 h-3.5 animate-spin" /> : 'Hand off'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1558,7 +1558,7 @@ function OnlineLinkCard({ appointment, tenantId, service }: { appointment: any; 
         <p className="text-sm font-semibold">Phone call</p>
         {place.phoneWho === 'they_call' ? <p className="text-sm text-muted-foreground">The client calls your business number at their appointment time.</p>
           : num ? <><p className="text-sm">You call {String(appointment?.clientName || 'the client').split(' ')[0]} on {num}.</p>
-              <a href={`tel:${num.replace(/[^\d+]/g, '')}`} className="inline-flex h-10 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Call</a></>
+              <a href={`tel:${num.replace(/[^\d+]/g, '')}`} className="inline-flex min-h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Call</a></>
             : <p className="text-sm text-muted-foreground">No phone number on this booking — add one to the client’s profile.</p>}
       </div>
     );
@@ -1577,14 +1577,14 @@ function OnlineLinkCard({ appointment, tenantId, service }: { appointment: any; 
       {place.meetingLink ? <>
         <p className="break-all text-sm">{place.meetingLink}</p>
         <p className="text-xs text-muted-foreground">{place.ownLink ? 'This booking’s own link.' : 'The service’s shared link — every booking of this service gets it. Give this one its own room below if you don’t use a waiting room.'}</p>
-        <a href={place.meetingLink} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Join</a>
+        <a href={place.meetingLink} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Join</a>
       </> : <p className="text-sm text-muted-foreground">No link yet — add one so the client can join.</p>}
       <div className="flex flex-wrap gap-2 pt-1">
         <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="This booking’s own link — https://…" className="h-10 flex-1 rounded-xl border px-3 text-sm" />
-        <button type="button" disabled={busy || !link.trim()} onClick={() => save(link.trim())} className="h-10 rounded-full border px-4 text-sm font-semibold disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" disabled={busy || !link.trim()} onClick={() => save(link.trim())} className="min-h-11 rounded-full border px-4 text-sm font-semibold disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} /> Send it to the client</label>
-      {place.ownLink && <button type="button" disabled={busy} onClick={() => save('')} className="text-xs underline">Use the service’s shared link instead</button>}
+      {place.ownLink && <button type="button" disabled={busy} onClick={() => save('')} className="inline-flex min-h-11 items-center text-[13.5px] underline">Use the service’s shared link instead</button>}
       {msg && <p className="text-sm font-semibold">{msg}</p>}
     </div>
   );
@@ -1615,9 +1615,9 @@ function LateBanner({ appointment, tenantId, onCancel, onDone }: { appointment: 
       {reply?.message && <p className="rounded-2xl bg-card/70 p-3 text-sm"><b>They’ve been told:</b> {reply.message}</p>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} /> Tell {first} by text/email (their visit link updates too)</label>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={!!busy} onClick={() => send('keep')}>{busy === 'keep' ? 'Saving…' : 'Still see them'}</Button>
-        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => send('move')}>{busy === 'move' ? 'Saving…' : 'Ask them to pick a new time'}</Button>
-        {onCancel && <Button size="sm" variant="outline" disabled={!!busy} onClick={() => onCancel(appointment.id, !!appointment.isWalkIn)}>Not today (cancel)…</Button>}
+        <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" disabled={!!busy} onClick={() => send('keep')}>{busy === 'keep' ? 'Saving…' : 'Still see them'}</Button>
+        <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" variant="outline" disabled={!!busy} onClick={() => send('move')}>{busy === 'move' ? 'Saving…' : 'Ask them to pick a new time'}</Button>
+        {onCancel && <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" variant="outline" disabled={!!busy} onClick={() => onCancel(appointment.id, !!appointment.isWalkIn)}>Not today (cancel)…</Button>}
       </div>
       <p className="text-xs">Shorter visit, another provider or a late fee: use <b>Running late</b> at the front desk.</p>
       {msg && <p className="text-sm font-semibold">{msg}</p>}
@@ -2508,7 +2508,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           )}
           <button
             onClick={() => copyTicket(appointment.id)}
-            className="flex items-center gap-1 text-[12px] font-bold text-muted-foreground opacity-50 hover:opacity-80 transition-opacity shrink-0"
+            className="flex items-center gap-1 text-[13.5px] font-semibold text-muted-foreground opacity-50 hover:opacity-80 transition-opacity shrink-0"
             title="Copy ticket ID"
           >
             {ticketCopied ? <Check className="w-2.5 h-2.5 text-green-600" /> : <Hash className="w-2.5 h-2.5" />}
@@ -2591,7 +2591,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         <div hidden={visitTab !== 'now'} className="space-y-5">
         {appointment.status === 'servicing' && <div className="space-y-2">
           <ChairCard appointment={appointment} service={service} allServices={allServices || []} client={client} onAddOn={() => setAddOnOpen(true)} />
-          <button type="button" onClick={() => setIsHandoffOpen(true)} className="text-[13.5px] font-semibold underline underline-offset-4">Hand off to someone else</button>
+          <button type="button" onClick={() => setIsHandoffOpen(true)} className="inline-flex min-h-11 items-center text-[13.5px] font-semibold underline underline-offset-4">Hand off to someone else</button>
         </div>}
         {isCancelled
           ? <CancellationRecord appointment={appointment} transactions={transactions} staff={staff || []} cancellationEvent={cancellationEvent} depositDecision={latestDepositDecision} onProcessRefund={handleProcessPendingRefund} onKeepAsCredit={handleKeepAsCredit} isProcessingRefund={isProcessingRefund} />
@@ -2767,8 +2767,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               </div>
             )}
             {!isCancelled && (
-              <Button variant="ghost" size="sm" onClick={() => setIsAddAndConfigureOpen(true)} className="h-7 px-2 text-[12px] font-semibold text-primary border border-primary/20 rounded-lg hover:bg-primary/5 w-fit">
-                <PlusCircle className="w-3 h-3 mr-1" /> Add Part
+              <Button variant="ghost" size="sm" onClick={() => setIsAddAndConfigureOpen(true)} className="min-h-11 px-2 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5 w-fit">
+                <PlusCircle className="w-3 h-3 mr-1" /> Add a part
               </Button>
             )}
           </CardContent>
@@ -2789,7 +2789,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                 value={appointment.depositStatus === 'paid' ? `Paid $${(depositOwedCents / 100).toFixed(2)}` : depositOwedCents > 0 ? `Due $${(depositOwedCents / 100).toFixed(2)}` : '—'}
                 action={canCollectDepositNow && (
                   <Button size="sm" onClick={handleCollectDepositNow} disabled={isCollectingDeposit}
-                    className="h-7 px-2.5 rounded-lg text-[12px] font-semibold shadow-md shadow-primary/20">
+                    className="min-h-11 px-2.5 rounded-full text-[13.5px] font-semibold">
                     {isCollectingDeposit ? <Loader className="w-3 h-3 animate-spin" /> : <><CreditCard className="w-3 h-3 mr-1" />Collect</>}
                   </Button>
                 )}
@@ -2866,7 +2866,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
           <div className="p-4 rounded-2xl bg-muted/10 border space-y-1 shadow-inner divide-y divide-dashed divide-muted/30">
             <div className="pt-2">
-              <Button variant="ghost" className="w-full h-10 rounded-xl font-semibold text-[12px] text-primary hover:bg-primary/5 border border-primary/10" onClick={handleCopyLink}>
+              <Button variant="ghost" className="w-full min-h-11 rounded-full font-semibold text-[13.5px] text-primary hover:bg-primary/5 border border-primary/10" onClick={handleCopyLink}>
                 <LinkIcon className="w-3 h-3 mr-2" /> Copy their visit link
               </Button>
             </div>
@@ -2913,8 +2913,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             })}
             {!reqLink ? (
               !isRequestOpen ? (
-                <Button variant="ghost" className="w-full h-10 rounded-xl font-semibold text-[12px] text-primary hover:bg-primary/5 border border-primary/10 mt-1" onClick={() => setIsRequestOpen(true)}>
-                  <ArrowRight className="w-3 h-3 mr-2" /> Request from Client
+                <Button variant="ghost" className="w-full min-h-11 rounded-full font-semibold text-[13.5px] text-primary hover:bg-primary/5 border border-primary/10 mt-1" onClick={() => setIsRequestOpen(true)}>
+                  <ArrowRight className="w-3 h-3 mr-2" /> Ask the client
                 </Button>
               ) : (
                 <div className="space-y-3 pt-2">
@@ -3000,8 +3000,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                     )}
                   </div>
 
-                  <Button onClick={() => { void handleSendRequirements(); }} disabled={reqSending} className="w-full h-11 rounded-xl font-semibold text-[12px] shadow-lg shadow-primary/20">
-                    {reqSending ? <Loader className="w-4 h-4 animate-spin" /> : 'Generate & Send Link'}
+                  <Button onClick={() => { void handleSendRequirements(); }} disabled={reqSending} className="w-full h-11 rounded-full font-semibold text-[13.5px]">
+                    {reqSending ? <Loader className="w-4 h-4 animate-spin" /> : 'Send the link'}
                   </Button>
                 </div>
               )
@@ -3009,7 +3009,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               <div className="space-y-2 pt-2">
                 <div className="flex items-center gap-2">
                   <input readOnly value={reqLink} onFocus={e => e.currentTarget.select()} className="flex-1 h-10 rounded-xl border px-3 text-[12px] font-mono bg-card" />
-                  <Button onClick={() => { navigator.clipboard.writeText(reqLink!); setReqCopied(true); setTimeout(() => setReqCopied(false), 2000); }} className="h-10 px-3 rounded-xl font-semibold text-[12px] shrink-0">
+                  <Button onClick={() => { navigator.clipboard.writeText(reqLink!); setReqCopied(true); setTimeout(() => setReqCopied(false), 2000); }} className="min-h-11 px-3 rounded-full font-semibold text-[13.5px] shrink-0">
                     {reqCopied ? 'Copied' : 'Copy'}
                   </Button>
                 </div>
@@ -3026,10 +3026,10 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <div className="flex justify-between items-center gap-2 flex-wrap">
               <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60">Inspiration & Mapping</h3>
               <div className="flex items-center gap-1.5">
-                <Button variant="ghost" size="sm" onClick={() => setIsMarkupOpen(true)} className="h-8 px-3 text-[12px] font-semibold text-primary border border-primary/20 rounded-lg hover:bg-primary/5">
+                <Button variant="ghost" size="sm" onClick={() => setIsMarkupOpen(true)} className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5">
                   <Edit className="w-3 h-3 mr-1.5" /> Markup
                 </Button>
-                <Button variant="ghost" size="sm" onClick={handleShareImage} disabled={isSharingImage} className="h-8 px-3 text-[12px] font-semibold text-primary border border-primary/20 rounded-lg hover:bg-primary/5">
+                <Button variant="ghost" size="sm" onClick={handleShareImage} disabled={isSharingImage} className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5">
                   {isSharingImage ? <Loader className="w-3 h-3 animate-spin" /> : <><Send className="w-3 h-3 mr-1.5" /> Send to client</>}
                 </Button>
               </div>
@@ -3211,7 +3211,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                   <Input value={resendEmail} onChange={(e) => setResendEmail(e.target.value)} placeholder="client@email.com" type="email" className="h-9 text-xs" />
                   <Input value={resendPhone} onChange={(e) => setResendPhone(e.target.value)} placeholder="Phone" type="tel" className="h-9 text-xs" />
                 </div>
-                <Button onClick={handleResendConfirmation} disabled={isResendingConf || (!resendEmail.trim() && !resendPhone.trim())} className="w-full h-9 text-[12px] font-semibold">
+                <Button onClick={handleResendConfirmation} disabled={isResendingConf || (!resendEmail.trim() && !resendPhone.trim())} className="w-full min-h-11 text-[13.5px] font-semibold rounded-full">
                   {isResendingConf ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <><Send className="w-3.5 h-3.5 mr-1.5" /> Send confirmation now</>}
                 </Button>
                 <p className="text-[12px] font-bold text-muted-foreground opacity-60">Changed address or number? It's saved to the client's record too, so reminders and follow-ups use the fixed one.</p>
@@ -3327,21 +3327,21 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         <div hidden={visitTab !== 'now'} className="space-y-5">
         <div className="space-y-3">
           {appointment.isEscalated ? (
-            <div className="flex flex-col gap-4 p-5 rounded-3xl border-4 bg-destructive text-white border-destructive shadow-xl shadow-destructive/20">
+            <div className="flex flex-col gap-4 rounded-[22px] border p-5" style={{ borderColor: 'color-mix(in srgb, var(--warn) 30%, transparent)', background: 'var(--warn-soft)' }}>
               <div className="flex items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <Label className="text-sm font-semibold tracking-tight flex items-center gap-2 text-white"><ShieldAlert className="w-4 h-4" /> Priority Escalated</Label>
-                  <p className="text-[12px] font-bold text-white/80">Manager dispatch active</p>
+                  <Label className="flex items-center gap-2 text-[15px] font-semibold" style={{ color: 'var(--warn-ink)' }}><ShieldAlert className="h-4 w-4" /> Reported to a manager</Label>
+                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>A manager has been told and will follow up.</p>
                 </div>
               </div>
               {isOwnerOrAdminUser && (
-                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-4 pt-4 border-t border-white/20">
+                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-4 border-t pt-4" style={{ borderColor: 'color-mix(in srgb, var(--warn) 25%, transparent)' }}>
                   <div className="space-y-2">
-                    <Label className="text-[12px] font-semibold text-white/60 ml-1">Resolution Protocol Summary</Label>
-                    <Textarea value={resolutionNote} onChange={e => setResolutionNote(e.target.value)} placeholder="Detail the manager intervention..." className="bg-card/10 border-white/20 text-white placeholder:text-white/40 min-h-[80px] rounded-xl focus-visible:ring-white/20" />
+                    <Label className="ml-1 text-[13px] font-semibold">What was done</Label>
+                    <Textarea value={resolutionNote} onChange={e => setResolutionNote(e.target.value)} placeholder="For example: offered a free fix next week, and she accepted." className="min-h-[80px] rounded-xl" />
                   </div>
-                  <Button onClick={handleResolveEscalation} disabled={isResolving || !resolutionNote.trim()} className="w-full h-12 bg-card text-destructive hover:bg-card/90 rounded-xl font-semibold text-[12px]">
-                    {isResolving ? <Loader className="animate-spin" /> : 'Certify Resolution & Clear Alert'}
+                  <Button onClick={handleResolveEscalation} disabled={isResolving || !resolutionNote.trim()} className="h-12 w-full rounded-full text-[14px] font-semibold">
+                    {isResolving ? <Loader className="animate-spin" /> : 'Mark it resolved'}
                   </Button>
                 </motion.div>
               )}
@@ -3351,16 +3351,16 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               {appointment.resolutionNotes && (
                 <div className="rounded-xl border border-muted/30 bg-muted/5 p-3.5 space-y-1">
                   <p className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Escalation resolved
-                    {appointment.resolvedAt && ` · ${format(safeDate(appointment.resolvedAt), 'MMM d, h:mm a')}`}
+                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Resolved
+                    {appointment.resolvedAt && `, ${format(safeDate(appointment.resolvedAt), 'MMM d, h:mm a')}`}
                     {appointment.resolvedBy && ` · ${staffName(appointment.resolvedBy, staff)}`}
                   </p>
                   <p className="text-[12px] font-medium text-foreground/80 leading-relaxed">{appointment.resolutionNotes}</p>
                 </div>
               )}
-              <button onClick={handleEscalate} disabled={isEscalating} className="w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-destructive/15 bg-destructive/[0.02] hover:bg-destructive/5 transition-all text-left">
-                <span className="flex items-center gap-2.5 text-[12px] font-semibold text-destructive/70"><ShieldAlert className="w-3.5 h-3.5" /> Report an issue / escalate to manager</span>
-                {isEscalating ? <Loader className="w-3.5 h-3.5 animate-spin text-destructive/50" /> : <ArrowRight className="w-3.5 h-3.5 text-destructive/30" />}
+              <button onClick={handleEscalate} disabled={isEscalating} className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all" style={{ borderColor: 'color-mix(in srgb, var(--warn) 30%, transparent)', background: 'var(--warn-soft)' }}>
+                <span className="flex items-center gap-2.5 text-[14px] font-semibold" style={{ color: 'var(--warn-ink)' }}><ShieldAlert className="h-4 w-4" /> Report a problem to a manager</span>
+                {isEscalating ? <Loader className="h-4 w-4 animate-spin" style={{ color: 'var(--warn-ink)' }} /> : <ArrowRight className="h-4 w-4" style={{ color: 'var(--warn-ink)' }} />}
               </button>
             </>
           )}
@@ -3371,7 +3371,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           <HandoffLog appointment={appointment} staff={staff || []} allServices={allServices || []} />
           {tenantId && appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && visitTab === 'history' && <div className="rounded-2xl border p-3" style={{ borderColor: 'var(--line)' }}><VisitTicket tenantId={tenantId} appointmentId={String(appointment.id)} hideProducts /></div>}
         </div>
-        <div hidden={visitTab !== 'money' || !['completed', 'cancelled'].includes(String(appointment?.status))}><p className="rounded-2xl p-4 text-[14px]" style={{ background: 'var(--soft)' }}>Payments, receipts and refunds for this visit are under <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setVisitTab('history')}>History</button>.</p></div>
+        <div hidden={visitTab !== 'money' || !['completed', 'cancelled'].includes(String(appointment?.status))}><p className="rounded-2xl p-4 text-[14px]" style={{ background: 'var(--soft)' }}>Payments, receipts and refunds for this visit are under <button type="button" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" onClick={() => setVisitTab('history')}>History</button>.</p></div>
         {!isMobile && (canStart || canFinish) && (
           <p className="text-center text-[12px] font-bold text-muted-foreground opacity-30 pb-2">
             {canStart ? 'K' : 'F'} to {canStart ? 'start' : 'finish'} · P to print · Esc to close
@@ -3392,9 +3392,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               <Button
                 onClick={() => onStartService(appointment.id)}
                 disabled={startDisabled}
-                className="flex-1 h-11 rounded-2xl font-semibold shadow-xl shadow-primary/20 text-sm"
+                className="flex-1 h-11 rounded-full font-semibold text-sm"
               >
-                <Play className="mr-2 h-4 w-4" /> Start Session
+                <Play className="mr-2 h-4 w-4" /> Start
               </Button>
             </TooltipTrigger>
             {startDisabled && (
@@ -3408,71 +3408,71 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </TooltipProvider>
       )}
       {canFinish && (
-        <Button onClick={() => onFinishService(appointment)} className="flex-1 h-11 rounded-2xl font-semibold shadow-xl shadow-primary/20 text-sm">
-          <Square className="mr-2 h-4 w-4" /> Finish Service
+        <Button onClick={() => onFinishService(appointment)} className="flex-1 h-11 rounded-full font-semibold text-sm">
+          <Square className="mr-2 h-4 w-4" /> Finished
         </Button>
       )}
       {isCancelled && (
-        <Button onClick={() => onRebook?.(appointment)} className="flex-1 h-11 rounded-2xl font-semibold shadow-xl shadow-primary/20 text-sm">
+        <Button onClick={() => onRebook?.(appointment)} className="flex-1 h-11 rounded-full font-semibold text-sm">
           <Undo2 className="mr-2 h-4 w-4" /> Rebook
         </Button>
       )}
       {isCompleted && (
-        <Button onClick={() => onBookNewForClient?.(client.id)} variant="outline" className="flex-1 h-11 rounded-2xl font-bold border text-sm">
-          <Calendar className="mr-2 h-4 w-4" /> Book Next
+        <Button onClick={() => onBookNewForClient?.(client.id)} variant="outline" className="flex-1 h-11 rounded-full font-semibold border text-sm">
+          <Calendar className="mr-2 h-4 w-4" /> Book the next visit
         </Button>
       )}
       {!canStart && !canFinish && !isCancelled && !isCompleted && (
-        <Button variant="outline" className="flex-1 h-11 rounded-2xl font-bold border" asChild>
-          <Link href={`/clients/${client.id}`}><UserIcon className="mr-2 h-4 w-4" /> View Profile</Link>
+        <Button variant="outline" className="flex-1 h-11 rounded-full font-semibold border" asChild>
+          <Link href={`/clients/${client.id}`}><UserIcon className="mr-2 h-4 w-4" /> Their profile</Link>
         </Button>
       )}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="icon" className="h-11 w-11 rounded-2xl border shrink-0">
+          <Button variant="outline" size="icon" className="h-11 w-11 rounded-full border shrink-0 font-semibold">
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="rounded-2xl border w-60">
-          <DropdownMenuItem asChild className="font-bold text-[12px] tracking-wide">
-            <Link href={`/clients/${client.id}`}><UserIcon className="mr-2 h-3.5 w-3.5" /> View Client Profile</Link>
+        <DropdownMenuContent align="end" className="cf-settings cf-legacy w-64 rounded-2xl border">
+          <DropdownMenuItem asChild className="min-h-11 text-[14px] font-medium">
+            <Link href={`/clients/${client.id}`}><UserIcon className="mr-2 h-3.5 w-3.5" /> Their profile</Link>
           </DropdownMenuItem>
           {onPrintTicket && (
-            <DropdownMenuItem onClick={() => onPrintTicket(appointment)} className="font-bold text-[12px] tracking-wide">
-              <Printer className="mr-2 h-3.5 w-3.5" /> Print Ticket
+            <DropdownMenuItem onClick={() => onPrintTicket(appointment)} className="min-h-11 text-[14px] font-medium">
+              <Printer className="mr-2 h-3.5 w-3.5" /> Print the ticket
             </DropdownMenuItem>
           )}
           {client.phone && (
-            <DropdownMenuItem asChild className="font-bold text-[12px] tracking-wide">
-              <a href={`sms:${client.phone}`}><MessageSquare className="mr-2 h-3.5 w-3.5" /> Send SMS</a>
+            <DropdownMenuItem asChild className="min-h-11 text-[14px] font-medium">
+              <a href={`sms:${client.phone}`}><MessageSquare className="mr-2 h-3.5 w-3.5" /> Text from your phone</a>
             </DropdownMenuItem>
           )}
           {client.email && (
-            <DropdownMenuItem asChild className="font-bold text-[12px] tracking-wide">
-              <a href={`mailto:${client.email}`}><Mail className="mr-2 h-3.5 w-3.5" /> Email Client</a>
+            <DropdownMenuItem asChild className="min-h-11 text-[14px] font-medium">
+              <a href={`mailto:${client.email}`}><Mail className="mr-2 h-3.5 w-3.5" /> Email them</a>
             </DropdownMenuItem>
           )}
           {!isCancelled && (
-            <DropdownMenuItem onClick={() => setIsRescheduleOpen(true)} className="font-bold text-[12px] tracking-wide">
-              <CalendarClock className="mr-2 h-3.5 w-3.5" /> Reschedule
+            <DropdownMenuItem onClick={() => setIsRescheduleOpen(true)} className="min-h-11 text-[14px] font-medium">
+              <CalendarClock className="mr-2 h-3.5 w-3.5" /> Move to another time
             </DropdownMenuItem>
           )}
           {appointment.status === 'servicing' && (
-            <DropdownMenuItem onClick={() => setIsHandoffOpen(true)} className="font-bold text-[12px] tracking-wide text-indigo-700 focus:text-indigo-700">
-              <Repeat2 className="mr-2 h-3.5 w-3.5" /> Mid-Session Handoff
+            <DropdownMenuItem onClick={() => setIsHandoffOpen(true)} className="min-h-11 text-[14px] font-medium">
+              <Repeat2 className="mr-2 h-3.5 w-3.5" /> Hand off to someone else
             </DropdownMenuItem>
           )}
           {isCompleted && onBookNewForClient && (
-            <DropdownMenuItem onClick={() => onBookNewForClient(client.id)} className="font-bold text-[12px] tracking-wide">
-              <Calendar className="mr-2 h-3.5 w-3.5" /> Book Next Appointment
+            <DropdownMenuItem onClick={() => onBookNewForClient(client.id)} className="min-h-11 text-[14px] font-medium">
+              <Calendar className="mr-2 h-3.5 w-3.5" /> Book the next visit
             </DropdownMenuItem>
           )}
           {!isCancelled && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); }} className="font-bold text-[12px] tracking-wide text-destructive focus:text-destructive">
-                <AlertTriangle className="mr-2 h-3.5 w-3.5" /> Cancel Appointment
+              <DropdownMenuItem onClick={() => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); }} className="min-h-11 text-[14px] font-medium text-destructive focus:text-destructive">
+                <AlertTriangle className="mr-2 h-3.5 w-3.5" /> Cancel the visit
               </DropdownMenuItem>
             </>
           )}
@@ -3595,8 +3595,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <SheetTitle className="sr-only">Session Details for {client.name}</SheetTitle>
             <SheetDescription className="sr-only">Appointment {ticketId}</SheetDescription>
             {IdentityHeader}
-            <nav className="mt-3 flex gap-1 overflow-x-auto" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="h-9 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{l}</button>)}
-              {appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && <button type="button" onClick={async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); } catch { window.prompt('Link to this visit', url); } }} className="ml-auto h-9 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ color: 'var(--muted)' }} aria-label="Copy a link to this visit">Copy link</button>}</nav>
+            <nav className="mt-3 flex gap-1 overflow-x-auto" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="min-h-11 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{l}</button>)}
+              {appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && <button type="button" onClick={async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); } catch { window.prompt('Link to this visit', url); } }} className="ml-auto min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ color: 'var(--muted)' }} aria-label="Copy a link to this visit">Copy link</button>}</nav>
           </SheetHeader>
           {OfferLine}
           {SheetBody}
@@ -3678,13 +3678,13 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               <>
                 <button
                   onClick={() => { const prev = (lightboxIndex - 1 + lightboxImages.length) % lightboxImages.length; setLightboxIndex(prev); setExpandedImage(lightboxImages[prev].url); }}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
                 <button
                   onClick={() => { const next = (lightboxIndex + 1) % lightboxImages.length; setLightboxIndex(next); setExpandedImage(lightboxImages[next].url); }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>
@@ -3700,7 +3700,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                 download={lightboxImages[lightboxIndex]?.name || undefined}
                 target="_blank"
                 rel="noreferrer"
-                className="absolute bottom-3 right-3 w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors"
+                className="absolute bottom-3 right-3 w-11 h-11 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors"
                 title="Download"
               >
                 <Download className="w-4 h-4" />

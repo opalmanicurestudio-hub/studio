@@ -131,7 +131,7 @@ export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge, onToda
   const tab = (v: PhoneView | 'more', label: string, on: boolean, click: () => void, icon: string) => (
     <button key={label} type="button" onClick={click} aria-current={on ? 'page' : undefined} className="relative flex min-h-14 flex-1 flex-col items-center justify-center gap-[3px] text-[11.5px] font-semibold" style={{ color: on ? 'var(--ink, #16171a)' : 'var(--muted, #6d7075)' }}>
       <Icon k={icon} /><span>{label}</span>
-      {v === 'more' && moreBadge > 0 && <span className="absolute right-[calc(50%-20px)] top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-[11px] font-bold text-white" style={{ background: AMBER }}>{moreBadge > 9 ? '9+' : moreBadge}</span>}
+      {v === 'more' && moreBadge > 0 && <span className="absolute right-[calc(50%-20px)] top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-[11px] font-semibold bg-[#b45309] text-white">{moreBadge > 9 ? '9+' : moreBadge}</span>}
     </button>);
   return (
     <nav aria-label="Planner" className="fixed inset-x-0 bottom-0 z-40 flex items-center border-t px-2 pt-1" style={{ background: 'var(--paper, #fff)', borderColor: 'var(--line, #ececee)', paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>

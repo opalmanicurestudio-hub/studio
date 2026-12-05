@@ -65,10 +65,10 @@ export function RequestDecisionPanel({ appointment, firestore, tenantId, actorUi
 
       {!declining ? (
         <div className="flex gap-2">
-          <Button disabled={!!busy} onClick={() => run('accept')} className="h-12 flex-1 rounded-2xl text-[11px] font-black uppercase tracking-widest">
+          <Button disabled={!!busy} onClick={() => run('accept')} className="h-12 flex-1 rounded-full text-[13.5px] font-semibold">
             {busy === 'accept' ? <Loader className="h-4 w-4 animate-spin" /> : <><Check className="mr-1.5 h-4 w-4" />Accept</>}
           </Button>
-          <Button variant="outline" disabled={!!busy} onClick={() => setDeclining(true)} className="h-12 rounded-2xl border-2 px-5 text-[11px] font-black uppercase tracking-widest">
+          <Button variant="outline" disabled={!!busy} onClick={() => setDeclining(true)} className="h-12 rounded-full border px-5 text-[13.5px] font-semibold">
             <X className="mr-1.5 h-4 w-4" />Decline
           </Button>
         </div>
@@ -76,13 +76,13 @@ export function RequestDecisionPanel({ appointment, firestore, tenantId, actorUi
         <div className="space-y-2">
           <textarea value={reason} onChange={(e) => setReason(e.target.value.slice(0, 300))} rows={2} placeholder="A note for them (optional)"
             className="w-full rounded-2xl border-2 border-border bg-card/70 px-3 py-2 text-sm" />
-          <Button disabled={!!busy} onClick={() => run('decline', 'alternative')} className="h-11 w-full rounded-2xl text-[11px] font-black uppercase tracking-widest">
+          <Button disabled={!!busy} onClick={() => run('decline', 'alternative')} className="h-11 w-full rounded-full text-[13.5px] font-semibold">
             {busy === 'decline' ? <Loader className="h-4 w-4 animate-spin" /> : 'Decline — invite another time'}
           </Button>
-          <Button variant="outline" disabled={!!busy} onClick={() => run('decline', 'final')} className="h-11 w-full rounded-2xl border-2 border-red-200 text-[11px] font-black uppercase tracking-widest text-red-700">
+          <Button variant="outline" disabled={!!busy} onClick={() => run('decline', 'final')} className="h-11 w-full rounded-full border border-red-200 text-[13.5px] font-semibold text-red-700">
             Not taking this booking
           </Button>
-          <button type="button" onClick={() => { setDeclining(false); setReason(''); }} className="w-full text-center text-[11px] font-bold text-muted-foreground underline">Back</button>
+          <button type="button" onClick={() => { setDeclining(false); setReason(''); }} className="inline-flex min-h-11 items-center w-full text-center text-[13.5px] font-semibold text-muted-foreground underline">Back</button>
         </div>
       )}
     </div>

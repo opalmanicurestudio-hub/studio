@@ -90,7 +90,7 @@ export const FloatingActionButton: React.FC<FloatingActionButtonProps> = ({
                   New Event
                 </span>
                 <Button
-                  className="rounded-2xl shadow-2xl h-14 w-14 border-4 border-white bg-primary text-white hover:bg-primary/90 transition-transform active:scale-90"
+                  className="rounded-full h-14 w-14 border border-white bg-primary text-white hover:bg-primary/90 transition-transform active:scale-90 font-semibold"
                   size="icon"
                   onClick={() => handleActionClick(onNewEventClick)}
                 >
@@ -103,7 +103,7 @@ export const FloatingActionButton: React.FC<FloatingActionButtonProps> = ({
                   New Session
                 </span>
                 <Button
-                  className="rounded-2xl shadow-2xl h-14 w-14 border-4 border-white bg-primary text-white hover:bg-primary/90 transition-transform active:scale-90"
+                  className="rounded-full h-14 w-14 border border-white bg-primary text-white hover:bg-primary/90 transition-transform active:scale-90 font-semibold"
                   size="icon"
                   onClick={() => handleActionClick(onNewAppointmentClick)}
                 >
@@ -115,7 +115,7 @@ export const FloatingActionButton: React.FC<FloatingActionButtonProps> = ({
         </AnimatePresence>
 
         <Button
-          className="rounded-3xl w-20 h-20 shadow-3xl bg-primary text-white hover:bg-primary/90 transition-all active:scale-95 border-4 border-white flex flex-col items-center justify-center gap-1"
+          className="rounded-3xl w-20 h-20 bg-primary text-white hover:bg-primary/90 transition-all active:scale-95 border border-white flex flex-col items-center justify-center gap-1"
           size="lg"
           onClick={toggleOpen}
         >

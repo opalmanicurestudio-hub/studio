@@ -116,9 +116,9 @@ export const OverrideCancellationDialog: React.FC<OverrideCancellationDialogProp
           </div>
         </div>
         <DialogFooter className="sm:justify-between gap-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>Cancel</Button>
-          <Button onClick={handleConfirm} disabled={isSubmitting}>
-            {isSubmitting ? <Loader className="animate-spin" /> : 'Authorize Override'}
+          <Button className="min-h-11 rounded-full px-5 font-semibold" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>Cancel</Button>
+          <Button className="min-h-11 rounded-full px-5 font-semibold" onClick={handleConfirm} disabled={isSubmitting}>
+            {isSubmitting ? <Loader className="animate-spin" /> : 'Approve the exception'}
           </Button>
         </DialogFooter>
       </DialogContent>

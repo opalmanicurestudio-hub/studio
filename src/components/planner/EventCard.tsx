@@ -90,8 +90,8 @@ const EventDetailsContent = ({ event, transactions, onChecklistItemToggle, onEdi
                             <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground flex items-center gap-2">
                                 <DollarSign className="w-3.5 h-3.5 text-primary opacity-40"/> Resource Allocation
                             </h4>
-                             <Button variant="ghost" size="sm" onClick={onLogExpenseClick} className="h-7 px-3 text-[9px] font-black uppercase tracking-widest text-primary border border-primary/20 rounded-lg hover:bg-primary/5">
-                                <FilePlus className="w-3 h-3 mr-1.5"/> Log Expense
+                             <Button variant="ghost" size="sm" onClick={onLogExpenseClick} className="min-h-11 px-3 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5">
+                                <FilePlus className="w-3 h-3 mr-1.5"/> Log expense
                             </Button>
                         </div>
                         {transactions.length > 0 ? (
@@ -116,9 +116,9 @@ const EventDetailsContent = ({ event, transactions, onChecklistItemToggle, onEdi
                 </div>
             </ScrollArea>
              <SheetFooter className="p-8 pt-4 border-t bg-background flex-shrink-0">
-                <Button variant="outline" className="w-full h-14 rounded-2xl font-black uppercase tracking-widest text-[10px] border-2" onClick={onEditEvent}>
+                <Button variant="outline" className="w-full h-[50px] rounded-full font-semibold text-[13.5px] border" onClick={onEditEvent}>
                     <Edit className="w-4 h-4 mr-2" />
-                    Modify Event
+                    Edit event
                 </Button>
             </SheetFooter>
         </>
@@ -199,10 +199,10 @@ export function EventCard({
                 <div className="absolute inset-0 bg-card/95 backdrop-blur-sm flex flex-col items-center justify-center p-4 gap-2 opacity-0 group-hover:opacity-100 transition-all">
                     <p className="text-[9px] font-black uppercase tracking-widest mb-1">Approval Required</p>
                     <div className="flex w-full gap-2">
-                        <Button size="xs" variant="destructive" className="flex-1 h-8 rounded-lg font-black text-[8px] uppercase" onClick={(e) => { e.stopPropagation(); onDeleteEvent(event.id); }}>
+                        <Button size="xs" variant="destructive" className="flex-1 min-h-11 rounded-full font-semibold text-[13.5px]" onClick={(e) => { e.stopPropagation(); onDeleteEvent(event.id); }}>
                             Deny
                         </Button>
-                        <Button size="xs" className="flex-1 h-8 rounded-lg font-black text-[8px] uppercase shadow-lg shadow-primary/20" onClick={(e) => { e.stopPropagation(); onUpdateEvent({ ...event, status: 'approved', approvedBy: user?.uid, approvedAt: new Date().toISOString() }); }}>
+                        <Button size="xs" className="flex-1 min-h-11 rounded-full font-semibold text-[13.5px]" onClick={(e) => { e.stopPropagation(); onUpdateEvent({ ...event, status: 'approved', approvedBy: user?.uid, approvedAt: new Date().toISOString() }); }}>
                             Approve
                         </Button>
                     </div>
@@ -217,7 +217,7 @@ export function EventCard({
                 <div className="h-full" onClick={() => setIsSheetOpen(true)}>
                     {TriggerCard}
                 </div>
-                <SheetContent side={isMobile ? "bottom" : "right"} className={cn(isMobile ? "h-[90vh] rounded-t-[3rem]" : "sm:max-w-xl", "flex flex-col p-0 border-none bg-background shadow-3xl")}>
+                <SheetContent side={isMobile ? "bottom" : "right"} className={cn(isMobile ? "h-[90vh] rounded-t-[22px]" : "sm:max-w-xl", "cf-settings cf-legacy flex flex-col p-0 border-none bg-background")}>
                     <SheetHeader className="p-8 pb-6 border-b bg-muted/5 flex-shrink-0 text-left">
                         <div className="flex items-center gap-3 mb-2">
                             <Sparkles className="w-5 h-5 text-primary" />

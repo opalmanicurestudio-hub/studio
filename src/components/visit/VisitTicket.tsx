@@ -83,8 +83,8 @@ export function VisitTicket({ tenantId, appointmentId, onClose, hideProducts, ta
         </ol>}
         {primaryTo && primaryLabel && <button type="button" disabled={!!busy} onClick={() => move(primaryTo)} className={primaryBtn} style={primaryStyle}>{busy === primaryTo ? 'Moving…' : primaryTo === 'arrived' ? `Check ${first} in` : primaryLabel === 'Ready to pay' ? 'Finished — ready to pay' : `Start — ${primaryLabel}`}</button>}
         {v.stage === 'ready_to_pay' && <button type="button" onClick={() => (act.checkout ? act.checkout(v.id) : (window.location.href = `/pos?checkout=${encodeURIComponent(v.id)}`))} className={primaryBtn} style={primaryStyle}>Take payment</button>}
-        {!!back.length && <div className="flex flex-wrap gap-1.5">{back.map((n: any) => <button key={n.stage} type="button" disabled={!!busy} onClick={() => move(n.stage)} className="h-9 rounded-full px-3 text-[13px]" style={soft}>{TRACK.indexOf(n.stage) > trackIdx ? `Mark as ${n.label.toLowerCase()}` : `Back to ${n.label}`}</button>)}</div>}
-        {!closed && act.cancel && <button type="button" onClick={() => { act.cancel!(v.id); onClose?.(); }} className="text-[13px] underline underline-offset-4" style={{ color: 'var(--warn)' }}>Cancel or no-show</button>}
+        {!!back.length && <div className="flex flex-wrap gap-1.5">{back.map((n: any) => <button key={n.stage} type="button" disabled={!!busy} onClick={() => move(n.stage)} className="min-h-11 rounded-full px-3 text-[13px]" style={soft}>{TRACK.indexOf(n.stage) > trackIdx ? `Mark as ${n.label.toLowerCase()}` : `Back to ${n.label}`}</button>)}</div>}
+        {!closed && act.cancel && <button type="button" onClick={() => { act.cancel!(v.id); onClose?.(); }} className="inline-flex min-h-11 items-center text-[13px] underline underline-offset-4" style={{ color: 'var(--warn)' }}>Cancel or no-show</button>}
         {msg && <p className="text-[13px] font-semibold" role="status">{msg}</p>}
       </section>
       {tabs && <div className="flex gap-1 border-b" style={{ borderColor: 'var(--line)' }} role="tablist" aria-label="Visit details">
@@ -94,8 +94,8 @@ export function VisitTicket({ tenantId, appointmentId, onClose, hideProducts, ta
       {show('payment') && (v.receipts || []).length > 0 && <section className={card} style={cardStyle} aria-label="Payments">
         <p className="text-[15px] font-semibold">Payments</p>
         {v.receipts.map((r: any) => <div key={r.id} className="flex items-center justify-between gap-2 text-[14px]"><span>{money(r.total)} · {r.payments?.length ? `split · ${r.payments.length} payments` : String(r.paymentMethod || '').replace(/_/g, ' ')}{r.voided ? ' · voided' : ''}</span>
-          <button type="button" onClick={() => openReceipt(tenantId, r.id)} className="text-[13px] font-semibold underline underline-offset-4">{r.voided ? 'Void slip' : 'Receipt'}</button></div>)}
-        {v.stage === 'complete' && act.bookNext && <button type="button" onClick={() => act.bookNext!(v.id, v.clientId, v.serviceId)} className="h-10 w-full rounded-full text-[14px] font-semibold" style={soft}>Book {first}’s next visit</button>}
+          <button type="button" onClick={() => openReceipt(tenantId, r.id)} className="inline-flex min-h-11 items-center text-[13px] font-semibold underline underline-offset-4">{r.voided ? 'Void slip' : 'Receipt'}</button></div>)}
+        {v.stage === 'complete' && act.bookNext && <button type="button" onClick={() => act.bookNext!(v.id, v.clientId, v.serviceId)} className="min-h-11 w-full rounded-full text-[14px] font-semibold" style={soft}>Book {first}’s next visit</button>}
       </section>}
       {show('visit') && String(v.stage) === 'complete' && !hideProducts && <ProductsUsed tenantId={tenantId} visitId={appointmentId} className={card} style={cardStyle} />}
       {show('visit') && timing && timing.actualMinutes !== null && <section className={card} style={cardStyle} aria-label="How long it took">
@@ -105,7 +105,7 @@ export function VisitTicket({ tenantId, appointmentId, onClose, hideProducts, ta
         {timing.needsReason && <div className="space-y-2 pt-1">
           <p className="text-[14px] font-semibold">It ran {timing.overPastGrace} min past the booked time{timing.grace ? ` and ${timing.grace} min grace` : ''} — why?</p>
           <div className="flex flex-wrap gap-2">{OVER_REASONS.map((r) => <button key={r.code} type="button" disabled={!!busy} onClick={async () => { setBusy('over'); const x: any = await post({ tenantId, action: 'over-reason', appointmentId, code: r.code, note: overNote }); setBusy(null); if (x?.ok) await load(); else setMsg(x?.error || 'That didn’t save.'); }}
-            className="h-10 rounded-full px-4 text-[13px] font-semibold disabled:opacity-40" style={{ background: 'var(--soft)' }}>{r.label}</button>)}</div>
+            className="min-h-11 rounded-full px-4 text-[13px] font-semibold disabled:opacity-40" style={{ background: 'var(--soft)' }}>{r.label}</button>)}</div>
           <input value={overNote} onChange={(e) => setOverNote(e.target.value)} placeholder="A note (optional)" aria-label="A note about why it ran over" className="h-10 w-full rounded-xl border px-3 text-[14px]" style={{ borderColor: 'var(--line)' }} />
         </div>}
       </section>}
@@ -113,7 +113,7 @@ export function VisitTicket({ tenantId, appointmentId, onClose, hideProducts, ta
         <p className="text-[15px] font-semibold">Handoff note</p>
         <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} rows={2} placeholder={forClient ? `A note ${first} will see on their visit link` : 'For the team — e.g. “prefers a softer file”'} aria-label="Note" className="w-full resize-none rounded-2xl p-3 text-[15px] outline-none" style={soft} />
         <div className="flex items-center justify-between gap-2"><label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={forClient} onChange={(e) => setForClient(e.target.checked)} /> Show to {first}</label>
-          <button type="button" disabled={busy === 'note' || !note.trim()} onClick={addNote} className="h-9 rounded-full px-4 text-[13px] font-semibold disabled:opacity-40" style={primaryStyle}>{busy === 'note' ? 'Saving…' : 'Add note'}</button></div>
+          <button type="button" disabled={busy === 'note' || !note.trim()} onClick={addNote} className="min-h-11 rounded-full px-4 text-[13px] font-semibold disabled:opacity-40" style={primaryStyle}>{busy === 'note' ? 'Saving…' : 'Add note'}</button></div>
       </section>}
       {show('timeline') && <section className={card} style={cardStyle} aria-label="Timeline">
         <p className="text-[15px] font-semibold">Timeline</p>
@@ -133,13 +133,13 @@ export function VisitTicket({ tenantId, appointmentId, onClose, hideProducts, ta
             const okPrint = printAppointmentTicket({ id: v.id, clientId: v.clientId, clientName: v.clientName, serviceId: v.serviceId, addOnIds: v.addOnIds, staffId: v.staffId, startTime: v.startTime, endTime: v.endTime, status: v.status, checkInStatus: v.checkInStatus, checkInToken: v.checkInToken, shortCode: v.shortCode, notes: v.notes, depositAmountCents: v.depositAmountCents, depositStatus: v.depositStatus },
               { studioName: v.studio?.name, studioPhone: v.studio?.phone, studioAddress: v.studio?.address, clientName: v.clientName, clientPhone: v.clientPhone, serviceName: v.serviceName, staffName: v.staffName, accent: v.studio?.accent, logoUrl: v.studio?.logoUrl, size, kind: v.isWalkIn ? 'walkin' : 'appointment', origin: window.location.origin });
             if (!okPrint) setMsg('Your browser blocked the ticket window — allow pop-ups for this site, then try again.'); }}
-            className="h-9 rounded-full px-3 text-[13px] font-semibold" style={size === 'letter' ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : soft}>{size === 'letter' ? 'Print ticket' : 'Print receipt size'}</button>)}
+            className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={size === 'letter' ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : soft}>{size === 'letter' ? 'Print ticket' : 'Print receipt size'}</button>)}
         </div>}
         {link && <div className="flex flex-wrap gap-1.5">
-          <button type="button" onClick={() => { navigator.clipboard?.writeText(link).then(() => setMsg('Visit link copied.')).catch(() => setMsg(link)); }} className="h-9 rounded-full px-3 text-[13px]" style={soft}>Copy {first}’s visit link</button>
-          {v.clientPhone && <a href={`sms:${String(v.clientPhone).replace(/[^\d+]/g, '')}?&body=${encodeURIComponent(link)}`} className="inline-flex h-9 items-center rounded-full px-3 text-[13px]" style={soft}>Text it to {first}</a>}
+          <button type="button" onClick={() => { navigator.clipboard?.writeText(link).then(() => setMsg('Visit link copied.')).catch(() => setMsg(link)); }} className="min-h-11 rounded-full px-3 text-[13px]" style={soft}>Copy {first}’s visit link</button>
+          {v.clientPhone && <a href={`sms:${String(v.clientPhone).replace(/[^\d+]/g, '')}?&body=${encodeURIComponent(link)}`} className="inline-flex min-h-11 items-center rounded-full px-3 text-[13px]" style={soft}>Text it to {first}</a>}
         </div>}
-        {act.details && <button type="button" onClick={() => { act.details!(v.id); onClose?.(); }} className="text-[13px] underline underline-offset-4">Booking details</button>}
+        {act.details && <button type="button" onClick={() => { act.details!(v.id); onClose?.(); }} className="inline-flex min-h-11 items-center text-[13px] underline underline-offset-4">Booking details</button>}
       </section>}
     </div>
   );

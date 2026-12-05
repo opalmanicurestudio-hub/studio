@@ -23,7 +23,7 @@ export function UnconfirmedSheet({ tenantId, visits, staff, onOpenVisit, onClose
       <div className="max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] p-5 sm:rounded-[28px]" style={{ background: 'var(--card, #fff)', paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }} onClick={(e) => e.stopPropagation()}>
         <div className="mb-1 flex items-start justify-between gap-3">
           <div><p className="text-[20px] font-light">Not confirmed yet</p><p className="text-[13px]" style={muted}>Tomorrow · {visits.length} visit{visits.length === 1 ? '' : 's'}. Confirming takes them one tap; nothing is charged.</p></div>
-          <button type="button" onClick={onClose} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft, #f5f5f7)' }}>Close</button>
+          <button type="button" onClick={onClose} className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft, #f5f5f7)' }}>Close</button>
         </div>
         {visits.length === 0 ? <p className="py-6 text-center text-[15px]" style={muted}>Everyone has confirmed.</p> : <ul className="mt-2">
           {visits.map((a) => { const st = state[a.id]; return (
@@ -33,7 +33,7 @@ export function UnconfirmedSheet({ tenantId, visits, staff, onOpenVisit, onClose
                 <span className="block truncate text-[12px]" style={muted}>{st && st !== 'sending' && st !== 'sent' ? st : asked(a)}</span>
               </button>
               {st === 'sent' ? <span className="text-[13px] font-semibold" style={{ color: 'var(--ok, #1f7a4d)' }}>Sent</span>
-                : <button type="button" disabled={st === 'sending'} onClick={() => void send(a)} className="h-9 shrink-0 rounded-full px-3 text-[13px] font-semibold disabled:opacity-50" style={{ background: 'var(--soft, #f5f5f7)' }}>{st === 'sending' ? 'Sending…' : a.confirmNudgedAt ? 'Ask again' : 'Ask now'}</button>}
+                : <button type="button" disabled={st === 'sending'} onClick={() => void send(a)} className="min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold disabled:opacity-50" style={{ background: 'var(--soft, #f5f5f7)' }}>{st === 'sending' ? 'Sending…' : a.confirmNudgedAt ? 'Ask again' : 'Ask now'}</button>}
             </li>); })}
         </ul>}
         {waiting.length > 1 && <button type="button" onClick={() => { waiting.forEach((a) => void send(a)); }} className="mt-3 h-11 w-full rounded-full text-[15px] font-semibold" style={{ background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' }}>Ask all {waiting.length}</button>}

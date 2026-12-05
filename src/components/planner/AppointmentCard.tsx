@@ -501,52 +501,52 @@ export function AppointmentCard({
                     size="icon"
                     title="Appointment actions"
                     aria-label={`Actions for ${client.name}`}
-                    className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg bg-card/70 border shadow-sm hover:bg-card active:scale-95"
+                    className="h-11 w-11 sm:h-8 sm:w-8 rounded-full bg-card/70 border hover:bg-card active:scale-95 font-semibold"
                     onClick={e => e.stopPropagation()}
                     onKeyDown={e => e.stopPropagation()}
                   >
                     <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="rounded-2xl border shadow-xl p-1 min-w-[11rem]">
+                <DropdownMenuContent align="end" className="cf-settings cf-legacy min-w-[13rem] rounded-2xl border p-1">
                     {!canDecide && canReport && (
                       <>
-                        <DropdownMenuItem onSelect={() => { onReportIssue(appointment); }} className="font-bold text-[12px]"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report an Issue</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => { onReportIssue(appointment); }} className="min-h-11 text-[14px] font-medium"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem>
                         <DropdownMenuSeparator />
                       </>
                     )}
                     {canResolve && (
                       <>
-                        <DropdownMenuItem onSelect={() => { onResolveIssue(appointment); }} className="font-bold text-[12px] text-destructive"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Resolve Issue</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => { onResolveIssue(appointment); }} className="min-h-11 text-[14px] font-medium text-amber-700"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Resolve the problem</DropdownMenuItem>
                         <DropdownMenuSeparator />
                       </>
                     )}
                     {canDecide && (
                       <>
-                        <DropdownMenuItem disabled={decisionBusy} onSelect={() => { void runDecision('approve'); }} className="font-bold text-[12px] text-emerald-700"><CheckCircle className="mr-2 h-3.5 w-3.5" /> Accept Request</DropdownMenuItem>
+                        <DropdownMenuItem disabled={decisionBusy} onSelect={() => { void runDecision('approve'); }} className="min-h-11 text-[14px] font-medium"><CheckCircle className="mr-2 h-3.5 w-3.5" /> Accept the request</DropdownMenuItem>
                         {declinesDirectly
-                          ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => { setConfirmingDecline(true); }} className="font-bold text-[12px] text-destructive"><ShieldAlert className="mr-2 h-3.5 w-3.5" /> Decline Request</DropdownMenuItem>
+                          ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => { setConfirmingDecline(true); }} className="min-h-11 text-[14px] font-medium text-destructive"><ShieldAlert className="mr-2 h-3.5 w-3.5" /> Decline the request</DropdownMenuItem>
                           : canReport
-                            ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => { onReportIssue(appointment); }} className="font-bold text-[12px]"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report an Issue</DropdownMenuItem>
+                            ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => { onReportIssue(appointment); }} className="min-h-11 text-[14px] font-medium"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem>
                             : null}
                         <DropdownMenuSeparator />
                       </>
                     )}
-                    <DropdownMenuItem onSelect={() => { openDetails(); }} className="font-bold text-[12px]"><FileText className="mr-2 h-3.5 w-3.5" /> View Details</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { onEdit(appointment); }} className="font-bold text-[12px]"><Calendar className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { openDetails(); }} className="min-h-11 text-[14px] font-medium"><FileText className="mr-2 h-3.5 w-3.5" /> Open the visit</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { onEdit(appointment); }} className="min-h-11 text-[14px] font-medium"><Calendar className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>
                     {typeof onPrintTicket === 'function' && (
-                      <DropdownMenuItem onSelect={() => { onPrintTicket(appointment); }} className="font-bold text-[12px]"><FileText className="mr-2 h-3.5 w-3.5" /> Print Ticket</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => { onPrintTicket(appointment); }} className="min-h-11 text-[14px] font-medium"><FileText className="mr-2 h-3.5 w-3.5" /> Print the ticket</DropdownMenuItem>
                     )}
                     {typeof onStartService === 'function' && !['servicing', 'ready_for_checkout', 'completed', 'cancelled', 'no_show', 'declined', 'requested'].includes(String(appointment.status)) && (
-                      <DropdownMenuItem onSelect={() => { onStartService(appointment); }} className="font-bold text-[12px] text-primary"><Clock className="mr-2 h-3.5 w-3.5" /> Start Session</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => { onStartService(appointment); }} className="min-h-11 text-[14px] font-medium"><Clock className="mr-2 h-3.5 w-3.5" /> Start</DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
-                    {appointment.status === 'servicing' && <DropdownMenuItem onSelect={() => { onFinishService(appointment); }} className="font-bold text-[12px]"><Square className="mr-2 h-3.5 w-3.5" /> End Session</DropdownMenuItem>}
-                    {appointment.status === 'ready_for_checkout' && <DropdownMenuItem onSelect={() => { onCompleteClick(appointment); }} className="font-bold text-[12px] text-primary"><CheckCircle className="mr-2 h-3.5 w-3.5" /> Open Checkout</DropdownMenuItem>}
-                    <DropdownMenuItem onSelect={() => { onReschedule(appointment); }} className="font-bold text-[12px]"><Undo2 className="mr-2 h-3.5 w-3.5" /> Reschedule</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { handleCopyCheckInLink({ stopPropagation: () => {} } as any); }} className="font-bold text-[12px]"><LinkIcon className="mr-2 h-3.5 w-3.5" /> Copy Link</DropdownMenuItem>
+                    {appointment.status === 'servicing' && <DropdownMenuItem onSelect={() => { onFinishService(appointment); }} className="min-h-11 text-[14px] font-medium"><Square className="mr-2 h-3.5 w-3.5" /> Finished</DropdownMenuItem>}
+                    {appointment.status === 'ready_for_checkout' && <DropdownMenuItem onSelect={() => { onCompleteClick(appointment); }} className="min-h-11 text-[14px] font-medium"><CheckCircle className="mr-2 h-3.5 w-3.5" /> Take payment</DropdownMenuItem>}
+                    <DropdownMenuItem onSelect={() => { onReschedule(appointment); }} className="min-h-11 text-[14px] font-medium"><Undo2 className="mr-2 h-3.5 w-3.5" /> Move to another time</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { handleCopyCheckInLink({ stopPropagation: () => {} } as any); }} className="min-h-11 text-[14px] font-medium"><LinkIcon className="mr-2 h-3.5 w-3.5" /> Copy the visit link</DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => { onDelete(appointment.id); }} className="text-destructive font-bold text-[12px]"><Trash2 className="mr-2 h-3.5 w-3.5" /> Delete</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => { onDelete(appointment.id); }} className="min-h-11 text-[14px] font-medium text-destructive"><Trash2 className="mr-2 h-3.5 w-3.5" /> Delete</DropdownMenuItem>
                 </DropdownMenuContent>
                 </DropdownMenu>
                 
@@ -587,33 +587,33 @@ export function AppointmentCard({
                 </p>
             </div>
             {canResolve && !canDecide && tier !== 'compact' && (
-                <Button size="xs" aria-label={`Resolve the issue on ${client.name}'s booking`} className="h-6 px-2 bg-destructive text-white border-none font-semibold text-[12px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); onResolveIssue(appointment); }}>Resolve</Button>
+                <Button size="xs" aria-label={`Resolve the issue on ${client.name}'s booking`} className="min-h-11 sm:min-h-8 px-2 bg-[#b45309] text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onResolveIssue(appointment); }}>Resolve</Button>
             )}
             {canDecide && tier !== 'compact' && !confirmingDecline && (
                 <div className="flex items-center gap-1">
-                    <Button size="xs" disabled={decisionBusy} aria-label={`Accept the request from ${client.name}`} className="h-8 px-4 bg-emerald-600 text-white border-none font-semibold text-[11px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); runDecision('approve'); }}>Accept</Button>
+                    <Button size="xs" disabled={decisionBusy} aria-label={`Accept the request from ${client.name}`} className="min-h-11 sm:min-h-8 px-4 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); runDecision('approve'); }}>Accept</Button>
                     {declinesDirectly
-                      ? <Button size="xs" variant="outline" disabled={decisionBusy} aria-label={`Decline the request from ${client.name}`} className="h-8 px-4 border font-semibold text-[11px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); setConfirmingDecline(true); }}>Decline</Button>
+                      ? <Button size="xs" variant="outline" disabled={decisionBusy} aria-label={`Decline the request from ${client.name}`} className="min-h-11 sm:min-h-8 px-4 border font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); setConfirmingDecline(true); }}>Decline</Button>
                       : canReport
-                        ? <Button size="xs" variant="outline" disabled={decisionBusy} aria-label={`Report an issue with ${client.name}'s booking`} className="h-8 px-4 border font-semibold text-[11px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); onReportIssue(appointment); }}>Report</Button>
+                        ? <Button size="xs" variant="outline" disabled={decisionBusy} aria-label={`Report an issue with ${client.name}'s booking`} className="min-h-11 sm:min-h-8 px-4 border font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onReportIssue(appointment); }}>Report</Button>
                         : null}
                 </div>
             )}
             {canDecide && confirmingDecline && (
                 <div className="flex items-center gap-1">
                     <span className="text-[12px] font-semibold text-destructive">{decisionChannel === 'request' ? 'Tell them no?' : 'Release it?'}</span>
-                    <Button size="xs" disabled={decisionBusy} aria-label={`Confirm declining ${client.name}`} className="h-6 px-2 bg-destructive text-white border-none font-semibold text-[12px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); runDecision('decline'); }}>Yes</Button>
-                    <Button size="xs" variant="outline" aria-label="Keep the request" className="h-6 px-2 border font-semibold text-[12px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); setConfirmingDecline(false); }}>Keep</Button>
+                    <Button size="xs" disabled={decisionBusy} aria-label={`Confirm declining ${client.name}`} className="min-h-11 sm:min-h-8 px-2 bg-destructive text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); runDecision('decline'); }}>Yes</Button>
+                    <Button size="xs" variant="outline" aria-label="Keep the request" className="min-h-11 sm:min-h-8 px-2 border font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); setConfirmingDecline(false); }}>Keep</Button>
                 </div>
             )}
             {tier !== 'compact' && !canDecide && !canResolve && appointment.status === 'confirmed' && appointment.checkInStatus === 'arrived' && onStartService && (
-                <Button size="xs" aria-label={`Start ${client.name}'s service`} className="h-7 px-3 bg-primary text-white border-none font-semibold text-[12px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); onStartService(appointment); }}>Start</Button>
+                <Button size="xs" aria-label={`Start ${client.name}'s service`} className="min-h-11 sm:min-h-8 px-3 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onStartService(appointment); }}>Start</Button>
             )}
             {tier !== 'compact' && appointment.status === 'servicing' && onFinishService && (
-                <Button size="xs" aria-label={`${client.name} is finished`} className="h-7 px-3 bg-primary text-white border-none font-semibold text-[12px] rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); onFinishService(appointment); }}>Finished</Button>
+                <Button size="xs" aria-label={`${client.name} is finished`} className="min-h-11 sm:min-h-8 px-3 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onFinishService(appointment); }}>Finished</Button>
             )}
             {appointment.status === 'ready_for_checkout' && (
-                <Button size="xs" aria-label={`Take payment for ${client.name}`} className="h-6 px-2.5 bg-primary text-white border-none font-semibold text-[12px] shadow-sm rounded-lg active:scale-95" onClick={e => { e.stopPropagation(); onCompleteClick(appointment); }}>PAY</Button>
+                <Button size="xs" aria-label={`Take payment for ${client.name}`} className="min-h-11 sm:min-h-8 px-2.5 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onCompleteClick(appointment); }}>Pay</Button>
             )}
           </div>
         </Card>

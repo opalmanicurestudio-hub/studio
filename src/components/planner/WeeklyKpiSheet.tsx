@@ -125,7 +125,7 @@ export const WeeklyKpiSheet: React.FC<WeeklyKpiSheetProps> = ({ open, onOpenChan
         </ScrollArea>
         
         <SheetFooter className="p-6 sm:p-8 pt-4 border-t bg-background flex-shrink-0">
-          <Button onClick={() => onOpenChange(false)} className="w-full h-16 rounded-2xl text-xl font-black uppercase tracking-tight shadow-2xl shadow-primary/20 transition-all active:scale-95">Close Dashboard</Button>
+          <Button onClick={() => onOpenChange(false)} className="w-full h-[50px] rounded-full text-[15px] font-semibold transition-all active:scale-95">Close</Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>

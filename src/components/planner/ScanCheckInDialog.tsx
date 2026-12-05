@@ -414,7 +414,7 @@ export function ScanCheckInDialog({
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           {onCheckIn && !arrived && !cancelled ? (
             <Button
-              className="h-12 min-h-[44px] flex-1 rounded-2xl text-xs font-black uppercase tracking-[0.16em]"
+              className="h-12 flex-1 rounded-full text-[13.5px] font-semibold"
               onClick={() => { onCheckIn(apt); onOpenChange(false); }}
             >
               <CheckCircle2 className="mr-2 h-4 w-4" /> Check in
@@ -423,7 +423,7 @@ export function ScanCheckInDialog({
           {onPrintTicket ? (
             <Button
               variant="outline"
-              className="h-12 min-h-[44px] flex-1 rounded-2xl border-2 text-xs font-black uppercase tracking-[0.16em]"
+              className="h-12 flex-1 rounded-full border text-[13.5px] font-semibold"
               onClick={() => onPrintTicket(apt)}
             >
               <Printer className="mr-2 h-4 w-4" /> Print ticket
@@ -432,7 +432,7 @@ export function ScanCheckInDialog({
           {onSelect ? (
             <Button
               variant="outline"
-              className="h-12 min-h-[44px] flex-1 rounded-2xl border-2 text-xs font-black uppercase tracking-[0.16em]"
+              className="h-12 flex-1 rounded-full border text-[13.5px] font-semibold"
               onClick={() => { onSelect(apt); onOpenChange(false); }}
             >
               Open <ArrowRight className="ml-2 h-4 w-4" />
@@ -445,7 +445,7 @@ export function ScanCheckInDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto rounded-[1.75rem] border-2 p-5 sm:p-6">
+      <DialogContent className="cf-settings cf-legacy max-h-[92vh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto rounded-[22px] border p-5 sm:p-6">
         <DialogHeader className="space-y-1 text-left">
           <DialogTitle className="flex items-center gap-2 text-xl font-black uppercase tracking-tighter sm:text-2xl">
             <ScanLine className="h-5 w-5" /> Scan check-in
@@ -474,7 +474,7 @@ export function ScanCheckInDialog({
               spellCheck={false}
               className="h-12 min-h-[44px] flex-1 rounded-2xl border-2 font-mono text-base tracking-[0.14em]"
             />
-            <Button type="submit" className="h-12 min-h-[44px] shrink-0 rounded-2xl px-4" aria-label="Look up code">
+            <Button type="submit" className="h-12 shrink-0 rounded-full px-4 font-semibold" aria-label="Look up code">
               <Search className="h-4 w-4" />
             </Button>
           </div>
@@ -485,7 +485,7 @@ export function ScanCheckInDialog({
             type="button"
             variant="outline"
             onClick={() => setCamOn((v) => !v)}
-            className="h-12 min-h-[44px] w-full rounded-2xl border-2 text-xs font-black uppercase tracking-[0.16em]"
+            className="h-12 w-full rounded-full border text-[13.5px] font-semibold"
           >
             {camOn
               ? <><CameraOff className="mr-2 h-4 w-4" /> Stop camera</>
@@ -566,7 +566,7 @@ export function ScanCheckInDialog({
               ) : null}
               <Button
                 variant="outline"
-                className="mt-3 h-11 min-h-[44px] w-full rounded-2xl border-2 text-xs font-black uppercase tracking-[0.16em]"
+                className="mt-3 h-11 w-full rounded-full border text-[13.5px] font-semibold"
                 onClick={() => { setTyped(''); setPhase({ s: 'waiting' }); try { inputRef.current?.focus(); } catch { /* noop */ } }}
               >
                 Try another code
