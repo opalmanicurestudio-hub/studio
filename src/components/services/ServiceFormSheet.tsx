@@ -55,6 +55,8 @@ import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { collection } from 'firebase/firestore';
 import { nanoid } from 'nanoid';
 import { READY_KEYS, READY_LABEL, type ReadyRule } from '@/lib/visit-readiness';
+import { WhenOffered } from '@/components/services/WhenOffered';
+import { cleanOffered, type Offered } from '@/lib/service-window';
 
 const schema = z.object({
   id: z.string().optional(),
@@ -478,6 +480,8 @@ export const ServiceFormSheet: React.FC<ServiceFormSheetProps> = ({
   const [ready, setReady] = useState<Record<string, ReadyRule | ''>>(() => ({ ...((service as any)?.readiness || {}) }));
   const [needPhoto, setNeedPhoto] = useState<boolean>(!!(service as any)?.requiresPhoto);
   const [needCard, setNeedCard] = useState<boolean>(!!(service as any)?.requiresCard);
+  // When it's offered: days, times of day and a season (lib/service-window). The booking engine reads it.
+  const [offered, setOffered] = useState<Offered | null>(() => cleanOffered((service as any)?.offered));
   const [bpPhases, setBpPhases] = useState<Phase[]>(() => (service as any)?.blueprint?.phases?.length ? (service as any).blueprint.phases : phasesFromService(service || {}));
   const [bpReqs, setBpReqs] = useState<Requirement[]>(() => (service as any)?.blueprint?.requirements || []);
   const breakEven = useMemo(() => {
@@ -507,6 +511,7 @@ export const ServiceFormSheet: React.FC<ServiceFormSheetProps> = ({
   useEffect(() => {   // opening a different service resets the blueprint to that service's
     const bp = (service as any)?.blueprint; setBpOn(!!bp?.phases?.length);
     setBpPhases(bp?.phases?.length ? bp.phases : phasesFromService(service || {})); setBpReqs(bp?.requirements || []);
+    setOffered(cleanOffered((service as any)?.offered));
   }, [service?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSubmit = (data: FormData) => {
@@ -525,6 +530,7 @@ export const ServiceFormSheet: React.FC<ServiceFormSheetProps> = ({
       // The return plan (Book your next visit) — blanks mean "the same service" / "no change", never undefined.
       readiness: Object.fromEntries(Object.entries(ready).filter(([, v]) => v === 'block' || v === 'remind' || v === 'off')), requiresPhoto: needPhoto, requiresCard: needCard,
       returnServiceId: data.returnServiceId || null, lateServiceId: data.lateServiceId || null,
+      offered: cleanOffered(offered),
       returnMinWeeks: Math.max(0, Math.min(52, Number(data.returnMinWeeks) || 0)), returnMaxWeeks: Math.max(0, Math.min(52, Number(data.returnMaxWeeks) || 0)),
       // Blueprint on → its phases decide duration and the set-up / clean-up buffers (one source of truth for booking).
       ...(bpOn && bpPhases.length ? (() => { const bp = nextBlueprint((service as any)?.blueprint, bpPhases, bpReqs); const d = deriveTimings(bp.phases); return { blueprint: bp, duration: d.duration || data.duration, padBefore: d.padBefore, padAfter: d.padAfter }; })() : {}),
@@ -1082,6 +1088,7 @@ export const ServiceFormSheet: React.FC<ServiceFormSheetProps> = ({
                   <Input type="number" min={0} max={52} value={field.value ?? 0} onChange={(e) => field.onChange(e.target.value)} className="h-11 w-20 rounded-xl border text-center font-semibold" />
                 )} />
               </div>
+              <WhenOffered key={service?.id || 'new'} value={offered} onChange={setOffered} minutes={Number(values.duration) || 0} horizonDays={Number((selectedTenant as any)?.bookingHorizonDays) || 0} />
             </section>
 
             <details className="rounded-3xl p-4" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>

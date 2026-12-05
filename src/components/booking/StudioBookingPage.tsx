@@ -23,13 +23,14 @@ import { bookingPolicyLines, pagePolicies, liveDeposits } from '@/lib/policy-cop
 import { publicService } from '@/lib/agent-access';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { releaseSentence, cleanRelease } from '@/lib/booking-release';
-import { tenantTimeZone } from '@/lib/tenant-time';
+import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
+import { readOffered, offeredToday } from '@/lib/service-window';
 import { moduleEnabled } from '@/lib/modules';
 import { privacyOf } from '@/lib/health-privacy';
 import { StudioSplash, useSplash } from '@/components/booking/StudioSplash';
 import { Car, ChevronRight, Clock, DoorOpen, Mail, MapPin, Minus, PlayCircle, Phone, Plus, RotateCcw, Tag } from 'lucide-react';
 import * as React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PublicFrame, Section, PrimaryButton, QuietButton, money, minutes } from '@/components/public/kit';
 
 const DAYS: [string, string][] = [['monday', 'Mon'], ['tuesday', 'Tue'], ['wednesday', 'Wed'], ['thursday', 'Thu'], ['friday', 'Fri'], ['saturday', 'Sat'], ['sunday', 'Sun']];
@@ -89,7 +90,10 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
   const rv = usePublicReviewData((page.on.reviews || page.showRating) && !preview ? tenant?.id : undefined);
   const real = rv.reviews;
   const reviews = page.on.reviews ? (real.length ? real.slice(0, 6) : page.typedReviews) : [];
-  const bookable = useMemo(() => services.filter(publicService), [services]);
+  // When a service is offered (lib/service-window): a season it's outside of hides it, or says when it's back.
+  const bizToday = useMemo(() => { const [y, m, d] = todayIn(tenantTimeZone(tenant)).split('-').map(Number); return new Date(y, m - 1, d); }, [tenant]);
+  const offeredOf = useCallback((s: any) => offeredToday(readOffered(s), bizToday, Number(tenant?.bookingHorizonDays) || 0), [bizToday, tenant?.bookingHorizonDays]);
+  const bookable = useMemo(() => services.filter(publicService).filter((s: any) => offeredOf(s).shown), [services, offeredOf]);
   const groups = useMemo(() => {
     const m = new Map<string, any[]>(); const ordered = [...bookable].sort((a: any, b: any) => (Number.isFinite(a.menuOrder) ? a.menuOrder : 1e9) - (Number.isFinite(b.menuOrder) ? b.menuOrder : 1e9) || String(a.name).localeCompare(String(b.name)));   // the owner's menu order
     for (const s of ordered) { const k = s.category || 'Services'; m.set(k, [...(m.get(k) || []), s]); } return [...m.entries()];
@@ -136,7 +140,7 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
     if (!discreet && page.bookAgain && v.serviceId && v.first && Date.now() - Date.parse(v.at || '') < 548 * 86400000) setLast(v); else localStorage.removeItem(k);   // not kept on the device once it won't be shown
   } catch { /* none */ } }, [tenant?.id, preview, discreet, page.bookAgain]);
   const forget = () => { try { localStorage.removeItem(lastVisitKey(tenant.id)); } catch { /* none */ } setLast(null); };
-  const againService = last && page.bookAgain ? bookable.find((s: any) => s.id === last.serviceId) || null : null;
+  const againService = last && page.bookAgain ? bookable.find((s: any) => s.id === last.serviceId && offeredOf(s).bookable) || null : null;
   const againWho = againService && last?.staffId ? team.find((m: any) => m.id === last.staffId) || null : null;
 
   // The soonest open time for each service, for the team, and for "Book again" (over the next two weeks).
@@ -458,7 +462,10 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
               <h1 className="text-4xl leading-[1.08] sm:text-6xl">{focus.name}</h1>
               <p className="text-lg text-stone-700">{focus.duration ? `${focus.duration} min · ` : ''}{(focus.priceIsFrom || (focus.serviceTiers || []).length ? 'from ' : '')}${(Number(focus.price) || 0).toFixed(0)}</p>
               {focus.description && <p className="max-w-xl text-lg text-stone-600">{focus.description}</p>}
-              <div className="flex flex-wrap items-center gap-3"><PrimaryButton onClick={() => book(focus)}>Book {focus.name}</PrimaryButton><QuietButton onClick={bookTop}>See all services</QuietButton></div>
+              {(() => { const fw = offeredOf(focus); const line = !fw.shown ? 'Not offered right now' : fw.line; return <>
+                {line && <p className="text-[15px] font-medium text-stone-600">{line}</p>}
+                <div className="flex flex-wrap items-center gap-3">{fw.bookable && <PrimaryButton onClick={() => book(focus)}>Book {focus.name}</PrimaryButton>}<QuietButton onClick={bookTop}>See all services</QuietButton></div>
+              </>; })()}
             </div>
             {(focus.imageUrl || photo) && <div className="pub-rise pub-card overflow-hidden" style={{ animationDelay: `${lift + 0.1}s` }}><img src={focus.imageUrl || photo} alt="" className="aspect-[4/3] w-full object-cover" /></div>}
           </section>
@@ -503,7 +510,7 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
         <Section id="services" eyebrow="Services" title={<>Choose your <b>service</b></>}>
           {release.everyone && cleanRelease(tenant?.bookingRelease).mode !== 'off' && <p className="-mt-2 mb-5 max-w-xl text-[15px] text-stone-600">{release.everyone.replace(/\b(C|c)lients can book\b/g, (_m, c) => (c === 'C' ? 'You can book' : 'you can book'))}</p>}
           {withWho && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white px-4 py-3 text-[15px] shadow-sm" role="status"><span>Booking with <b>{withWho.name}</b>: choose a service</span><button type="button" onClick={() => setWithId(null)} className="inline-flex min-h-11 items-center text-[14px] underline underline-offset-4">Anyone is fine</button></div>}
-          {giftCents > 0 && <div className="mb-5"><GiftCoverBar studio cents={giftCents} services={bookable.filter((s: any) => s.membersOnly !== true || member === true)} accent={accent} onPick={(s) => book(s)} /></div>}
+          {giftCents > 0 && <div className="mb-5"><GiftCoverBar studio cents={giftCents} services={bookable.filter((s: any) => offeredOf(s).bookable && (s.membersOnly !== true || member === true))} accent={accent} onPick={(s) => book(s)} /></div>}
           {bookable.length === 0 ? (loadFailed
             ? <div className="pub-card max-w-xl space-y-3 p-5" role="alert"><p className="text-[15px] text-stone-700">We couldn’t load the services just now. It’s usually a moment’s hiccup.</p>
               {onRetry && <button type="button" onClick={onRetry} className="pub-press inline-flex h-11 items-center rounded-full px-5 text-[15px] font-medium text-white" style={{ background: 'var(--accent)' }}>Try again</button>}</div>
@@ -511,15 +518,17 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
             <div className="space-y-8">{groups.map(([cat, list]) => (
               <div key={cat} id={`cat-${catSlug(cat)}`} className="space-y-3 scroll-mt-32">
                 {groups.length > 1 && <h3 className="text-lg font-semibold">{cat}</h3>}
-                <div className="grid gap-3 sm:grid-cols-2">{list.map((s: any, i: number) => { const locked = s.membersOnly === true && member !== true; return (
-                  <button key={s.id} type="button" onClick={() => book(s)} className="pub-stagger pub-press pub-card flex w-full items-center gap-4 p-4 text-left" style={{ ['--i' as any]: i }} aria-label={`Book ${s.name}${locked ? ', for members' : ''}`}>
+                <div className="grid gap-3 sm:grid-cols-2">{list.map((s: any, i: number) => { const locked = s.membersOnly === true && member !== true; const when = offeredOf(s); return (
+                  <button key={s.id} type="button" onClick={() => { if (when.bookable) book(s); }} aria-disabled={!when.bookable} className="pub-stagger pub-press pub-card flex w-full items-center gap-4 p-4 text-left" style={{ ['--i' as any]: i }} aria-label={when.bookable ? `Book ${s.name}${locked ? ', for members' : ''}` : `${s.name}, ${when.line}`}>
                     {s.imageUrl && <img src={s.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-2xl object-cover" />}
                     <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><span className="text-[16px] font-semibold">{s.name}</span>{s.membersOnly === true && <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[12px] font-medium text-stone-600">Members</span>}</span>
                       <span className="mt-0.5 block text-[13px] text-stone-500">{[minutes(s.duration), money(s.price) && `${s.priceIsFrom || (s.serviceTiers || []).length ? 'from ' : ''}${money(s.price)}`, depositWords(tenant, s)].filter(Boolean).join(' · ')}</span>
                       {giftCents > 0 && Number(s.price) > 0 && Number(s.price) * 100 <= giftCents && <span className="mt-1 inline-block rounded-full px-2.5 py-0.5 text-[12px] font-medium" style={{ background: 'var(--good-soft)', color: 'var(--good)' }}>Covered by your gift card</span>}
                       {nextFor(s.id) && soonLine(s.id, 'mt-1 text-[13px]', <>Next: {nextFor(s.id)}</>)}
+                      {when.line && when.bookable && <span className="mt-1 inline-block rounded-full bg-stone-100 px-2.5 py-0.5 text-[12px] font-medium text-stone-600">{when.line}</span>}
                       {s.description && <span className="mt-1 line-clamp-2 block text-[13px] text-stone-600">{s.description}</span>}</span>
-                    <span className="shrink-0 rounded-full px-3.5 py-2 text-[13px] font-medium text-white" style={{ background: 'var(--accent)' }}>Book</span>
+                    {when.bookable ? <span className="shrink-0 rounded-full px-3.5 py-2 text-[13px] font-medium text-white" style={{ background: 'var(--accent)' }}>Book</span>
+                      : <span className="shrink-0 rounded-full border border-stone-200 px-3.5 py-2 text-[13px] font-medium text-stone-600">{when.line}</span>}
                   </button>); })}</div>
               </div>
             ))}</div>

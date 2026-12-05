@@ -3,6 +3,7 @@
 // them on the booking page. Edit a price in place, move a row up or down (menu order), and act on a row from its menu.
 // Add-ons sit in their own group at the bottom, with the services they're offered with. Rows stack the same way on a phone.
 import * as React from 'react';
+import { readOffered, offeredSentence } from '@/lib/service-window';
 
 type Row = any;
 const money = (n: any) => `$${(Number(n) || 0).toFixed(2)}`;
@@ -44,7 +45,7 @@ export function ServiceMenuBoard({ services, timingRows, bookings30, attention, 
               <div key={s.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:px-4" style={{ ...line, ...(selected.has(s.id) ? { background: 'color-mix(in srgb, var(--accent) 6%, var(--card))' } : {}) }}>
                 <input type="checkbox" checked={selected.has(s.id)} onChange={() => onToggleSelect(s.id)} aria-label={`Select ${s.name}`} className="h-5 w-5" />
                 <div role="button" tabIndex={0} onClick={() => onEdit(s)} onKeyDown={(e) => { if (e.key === 'Enter') onEdit(s); }} className="min-w-0 cursor-pointer text-left" aria-label={`Edit ${s.name}`}>
-                  <span className="block text-[15px] font-semibold leading-tight sm:truncate">{s.name}{hidden ? <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>hidden online</span> : null}</span>
+                  <span className="block text-[15px] font-semibold leading-tight sm:truncate">{s.name}{hidden ? <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>hidden online</span> : null}{readOffered(s) ? <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{offeredSentence(readOffered(s))}</span> : null}</span>
                   <span className="block text-[13px] sm:truncate" style={muted}>{s.duration} min{cat !== '__addons' ? ` · ${bookings30(s.id)} this month` : ''}{left !== null ? <> · <span style={left < 30 ? { color: 'var(--warn)', fontWeight: 600 } : undefined}>{left < 0 ? 'below cost' : `${left}% left after cost`}</span>{c.incomplete?.length ? <span style={{ color: 'var(--warn)' }}> (without {c.incomplete.join(', ')}: no cost per use yet)</span> : null}</> : null}
                     {t && t.suggest !== s.duration && cat !== '__addons' ? <> · typically {t.typical} min <button type="button" onClick={(e) => { e.stopPropagation(); onFixLength(s, t.suggest); }} className="font-semibold underline underline-offset-2" style={{ color: 'var(--accent)' }}>book at {t.suggest}?</button></> : null}</span>
                   {flags.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{flags.map((f) => <span key={f} className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'color-mix(in srgb, var(--warn) 12%, transparent)', color: 'var(--warn)' }}>{f}</span>)}</span>}

@@ -8,6 +8,8 @@ import { emptyParty, partyHasMore, type Party } from '@/components/booking/Party
 import { groupPolicy } from '@/lib/group-policy';
 import { placeOptionsOf } from '@/lib/service-place';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { readOffered, offeredToday } from '@/lib/service-window';
+import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
 import { type Service, type Staff, type Appointment, type Event, type Tenant, type ConsentForm, type PricingTier, type Client } from '@/lib/data';
 import { computeDepositCents, isPoorHistory, resolveBookingPlan } from '@/lib/deposit-policy';
 import { format, setHours, setMinutes, startOfDay, addMinutes } from 'date-fns';
@@ -164,7 +166,12 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   // Guests and more services (online groups) — sent as one request when anything's added.
   const [party, setParty] = useState<Party>(emptyParty);
   const groupPol = useMemo(() => groupPolicy(tenant), [tenant]);
-  const addOns = useMemo(() => ((service as any)?.compatibleAddOnIds || []).map((id: string) => (services || []).find((x: any) => x.id === id)).filter((x: any) => x && x.status !== 'archived'), [service, services]);
+  // A seasonal add-on is offered while its season can still be booked (lib/service-window). On a day it isn't offered
+  // the engine refuses the day and says why, so the client sees the reason instead of an empty day.
+  const addOns = useMemo(() => {
+    const [y, m, d] = todayIn(tenantTimeZone(tenant)).split('-').map(Number); const today = new Date(y, m - 1, d);
+    return ((service as any)?.compatibleAddOnIds || []).map((id: string) => (services || []).find((x: any) => x.id === id)).filter((x: any) => x && x.status !== 'archived' && offeredToday(readOffered(x), today, Number((tenant as any)?.bookingHorizonDays) || 0).bookable);
+  }, [service, services, tenant]);
   // A different visit length means different open times: the time is chosen again.
   const toggleAddOn = (id: string) => { setAddOnIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])); setSelectedTime(null); };
   useEffect(() => { setAddOnIds([]); }, [service?.id]);

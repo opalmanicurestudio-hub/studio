@@ -100,6 +100,7 @@
 // produces is a warning.
 
 import { kitsNeeded, kitKey } from '@/lib/kits';
+import { readOffered, dayOffered, timeRange, fitsTimes, rangeWords, timesWords } from '@/lib/service-window';
 import { linensNeeded, linenKey } from '@/lib/linens';
 import { onTeam, goneForToday } from '@/lib/team-member';
 import {
@@ -212,6 +213,9 @@ export type AvailabilityInput = {
   blockingEventTypes?: string[];
   /** Skip the resource-capacity check even when resources are supplied. */
   ignoreResources?: boolean;
+  /** Ignore when a service is offered (its days, season and times of day, lib/service-window). Only for a manager's
+   *  deliberate override; the desk's own lists still follow the window. */
+  ignoreServiceWindow?: boolean;
 };
 
 export type AvailabilityResult = {
@@ -282,6 +286,14 @@ type DayContext = {
   earliest: Date | null;
   /** True when the whole day is refused (past horizon, closed, etc). */
   closed: boolean;
+  /** Why the day is refused, when it's because of when the service is offered. */
+  closedWhy: string;
+  /** The times of day the service (and its add-ons) may start and must finish by, minutes after midnight. */
+  offered: { from: number | null; by: number | null } | null;
+  /** Whose times those are, for the reason a time is refused ("Pedicure", or "Pedicure and Holiday gel art"). */
+  offeredBy: string;
+  /** More than one of them (so the reason says "are offered"). */
+  offeredMany: boolean;
   warnings: string[];
 };
 
@@ -905,6 +917,29 @@ export function buildDayContext(input: AvailabilityInput): DayContext | null {
     }
   }
 
+  // ── When the service is offered (lib/service-window): its days, a season, and times of day. An add-on that's out of
+  //    season that day refuses the day too, so a seasonal extra can't be booked outside its dates. ─────────────────
+  let closedWhy = '';
+  let offered: { from: number | null; by: number | null } | null = null;
+  let offeredBy = '';
+  let offeredMany = false;
+  if (!input.ignoreServiceWindow) {
+    const parts = [service, ...addOns];
+    const windows = parts.map(readOffered);
+    for (let i = 0; i < windows.length && !closedWhy; i++) {
+      const d = dayOffered(windows[i], dateObj);
+      if (!d.ok) closedWhy = `${parts[i]?.name || 'That service'} isn’t offered that day. ${d.why}`;
+    }
+    if (closedWhy) { closed = true; warnings.unshift(closedWhy); }   // first, so the screen that shows one reason shows this one
+    const r = timeRange(windows);
+    if (r.from != null || r.by != null) {
+      offered = r;
+      const named = parts.filter((_, i) => !!timesWords(windows[i]));
+      offeredBy = named.map((x) => x?.name || 'this service').join(' and ');
+      offeredMany = named.length > 1;
+    }
+  }
+
   const leadMinutes = num(
     input.minLeadMinutes,
     num(input.tenant?.bookingLeadMinutes, num(input.tenant?.bookingLeadHours, 0) * 60),
@@ -1190,9 +1225,16 @@ export function buildDayContext(input: AvailabilityInput): DayContext | null {
     resourceLedgers,
     earliest,
     closed,
+    closedWhy,
+    offered,
+    offeredBy,
+    offeredMany,
     warnings,
   };
 }
+
+/** Does a visit starting here, this long, fit the times of day the service is offered? */
+const offeredAt = (ctx: DayContext, start: Date, minutes: number) => !ctx.offered || fitsTimes(ctx.offered, start, minutes);
 
 /**
  * Is there a free unit of every resource this service needs, for this window?
@@ -1437,7 +1479,10 @@ export function computeAvailability(input: AvailabilityInput): AvailabilityResul
 
       const resourceCheck = collides ? null : resourcesAvailable(ctx, cursor, day.minutes);
 
-      if (collides) {
+      if (!offeredAt(ctx, cursor, day.minutes)) {
+        available = false;
+        reason = 'outside the times this service is offered';
+      } else if (collides) {
         available = false;
         reason = 'overlaps an existing appointment or blocked time';
       } else if (resourceCheck && !resourceCheck.ok) {
@@ -1513,7 +1558,10 @@ export function computeAddOnUpsells(input: AvailabilityInput, gapMinutes: number
         s?.type === 'addon' &&
         compatible.includes(s.id) &&
         !already.has(s.id) &&
-        num(s.duration, 0) > 0,
+        num(s.duration, 0) > 0 &&
+        // Not one that isn't offered that day (a seasonal or weekday-only extra): suggesting it would close the day.
+        // Nor one with its own times of day: the suggestion isn't tied to a start time, so it can't be checked here.
+        (input.ignoreServiceWindow || (dayOffered(readOffered(s), asDate(input.date)).ok && !timesWords(readOffered(s)))),
     )
     .map((s) => ({
       serviceId: s.id,
@@ -1549,10 +1597,14 @@ export function pickStaffForSlot(input: AvailabilityInput & { time: string }): S
   const ctx = buildDayContext(input);
   if (!ctx) return { ok: false, error: 'Service not found, or the date could not be read.' };
 
-  if (ctx.closed) return { ok: false, error: 'That date is outside the booking window.' };
+  if (ctx.closed) return { ok: false, error: ctx.closedWhy || 'That date is outside the booking window.' };
 
   const start = parseClock(input.time, ctx.dateObj);
   if (!start) return { ok: false, error: 'That time could not be read.' };
+
+  if (ctx.offered && !ctx.staffDays.some((d) => offeredAt(ctx, start, d.minutes))) {
+    return { ok: false, error: `That time is outside when ${ctx.offeredBy || ctx.service?.name || 'this service'} ${ctx.offeredMany ? 'are' : 'is'} offered: ${rangeWords(ctx.offered)}.` };
+  }
 
   if (ctx.earliest && start < ctx.earliest) {
     return { ok: false, error: 'That time is too soon — please choose a later one.' };
@@ -1564,7 +1616,7 @@ export function pickStaffForSlot(input: AvailabilityInput & { time: string }): S
   }
 
   const candidates = ctx.staffDays.filter((d) =>
-    isStaffFree(d, start, d.minutes, ctx.padBefore, ctx.padAfter, providerFreeOffsets(ctx.service)) && (d.minutes === ctx.serviceMinutes || resourcesAvailable(ctx, start, d.minutes).ok),
+    offeredAt(ctx, start, d.minutes) && isStaffFree(d, start, d.minutes, ctx.padBefore, ctx.padAfter, providerFreeOffsets(ctx.service)) && (d.minutes === ctx.serviceMinutes || resourcesAvailable(ctx, start, d.minutes).ok),
   );
 
   if (candidates.length === 0) {
@@ -1680,6 +1732,8 @@ export function computeChainAvailability(
     for (let i = 0; i < legs.length && ok; i++) {
       const ctx = contexts[i];
       const want = legs[i].staffId || 'any';
+      // A later leg whose service isn't offered that day can't be part of this visit.
+      if (ctx.closed) { ok = false; break; }
 
       // The station this leg needs has to be free too, including from the
       // earlier legs of this same visit.
@@ -1689,6 +1743,7 @@ export function computeChainAvailability(
       }
 
       const candidates = ctx.staffDays.filter((d) => {
+        if (!offeredAt(ctx, cursor, d.minutes)) return false;
         if (!isStaffFree(d, cursor, d.minutes, ctx.padBefore, ctx.padAfter, providerFreeOffsets(ctx.service))) return false;
         // A provider already working an earlier leg of this same visit cannot
         // also take this one at an overlapping time.
@@ -1866,9 +1921,11 @@ export function computePartyAvailability(
       // Enough chairs/tables for this many people at once, not just enough
       // techs. This is the difference between promising a party of five and
       // seating a party of five.
+      if (ctx.closed) return null;
       if (!resourceFreeWith(ctx, start, claimed)) return null;
 
       const candidates = ctx.staffDays.filter((d) => {
+        if (!offeredAt(ctx, start, d.minutes)) return false;
         if (!isStaffFree(d, start, d.minutes, ctx.padBefore, ctx.padAfter, providerFreeOffsets(ctx.service))) return false;
         const mine = taken[d.staff.id] || [];
         const guard = protectedWindow(start, d.minutes, ctx.padBefore, ctx.padAfter);
@@ -2002,6 +2059,9 @@ export function verifyBookable(
     const day = ctx?.byId[input.requireStaffId];
     if (!ctx || !start || !day) {
       return { ok: false, error: 'That professional is not available on this day.' };
+    }
+    if (!offeredAt(ctx, start, day.minutes)) {
+      return { ok: false, error: `That time is outside when ${ctx.offeredBy || ctx.service?.name || 'this service'} ${ctx.offeredMany ? 'are' : 'is'} offered: ${rangeWords(ctx.offered)}.` };
     }
     if (!isStaffFree(day, start, day.minutes, ctx.padBefore, ctx.padAfter, providerFreeOffsets(ctx.service))) {
       return { ok: false, error: 'That professional is no longer free at that time.' };

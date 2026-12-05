@@ -1080,7 +1080,7 @@ export async function POST(req: NextRequest) {
     if (action === 'code') return await handleCode(db, tenantId, body);
     if (action === 'event') return await handleEventArrival(db, tenantId, body);
     if (action === 'booth-arrived') return await handleBoothArrived(db, tenantId, body);
-    if (action === 'options') return await handleOptions(db, tenantId, body);
+    if (action === 'options') return await handleOptions(db, tenantId, body, tenant);
     return await handleJoin(db, tenantId, tenant, { ...body, __deskStaff: deskStaff === true }, publicOrigin(tenant, req));   // set here, never taken from the browser
   } catch {
     return NextResponse.json({ ok: false, error: 'Something went wrong.' }, { status: 500 });
@@ -1579,7 +1579,17 @@ async function handleBoothArrived(db: any, tenantId: string, body: any) {
 
 // ─── options — "wait for Maya, or take the next person free?" ────────────────
 
-async function handleOptions(db: any, tenantId: string, body: any) {
+/** Why this service can't be joined as a walk-in right now, or '' when it can (lib/service-window). */
+async function walkInWindow(service: any, tenant: any, minutes: number): Promise<string> {
+  const { readOffered, offeredAtWall } = await import('@/lib/service-window');
+  const { tenantTimeZone, wallDate } = await import('@/lib/tenant-time');
+  const o = readOffered(service);
+  if (!o) return '';
+  const r = offeredAtWall(o, wallDate(new Date(), tenantTimeZone(tenant)), minutes);
+  return r.ok ? '' : `${String(service.name || 'That service')} isn’t offered right now. ${r.why} Pick another service, or come back then.`;
+}
+
+async function handleOptions(db: any, tenantId: string, body: any, tenant: any) {
   const serviceId = str(body?.serviceId, 120);
   const phone = str(body?.phone, 40).trim();
   const email = str(body?.email, 160).trim();
@@ -1592,6 +1602,9 @@ async function handleOptions(db: any, tenantId: string, body: any) {
     return NextResponse.json({ ok: false, error: 'That service is not available for walk-ins.' }, { status: 409 });
   }
   const svcMins = Number(service.duration) > 0 ? Number(service.duration) : 30;
+  // When the service is offered (lib/service-window): a walk-in starts now, so now has to be inside its window.
+  const notNow = await walkInWindow(service, tenant, svcMins);
+  if (notNow) return NextResponse.json({ ok: false, error: notNow }, { status: 409 });
 
   const { staff, rows, providers, queue, working, nowMs } = await readFloor(db, tenantId, service);
 
@@ -1770,6 +1783,9 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
     return NextResponse.json({ ok: false, error: 'That service is not available for walk-ins.' }, { status: 409 });
   }
   const svcMins = Number(service.duration) > 0 ? Number(service.duration) : 30;
+  // When the service is offered (lib/service-window): a walk-in starts now, so now has to be inside its window.
+  const notNow = await walkInWindow(service, tenant, svcMins);
+  if (notNow) return NextResponse.json({ ok: false, error: notNow }, { status: 409 });
 
   // `staff` is destructured here (it was not before) because the zero-provider
   // branch below has to tell "the studio has nobody for walk-ins" apart from

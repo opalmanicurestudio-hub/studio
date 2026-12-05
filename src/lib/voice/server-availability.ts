@@ -37,6 +37,7 @@
 
 import type { Firestore } from 'firebase-admin/firestore';
 import { onTeam } from '@/lib/team-member';
+import { readOffered, offeredAtWall, dayOffered, wallAt } from '@/lib/service-window';
 import {
   wallTimeToUtc,
   localTimeHHmm,
@@ -310,6 +311,10 @@ export function verifySlotOpen(opts: {
   if (startUtc.getTime() < window.start.getTime() || slotEnd.getTime() > window.end.getTime()) {
     return { open: false, reason: 'outside_business_hours' };
   }
+  // When the service is offered (lib/service-window): its days, season and times of day, the same as online booking.
+  if (!offeredAtWall(readOffered(service), wallAt(dateStr, localTimeHHmm(startUtc, tz)), service.duration ?? 60).ok) {
+    return { open: false, reason: 'service_not_offered_then' };
+  }
 
   const blocked = blockedIntervalsFor(staffMember.id, ctx, window.start, window.end);
   for (const b of blocked) {
@@ -382,6 +387,10 @@ async function computeDaySlots(
   const footprint =
     (service.duration ?? 60) + (service.padBefore ?? 0) + (service.padAfter ?? 0);
 
+  // A day the service isn't offered on (lib/service-window) has no times at all.
+  const offered = readOffered(service);
+  if (!dayOffered(offered, wallAt(date)).ok) return [];
+
   const dayApts = await fetchDayAppointments(db, tenantId, ctx, date);
 
   const candidateStaff = (provider ? [provider] : ctx.staff).filter(
@@ -422,7 +431,8 @@ async function computeDaySlots(
 
       if (
         cursor.getTime() >= minStartUtc.getTime() &&
-        matchesTimeOfDay(localHour(cursor, tz), timeOfDay)
+        matchesTimeOfDay(localHour(cursor, tz), timeOfDay) &&
+        offeredAtWall(offered, wallAt(date, localTimeHHmm(cursor, tz)), service.duration ?? 60).ok
       ) {
         const overlapsApt = staffApts.some(
           (a) => cursor.getTime() < a.end.getTime() && a.start.getTime() < slotEnd.getTime(),
