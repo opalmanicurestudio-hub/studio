@@ -84,11 +84,12 @@ export async function decideRequest(db: any, tenantId: string, me: RequestActor,
   if (r.type === 'calendar_block' && approve) {
     const start = String(r.startTime || ''); const end = String(r.endTime || '');
     if (!start || !end || isNaN(Date.parse(start)) || isNaN(Date.parse(end)) || Date.parse(end) <= Date.parse(start) || !r.staffId) return { ok: false, error: 'This request is missing its time. Ask them to send it again.' };
-    const e = db.collection(`${T}/events`).doc();
+    // One block per request, under the request's own id: two managers saying yes at once write the same block.
+    const e = db.doc(`${T}/events/blockreq_${requestId}`);
     const keep = ['blockReason', 'seriesId', 'seriesIndex', 'seriesCount', 'seriesTitle', 'rowLabel'].filter((k) => r[k] != null && r[k] !== '');
     b.set(e, { id: e.id, tenantId, title: String(r.title || 'Blocked').slice(0, 120), type: 'blocked', blockType: String(r.blockType || 'personal'),
       startTime: start, endTime: end, allDay: !!r.allDay, notes: String(r.reason || '').slice(0, 300), location: '', checklist: [],
-      staffIds: [String(r.staffId)], source: 'block_request_approved', requestId, createdAt: now, createdBy: r.requestedBy || null, approvedBy: me.staffId,
+      staffIds: [String(r.staffId)], status: 'approved', source: 'block_request_approved', requestId, createdAt: now, createdBy: r.requestedBy || null, approvedBy: me.staffId,
       ...Object.fromEntries(keep.map((k) => [k, r[k]])) });
   }
   b.update(ref, { status: approve ? 'approved' : 'denied', approvedBy: me.staffId, approvedByName: me.name, resolvedAt: now, managerNote: msgNote || null,

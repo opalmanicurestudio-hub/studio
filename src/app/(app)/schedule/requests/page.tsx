@@ -208,6 +208,14 @@ export default function ScheduleRequestsPage() {
     if (!firestore || !tenantId || !selected) return;
     setIsProcessing(true);
     try {
+      if (selected.type === 'calendar_block') {
+        // Block time: decided on the server too, which tells them in the same words as a yes.
+        const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
+        const r = await fetch('/api/shifts/request', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, action: 'decide', requestId: selected.id, approve: false, note: managerNote }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'No connection. Try again.' }));
+        if (!r.ok) { toast({ variant: 'destructive', title: 'Not saved', description: r.error || 'That didn’t work.' }); return; }
+        toast({ title: 'Declined', description: 'They’ve been told, and the time stays open.' });
+        setSelected(null); setManagerNote(''); return;
+      }
       const batch = writeBatch(firestore);
       const now = new Date().toISOString();
       batch.update(doc(firestore, `tenants/${tenantId}/shiftRequests`, selected.id), {

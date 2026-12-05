@@ -1,0 +1,48 @@
+// src/app/api/life/route.ts — FAMILY CALENDARS (canvas PL-09), for the person signed in with their own account.
+//   { tenantId, action: 'calendar.preview', url }                 what a link has, keeping nothing
+//   { tenantId, action: 'calendar.add', name, personId, kind, hold, driveThere, driveBack, url }
+//   { tenantId, action: 'calendar.update', calendarId, name?, personId?, kind?, hold?, driveThere?, driveBack? }
+//   { tenantId, action: 'calendar.remove', calendarId }
+//   { tenantId, action: 'calendar.refresh', calendarId? }       one calendar, or all of yours
+//   { tenantId, action: 'person.save', id?, name, tone }
+//   { tenantId, action: 'person.remove', id }
+// The staff portal's shared sign-in can't keep family plans: they're kept under the person's own account.
+import { NextRequest, NextResponse } from 'next/server';
+import { getAdminDb, getAdminAuth } from '@/lib/firebase-admin';
+import { requestActor } from '@/lib/request-actor';
+import { limitByKey } from '@/lib/rate-limit';
+import { previewCalendar, addCalendar, updateCalendar, removeCalendar, refreshCalendar, refreshMine, savePerson, removePerson } from '@/lib/life-server';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+export async function POST(req: NextRequest) {
+  const b: any = await req.json().catch(() => ({}));
+  const tenantId = String(b.tenantId || '').slice(0, 80);
+  if (!tenantId) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
+  const db = getAdminDb();
+  const who = await requestActor(db, req.headers.get('authorization'), tenantId);
+  if (!who.ok) return NextResponse.json({ ok: false, error: who.error }, { status: who.status });
+  if (who.actor.portal) return NextResponse.json({ ok: false, error: 'Family calendars need your own sign-in, not the shared team sign-in.' }, { status: 403 });
+  let uid = '';
+  try { uid = (await getAdminAuth().verifyIdToken(String(req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim())).uid; } catch { return NextResponse.json({ ok: false, error: 'Please sign in again.' }, { status: 401 }); }
+  const action = String(b.action || '');
+  // Reading a pasted link is the one thing here that reaches outside: a few an hour is plenty for a person.
+  if (action === 'calendar.preview' || action === 'calendar.add' || action === 'calendar.refresh') {
+    const limited = await limitByKey('life_read', uid, action === 'calendar.refresh' ? 60 : 30, 'That’s a lot of calendar reads. Try again in a little while.');
+    if (limited) return limited;
+  }
+  const id = (v: unknown) => { const s = String(v || ''); return /^[A-Za-z0-9_-]{1,64}$/.test(s) ? s : ''; };
+  const r = action === 'calendar.preview' ? await previewCalendar(db, tenantId, who.actor, String(b.url || '').slice(0, 2000))
+    : action === 'calendar.add' ? await addCalendar(db, uid, tenantId, who.actor, { name: b.name, personId: b.personId, kind: b.kind, hold: b.hold !== false, driveThere: b.driveThere, driveBack: b.driveBack, url: String(b.url || '').slice(0, 2000) })
+    : action === 'calendar.update' ? await updateCalendar(db, uid, who.actor, id(b.calendarId), { ...(b.name !== undefined ? { name: b.name } : {}), ...(b.personId !== undefined ? { personId: b.personId } : {}), ...(b.kind !== undefined ? { kind: b.kind } : {}), ...(b.hold !== undefined ? { hold: b.hold === true } : {}), ...(b.driveThere !== undefined ? { driveThere: b.driveThere } : {}), ...(b.driveBack !== undefined ? { driveBack: b.driveBack } : {}) })
+    : action === 'calendar.remove' ? await removeCalendar(db, uid, id(b.calendarId))
+    : action === 'calendar.refresh' ? (b.calendarId && !id(b.calendarId) ? { ok: false as const, error: 'That calendar isn’t here anymore.' } : await refreshAll(db, uid, id(b.calendarId)))
+    : action === 'person.save' ? await savePerson(db, uid, { id: b.id ? id(b.id) : undefined, name: b.name, tone: b.tone })
+    : action === 'person.remove' ? await removePerson(db, uid, who.actor, id(b.id))
+    : { ok: false as const, error: 'Unknown action.' };
+  return NextResponse.json(r, { status: r.ok ? 200 : 400 });
+}
+
+async function refreshAll(db: any, uid: string, calendarId: string) {
+  return calendarId ? refreshCalendar(db, uid, calendarId) : refreshMine(db, uid, { budgetMs: 40000 });
+}

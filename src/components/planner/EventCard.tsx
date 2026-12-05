@@ -42,7 +42,9 @@ export function EventCard({ event, transactions, onChecklistItemToggle, onEditEv
   const isMobile = useIsMobile();
   const { can } = useTenant();
   // Someone who can't manage bookings sees a block's page but can't change it (the editor opens locked for them).
-  const canChange = !blockedOf(event) || can('bookings.manage');
+  // A family hold (lib/life): "Away" until they're back. It follows their own calendar, so it isn't changed here.
+  const family = (event as any).source === 'family_calendar';
+  const canChange = !family && (!blockedOf(event) || can('bookings.manage'));
   const seeMoney = can('money.view');
   const blocked = event.type === 'blocked';
   const pending = event.status === 'pending';
@@ -52,7 +54,8 @@ export function EventCard({ event, transactions, onChecklistItemToggle, onEditEv
   const Icon = blocked ? PauseCircle : personal ? User : Flag;
   const reason = blockReasonLabel((event as any).blockReason);
   const when = (event as any).allDay ? 'All day' : span(start, end);
-  const sub = blocked ? (pending ? 'Waiting for a yes' : 'Nobody can book this') : [when, event.location].filter(Boolean).join(', ');
+  const backAt = (event as any).allDay ? 'Away all day' : `Back at ${format(end, 'h:mm a')}`;
+  const sub = blocked ? (pending ? 'Waiting for a yes' : family ? backAt : 'Nobody can book this') : [when, event.location].filter(Boolean).join(', ');
   const spent = transactions.reduce((n, t) => n + (Number(t.amount) || 0), 0);
   const seriesCount = Number((event as any).seriesCount) || 0;
 
@@ -79,7 +82,7 @@ export function EventCard({ event, transactions, onChecklistItemToggle, onEditEv
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5 text-[var(--ink,#16171a)]">
           {blocked && <p className="rounded-2xl bg-[var(--soft,#f5f5f7)] px-4 py-3 text-[14px] leading-relaxed">
-            {pending ? 'Waiting for a manager’s yes. The time stays bookable until they answer.' : 'Nobody can book this time, online or at the desk.'}</p>}
+            {pending ? 'Waiting for a manager’s yes. The time stays bookable until they answer.' : family ? `${backAt}. Nobody can book this time, online or at the desk. It comes from their own calendar, so it moves when theirs does.` : 'Nobody can book this time, online or at the desk.'}</p>}
           {(event.location || seriesCount > 1 || (blocked && reason && reason !== event.title)) && <div className="divide-y divide-[var(--line,#ececee)] rounded-2xl border border-[var(--line,#ececee)] px-4">
             {blocked && reason && reason !== event.title && <p className="flex min-h-12 items-center gap-3 text-[15px]"><PauseCircle className="h-4 w-4 text-[var(--muted,#6d7075)]" aria-hidden="true" />{reason}</p>}
             {event.location && <p className="flex min-h-12 items-center gap-3 text-[15px]"><MapPin className="h-4 w-4 text-[var(--muted,#6d7075)]" aria-hidden="true" />{event.location}</p>}
@@ -105,10 +108,10 @@ export function EventCard({ event, transactions, onChecklistItemToggle, onEditEv
           </section>}
         </div>
 
-        <SheetFooter className="flex-shrink-0 border-t border-[var(--line,#ececee)] px-5 py-4">
+        {!family && <SheetFooter className="flex-shrink-0 border-t border-[var(--line,#ececee)] px-5 py-4">
           <button type="button" onClick={() => { setOpen(false); setTimeout(() => onEditEvent(event), 150); }}
             className="h-[50px] w-full rounded-full border border-[var(--line,#ececee)] text-[15px] font-semibold text-[var(--ink,#16171a)]">{!canChange ? 'See details' : blocked ? 'Change it, or open the time back up' : 'Change'}</button>
-        </SheetFooter>
+        </SheetFooter>}
       </SheetContent>
     </Sheet>
   );

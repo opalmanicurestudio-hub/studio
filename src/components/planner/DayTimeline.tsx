@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { AppointmentCard } from '@/components/planner/AppointmentCard';
 import { delayChain, delaySettings } from '@/lib/delay';
 import { EventCard } from '@/components/planner/EventCard';
+import { FamilyPlanBlock } from '@/components/planner/FamilyPlanCard';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Building, HardHat, Lock, Users, Landmark, Briefcase, Eye, DollarSign, Link2, ChevronsUpDown, Phone, MessageSquare } from 'lucide-react';
@@ -110,6 +111,7 @@ export const DayTimeline = ({
     startHour = null,    // a person's "start my day at" (earlier visits still show)
     colourBy = 'state',  // 'state' | 'provider'
     tenant = null,       // for the business's delay margin
+    onOpenFamily,        // (item) — a family plan of yours, opened (canvas PL-09)
 }: any) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const safeColumns = columns || [];
@@ -133,7 +135,7 @@ export const DayTimeline = ({
         if (itemsByColumn) {
             for (const items of Array.from(itemsByColumn.values()) as any[]) {
                 for (const it of (items || [])) {
-                    if (!it) continue;
+                    if (!it || (it.itemType === 'life' && it.allDay)) continue;   // an all-day family plan sits at the top, whatever the hours
                     consider(it.startTime || it.dueDate, false);
                     consider(it.endTime || it.startTime || it.dueDate, true);
                 }
@@ -693,6 +695,15 @@ export const DayTimeline = ({
                             ))}
                             {(positionedItemsByColumn.get(column.id) || []).map(item => {
                                 if (item.itemType === 'bill') return renderBill(item);
+                                if (item.itemType === 'life') {
+                                    // A family plan of yours: drive time and Leave by before it; all day, a band at the top.
+                                    const dayStart = setHours(startOfDay(date), START_HOUR);
+                                    const st = safeDate(item.startTime); const en = safeDate(item.endTime);
+                                    const style = item.allDay
+                                        ? { top: '2px', height: '30px', width: `calc(${item.layout.width} - 0.5rem)`, left: item.layout.left }
+                                        : { top: `${differenceInMinutes(st, dayStart) * PX_PER_MIN}px`, height: `${Math.max(26, differenceInMinutes(en, st) * PX_PER_MIN)}px`, width: `calc(${item.layout.width} - 0.5rem)`, left: item.layout.left };
+                                    return <FamilyPlanBlock key={item.id} item={item} pxPerMin={PX_PER_MIN} style={style} onOpen={() => onOpenFamily?.(item)} />;
+                                }
                                 if (item.itemType === 'block') {
                                     const startTime = safeDate(item.startTime);
                                     const endTime = safeDate(item.endTime);

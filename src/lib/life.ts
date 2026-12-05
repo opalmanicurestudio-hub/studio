@@ -1,0 +1,169 @@
+// src/lib/life.ts — YOUR LIFE ON THE SAME CALENDAR (canvas PL-09): the people in it, the calendars that keep their
+// plans up to date, and what a plan does to your booking time. Plain functions, the same on the server and the phone.
+//
+//   • People: the children and others whose plans you keep ("Maya", "Leo"). You are always there as "me".
+//   • Calendars: a link from a team, league or school app, read again on its own, so a coach's change arrives by itself.
+//   • Plans: each game, practice or day off, kept under your own account where only you can read it.
+//   • Holding time: a calendar can hold your booking time, with drive time before and after. Your team sees "Away" and
+//     when you're back; clients just see fewer times. What it is stays yours.
+import { zonedInstant, type ScheduleRow } from '@/lib/event-schedule';
+
+export type LifeTone = 'green' | 'blue' | 'amber' | 'soft';
+export const LIFE_TONES: LifeTone[] = ['green', 'blue', 'amber', 'soft'];
+export type LifePerson = { id: string; name: string; tone: LifeTone; order: number };
+export const ME = 'me';
+
+export type LifeCalendarKind = 'team' | 'school' | 'other';
+export type LifeCalendar = {
+  id: string; name: string;
+  /** Whose plans these are: a person's id, or "me". */
+  personId: string;
+  kind: LifeCalendarKind;
+  /** Holds your booking time (an all-day plan holds the whole day; from a school, only days off and early pickups). */
+  hold: boolean;
+  driveThere: number; driveBack: number;
+  /** The business whose calendar the time is held on, the team member it's held for, and that business's clock. */
+  tenantId: string; staffId: string; zone: string;
+  status: 'new' | 'ok' | 'error';
+  lastReadAt?: string; lastError?: string;
+  /** Plans found on the last read. */
+  found?: number;
+  createdAt: string;
+};
+export type LifePlan = {
+  id: string; calendarId: string; personId: string;
+  /** The business whose calendar it holds time on (a person on two teams sees their plans in both; only this one holds). */
+  tenantId?: string;
+  title: string; location: string;
+  /** yyyy-MM-dd on the business's clock. */
+  date: string; allDay: boolean;
+  /** Instants, as ISO strings. */
+  start: string; end: string;
+  holds: boolean;
+  /** When the held time starts and ends (drive time included), and when to leave. */
+  holdStart?: string; holdEnd?: string; leaveBy?: string;
+  /** The last change the calendar made to it, for the "plans changed" note. */
+  changed?: { at: string; was: { start: string; end: string; location: string } };
+  updatedAt: string;
+};
+
+export const MAX_DRIVE = 180;
+export const clampDrive = (n: unknown) => Math.max(0, Math.min(MAX_DRIVE, Math.round(Number(n) || 0)));
+
+/** A school calendar's day off or early pickup, which holds the whole day. Picture day and the like don't. */
+export function schoolDayOff(title: string): boolean {
+  return /\b(no school|no classes|day off|days off|holiday|break|closed|closure|teacher|in-?service|professional development|pd day|snow|weather|recess|vacation|staff development|early (dismissal|release|out|pickup|pick-up)|half day|minimum day|non-?attendance|records day|conference)/i.test(String(title || ''));
+}
+
+/** A short, stable id from text (two 32-bit hashes, base 36): the same game always gets the same id. */
+export function stableId(text: string): string {
+  let a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0; b ^= b >>> 13;
+  }
+  return (a >>> 0).toString(36).padStart(7, '0') + (b >>> 0).toString(36).padStart(7, '0');
+}
+
+/** The plan's id: the calendar's own identity for the game when it has one (so a moved game is the same plan), or else
+ *  its name and day. */
+export const planIdFor = (calendarId: string, row: Pick<ScheduleRow, 'date' | 'label'> & { key?: string }) =>
+  `p${stableId(`${calendarId}|${row.key || `${row.label}|${row.date}`}`)}`;
+
+const at = (date: string, hm: string, zone: string): Date => {
+  const [y, mo, d] = date.split('-').map(Number); const [h, mi] = hm.split(':').map(Number);
+  return zonedInstant(y, mo, d, h, mi, zone) || new Date(Date.UTC(y, mo - 1, d, h, mi));
+};
+
+/** Whether this plan holds your time, and the held stretch: drive there before it, drive back after it. */
+export function holdFor(p: { title: string; allDay: boolean; date: string; start: string; end: string }, cal: Pick<LifeCalendar, 'hold' | 'kind' | 'driveThere' | 'driveBack' | 'zone'>):
+  { holds: false } | { holds: true; holdStart: string; holdEnd: string; leaveBy?: string } {
+  if (!cal.hold) return { holds: false };
+  if (cal.kind === 'school' && !schoolDayOff(p.title)) return { holds: false };
+  if (p.allDay) return { holds: true, holdStart: at(p.date, '00:00', cal.zone).toISOString(), holdEnd: at(p.date, '23:59', cal.zone).toISOString() };
+  const s = Date.parse(p.start); const e = Date.parse(p.end);
+  const there = clampDrive(cal.driveThere) * 60000; const back = clampDrive(cal.driveBack) * 60000;
+  return { holds: true, holdStart: new Date(s - there).toISOString(), holdEnd: new Date(e + back).toISOString(), ...(there ? { leaveBy: new Date(s - there).toISOString() } : {}) };
+}
+
+/** The plans a calendar's rows make (rows read on the business's clock). */
+export function plansFromRows(rows: (ScheduleRow & { key?: string })[], cal: LifeCalendar, nowIso: string): LifePlan[] {
+  const seen = new Set<string>(); const out: LifePlan[] = [];
+  for (const r of rows) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date || ''))) continue;
+    const id = planIdFor(cal.id, r); if (seen.has(id)) continue; seen.add(id);
+    const allDay = !!r.allDay || !r.start;
+    const start = allDay ? at(r.date, '00:00', cal.zone) : at(r.date, r.start!, cal.zone);
+    let end = allDay ? at(r.date, '23:59', cal.zone) : r.end ? at(r.date, r.end, cal.zone) : new Date(start.getTime() + 60 * 60000);
+    if (end.getTime() <= start.getTime()) end = new Date(start.getTime() + 60 * 60000);
+    const base = { title: String(r.label || cal.name).slice(0, 140), allDay, date: r.date, start: start.toISOString(), end: end.toISOString() };
+    const h = holdFor(base, cal);
+    out.push({ id, calendarId: cal.id, personId: cal.personId, tenantId: cal.tenantId, ...base, location: String(r.location || '').slice(0, 200),
+      holds: h.holds, ...(h.holds ? { holdStart: h.holdStart, holdEnd: h.holdEnd, ...(h.leaveBy ? { leaveBy: h.leaveBy } : {}) } : {}), updatedAt: nowIso });
+  }
+  return out;
+}
+
+export type PlanDiff = {
+  /** New plans, and plans the calendar changed (with what they were). */
+  put: LifePlan[];
+  /** Plans the calendar no longer has, from today on (past ones stay until they age out). */
+  remove: string[];
+  /** The changes worth telling you about: a time or place that moved. */
+  moved: { plan: LifePlan; was: { start: string; end: string; location: string } }[];
+};
+
+/** What changed between the plans kept and a fresh read. Past plans aren't touched; ones over two weeks old go. */
+export function diffPlans(kept: LifePlan[], fresh: LifePlan[], o: { today: string; nowIso: string }): PlanDiff {
+  const old = new Map(kept.map((p) => [p.id, p]));
+  const put: LifePlan[] = []; const moved: PlanDiff['moved'] = []; const remove: string[] = [];
+  const freshIds = new Set(fresh.map((p) => p.id));
+  for (const p of fresh) {
+    const was = old.get(p.id);
+    if (!was) { put.push(p); continue; }
+    const timeMoved = was.start !== p.start || was.end !== p.end;
+    const placeMoved = (was.location || '') !== (p.location || '');
+    const other = was.title !== p.title || was.holds !== p.holds || was.holdStart !== p.holdStart || was.holdEnd !== p.holdEnd || was.allDay !== p.allDay || was.personId !== p.personId || was.tenantId !== p.tenantId;
+    if (!timeMoved && !placeMoved && !other) continue;
+    const change = timeMoved || placeMoved ? { at: o.nowIso, was: { start: was.start, end: was.end, location: was.location || '' } } : was.changed;
+    const next = { ...p, ...(change ? { changed: change } : {}) };
+    put.push(next);
+    if ((timeMoved || placeMoved) && p.date >= o.today) moved.push({ plan: next, was: { start: was.start, end: was.end, location: was.location || '' } });
+  }
+  const cutoff = shiftDay(o.today, -14);
+  for (const p of kept) {
+    if (freshIds.has(p.id)) continue;
+    if (p.date >= o.today || p.date < cutoff) remove.push(p.id);
+  }
+  return { put, remove, moved };
+}
+
+export function shiftDay(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** The day on a clock, as yyyy-MM-dd. */
+export function ymdIn(when: Date, zone: string): string {
+  try {
+    const p = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(when);
+    const get = (t: string) => p.find((x) => x.type === t)?.value || '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch { return when.toISOString().slice(0, 10); }
+}
+
+/** The block your team sees for a held plan: "Away", nothing else about it. One per plan, under a fixed id, so reading
+ *  the calendar again moves or removes it instead of adding another. */
+export const awayBlockId = (uid: string, planId: string) => `life_${stableId(uid)}_${planId}`;
+export function awayBlockDoc(plan: LifePlan, cal: LifeCalendar, ctx: { uid: string; nowIso: string }): Record<string, any> | null {
+  if (!plan.holds || !plan.holdStart || !plan.holdEnd) return null;
+  return {
+    id: awayBlockId(ctx.uid, plan.id), tenantId: cal.tenantId,
+    title: 'Away', type: 'blocked', blockType: 'personal',
+    startTime: plan.holdStart, endTime: plan.holdEnd, allDay: plan.allDay,
+    notes: '', location: '', checklist: [], staffIds: [cal.staffId],
+    source: 'family_calendar', lifeOwner: ctx.uid,
+    createdAt: ctx.nowIso, createdBy: ctx.uid,
+  };
+}

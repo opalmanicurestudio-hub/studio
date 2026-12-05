@@ -49,16 +49,29 @@ export function DayList({ date, appointments, clients, services, staff, provider
     // Blocked time (a lease or renter hold, or a block on the calendar) is grey and says nobody can book it; an event is
     // blue with what kind it is and where (canvas PL-08).
     const x = r.x; const block = x.itemType === 'block' || x.type === 'blocked'; const who = x.staffId ? staff.find((s) => s.id === x.staffId)?.name : '';
+    // A family plan of yours (canvas PL-09): green, with who it's for, and when to leave.
+    if (x.itemType === 'life') {
+      const cls = 'flex min-h-[58px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left'; const st = i ? { borderTop: '1px solid var(--line, #ececee)' } : undefined;
+      const body = <>
+        <span className="w-[58px] shrink-0 text-[14px] font-semibold tabular-nums">{x.allDay ? 'All day' : format(safe(x.start), 'h:mm')}</span>
+        <span className="w-1 shrink-0 self-stretch rounded-full bg-[#1f7a4d] dark:bg-[#7fd1a5]" />
+        <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+          <span className="truncate text-[15px] font-semibold">{x.title}</span>
+          <span className="truncate text-[13px] text-[#1f7a4d] dark:text-[#7fd1a5]">{[x.personName, x.allDay ? '' : timeSpan(safe(x.start), safe(x.end)), x.leaveBy ? `leave by ${format(safe(x.leaveBy), 'h:mm a')}` : x.location].filter(Boolean).join(', ') || 'Family'}</span>
+        </span></>;
+      return onOpenExtra ? <button key={`x-${x.id}`} type="button" onClick={() => onOpenExtra(x)} className={cls} style={st}>{body}</button> : <div key={`x-${x.id}`} className={cls} style={st}>{body}</div>;
+    }
     const inner = <>
       <span className="w-[58px] shrink-0 text-[14px] font-semibold tabular-nums">{format(r.at, 'h:mm')}</span>
       <span className="w-1 shrink-0 self-stretch rounded-full" style={{ background: block ? 'var(--line, #ececee)' : 'var(--info-ink, #3d5a99)' }} />
       <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <span className="truncate text-[15px] font-semibold">{block ? x.label || x.title || x.reason || 'Blocked' : x.title || x.name || 'Event'}</span>
-        <span className="truncate text-[13px]" style={block && x.status === 'pending' ? { color: 'var(--warn, #b45309)' } : plannerMuted}>{block ? (x.status === 'pending' ? 'Waiting for a yes' : `Nobody can book this${who ? `, ${first(who)}` : ''}`) : [x.type === 'personal' ? 'Personal' : x.type === 'business' ? 'Business event' : 'Event', x.location].filter(Boolean).join(', ')}</span>
+        <span className="truncate text-[13px]" style={block && x.status === 'pending' ? { color: 'var(--warn, #b45309)' } : plannerMuted}>{block ? (x.status === 'pending' ? 'Waiting for a yes' : x.source === 'family_calendar' ? (x.allDay ? 'Away all day' : `Back at ${format(safe(x.endTime), 'h:mm a')}`) : `Nobody can book this${who ? `, ${first(who)}` : ''}`) : [x.type === 'personal' ? 'Personal' : x.type === 'business' ? 'Business event' : 'Event', x.location].filter(Boolean).join(', ')}</span>
       </span></>;
     const cls = 'flex min-h-[58px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left'; const st = i ? { borderTop: '1px solid var(--line, #ececee)' } : undefined;
     // A lease or renter hold isn't the planner's to change; a block put on the calendar opens like an event.
-    const inert = x.itemType === 'block' || !onOpenExtra;
+    // A family hold follows the person's own calendar, so it opens nothing here either.
+    const inert = x.itemType === 'block' || x.source === 'family_calendar' || !onOpenExtra;
     return inert ? <div key={`x-${x.id}`} className={cls} style={st}>{inner}</div>
       : <button key={`x-${x.id}`} type="button" onClick={() => onOpenExtra!(x)} className={cls} style={st}>{inner}</button>;
   };

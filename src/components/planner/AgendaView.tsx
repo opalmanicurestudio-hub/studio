@@ -68,9 +68,13 @@ export function useDayRows({ date, appointments, staff, providerFilter, extras =
     if (withGaps) for (const s of staff) { if (providerFilter !== 'all' && s.id !== providerFilter) continue; const d = s.availability?.week?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) continue;
       const toMin = (t: string) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); }; const start = toMin(d.start), end = toMin(d.end); const d0 = startOfDay(date);
       // Blocked time is taken too (a break, an errand), and a day off has nothing open, as the week counts it (openTimes).
-      const theirBlocks = extras.filter((x: any) => x.itemType === 'block' && (!x.staffId || x.staffId === s.id));
+      // So is anything on the planner that booking counts as taken (a block like Lunch, a staff meeting, a personal
+      // event; for everyone when nobody is picked), and a family plan of yours that holds your time (with drive time).
+      const theirBlocks = extras.filter((x: any) => (x.itemType === 'block' && (!x.staffId || x.staffId === s.id))
+        || (x.itemType === 'event' && ['blocked', 'business', 'personal'].includes(x.type) && x.status !== 'pending' && (!(x.staffIds || []).length || (x.staffIds || []).includes('all') || (x.staffIds || []).includes(s.id)))
+        || (x.itemType === 'life' && x.holds && x.staffId === s.id));
       if (theirBlocks.some((x: any) => x.allDay)) continue;
-      const blockSpans = theirBlocks.map((x: any) => { try { const a0 = safe(x.startTime || x.date); const b0 = x.endTime ? safe(x.endTime) : new Date(a0.getTime() + (Number(x.durationMin) || 60) * 60000); return [differenceInMinutes(a0, d0), differenceInMinutes(b0, d0)]; } catch { return null; } }).filter((x: any) => x && !isNaN(x[0]) && !isNaN(x[1])) as number[][];
+      const blockSpans = theirBlocks.map((x: any) => { try { const a0 = safe(x.holdStart || x.startTime || x.date); const b0 = x.holdEnd || x.endTime ? safe(x.holdEnd || x.endTime) : new Date(a0.getTime() + (Number(x.durationMin) || 60) * 60000); return [differenceInMinutes(a0, d0), differenceInMinutes(b0, d0)]; } catch { return null; } }).filter((x: any) => x && !isNaN(x[0]) && !isNaN(x[1])) as number[][];
       const busy = [...appointments.filter((a) => a.staffId === s.id && !['cancelled', 'declined'].includes(String(a.status))).map((a) => [differenceInMinutes(safe(a.startTime), d0), differenceInMinutes(safe(a.endTime), d0)]), ...blockSpans].sort((x, y) => x[0] - y[0]);
       let cursor = Math.max(start, isToday(date) ? Math.ceil(differenceInMinutes(new Date(), d0) / 5) * 5 : start);
       const push = (a: number, b: number) => gaps.push({ kind: 'gap', at: new Date(d0.getTime() + a * 60000), minutes: b - a, staff: s });

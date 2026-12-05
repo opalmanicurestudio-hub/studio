@@ -1195,6 +1195,14 @@ service cloud.firestore {
     match /users/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
+    // FAMILY CALENDARS (lib/life-server, canvas PL-09): the people in your life, the calendars you linked and their plans.
+    // Yours alone to read, with your own sign-in (never the team's shared portal sign-in, never a teammate or the
+    // business); only the server writes them, so a plan and the "Away" block it holds always match. The pasted link
+    // itself is kept server only (tenants/{t}/private).
+    match /users/{userId}/{lifeCol}/{docId} {
+      allow read: if isSignedIn() && request.auth.uid == userId && lifeCol in ['lifePeople', 'lifeCalendars', 'lifePlans'];
+      allow write: if false;
+    }
     match /staffDirectory/{userId} {
       allow get: if isSignedIn() && request.auth.uid == userId;
       allow list, write: if false;

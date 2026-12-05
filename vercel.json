@@ -91,6 +91,10 @@
     {
       "path": "/api/cron/store-low",
       "schedule": "35 * * * *"
+    },
+    {
+      "path": "/api/cron/family-calendars",
+      "schedule": "20 * * * *"
     }
   ]
 }
