@@ -125,7 +125,7 @@ export function NeedsYouLine({ requests, others, onOpen }: { requests: number; o
     </button>);
 }
 
-/** Now · Day · + · Week · More. */
+/** Now, Day, +, Week, More. */
 export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge }: { view: PhoneView; onView: (v: PhoneView) => void; onBook: () => void; onMore: () => void; moreBadge: number }) {
   const tab = (v: PhoneView | 'more', label: string, on: boolean, click: () => void, icon: React.ReactNode) => (
     <button key={label} type="button" onClick={click} aria-current={on ? 'page' : undefined} className="relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold" style={{ color: on ? 'var(--ink, #16171a)' : 'var(--muted, #6d7075)' }}>
@@ -169,10 +169,10 @@ export function MoreSheet({ onClose, requests, onOpenVisit, onApprove, onDecline
   return (
     <Sheet label="More" onClose={onClose}>
       {total > 0 && <section aria-label="Needs you" className="mb-2">
-        <p className="px-4 pb-1 text-[13px] font-semibold" style={{ color: AMBER }}>Needs you · {total}</p>
+        <p className="px-4 pb-1 text-[13px] font-semibold" style={{ color: AMBER }}>Needs you, {total}</p>
         {requests.map((a) => (<div key={a.id} className="mx-2 border-t px-2 py-3" style={{ borderColor: 'var(--line, #ececee)' }}>
           <button type="button" onClick={() => { onClose(); onOpenVisit(a); }} className="block w-full text-left text-[15px]"><b className="font-semibold">{a.clientName || 'A client'}</b> asked to book<br />
-            <span className="text-[13px]" style={muted}>{a.serviceName || 'Service'} · {isToday(safe(a.startTime)) ? 'Today' : format(safe(a.startTime), 'EEE d MMM')} {format(safe(a.startTime), 'h:mm')}{prov(a) ? ` · ${prov(a)}` : ''}</span></button>
+            <span className="text-[13px]" style={muted}>{a.serviceName || 'Service'}, {isToday(safe(a.startTime)) ? 'today' : format(safe(a.startTime), 'EEE, MMM d')} at {format(safe(a.startTime), 'h:mm a')}{prov(a) ? `, with ${prov(a)}` : ''}</span></button>
           {declining === a.id
             ? <div className="mt-2 flex gap-2"><button type="button" onClick={() => { setDeclining(null); onDecline?.(a); }} className="h-11 flex-1 rounded-full text-[14px] font-semibold text-white" style={{ background: '#b42318' }}>Yes, decline</button><button type="button" onClick={() => setDeclining(null)} className="h-11 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Keep it</button></div>
             : <div className="mt-2 flex gap-2">{onApprove && <button type="button" onClick={() => onApprove(a)} className="h-11 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' }}>Accept</button>}{onDecline && canDecline && <button type="button" onClick={() => setDeclining(a.id)} className="h-11 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Decline</button>}</div>}

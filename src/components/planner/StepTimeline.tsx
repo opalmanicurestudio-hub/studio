@@ -12,6 +12,7 @@ import { useFirebase } from '@/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { logAuditClient } from '@/lib/audit-client';
+const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 
 const FILL: Record<string, string> = { setup: '#94a3b8', active: 'var(--accent, #0f172a)', processing: '#f59e0b', turnover: '#94a3b8' };
 const stripes = (c: string) => `repeating-linear-gradient(-45deg, ${c} 0 4px, color-mix(in srgb, ${c} 35%, transparent) 4px 8px)`;
@@ -37,27 +38,27 @@ export function StepTimeline({ service, appointment, extraMinutes = 0, tenantId,
   const save = async (patch: any, action: string, summary: string) => { if (!firestore || !tenantId || !appointment?.id) return; setBusy(true);
     try { await updateDoc(doc(firestore, 'tenants', tenantId, 'appointments', appointment.id), { ...patch, timingUpdatedAt: new Date().toISOString() });
       void logAuditClient(firestore, tenantId, { action, targetType: 'appointment', targetId: appointment.id, actor: { type: 'user', id: getAuth().currentUser?.uid, name: who() }, summary }); } catch { /* shown as unchanged */ } setBusy(false); };
-  const nextStep = () => nextIdx !== undefined && save({ [`stepStarts.${nextIdx}`]: new Date().toISOString() }, 'visit.step', `${appointment?.clientName || 'Visit'}: ${lt.steps[nextIdx].label} started${cur && cur.over ? ` (${cur.label} ran ${Math.round((now - cur.fromMs) / 60000) - cur.minutes - cur.extra} min over)` : ''}`);
-  const more = (m: number) => cur && save({ [`stepExtra.${lt.index}`]: (cur.extra || 0) + m }, 'visit.more_time', `${appointment?.clientName || 'Visit'}: ${cur.label} needs ${m} more min`);
-  const red = '#b42318';
+  const nextStep = () => nextIdx !== undefined && save({ [`stepStarts.${nextIdx}`]: new Date().toISOString() }, 'visit.step', `${appointment?.clientName || 'Visit'}: ${lt.steps[nextIdx].label} started${cur && cur.over ? ` (${cur.label} ran ${mins(Math.round((now - cur.fromMs) / 60000) - cur.minutes - cur.extra)} over)` : ''}`);
+  const more = (m: number) => cur && save({ [`stepExtra.${lt.index}`]: (cur.extra || 0) + m }, 'visit.more_time', `${appointment?.clientName || 'Visit'}: ${cur.label} needs ${mins(m)} more`);
+  const red = 'var(--warn-ink, #b45309)';
   return (
     <section aria-label="Steps of this visit" className="rounded-2xl border bg-card p-4">
       <style>{`@keyframes cfStepPulse{0%,100%{opacity:1}50%{opacity:.55}}@media (prefers-reduced-motion: reduce){.cf-step-now{animation:none!important}.cf-step-marker{transition:none!important}}`}</style>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3">
         <p className="text-[13px] font-semibold">Steps</p>
         <p className="text-[13px] text-muted-foreground" role="status">
-          {cur ? <><b className="text-foreground">Now: {cur.label}</b> · {cur.over ? <b style={{ color: red }}>{Math.max(1, Math.round((now - cur.fromMs) / 60000) - cur.minutes - cur.extra)} min over</b> : `${lt.leftMin} min left`}{cur.kind === 'processing' && !cur.providerNeeded ? ' · provider is free' : ''}</>
-            : done ? 'Finished' : lt.state === 'after' && live ? 'All steps done' : `${Math.round(total / 60000)} min in all`}
+          {cur ? <><b className="text-foreground">Now: {cur.label}</b>, {cur.over ? <b style={{ color: red }}>{mins(Math.max(1, Math.round((now - cur.fromMs) / 60000) - cur.minutes - cur.extra))} over</b> : `${mins(lt.leftMin)} left`}{cur.kind === 'processing' && !cur.providerNeeded ? '. The provider is free.' : ''}</>
+            : done ? 'Finished' : lt.state === 'after' && live ? 'All steps done' : `${mins(Math.round(total / 60000))} in all`}
         </p>
       </div>
       {!done && shifted && (live || late > 0) && <p className="mb-2 rounded-xl px-3 py-2 text-[13px]" style={{ background: late > 0 ? 'color-mix(in srgb, #b42318 9%, transparent)' : 'color-mix(in srgb, #1f6b3a 9%, transparent)', color: late > 0 ? red : '#1f6b3a' }}>
-        <b>{late > 0 ? `Running ${late} min behind` : `${-late} min ahead`}</b> · client finishes about {clock(lt.clientEndMs)} (booked {clock(lt.plannedClientEndMs)}) · free again {clock(lt.freeMs)}
-        {next && nextLate > 0 && <><br />Next: {next.clientName || 'the next client'} at {clock(next.startMs)} would start about {nextLate} min late.</>}
+        <b>{late > 0 ? `Running ${mins(late)} behind` : `${mins(-late)} ahead`}</b>. The client finishes about {clock(lt.clientEndMs)} (booked {clock(lt.plannedClientEndMs)}), free again {clock(lt.freeMs)}
+        {next && nextLate > 0 && <><br />Next: {next.clientName || 'the next client'} at {clock(next.startMs)} would start about {mins(nextLate)} late.</>}
       </p>}
       <div className="relative">
         <div className="flex h-5 w-full overflow-hidden rounded-full" style={{ background: 'hsl(var(--secondary))' }}>
           {lt.steps.map((s, i) => { const w = Math.max(0, s.toMs - s.fromMs); const planned = (s.minutes + s.extra) * 60000; const overW = s.over ? Math.max(0, w - planned) : 0;
-            return <div key={i} title={`${s.label} · ${s.minutes} min${s.extra ? ` + ${s.extra}` : ''}`} className={`flex ${cur === s ? 'cf-step-now' : ''}`} style={{ width: `${(w / total) * 100}%`, opacity: showMarker && i < lt.index ? 0.35 : 1, borderRight: i < lt.steps.length - 1 ? '2px solid hsl(var(--card))' : undefined, animation: cur === s ? 'cfStepPulse 2.4s ease-in-out infinite' : undefined }}>
+            return <div key={i} title={`${s.label}, ${mins(s.minutes)}${s.extra ? `, and ${s.extra} more` : ''}`} className={`flex ${cur === s ? 'cf-step-now' : ''}`} style={{ width: `${(w / total) * 100}%`, opacity: showMarker && i < lt.index ? 0.35 : 1, borderRight: i < lt.steps.length - 1 ? '2px solid hsl(var(--card))' : undefined, animation: cur === s ? 'cfStepPulse 2.4s ease-in-out infinite' : undefined }}>
               <div style={{ flex: `${w - overW} 0 0`, background: bg(s) }} />{overW > 0 && <div style={{ flex: `${overW} 0 0`, background: stripes(red) }} />}</div>; })}
         </div>
         {showMarker && <div aria-hidden className="cf-step-marker absolute -top-1 h-7 w-[3px] rounded-full bg-foreground" style={{ left: `calc(${lt.pct}% - 1px)`, transition: 'left 15s linear' }} />}
@@ -68,12 +69,12 @@ export function StepTimeline({ service, appointment, extraMinutes = 0, tenantId,
           <li key={i} className="flex flex-wrap items-center gap-x-2 text-[13px]" style={{ opacity: showMarker && i < lt.index ? 0.5 : 1 }}>
             <span aria-hidden className="h-3 w-3 shrink-0 rounded-sm" style={{ background: bg(s) }} />
             <span className={cur === s ? 'font-semibold' : ''}>{s.label}</span>
-            <span className="text-muted-foreground">{clock(s.fromMs)} – {clock(s.toMs)}{moved && <s className="ml-1 opacity-70">{clock(s.plannedFromMs)}</s>}{s.extra ? ` · +${s.extra} min` : ''}{s.kind === 'processing' && !s.providerNeeded ? ' · provider free' : s.kind === 'setup' ? ' · before the client' : s.kind === 'turnover' ? ' · after the client' : ''}</span>
+            <span className="text-muted-foreground">{clock(s.fromMs)} to {clock(s.toMs)}{moved && <s className="ml-1 opacity-70">{clock(s.plannedFromMs)}</s>}{s.extra ? `, ${mins(s.extra)} more` : ''}{s.kind === 'processing' && !s.providerNeeded ? ', provider free' : s.kind === 'setup' ? ', before the client' : s.kind === 'turnover' ? ', after the client' : ''}</span>
           </li>); })}
       </ol>
       {cur && tenantId && <div className="mt-3 flex flex-wrap gap-2">
         {nextIdx !== undefined && <button type="button" disabled={busy} onClick={nextStep} className="h-11 rounded-xl bg-foreground px-4 text-[14px] font-[700] text-background disabled:opacity-50">Next: {lt.steps[nextIdx].label}</button>}
-        {[5, 10].map((m) => <button key={m} type="button" disabled={busy} onClick={() => more(m)} className="h-11 rounded-xl border px-4 text-[14px] font-[600] disabled:opacity-50">+{m} min</button>)}
+        {[5, 10].map((m) => <button key={m} type="button" disabled={busy} onClick={() => more(m)} className="h-11 rounded-xl border px-4 text-[14px] font-[600] disabled:opacity-50">{m} more minutes</button>)}
       </div>}
     </section>);
 }
@@ -103,7 +104,7 @@ export function StepRibbon({ service, appointment, height = 8, pushedMin = 0 }: 
   const done = ['completed', 'cancelled', 'no_show', 'declined'].includes(String(appointment?.status));
   const live = !done && (String(appointment?.status) === 'servicing' || !!appointment?.actualStartTime);
   const lt = React.useMemo(() => (steps.length ? liveTiming(steps, appointment, now) : null), [steps, appointment, now]);
-  const red = '#b42318';
+  const red = 'var(--warn-ink, #b45309)';
   if (!steps.length || !lt) return <div aria-hidden className="w-full rounded-full" style={{ height, background: done ? '#d8d1c6' : '#17181a', opacity: done ? 0.6 : 1 }} />;
   const segs = lt.steps.filter((s) => s.kind !== 'setup');
   const over = live && lt.index >= 0 && lt.steps[lt.index].over ? Math.max(0, now - (lt.steps[lt.index].fromMs + (lt.steps[lt.index].minutes + lt.steps[lt.index].extra) * 60000)) / 60000 : 0;
@@ -127,7 +128,7 @@ export function useStepStatus(service: any, appointment: any): { text: string; t
   if (String(appointment?.status) !== 'servicing' || !steps.length) return null;
   const lt = liveTiming(steps, appointment, now); if (!lt || lt.index < 0) return null;
   const s = lt.steps[lt.index];
-  if (s.over) return { text: `${Math.max(1, Math.round((now - (s.fromMs + (s.minutes + s.extra) * 60000)) / 60000))} min over`, tone: 'red' };
+  if (s.over) return { text: `${mins(Math.max(1, Math.round((now - (s.fromMs + (s.minutes + s.extra) * 60000)) / 60000)))} over`, tone: 'red' };
   if (lt.state === 'after') return { text: 'All steps done', tone: 'ink' };
-  return { text: `${s.label} · ${lt.leftMin} min left`, tone: 'ink' };
+  return { text: `${s.label}, ${mins(lt.leftMin)} left`, tone: 'ink' };
 }

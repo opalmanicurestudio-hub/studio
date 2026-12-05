@@ -73,6 +73,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { computeServiceProfitability, classifyProfitability, type ProfitabilityTier } from '@/lib/service-cost';
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { useTenant } from '@/context/TenantContext';
+const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 
 const safeDate = (val: any): Date => {
     if (!val) return new Date();
@@ -215,7 +216,7 @@ export function AppointmentCard({
      *
      * Five meanings, four hues, scannable down a column at arm's length. */
     confirmed: { text: 'Booked', className: 'border-border border-l-primary text-foreground bg-card', bgClassName: 'bg-card', dotColor: 'bg-primary' },
-    servicing: { text: 'In service', className: 'border-primary/30 border-l-primary ring-2 sm:ring-4 ring-primary/10 text-primary bg-primary/[0.04]', bgClassName: 'bg-primary/5', dotColor: 'bg-primary' },
+    servicing: { text: 'In progress', className: 'border-primary/30 border-l-primary ring-2 sm:ring-4 ring-primary/10 text-primary bg-primary/[0.04]', bgClassName: 'bg-primary/5', dotColor: 'bg-primary' },
     completed: { text: 'Finished', className: 'border-border border-l-foreground/25 text-muted-foreground bg-muted/30', bgClassName: 'bg-muted/30', dotColor: 'bg-emerald-600' },
     cancelled: { text: 'Cancelled', className: 'border-border border-l-foreground/20 text-muted-foreground bg-muted/20 grayscale opacity-70', bgClassName: 'bg-muted/20', dotColor: 'bg-foreground/30' },
     deposit_pending: { text: 'Deposit due', className: 'border-amber-600/25 border-l-amber-600 text-amber-900 bg-amber-500/[0.05]', bgClassName: 'bg-amber-500/5', dotColor: 'bg-amber-600' },
@@ -322,21 +323,21 @@ export function AppointmentCard({
       const ops = opsStatus(appointment, new Date());
       if (ops.status === 'eta_overdue' || ops.status === 'decision_needed' || ops.status === 'arrived_payment_required') push('ops', 'alert', AlertTriangle, ops.label);
       else if ((appointment as any).studioAskedToMove) push('asked-move', 'alert', Clock, 'Asked to reschedule');
-      else if (appointment.checkInStatus === 'running_late') push('late', 'alert', Clock, estimatedArrival ? `Late · ~${estimatedArrival}` : `+${appointment.lateTimeMinutes}m`);
+      else if (appointment.checkInStatus === 'running_late') push('late', 'alert', Clock, estimatedArrival ? `Late, about ${estimatedArrival}` : `${mins(Number(appointment.lateTimeMinutes) || 0)} late`);
       if (appointment.checkInStatus === 'arrived') push('here', 'good', MapPin, 'Here');
-      if (appointment.checkInStatus === 'on_my_way') push('otw', 'info', Car, tripFresh ? `En route · ~${a0.clientTrip.etaMin} min` : 'En route');
+      if (appointment.checkInStatus === 'on_my_way') push('otw', 'info', Car, tripFresh ? `On the way, about ${mins(a0.clientTrip.etaMin)}` : 'On the way');
     }
     if (setupPending) push('prep', 'alert', AlertTriangle, 'Prep');
     if (profitTier === 'negative') push('cost', 'alert', TrendingDown, 'Below cost');
-    if (appointment.status === 'servicing') push('live', 'live', Sparkles, overMinutes > 0 ? `${overMinutes} min over` : 'In service');
+    if (appointment.status === 'servicing') push('live', 'live', Sparkles, overMinutes > 0 ? `${mins(overMinutes)} over` : 'In progress');
     // Pushed back by a visit running behind (the delay check records when it is now expected to start).
     { const ax: any = appointment; const exp = Date.parse(String(ax.expectedStartAt || '')) || 0, st0 = Date.parse(String(ax.startTime || '')) || 0;
-      if (exp > st0 + 60000 && !['servicing', 'completed', 'cancelled', 'no_show', 'declined'].includes(String(appointment.status)) && !ax.actualStartTime) push('behind', 'alert', Clock, `Starts ~${Math.round((exp - st0) / 60000)} min late${ax.delayTold?.at ? ' · told' : ''}`); }
+      if (exp > st0 + 60000 && !['servicing', 'completed', 'cancelled', 'no_show', 'declined'].includes(String(appointment.status)) && !ax.actualStartTime) push('behind', 'alert', Clock, `Starts about ${mins(Math.round((exp - st0) / 60000))} late${ax.delayTold?.at ? ', told' : ''}`); }
     // What the desk needs to know at a glance — first visit, a form still to sign, add-ons, a group, a renter's client.
     const a1: any = appointment; const c1: any = client || {};
-    if (a1.fixBrief || a1.isRedo) push('fix', a1.fixBrief?.safety ? 'alert' : 'info', Sparkles, a1.fixBrief?.handover ? 'Fix · read the case' : 'Free fix');
+    if (a1.fixBrief || a1.isRedo) push('fix', a1.fixBrief?.safety ? 'alert' : 'info', Sparkles, a1.fixBrief?.handover ? 'Fix, read the case' : 'Free fix');
     if (c1.id && (c1.totalVisits === 0 || c1.visitCount === 0 || c1.isNew === true || (Array.isArray(c1.visitHistory) && c1.visitHistory.length === 0))) push('first', 'info', Sparkles, 'First visit');
-    { const ex = Number(a1.clientExtraMinutes) || extraMinutesFor(c1, a1.serviceId); if (ex > 0) push('usual-time', 'info', Sparkles, `Usually +${ex} min`); }
+    { const ex = Number(a1.clientExtraMinutes) || extraMinutesFor(c1, a1.serviceId); if (ex > 0) push('usual-time', 'info', Sparkles, `Usually ${mins(ex)} longer`); }
     if (formsToSign(a1, service, c1, consentForms, selectedTenant).length && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) push('form', 'alert', FileImage, 'Form to sign');
     if (a1.bookedVia === 'assistant') push('assistant', 'info', Sparkles, 'Booked by an assistant');
     // Not heard from yet, and the visit is within two days (lib/confirm-ask).
@@ -362,10 +363,10 @@ export function AppointmentCard({
   const head: { text: string; color: string } = (() => {
     const RED = '#B42318', INK = '#16171a', GREEN = '#1f7a4d', BLUE = '#164A86', MUTED = '#6d7075', AMBER = '#b45309';
     if (pushedMin > 0) return { text: `Starts +${pushedMin}`, color: RED };
-    if (appointment.status === 'servicing') return stepStatus ? { text: stepStatus.text, color: stepStatus.tone === 'red' ? AMBER : INK } : isRunningOver ? { text: `${overMinutes} min over`, color: AMBER } : { text: elapsedTime ? `In service, ${elapsedTime}` : 'In service', color: INK };
+    if (appointment.status === 'servicing') return stepStatus ? { text: stepStatus.text, color: stepStatus.tone === 'red' ? AMBER : INK } : isRunningOver ? { text: `${mins(overMinutes)} over`, color: AMBER } : { text: elapsedTime ? `In progress, ${elapsedTime}` : 'In progress', color: INK };
     if (appointment.checkInStatus === 'arrived') return { text: 'Here', color: GREEN };
-    if (appointment.checkInStatus === 'running_late') return { text: estimatedArrival ? `Late · ~${estimatedArrival}` : 'Running late', color: RED };
-    if (appointment.checkInStatus === 'on_my_way') return { text: estimatedArrival ? `On the way · ~${estimatedArrival}` : 'On the way', color: BLUE };
+    if (appointment.checkInStatus === 'running_late') return { text: estimatedArrival ? `Late, about ${estimatedArrival}` : 'Running late', color: RED };
+    if (appointment.checkInStatus === 'on_my_way') return { text: estimatedArrival ? `On the way, about ${estimatedArrival}` : 'On the way', color: BLUE };
     if (appointment.status === 'ready_for_checkout') return { text: 'Ready to pay', color: BLUE };
     return { text: currentStatus?.text || '', color: MUTED };
   })();

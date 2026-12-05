@@ -10,11 +10,13 @@ import { formsToSign } from '@/lib/visit-requests';
 import { extraMinutesFor } from '@/lib/client-timing';
 import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
+/** "1 minute", "5 minutes". */
+export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
-export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In service', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Cancelled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
+export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In progress', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Cancelled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
 export const STATE_COLOR: Record<string, string> = { completed: 'var(--ok, #15803d)', servicing: 'var(--accent)', ready_for_checkout: 'var(--ok, #15803d)', confirmed: 'var(--accent)', requested: 'hsl(var(--muted-foreground))', deposit_pending: 'var(--warn, #b45309)', pending_payment: 'var(--warn, #b45309)', cancelled: '#a8a29e', declined: '#a8a29e' };
-/** A clock that re-renders every `ms` — for live timers and "N min over". */
+/** A clock that re-renders every `ms`, for live timers and "N minutes over". */
 export function useNow(ms = 1000) { const [, set] = React.useState(0); React.useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); return new Date(); }
 /** "12:04" elapsed since the visit started (hours shown past 60 minutes). */
 export function elapsedLabel(a: any): string | null { const s = a?.status === 'servicing' ? startedAt(a) : 0; return s ? clockLabel((Date.now() - s) / 1000) : null; }
@@ -24,11 +26,11 @@ export function visitMarks(a: any, client: any, service: any, tenant?: any, form
   if (a.status === 'requested' || a.approvalStatus === 'pending') out.push({ label: 'Needs an answer', tone: 'alert' });
   if (a.groupId) out.push({ label: a.groupSize ? `Group of ${a.groupSize}` : 'Group', tone: 'info' });
   else if (a.visitId) out.push({ label: 'Several services', tone: 'info' });
-  { const ex = Number(a.clientExtraMinutes) || extraMinutesFor(c, a.serviceId); if (ex > 0) out.push({ label: `Usually +${ex} min`, tone: 'info' }); }
+  { const ex = Number(a.clientExtraMinutes) || extraMinutesFor(c, a.serviceId); if (ex > 0) out.push({ label: `Usually ${mins(ex)} longer`, tone: 'info' }); }
   if (a.isEscalated) out.push({ label: 'Manager', tone: 'alert' });
   if (a.issue && a.issue.status === 'open') out.push({ label: 'Issue', tone: 'alert' });
-  if (a.checkInStatus === 'running_late') out.push({ label: a.lateTimeMinutes ? `Late +${a.lateTimeMinutes}` : 'Running late', tone: 'alert' });
-  if (a.checkInStatus === 'on_my_way') out.push({ label: a.clientTrip?.etaMin ? `En route ~${a.clientTrip.etaMin} min` : 'En route', tone: 'info' });
+  if (a.checkInStatus === 'running_late') out.push({ label: a.lateTimeMinutes ? `${mins(a.lateTimeMinutes)} late` : 'Running late', tone: 'alert' });
+  if (a.checkInStatus === 'on_my_way') out.push({ label: a.clientTrip?.etaMin ? `On the way, about ${mins(a.clientTrip.etaMin)}` : 'On the way', tone: 'info' });
   if (a.checkInStatus === 'arrived' && a.status !== 'servicing') out.push({ label: 'Here', tone: 'good' });
   { const n = !['completed', 'cancelled', 'declined'].includes(String(a.status)) ? formsToSign(a, service, c, forms, tenant).length : 0; if (n) out.push({ label: n === 1 ? 'Form to sign' : `${n} forms to sign`, tone: 'alert' }); }
   { const t0 = Date.parse(String(a.startTime || '')) || 0; if (needsConfirm(a) && t0 > Date.now() && t0 - Date.now() < 48 * 3600000) out.push({ label: 'Not confirmed', tone: 'info' }); }
@@ -45,17 +47,18 @@ export const MARK_COLOR = { alert: 'var(--warn, #b45309)', good: 'var(--ok, #158
 export function stateOf(a: any, service: any): { word: string; color: string; over: number } {
   let over = 0;
   if (a.status === 'servicing' && a.actualStartTime) { const booked = (Number(service?.duration) || 0) + 0; over = booked > 0 ? Math.max(0, differenceInMinutes(new Date(), safe(a.actualStartTime)) - booked) : 0; }
-  if (over > 0) return { word: `${over} min over`, color: 'var(--warn, #b45309)', over };
-  if (a.status === 'requested' || a.approvalStatus === 'pending') return { word: 'Request — needs an answer', color: 'var(--warn, #b45309)', over: 0 };
+  if (over > 0) return { word: `${over} minute${over === 1 ? '' : 's'} over`, color: 'var(--warn, #b45309)', over };
+  if (a.status === 'requested' || a.approvalStatus === 'pending') return { word: 'Needs an answer', color: 'var(--warn, #b45309)', over: 0 };
   if (a.status === 'confirmed' && a.checkInStatus === 'arrived') return { word: 'Here, waiting', color: 'var(--accent)', over: 0 };
   if (a.status === 'confirmed' && a.checkInStatus === 'running_late') return { word: 'Running late', color: 'var(--warn, #b45309)', over: 0 };
   return { word: STATE_WORD[a.status] || a.status, color: STATE_COLOR[a.status] || 'hsl(var(--muted-foreground))', over: 0 };
 }
 
-export function AgendaView({ date, appointments, clients, services, staff, selectedId, onSelect, onOpen, onBookAt, providerFilter, onProviderFilter, extras = [], onOpenExtra }: {
+export function AgendaView({ date, appointments, clients, services, staff, selectedId, onSelect, onOpen, onBookAt, providerFilter, onProviderFilter, extras = [], onOpenExtra, hideProviders = false }: {
   date: Date; appointments: any[]; clients: any[]; services: any[]; staff: any[]; selectedId: string | null; onSelect: (a: any) => void; onOpen: (a: any) => void;
   extras?: any[]; onOpenExtra?: (x: any) => void;   // events and blocks for the day (itemType 'event' | 'block'), shown in time order
   onBookAt?: (staffId: string, when: Date) => void; providerFilter: string; onProviderFilter: (id: string) => void;
+  hideProviders?: boolean;   // on a phone the planner's header has the bar of people
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;   // the business's forms rules (lib/forms), when there's an app context
   const formDefs = useInventoryOptional()?.consentForms;   // the forms themselves, so a change of wording or a deleted form counts
@@ -80,9 +83,9 @@ export function AgendaView({ date, appointments, clients, services, staff, selec
   let lastHour = -1;
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl" style={{ background: 'var(--card)', border: '1px solid var(--line)' }} aria-label="Agenda">
-      <div className="flex gap-2 overflow-x-auto border-b px-3 py-2" style={{ borderColor: 'var(--line)' }}>
-        {[{ id: 'all', name: 'Everyone' }, ...staff].map((s: any) => <button key={s.id} type="button" aria-pressed={providerFilter === s.id} onClick={() => onProviderFilter(s.id)} className="h-9 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={providerFilter === s.id ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{s.name}{s.isStudent ? ' · student' : ''}</button>)}
-      </div>
+      {!hideProviders && <div className="flex gap-2 overflow-x-auto border-b px-3 py-2" style={{ borderColor: 'var(--line)' }}>
+        {[{ id: 'all', name: 'Everyone' }, ...staff].map((s: any) => <button key={s.id} type="button" aria-pressed={providerFilter === s.id} onClick={() => onProviderFilter(s.id)} className="h-11 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={providerFilter === s.id ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{s.name}{s.isStudent ? ' , student' : ''}</button>)}
+      </div>}
       <div ref={listRef} tabIndex={0} onKeyDown={onKey} className="min-h-0 flex-1 overflow-auto outline-none" role="listbox" aria-label="Visits in time order">
         {!rows.length && <p className="p-6 text-[15px]" style={muted}>Nothing booked{providerFilter !== 'all' ? ' for them' : ''} on this day.</p>}
         {rows.map((r: any, i) => { const hour = r.at.getHours(); const header = hour !== lastHour; lastHour = hour;
@@ -91,16 +94,16 @@ export function AgendaView({ date, appointments, clients, services, staff, selec
             {r.kind === 'extra' ? (
               <button type="button" onClick={() => onOpenExtra?.(r.x)} className="grid w-full grid-cols-[64px_6px_minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-2.5 text-left text-[14px]" style={{ borderColor: 'var(--line)' }}>
                 <span style={muted}>{format(r.at, 'h:mm')}</span><span className="h-8 w-1.5 rounded-full" style={{ background: r.x.itemType === 'block' ? 'var(--line)' : 'var(--accent)' }} />
-                <span className="min-w-0 truncate">{r.x.itemType === 'block' ? <span style={muted}>{r.x.label || r.x.reason || 'Blocked'}{r.x.staffId ? ` · ${staff.find((s) => s.id === r.x.staffId)?.name || ''}` : ''}</span> : <><b>{r.x.title || r.x.name || 'Event'}</b>{r.x.type ? ` · ${String(r.x.type).replace(/_/g, ' ')}` : ''}</>}</span>
+                <span className="min-w-0 truncate">{r.x.itemType === 'block' ? <span style={muted}>{r.x.label || r.x.reason || 'Blocked'}{r.x.staffId ? `, ${staff.find((s) => s.id === r.x.staffId)?.name || ''}` : ''}</span> : <><b>{r.x.title || r.x.name || 'Event'}</b>{r.x.type ? `, ${String(r.x.type).replace(/_/g, ' ')}` : ''}</>}</span>
                 <span className="text-[13px]" style={muted}>{r.x.itemType === 'block' ? 'Not bookable' : 'Event'}</span>
               </button>) : r.kind === 'gap' ? (
-              <button type="button" onClick={() => onBookAt?.(r.staff.id, r.at)} className="grid w-full grid-cols-[64px_6px_minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-2 text-left text-[13px]" style={{ borderColor: 'var(--line)', background: 'hsl(var(--background))', ...muted }} aria-label={`${r.minutes} minute gap for ${r.staff.name} at ${format(r.at, 'h:mm a')} — book here`}>
-                <span>{format(r.at, 'h:mm')}</span><span className="h-8 w-1.5 rounded-full" style={{ background: 'var(--line)' }} /><span>{r.staff.name} · {r.minutes} min open</span><span className="font-semibold" style={{ color: 'var(--accent)' }}>Book here</span>
+              <button type="button" onClick={() => onBookAt?.(r.staff.id, r.at)} className="grid w-full grid-cols-[64px_6px_minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-2 text-left text-[13px]" style={{ borderColor: 'var(--line)', background: 'hsl(var(--background))', ...muted }} aria-label={`${r.minutes} minute gap for ${r.staff.name} at ${format(r.at, 'h:mm a')}, book here`}>
+                <span>{format(r.at, 'h:mm')}</span><span className="h-8 w-1.5 rounded-full" style={{ background: 'var(--line)' }} /><span>{r.staff.name}, {mins(r.minutes)} open</span><span className="font-semibold" style={{ color: 'var(--accent)' }}>Book here</span>
               </button>) : (() => { const a = r.a; const client = clients.find((c) => c.id === a.clientId); const service = services.find((s) => s.id === a.serviceId); const prov = staff.find((s) => s.id === a.staffId); const st = stateOf(a, service); const sel = a.id === selectedId;
               return (<div role="option" aria-selected={sel} onClick={() => onSelect(a)} onDoubleClick={() => onOpen(a)} className="grid cursor-pointer grid-cols-[64px_6px_minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-3 text-[14px]" style={{ borderColor: 'var(--line)', background: sel ? 'color-mix(in srgb, var(--accent) 7%, var(--card))' : undefined }}>
                 <span style={muted}>{format(r.at, 'h:mm')}</span><span className="h-9 w-1.5 rounded-full" style={{ background: st.color }} />
-                <span className="min-w-0 truncate">{providerFilter === 'all' && prov && <span className="mr-2 inline-block h-6 w-6 rounded-full text-center text-[11px] font-semibold leading-6 text-white" style={{ background: 'var(--accent)' }} aria-label={prov.name}>{String(prov.name || '?').charAt(0)}</span>}<b>{client?.name || a.clientName || 'Client'}</b> · {service?.name || a.serviceName || 'Service'}{service?.duration ? ` · ${service.duration} min` : ''}</span>
-                <span className="flex flex-col items-end gap-0.5"><span className="whitespace-nowrap text-[13px] font-semibold" style={{ color: st.color }}>{st.word}{elapsedLabel(a) && !st.over ? ` · ${elapsedLabel(a)}` : ''}</span>
+                <span className="min-w-0 truncate">{providerFilter === 'all' && prov && <span className="mr-2 inline-block h-6 w-6 rounded-full text-center text-[11px] font-semibold leading-6 text-white" style={{ background: 'var(--accent)' }} aria-label={prov.name}>{String(prov.name || '?').charAt(0)}</span>}<b>{client?.name || a.clientName || 'Client'}</b>, {service?.name || a.serviceName || 'Service'}{service?.duration ? `, ${service.duration} minutes` : ''}</span>
+                <span className="flex flex-col items-end gap-0.5"><span className="whitespace-nowrap text-[13px] font-semibold" style={{ color: st.color }}>{st.word}{elapsedLabel(a) && !st.over ? `, ${elapsedLabel(a)}` : ''}</span>
                   {(() => { const mk = visitMarks(a, client, service, tenantNow, formDefs).filter((m) => !/Needs an answer/.test(m.label)).slice(0, 3); return mk.length ? <span className="flex gap-1">{mk.map((m) => <span key={m.label} className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: `color-mix(in srgb, ${MARK_COLOR[m.tone]} 12%, transparent)`, color: MARK_COLOR[m.tone] }}>{m.label}</span>)}</span> : null; })()}</span>
               </div>); })()}
           </React.Fragment>); })}

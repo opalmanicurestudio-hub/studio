@@ -1536,10 +1536,10 @@ function PlannerPageContent() {
                 </div></div>}
                     {prefsOpen && <div role="dialog" aria-label="View settings" className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" style={{ background: 'rgba(0,0,0,.35)' }} onClick={() => setPrefsOpen(false)}>
                 <div className="w-full max-w-md space-y-4 rounded-t-3xl p-5 pb-8 sm:rounded-3xl sm:pb-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
-                  <p className="text-[17px] font-semibold">Your view <span className="text-[13px] font-normal" style={{ color: 'var(--muted)' }}>· just for you, on this device</span></p>
+                  <p className="text-[17px] font-semibold">Your view <span className="text-[13px] font-normal" style={{ color: 'var(--muted)' }}>Just for you, on this device</span></p>
                   <label className="flex items-center justify-between gap-3 text-[15px]">Start my day at<select value={prefs.startHour ?? ''} onChange={(e) => savePrefs({ startHour: e.target.value === '' ? null : Number(e.target.value) })} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="">The first visit</option>{Array.from({ length: 14 }, (_, i) => i + 5).map((h) => <option key={h} value={h}>{format(new Date(2026, 0, 1, h), 'h a')}</option>)}</select></label>
                   <label className="flex items-center justify-between gap-3 text-[15px]">Show first<select value={prefs.defaultProvider} onChange={(e) => { savePrefs({ defaultProvider: e.target.value }); setAgendaProvider(e.target.value); }} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="all">Everyone</option>{(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st)).map((st: any) => <option key={st.id} value={st.id}>{st.id === currentUser?.uid ? `Me (${st.name})` : st.name}</option>)}</select></label>
-                  <label className="flex items-center justify-between gap-3 text-[15px]">Card colour<select value={prefs.colourBy} onChange={(e) => savePrefs({ colourBy: e.target.value })} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="state">By state (done, in the chair…)</option><option value="provider">By provider</option></select></label>
+                  <label className="flex items-center justify-between gap-3 text-[15px]">Card color<select value={prefs.colourBy} onChange={(e) => savePrefs({ colourBy: e.target.value })} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="state">By state (done, in progress…)</option><option value="provider">By provider</option></select></label>
                   <button type="button" onClick={() => setPrefsOpen(false)} className="h-11 w-full rounded-full text-[15px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Done</button>
                 </div></div>}
       {leftOpenSheet && tenantId && (
@@ -1570,8 +1570,8 @@ function PlannerPageContent() {
           ...unconfirmedItem,
           ...(awaitingUpcoming.length ? [{ key: 'awaiting', label: `${awaitingUpcoming.length} booking${awaitingUpcoming.length === 1 ? '' : 's'} awaiting your answer`, onClick: jumpToNextAwaiting, tone: 'warn' as const }] : []),
           ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: () => setIsBillsSheetOpen(true), tone: 'warn' as const }] : []),
-          ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today — ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []),
-          ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now · ' : ''}${se.title || se.name || 'Event'}${se.time ? ` · ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) })),
+          ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []),
+          ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) })),
         ]}
         onBook={() => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('one'); setIsAddAppointmentOpen(true); }}
         bookMenu={[
@@ -1613,7 +1613,7 @@ function PlannerPageContent() {
         {(isMobile ? phoneView === 'list' : plannerView === 'agenda') && (
           <div className="flex min-h-0 flex-1 gap-4 p-3 sm:p-4">
             <AgendaView date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} selectedId={panelAppt?.id || null}
-              onSelect={(a: any) => setPanelAppt(a)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
+              onSelect={(a: any) => setPanelAppt(a)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider} hideProviders={!!isMobile}
               extras={dayExtras} onOpenExtra={(x: any) => { if (x.itemType === 'event') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
               onBookAt={(staffId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId }); setIsAddAppointmentOpen(true); }} />
             {panelAppt && <div className="hidden w-[380px] shrink-0 lg:block"><VisitPanel appointment={dayAppointments.find((a: any) => a.id === panelAppt.id) || panelAppt} appointments={appointments || []} clients={clients || []} services={services || []} staff={allStaff || []}
@@ -1622,7 +1622,7 @@ function PlannerPageContent() {
         {lateAsk && <div role="dialog" aria-label="How far behind?" className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.35)' }} onClick={() => setLateAsk(null)}>
           <div className="w-full max-w-sm space-y-3 rounded-3xl p-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
             <p className="text-[17px] font-semibold">How far behind?</p><p className="text-[14px]" style={{ color: 'var(--muted)' }}>Everyone affected today is told and can keep their time, move, or cancel without a fee.</p>
-            <div className="flex flex-wrap gap-2">{[10, 15, 20, 30, 45].map((m) => <button key={m} type="button" onClick={() => void tellLate(m)} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>{m} min</button>)}<button type="button" onClick={() => setLateAsk(null)} className="h-11 rounded-full px-4 text-[14px]" style={{ color: 'var(--muted)' }}>Cancel</button></div>
+            <div className="flex flex-wrap gap-2">{[10, 15, 20, 30, 45].map((m) => <button key={m} type="button" onClick={() => void tellLate(m)} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>{m} minutes</button>)}<button type="button" onClick={() => setLateAsk(null)} className="h-11 rounded-full px-4 text-[14px]" style={{ color: 'var(--muted)' }}>Cancel</button></div>
           </div></div>}
         {(isMobile ? phoneView === 'grid' : plannerView === 'board') && <div className="flex min-h-0 flex-1"><div className="flex min-h-0 min-w-0 flex-1 flex-col"><DayTimeline
           date={currentDate} columns={columns} itemsByColumn={itemsByColumn}
@@ -1664,12 +1664,12 @@ function PlannerPageContent() {
         others={[['Group', () => openBook('group')], ['Repeat', () => openBook('repeat')], ['Several providers', () => openBook('steps')], ['Class', () => router.push('/events')]]} />}
       {isMobile && phoneMoreOpen && <MoreSheet onClose={() => setPhoneMoreOpen(false)} requests={awaitingUpcoming} staff={allStaff || []}
         onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline}
-        others={[...needsYouOthers, ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []), ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now · ' : ''}${se.title || se.name || 'Event'}${se.time ? ` · ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) }))]}
+        others={[...needsYouOthers, ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []), ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) }))]}
         items={[
-          [`Waiting list${openWaitlistCount ? ` · ${openWaitlistCount}` : ''}`, () => setIsWaitlistSheetOpen(true)],
+          [openWaitlistCount ? `Waiting list, ${openWaitlistCount}` : 'Waiting list', () => setIsWaitlistSheetOpen(true)],
           ['Scan check-in', () => setIsScannerOpen(true)],
           ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })],
-          ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due · ${billInstancesWithDefinitions.length}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : [])] : []),
+          ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due, ${billInstancesWithDefinitions.length}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : [])] : []),
           ['Month', () => choosePhoneView('month')],
           ...((resourcesData || []).length ? [[activeView === 'resources' ? 'Day by people' : 'Day by rooms', () => { setActiveView(activeView === 'resources' ? 'staff' : 'resources'); setMobileSelectedColumnId(''); choosePhoneView('grid'); }] as [string, () => void]] : []),
           ['View settings', () => setPrefsOpen(true)],

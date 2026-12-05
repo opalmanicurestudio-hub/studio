@@ -1830,7 +1830,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       : st === 'completed'
         ? { label: 'Completed', tone: 'green' as const, hint: '' }
         : st === 'servicing'
-          ? { label: 'In service', tone: 'green' as const, hint: '' }
+          ? { label: 'In progress', tone: 'green' as const, hint: '' }
           : a.checkInStatus === 'arrived'
             ? { label: 'Arrived', tone: 'green' as const, hint: '' }
             : a.clientRunningLateAt

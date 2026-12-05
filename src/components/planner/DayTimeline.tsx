@@ -35,12 +35,13 @@ const LiveTimer = ({ startIso, bookedEndIso, overageRateCentsPerHour }: { startI
         const overMin = (now - endMs) / 60000;
         let est = 0;
         if (overageRateCentsPerHour && overMin > 10) est = overageRateCentsPerHour * (Math.ceil(overMin / 15) * 15) / 60;
-        return <span className="tabular-nums font-semibold text-destructive">OVER +{fmt(now - endMs)}{est > 0 ? ` · ~$${(est / 100).toFixed(0)}` : ''}</span>;
+        return <span className="tabular-nums font-semibold" style={{ color: 'var(--warn-ink)' }}>Over by {fmt(now - endMs)}{est > 0 ? `, about $${(est / 100).toFixed(0)}` : ''}</span>;
     }
     return <span className="tabular-nums font-semibold">{fmt(now - start)}</span>;
 };
 import { Card, CardContent } from '../ui/card';
 import { Badge } from '@/components/ui/badge';
+const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 
 // React #130 tripwire — if either card import resolves to undefined (a
 // named-vs-default export mismatch inside AppointmentCard.tsx / EventCard.tsx),
@@ -321,8 +322,8 @@ export const DayTimeline = ({
                     position: i + 1,
                     total: ordered.length,
                     label: g.kind === 'party'
-                        ? `Party of ${ordered.length} · guest ${i + 1}`
-                        : `One visit · stop ${i + 1} of ${ordered.length}`,
+                        ? `Party of ${ordered.length}, guest ${i + 1}`
+                        : `One visit, stop ${i + 1} of ${ordered.length}`,
                 });
             });
         }
@@ -414,7 +415,7 @@ export const DayTimeline = ({
             {shiftPx > 0 && <div aria-hidden className="pointer-events-none absolute z-[4] rounded-xl" style={{ top: `${bookedTop}px`, height: `${height}px`, width: `calc(${item.layout.width} - 0.25rem)`, left: item.layout.left, border: '1.5px dashed color-mix(in srgb, #b42318 45%, transparent)', background: 'color-mix(in srgb, #b42318 4%, transparent)' }}>
                 {shiftPx >= 18 && <span className="absolute left-2 top-0.5 text-[11px] font-[600]" style={{ color: 'var(--bad-ink)' }}>Booked {format(startTime, 'h:mm')}</span>}</div>}
             {overPx > 2 && <div aria-hidden className="pointer-events-none absolute z-[11] flex items-end rounded-b-xl px-2 pb-1" style={{ top: `${overTop}px`, height: `${overPx}px`, width: `calc(${item.layout.width} - 0.25rem)`, left: item.layout.left, background: 'repeating-linear-gradient(-45deg, color-mix(in srgb, #b42318 22%, transparent) 0 5px, color-mix(in srgb, #b42318 8%, transparent) 5px 10px)', borderLeft: '3px solid #b42318' }}>
-                {overPx > 14 && <span className="rounded-full bg-card/90 px-1.5 text-[11px] font-[700] tabular-nums" style={{ color: 'var(--bad-ink)' }}>+{lateBy!.min} min · ~{format(new Date(lateBy!.endMs), 'h:mm')}</span>}</div>}
+                {overPx > 14 && <span className="rounded-full bg-card/90 px-1.5 text-[11px] font-[700] tabular-nums" style={{ color: 'var(--bad-ink)' }}>{mins(lateBy!.min)} over, done about {format(new Date(lateBy!.endMs), 'h:mm')}</span>}</div>}
             <div
                 key={`${item.id}-${item.isSecondary ? 'sec' : 'pri'}`}
                 data-apt-id={item.id}
@@ -518,7 +519,7 @@ export const DayTimeline = ({
                         )}
                     </div>
                     <p className={cn('relative z-10 pointer-events-none font-semibold text-[11px] sm:text-sm tracking-tight truncate mt-0.5', scheme.text)}>{item.guestName || item.name || 'Guest'}</p>
-                    {med && <p className="relative z-10 pointer-events-none text-[12px] sm:text-[12px] font-bold text-muted-foreground truncate">{item.boothName || item.location || ''}{!live && !isTour ? ` · ${fmtT(startTime)}–${fmtT(endTime)}` : ''}</p>}
+                    {med && <p className="relative z-10 pointer-events-none text-[12px] sm:text-[12px] font-bold text-muted-foreground truncate">{item.boothName || item.location || ''}{!live && !isTour ? `, ${fmtT(startTime)} to ${fmtT(endTime)}` : ''}</p>}
                     {(overageDue || balanceDue) && (
                         <div className="relative z-10 pointer-events-none flex flex-wrap gap-1 mt-1">
                             {overageDue && <span className="text-[12px] font-semibold bg-destructive text-white rounded-full px-1.5 py-0.5">Overage due</span>}
@@ -575,7 +576,7 @@ export const DayTimeline = ({
         return Array.from(by.entries()).filter(([, g]) => g.cols.size > 1).map(([key, g]) => {
             const lo = Math.min(...Array.from(g.cols)), hi = Math.max(...Array.from(g.cols));
             const top = Math.max(0, (g.start - dayStart) / 60000 * PX_PER_MIN) - 6, height = Math.max(28, (g.end - g.start) / 60000 * PX_PER_MIN) + 12;
-            const label = g.kind === 'party' ? `${g.name ? `${g.name} · ` : ''}party of ${g.ids.length}` : `One visit · ${g.ids.length} providers`;
+            const label = g.kind === 'party' ? `${g.name ? `${g.name}, ` : ''}party of ${g.ids.length}` : `One visit, ${g.ids.length} providers`;
             return { key, top, height, left: `calc(${(lo / n) * 100}% + 2px)`, width: `calc(${((hi - lo + 1) / n) * 100}% - 4px)`, label };
         });
     })();
@@ -648,7 +649,7 @@ export const DayTimeline = ({
                                     <p className="font-semibold tracking-tight text-xs truncate max-w-[180px]">{column.name || 'Unnamed'}</p>
                                     {'role' in column && (() => { const its = (positionedItemsByColumn.get(column.id) || []).filter((it: any) => it.itemType !== 'bill' && it.itemType !== 'block' && it.itemType !== 'event'); const live = its.find((it: any) => it.status === 'servicing');
                                         const over = live?.actualStartTime ? Math.max(0, differenceInMinutes(new Date(), safeDate(live.actualStartTime)) - (Number(services?.find((sv: any) => sv.id === live.serviceId)?.duration) || 0)) : 0;
-                                        return <p className="text-[12px] truncate" style={{ color: over > 0 ? 'var(--warn, #b45309)' : 'hsl(var(--muted-foreground))' }}>{its.length} visit{its.length === 1 ? '' : 's'}{over > 0 ? ` · ${over} min behind` : live ? ' · on time' : ''}</p>; })()}
+                                        return <p className="text-[12px] truncate" style={{ color: over > 0 ? 'var(--warn, #b45309)' : 'hsl(var(--muted-foreground))' }}>{its.length} visit{its.length === 1 ? '' : 's'}{over > 0 ? `, ${mins(over)} behind` : live ? ', on time' : ''}</p>; })()}
                                 </div>
                             )}
                         </div>
@@ -679,9 +680,9 @@ export const DayTimeline = ({
                                 for (const [a, b] of busy) { if (a - cursor >= 20) gaps.push([cursor, a]); cursor = Math.max(cursor, b); } if (h.end - cursor >= 20) gaps.push([cursor, h.end]);
                                 return gaps.map(([a, b]) => { const when = new Date(startOfDay(date).getTime() + a * 60000); const top = (a - s0) * PX_PER_MIN + 2, h = Math.max(22, (b - a) * PX_PER_MIN - 4);
                                     return (<div key={`gap-${a}`} className={cn('absolute left-1 right-1 z-[4] flex items-center justify-between gap-2 rounded-lg border border-dashed px-2 text-[12px]', !isMobile && 'opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100')} style={{ top: `${top}px`, height: `${h}px`, borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted-foreground))' }}>
-                                        <span>{b - a} min open</span>
+                                        <span>{mins(b - a)} open</span>
                                         <span className="flex gap-2">{onBlockAt && <button type="button" onClick={() => onBlockAt(column.id, when, b - a)} className="font-semibold underline-offset-2 hover:underline" aria-label={`Block ${b - a} minutes at ${format(when, 'h:mm a')}`}>Block</button>}
-                                        <button type="button" onClick={() => onBookAt(column.id, when)} className="font-semibold" style={{ color: 'var(--accent)' }} aria-label={`${b - a} minute gap at ${format(when, 'h:mm a')} — book here`}>Book here</button></span>
+                                        <button type="button" onClick={() => onBookAt(column.id, when)} className="font-semibold" style={{ color: 'var(--accent)' }} aria-label={`${b - a} minute gap at ${format(when, 'h:mm a')}, book here`}>Book here</button></span>
                                     </div>); }); })()}
                             {drag && drag.columnId === column.id && (() => { const a = dragRef.current?.appointment; const len = a ? Math.max(15, differenceInMinutes(safeDate(a.endTime), safeDate(a.startTime))) : 30;
                                 return <div className="absolute left-1 right-1 z-[30] rounded-lg border-2 border-dashed px-2 py-1 text-[12px] font-semibold pointer-events-none" style={{ top: `${drag.top}px`, height: `${len * PX_PER_MIN}px`, borderColor: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, transparent)', color: 'var(--accent)' }}>{format(new Date(setHours(startOfDay(date), START_HOUR).getTime() + drag.mins * 60000), 'h:mm a')}</div>; })()}
@@ -699,7 +700,7 @@ export const DayTimeline = ({
                                     const height = Math.max(22, differenceInMinutes(endTime, startTime) * PX_PER_MIN);
                                     const style = { top: `${mins * PX_PER_MIN}px`, height: `${height}px`, width: `calc(${item.layout.width} - 0.5rem)`, left: item.layout.left };
                                     return (
-                                        <div key={item.id} style={style} title={`${item.label || item.reason || 'Blocked'} · ${item.source === 'renter_portal' ? 'set by the renter' : 'blocked'}`}
+                                        <div key={item.id} style={style} title={`${item.label || item.reason || 'Blocked'}, ${item.source === 'renter_portal' ? 'set by the renter' : 'blocked'}`}
                                              className="absolute z-[5] overflow-hidden rounded-lg border border-border bg-muted/90 px-2 py-1 text-left">
                                             <p className="truncate text-[12px] font-semibold text-muted-foreground">{item.label || item.reason || 'Blocked'}</p>
                                             {height > 34 && <p className="truncate text-[12px] font-bold text-muted-foreground">{item.source === 'renter_portal' ? 'Set by renter' : 'Not bookable'}</p>}
