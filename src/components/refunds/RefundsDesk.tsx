@@ -109,7 +109,7 @@ function Detail({ p, tenantId, tenant, staff, phone = false }: { p: any; tenantI
 
 function OnWayCard({ p }: { p: any }) {
   const t = p.trip || {}; const live = !!t.live && t.distanceMi != null;
-  return <div className="space-y-2.5 p-4" style={{ ...CARD, background: 'hsl(var(--card))' }}>
+  return <div className="space-y-2.5 p-4" style={{ ...CARD, background: 'var(--surface)' }}>
     <div className="flex items-center justify-between"><p className="text-[16px] font-medium">{p.clientFirst} is on the way</p>{t.live && <span className="inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-white" style={{ background: INK }}><span className="h-[7px] w-[7px] rounded-full" style={{ background: '#6ee7a8' }} />Live</span>}</div>
     <div className="flex items-baseline gap-2"><span className="text-[30px] font-bold tabular-nums tracking-[-0.02em]">{t.etaMin != null ? `${t.etaMin} min` : '—'}</span><span className="text-[13.5px]" style={{ color: MUTED }}>{live ? `${t.distanceMi} mi away · updated ${ago(t.updatedAt)}` : `they said about ${t.etaMin} min · ${ago(t.at)}`}</span></div>
     {!p.prep?.sealedAt && <p className="text-[13.5px] font-medium" style={{ color: AMBER }}>Envelope isn’t ready yet.</p>}
@@ -175,7 +175,7 @@ function SendApp({ p, C, busy, act }: { p: any; C: any; busy: boolean; act: any 
   const copy = (t: string) => navigator.clipboard?.writeText(t).catch(() => {});
   const pickProof = (f?: File | null) => { if (!f) return; const r = new FileReader(); r.onload = () => { const img = new Image(); img.onload = () => { const s = Math.min(1, 1400 / Math.max(img.width, img.height)); const cv = document.createElement('canvas'); cv.width = img.width * s; cv.height = img.height * s; (cv.getContext('2d') as CanvasRenderingContext2D).drawImage(img, 0, 0, cv.width, cv.height); setProof(cv.toDataURL('image/jpeg', 0.8)); }; img.src = String(r.result); }; r.readAsDataURL(f); };
   return <>
-    <div className="space-y-2.5 p-4" style={{ ...CARD, background: 'hsl(var(--card))' }}>
+    <div className="space-y-2.5 p-4" style={{ ...CARD, background: 'var(--surface)' }}>
       <p className="text-[34px] font-bold tabular-nums tracking-[-0.02em]">{money(p.amountCents)}</p>
       <Line k="To" v={`${h}${p.app?.accountName ? ` · ${p.app.accountName}` : ''}`} />{from && <Line k="From" v={from} />}<Line k="Note" v={noteTxt} />
       {p.app?.confirmedAt && <Chip ok>{p.clientFirst} confirmed this account</Chip>}
@@ -202,8 +202,8 @@ function Waiting({ p, busy, act, tenantId }: { p: any; busy: boolean; act: any; 
     <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={async () => { const r = await act('resend', {}, 'Texted them the link again.'); if (r?.link) await navigator.clipboard?.writeText(`${window.location.origin}${r.link}`).catch(() => {}); }} className={btn} style={{ background: INK, color: '#fff' }}>Text the link again</button></div>
     <details><summary className="cursor-pointer text-[14px] underline underline-offset-2">Choose for them (they called or are here)</summary>
       {opts && <div className="mt-3 space-y-3">
-        <div className="flex flex-wrap gap-2">{opts.methods.filter((x: any) => !(x.id === 'pickup' && p.pickupBlocked)).map((x: any) => <button key={x.id} type="button" onClick={() => setM(x.id)} className="h-10 rounded-full border px-4 text-[14px]" style={m === x.id ? { background: INK, color: '#fff', borderColor: INK } : { background: 'hsl(var(--card))', borderColor: LINE }}>{x.label}</button>)}</div>
-        {m === 'pickup' && <div className="flex flex-wrap gap-2">{opts.windows.slice(0, 12).map((x: any) => { const on = w && w.date === x.date && w.start === x.start; return <button key={x.date + x.start} type="button" onClick={() => setW(x)} className="h-10 rounded-full border px-3.5 text-[13.5px]" style={on ? { background: INK, color: '#fff', borderColor: INK } : { background: 'hsl(var(--card))', borderColor: LINE }}>{x.dayLabel} {wl(x)}</button>; })}</div>}
+        <div className="flex flex-wrap gap-2">{opts.methods.filter((x: any) => !(x.id === 'pickup' && p.pickupBlocked)).map((x: any) => <button key={x.id} type="button" onClick={() => setM(x.id)} className="h-10 rounded-full border px-4 text-[14px]" style={m === x.id ? { background: INK, color: '#fff', borderColor: INK } : { background: 'var(--surface)', borderColor: LINE }}>{x.label}</button>)}</div>
+        {m === 'pickup' && <div className="flex flex-wrap gap-2">{opts.windows.slice(0, 12).map((x: any) => { const on = w && w.date === x.date && w.start === x.start; return <button key={x.date + x.start} type="button" onClick={() => setW(x)} className="h-10 rounded-full border px-3.5 text-[13.5px]" style={on ? { background: INK, color: '#fff', borderColor: INK } : { background: 'var(--surface)', borderColor: LINE }}>{x.dayLabel} {wl(x)}</button>; })}</div>}
         {M?.ask && <div className="grid gap-2 sm:grid-cols-2"><input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder={M.placeholder || M.ask} aria-label={M.ask} className="h-11 rounded-2xl border bg-card px-3 text-[14.5px]" style={{ borderColor: LINE }} /><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name on the account" aria-label="Name on the account" className="h-11 rounded-2xl border bg-card px-3 text-[14.5px]" style={{ borderColor: LINE }} /></div>}
         {m && <button type="button" disabled={busy || (m === 'pickup' && !w) || (!!M?.ask && !handle)} onClick={() => act('choose', { method: m, pickup: w, handle, accountName: name }, 'Saved — we’ve texted them.')} className={btn} style={{ background: INK, color: '#fff' }}>Save</button>}
       </div>}</details>

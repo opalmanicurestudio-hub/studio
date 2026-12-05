@@ -6,7 +6,7 @@ import * as React from 'react';
 import { VisitTicket } from '@/components/visit/VisitTicket';
 import { ScanCheckInDialog } from '@/components/planner/ScanCheckInDialog';
 
-const VARS = { ['--card' as any]: '#ffffff', ['--line' as any]: '#ececee', ['--soft' as any]: '#f3f3f5', ['--muted' as any]: '#6d7075', ['--ink' as any]: '#16171a', ['--ok' as any]: '#1f7a4d', ['--warn' as any]: '#b45309' } as React.CSSProperties;
+const VARS = { ['--card' as any]: '#ffffff', ['--surface' as any]: '#ffffff', ['--surface-soft' as any]: '#f3f3f5', ['--line' as any]: '#ececee', ['--soft' as any]: '#f3f3f5', ['--muted' as any]: '#6d7075', ['--ink' as any]: '#16171a', ['--ok' as any]: '#1f7a4d', ['--warn' as any]: '#b45309' } as React.CSSProperties;
 
 export function PortalTicket({ tenantId, appointmentId, accent, onClose }: { tenantId: string; appointmentId: string | null; accent: string; onClose: () => void }) {
   if (!appointmentId) return null;

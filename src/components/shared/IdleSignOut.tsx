@@ -47,7 +47,7 @@ export function IdleSignOut() {
   if (left === null) return null;
   return (
     <div role="alertdialog" aria-modal="true" aria-labelledby="idle-title" className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4" style={{ background: 'rgba(28,25,23,.45)' }}>
-      <div className="w-full max-w-sm space-y-3 rounded-t-[28px] p-5 sm:rounded-[26px]" style={{ background: 'hsl(var(--card))', color: 'hsl(var(--foreground))' }}>
+      <div className="w-full max-w-sm space-y-3 rounded-t-[28px] p-5 sm:rounded-[26px]" style={{ background: 'var(--surface)', color: 'hsl(var(--foreground))' }}>
         <h2 id="idle-title" className="text-[20px] font-light">Still there?</h2>
         <p className="text-[14px]" style={{ color: 'hsl(var(--muted-foreground))' }}>To keep client information private, you’ll be signed out in {left} second{left === 1 ? '' : 's'}.</p>
         <div className="flex flex-wrap gap-2">

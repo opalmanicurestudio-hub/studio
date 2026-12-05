@@ -16,7 +16,7 @@ import { mergeClientHistory, type ClientHist } from '@/lib/history-stats';
 
 const safe = (v: any) => new Date(v?.toDate ? v.toDate() : v);
 const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
-const card = { background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
+const card = { background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const AV = ['#b98a6a', '#6a8ab9', '#8a6ab9', '#6ab98a', '#b96a8a', '#8ab96a', '#2e6f6a'];
 const pill = (l: string, tone: 'warn' | 'ok' | 'soft' = 'soft') => <span key={l} className="whitespace-nowrap rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={tone === 'warn' ? { background: 'color-mix(in srgb, var(--warn, #b45309) 12%, transparent)', color: 'var(--warn, #b45309)' } : tone === 'ok' ? { background: 'color-mix(in srgb, var(--ok, #15803d) 12%, transparent)', color: 'var(--ok, #15803d)' } : { background: 'hsl(var(--secondary))' }}>{l}</span>;
@@ -128,12 +128,12 @@ export function ClientsList({ tenantId, clients, appointments, history, services
         {showMoney ? stat('Owe the business', money(owing.reduce((s, r) => s + r.owes, 0)), `${owing.length} ${owing.length === 1 ? 'person' : 'people'}`, owing.length > 0, 'owe') : stat('Regulars', live.filter((r) => r.regular).length, '6+ visits this year', false, 'regulars')}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <input value={q} onChange={(e) => { setQ(e.target.value); setLimit(50); }} placeholder={showContact ? 'Search name, phone or email' : 'Search name, or last 4 digits'} aria-label="Search clients" className="h-10 w-full rounded-full border px-4 text-[15px] sm:w-72" style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--card))' }} />
+        <input value={q} onChange={(e) => { setQ(e.target.value); setLimit(50); }} placeholder={showContact ? 'Search name, phone or email' : 'Search name, or last 4 digits'} aria-label="Search clients" className="h-10 w-full rounded-full border px-4 text-[15px] sm:w-72" style={{ borderColor: 'hsl(var(--border))', background: 'var(--surface)' }} />
         <div className="-mx-1 flex max-w-full gap-1.5 overflow-x-auto px-1" role="tablist" aria-label="Show">
           {[...segs.filter((s) => !s.money || showMoney), { k: 'archived' as Seg, l: 'Archived', f: () => true }].map((s) => { const n = segRows(s.k).length; if (n === 0 && !['all', seg].includes(s.k)) return null;
-            return <button key={s.k} type="button" role="tab" aria-selected={seg === s.k} onClick={() => { setSeg(s.k); setSel(new Set()); setLimit(50); }} className="h-9 shrink-0 rounded-full border px-3.5 text-[13px] font-semibold" style={seg === s.k ? { background: 'hsl(var(--foreground))', color: 'hsl(var(--background))', borderColor: 'hsl(var(--foreground))' } : { background: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }}>{s.l} <span style={seg === s.k ? { color: '#d6d3d1' } : muted}>{n}</span></button>; })}
+            return <button key={s.k} type="button" role="tab" aria-selected={seg === s.k} onClick={() => { setSeg(s.k); setSel(new Set()); setLimit(50); }} className="h-9 shrink-0 rounded-full border px-3.5 text-[13px] font-semibold" style={seg === s.k ? { background: 'hsl(var(--foreground))', color: 'hsl(var(--background))', borderColor: 'hsl(var(--foreground))' } : { background: 'var(--surface)', borderColor: 'hsl(var(--border))' }}>{s.l} <span style={seg === s.k ? { color: '#d6d3d1' } : muted}>{n}</span></button>; })}
         </div>
-        <select value={sort} onChange={(e) => setSort(e.target.value as any)} aria-label="Sort" className="ml-auto hidden h-9 rounded-full border px-3 text-[13px] md:block" style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--card))' }}>
+        <select value={sort} onChange={(e) => setSort(e.target.value as any)} aria-label="Sort" className="ml-auto hidden h-9 rounded-full border px-3 text-[13px] md:block" style={{ borderColor: 'hsl(var(--border))', background: 'var(--surface)' }}>
           <option value="last">Last visit</option><option value="next">Next visit</option><option value="name">Name</option><option value="visits">Most visits</option>{showMoney && <option value="spent">Most spent</option>}</select>
       </div>
       <div className="overflow-hidden rounded-3xl" style={card}>
@@ -196,7 +196,7 @@ function BulkMessage({ tenantId, kind, people, onClose }: { tenantId: string; ki
     setBusy(false); setResult({ sent, skipped }); };
   return (
     <div role="dialog" aria-label={kind === 'invite' ? 'Invite back' : 'Message clients'} className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4" style={{ background: 'rgba(28,25,23,.38)' }} onClick={() => !busy && onClose(!!result)}>
-      <div className="w-full max-w-lg space-y-3 rounded-t-[28px] p-5 sm:rounded-[26px]" style={{ background: 'hsl(var(--card))' }} onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-lg space-y-3 rounded-t-[28px] p-5 sm:rounded-[26px]" style={{ background: 'var(--surface)' }} onClick={(e) => e.stopPropagation()}>
         <h2 className="text-[20px] font-light">{kind === 'invite' ? 'Invite back' : 'Message'} {capped.length} {capped.length === 1 ? 'person' : 'people'}</h2>
         {result ? <>
           <p className="text-[15px]"><b>{result.sent}</b> sent.{result.skipped.length ? ` ${result.skipped.length} not sent:` : ''}</p>

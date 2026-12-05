@@ -15,7 +15,7 @@ import { totalsCheck } from '@/lib/pdf-table';
 import { parseCsv, autoMatch, cleanRow, mergeWithin, guessKind, howToGet, FIELDS, APPS, type ImportKind, type CleanRow } from '@/lib/import-records';
 
 const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', SOFT = 'hsl(var(--secondary))', GREEN = '#1f7a4d', AMBER = '#b45309', RED = '#b42318';
-const card = { background: 'hsl(var(--card))', border: `1px solid ${LINE}`, borderRadius: 18 } as const;
+const card = { background: 'var(--surface)', border: `1px solid ${LINE}`, borderRadius: 18 } as const;
 const lab = 'text-[12px] tracking-[0.1em]';
 const btn = 'h-11 rounded-full px-5 text-[14.5px] font-semibold disabled:opacity-40';
 const $ = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -36,7 +36,7 @@ const TILES: { kind: Kind | 'team'; title: string; sub: string }[] = [
   { kind: 'sales', title: 'Past sales totals', sub: 'By day or month — for last-year comparisons' },
 ];
 const NOUN: Record<ImportKind, [string, string]> = { clients: ['client', 'clients'], services: ['service', 'services'], products: ['product', 'products'], appointments: ['appointment', 'appointments'], giftcards: ['gift card', 'gift cards'], packages: ['package balance', 'package balances'], memberships: ['member', 'members'], balances: ['client balance', 'client balances'], formulas: ['formula note', 'formula notes'], discounts: ['discount code', 'discount codes'], sales: ['sales total', 'sales totals'], files: ['file', 'files'] };
-const pill = (on: boolean) => (on ? { background: INK, color: 'hsl(var(--background))' } : { background: 'hsl(var(--card))', border: `1px solid ${LINE}` });
+const pill = (on: boolean) => (on ? { background: INK, color: 'hsl(var(--background))' } : { background: 'var(--surface)', border: `1px solid ${LINE}` });
 
 async function readRows(f: File): Promise<string[][]> {
   if (/\.(xlsx)$/i.test(f.name)) {
@@ -292,7 +292,7 @@ export default function MovingInPage() {
               <div className="flex items-center justify-between gap-2"><span className="text-[15.5px] font-semibold">{t.title}</span><span className="inline-flex h-6 items-center rounded-full px-2.5 text-[11.5px] font-semibold" style={{ color: badge[1], background: badge[2] }}>{badge[0]}</span></div>
               <p className="min-h-[34px] text-[12.5px] leading-snug" style={{ color: MUTED }}>{t.kind === 'team' ? (s === 'done' ? 'Usually quicker to add by hand than to export' : 'Usually quicker to add by hand — then they show up in appointments') : t.sub}</p>
               {countOf(t.kind) ? <p className="text-[26px] font-normal tracking-[-0.03em]">{typeof countOf(t.kind) === 'number' ? Number(countOf(t.kind)).toLocaleString() : countOf(t.kind)}</p> : null}
-              <button type="button" onClick={go} className="mt-auto h-10 rounded-full text-[13.5px] font-semibold" style={isNext ? { background: INK, color: 'hsl(var(--background))' } : { border: `1px solid ${LINE}`, background: 'hsl(var(--card))' }}>{cta}</button></div>; })}
+              <button type="button" onClick={go} className="mt-auto h-10 rounded-full text-[13.5px] font-semibold" style={isNext ? { background: INK, color: 'hsl(var(--background))' } : { border: `1px solid ${LINE}`, background: 'var(--surface)' }}>{cta}</button></div>; })}
           <button type="button" onClick={() => setDrawer('other')} className="flex flex-col justify-center gap-1.5 rounded-[18px] border-[1.5px] border-dashed p-4 text-left" style={{ borderColor: 'hsl(var(--border))' }}><span className="text-[15px] font-semibold">Something else?</span><span className="text-[12.5px]" style={{ color: MUTED }}>Drop any export — we’ll work out what it is.</span></button>
         </div>
 

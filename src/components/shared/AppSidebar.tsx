@@ -380,7 +380,7 @@ function CollapseToggle() {
 // The floating card: a white (or near-black) panel with a soft shadow and generous radius; the business in a tinted card.
 const SIDE_CSS = `
 .cf-side{padding:12px!important}
-.cf-side [data-sidebar="sidebar"]{background:hsl(var(--card))!important;border:0!important;border-radius:26px!important;box-shadow:0 1px 2px rgba(16,17,20,.05),0 10px 32px rgba(16,17,20,.07)!important}
+.cf-side [data-sidebar="sidebar"]{background:var(--surface)!important;border:0!important;border-radius:26px!important;box-shadow:0 1px 2px rgba(16,17,20,.05),0 10px 32px rgba(16,17,20,.07)!important}
 .dark .cf-side [data-sidebar="sidebar"]{box-shadow:0 0 0 1px hsl(var(--border))!important}
 .cf-biz{background:color-mix(in srgb, hsl(var(--primary)) 9%, transparent)}
 :root{--cf-search-bg:hsl(var(--secondary))}

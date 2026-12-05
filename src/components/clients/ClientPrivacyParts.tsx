@@ -55,7 +55,7 @@ function ConfirmSheet({ tenantId, client, onClose }: { tenantId: string; client:
   };
   return (
     <div role="dialog" aria-label="Confirm number" className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4" style={{ background: 'rgba(28,25,23,.38)' }} onClick={() => !busy && onClose()}>
-      <div className="w-full max-w-md space-y-3 rounded-t-[28px] p-5 sm:rounded-[26px]" style={{ background: 'hsl(var(--card))' }} onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-md space-y-3 rounded-t-[28px] p-5 sm:rounded-[26px]" style={{ background: 'var(--surface)' }} onClick={(e) => e.stopPropagation()}>
         <h2 className="text-[20px] font-light">Confirm {first}’s number</h2>
         {step === 'send' && <>
           <p className="text-[14px]" style={muted}>We’ll text a 6-digit code to the number on their record. It expires in 10 minutes.</p>

@@ -8,7 +8,7 @@ import { AppHeader } from '@/components/shared/AppHeader';
 import { payPost } from '@/components/pay/pay-client';
 
 const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', SOFT = 'hsl(var(--secondary))', GREEN = '#1f7a4d', AMBER = '#b45309', RED = '#b42318';
-const card = { background: 'hsl(var(--card))', border: `1px solid ${LINE}`, borderRadius: 18 } as const;
+const card = { background: 'var(--surface)', border: `1px solid ${LINE}`, borderRadius: 18 } as const;
 // Texts are billed per 153-character part (67 when there's an emoji) — same count as the campaign engine.
 function segmentsFor(text: string) { const gsm = /^[\n\r\x20-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¡ÄÖÑÜ§¿äöñüà€^{}\\\[~\]|]*$/.test(text); const per = gsm ? (text.length <= 160 ? 160 : 153) : (text.length <= 70 ? 70 : 67); return Math.max(1, Math.ceil(text.length / per)); }
 const pad = (n: number) => String(n).padStart(2, '0');

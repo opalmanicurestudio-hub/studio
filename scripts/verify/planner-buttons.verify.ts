@@ -82,6 +82,26 @@ const ALLOWED_SHORT = new Set(['DayTimeline.tsx:684', 'DayTimeline.tsx:685']);
   check('the visit cards say minutes, not min, and their headings aren’t in capitals', !/\} min\b|min left`|min over`/.test(flow) && !/textTransform: 'uppercase'/.test(flow));
   check('the in-progress card stays dark in dark mode (its color is a class)', /className="bg-\[#16171a\] text-\[#fff\] dark:bg-\[#24262b\]"/.test(flow) && !/borderRadius: 22, background: INK/.test(flow));
 
+  console.log('Panels show a background in every look');
+  // The theme keeps --card as numbers for hsl(); the planner's look (.cf-settings), the desk and the public pages keep it
+  // as a plain color, so hsl(var(--card)) came out empty there: Find a time opened see-through over the week.
+  const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(tsx?|css)$/.test(e.name) ? [`${d}/${e.name}`] : []));
+  const bare = walk('src').filter((f) => /hsl\(var\(--(card|muted)\)\)/.test(readFileSync(f, 'utf8').replace(/^\s*:root, \.dark \{ --surface: hsl\(var\(--card\)\); --surface-soft: hsl\(var\(--muted\)\); \}$/m, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\.pub-ui\{--surface:hsl\(var\(--card\)\);--surface-soft:hsl\(var\(--muted\)\);/, '')));
+  check('nothing draws with hsl(var(--card)) or hsl(var(--muted)), which is empty inside the app’s own looks', bare.length === 0, bare);
+  const g = readFileSync('src/app/globals.css', 'utf8'), ss = readFileSync('src/components/settings/settings-style.tsx', 'utf8'), dk = readFileSync('src/components/pos/desk/kit.tsx', 'utf8'), pk = readFileSync('src/components/public/kit.tsx', 'utf8');
+  check('--surface is the card color at the root and in each look that keeps its own', /:root, \.dark \{ --surface: hsl\(var\(--card\)\);/.test(g) && /\.cf-settings\{--surface:var\(--card\);/.test(ss) && /\.desk\{--accent:var\(--biz-accent,#16171a\);--accent-ink:var\(--biz-ink,#fff\);--surface:var\(--card\);/.test(dk) && /\.pub\{--surface:var\(--card\);/.test(pk) && /\.pub-ui\{--surface:hsl\(var\(--card\)\);/.test(pk));
+  for (const [label, css, S] of [['the planner’s look', ss, '.cf-settings'], ['the desk', dk, '.desk']] as const) {
+    const has = (r: string) => css.includes(r);
+    check(`inside ${label}, lines, dividers and hovers in the card and muted theme colors draw (they were empty or ink before)`,
+      has(`${S} :is([class~="border-muted"],[class^="border-muted/"],[class*=" border-muted/"]){border-color:var(--line)}`) && has(`${S} :is([class~="divide-muted"],[class^="divide-muted/"],[class*=" divide-muted/"])>:not([hidden])~:not([hidden]){border-color:var(--line)}`)
+      && has(`${S} [class*="hover:bg-muted"]:not([class*="hover:bg-muted-foreground"]):hover{background-color:var(--soft)}`) && has(`${S} [class*="hover:bg-card"]:hover{background-color:var(--card)}`));
+    const used = [...new Set(walk('src').filter((f) => /\.tsx$/.test(f)).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/(?<![\w:-])bg-(card|muted)\/(\d+)/g)].map((m) => `${m[1]}/${m[2]}`)))];
+    const missing = used.filter((u) => !css.includes(`${S} .bg-${u.replace('/', '\\\\/')}{`));
+    check(`inside ${label}, every strength of bg-card and bg-muted the app uses has its own rule`, missing.length === 0, missing);
+  }
+  const fat = readFileSync('src/components/planner/FindATime.tsx', 'utf8');
+  check('Find a time’s sheet and fields draw on var(--surface); its date field stays inside its box on an iPhone', /style=\{\{ background: 'var\(--surface\)' \}\} onClick=\{\(e\) => e\.stopPropagation\(\)\}/.test(fat) && /background: 'var\(--surface\)' \} as React\.CSSProperties/.test(fat) && /type="date"[^\n]*block min-w-0 appearance-none text-left/.test(fat) && (fat.match(/background: 'var\(--surface-soft\)'/g) || []).length === 3 && /input::-webkit-date-and-time-value \{ text-align: left; \}/.test(g));
+
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

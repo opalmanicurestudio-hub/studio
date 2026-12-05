@@ -56,7 +56,7 @@ export function SignFlow({ firestore, tenantId, d, staff, onDone, onBack, accent
         {quiz.map((x) => { const wrong = checked?.wrong.includes(x.id);
           return <fieldset key={x.id} className="space-y-2"><legend className="mb-2 text-[15.5px] font-semibold">{x.q}</legend>
             {x.options.map((o, i) => { const on = picks[x.id] === i; return <button key={i} type="button" aria-pressed={on} onClick={() => { setPicks((p) => ({ ...p, [x.id]: i })); setChecked(null); }}
-              className="flex min-h-12 w-full items-center justify-between rounded-[14px] px-3.5 text-left text-[14.5px]" style={on ? { border: `1.5px solid ${wrong ? RED : accent}`, background: wrong ? '#fdecec' : '#fff' } : { border: `1px solid ${LINE}`, background: 'hsl(var(--card))' }}>{o}{on && !wrong && <Ico d={IC.check} s={18} c={accent} w={2.4} />}</button>; })}
+              className="flex min-h-12 w-full items-center justify-between rounded-[14px] px-3.5 text-left text-[14.5px]" style={on ? { border: `1.5px solid ${wrong ? RED : accent}`, background: wrong ? '#fdecec' : '#fff' } : { border: `1px solid ${LINE}`, background: 'var(--surface)' }}>{o}{on && !wrong && <Ico d={IC.check} s={18} c={accent} w={2.4} />}</button>; })}
             {wrong && <p className="text-[13px]" style={{ color: RED }}>Not quite — have another look at the document, then try again.</p>}</fieldset>; })}
         <button type="button" disabled={!allPicked} onClick={() => setChecked(gradeQuiz(quiz, picks))} className="h-12 w-full rounded-full text-[15px] font-semibold text-white disabled:opacity-40" style={{ background: INK }}>Check my answers</button>
       </div>}

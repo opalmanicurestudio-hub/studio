@@ -6,7 +6,7 @@ import * as React from 'react';
 import { extraChargeCents, extraTimePolicy, minutesLabel, type ClientTiming } from '@/lib/client-timing';
 
 const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
-const card = { background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
+const card = { background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 export function ClientTimingCard({ tenant, client, services, canEdit, onSave, onDecide }: { tenant: any; client: any; services: any[]; canEdit: boolean; onSave: (t: ClientTiming) => void;
@@ -47,12 +47,12 @@ export function ClientTimingCard({ tenant, client, services, canEdit, onSave, on
         </div>))}
       {canEdit && !editing && <button type="button" onClick={() => open('new')} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>+ Add usual time</button>}
       {editing && <div className="space-y-2 rounded-2xl p-3" style={{ background: 'hsl(var(--secondary))' }}>
-        <select value={sid} onChange={(e) => setSid(e.target.value)} disabled={editing !== 'new'} aria-label="Which service" className="h-10 w-full rounded-xl border px-2 text-[14px]" style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--card))' }}>
+        <select value={sid} onChange={(e) => setSid(e.target.value)} disabled={editing !== 'new'} aria-label="Which service" className="h-10 w-full rounded-xl border px-2 text-[14px]" style={{ borderColor: 'hsl(var(--border))', background: 'var(--surface)' }}>
           <option value="all">Every service</option>{bookable.map((s) => <option key={s.id} value={s.id}>{s.name}{s.duration ? ` · ${s.duration} min` : ''}</option>)}</select>
         <div className="flex items-center gap-2 text-[14px]">
-          <button type="button" onClick={() => setMins((m) => Math.max(-60, m - 5))} aria-label="5 minutes less" className="h-9 w-9 rounded-full" style={{ background: 'hsl(var(--card))' }}>−</button>
+          <button type="button" onClick={() => setMins((m) => Math.max(-60, m - 5))} aria-label="5 minutes less" className="h-9 w-9 rounded-full" style={{ background: 'var(--surface)' }}>−</button>
           <b className="w-20 text-center">{minutesLabel(mins)}</b>
-          <button type="button" onClick={() => setMins((m) => Math.min(240, m + 5))} aria-label="5 minutes more" className="h-9 w-9 rounded-full" style={{ background: 'hsl(var(--card))' }}>+</button>
+          <button type="button" onClick={() => setMins((m) => Math.min(240, m + 5))} aria-label="5 minutes more" className="h-9 w-9 rounded-full" style={{ background: 'var(--surface)' }}>+</button>
           {previewSvc && <span style={muted}>→ {(Number(previewSvc.duration) || 60) + mins} min</span>}
         </div>
         {sid !== 'all' && <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why (for the team, e.g. longer, thicker hair)" aria-label="Why" className="h-10 w-full rounded-xl border px-3 text-[14px]" style={{ borderColor: 'hsl(var(--border))' }} />}

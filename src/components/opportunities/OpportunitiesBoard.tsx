@@ -13,7 +13,7 @@ import { FiveMinuteList } from '@/components/opportunities/FiveMinuteList';
 import { PLAYBOOKS, FINDER_KINDS, TOOL_OF, modesFor, dollars, type OppKind } from '@/lib/opportunities';
 
 const PRI: Record<string, string> = { high: RED, medium: AMBER, low: MUTED };
-const pill = (on: boolean) => (on ? { background: INK, color: '#fff' } : { background: 'hsl(var(--card))', border: `1px solid ${LINE}` });
+const pill = (on: boolean) => (on ? { background: INK, color: '#fff' } : { background: 'var(--surface)', border: `1px solid ${LINE}` });
 const short = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
 
 export function OpportunitiesBoard({ tenantId }: { tenantId: string }) {

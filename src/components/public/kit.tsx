@@ -26,7 +26,7 @@ import { PublicMotion } from './PublicMotion';
 export type PublicMood = 'soft' | 'crisp' | 'night';
 
 export const PUBLIC_CSS = String.raw`
-.pub{--ink:#1c1917;--muted:#57534e;--paper:#faf8f5;--card:#fff;--line:#e7e5e4;--soft:#f1ece6;--good:#1f7a4d;--good-soft:#e9f3ed;--warn:#b45309;--warn-soft:#fdf3e7;--r-card:1.5rem;color:var(--ink);background:var(--paper);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+.pub{--surface:var(--card);--surface-soft:var(--soft);--ink:#1c1917;--muted:#57534e;--paper:#faf8f5;--card:#fff;--line:#e7e5e4;--soft:#f1ece6;--good:#1f7a4d;--good-soft:#e9f3ed;--warn:#b45309;--warn-soft:#fdf3e7;--r-card:1.5rem;color:var(--ink);background:var(--paper);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
 .pub h1,.pub h2{letter-spacing:-.02em;font-weight:300}.pub h1 b,.pub h2 b{font-weight:650}
 .pub-accent-text{color:var(--accent-text,var(--accent))}
 .pub-bar{background:var(--paper)}
@@ -85,7 +85,7 @@ export const PUBLIC_CSS = String.raw`
 .pub[data-mood=night] .pub-plate .text-stone-700{color:#44403c}.pub[data-mood=night] .pub-plate .text-stone-800{color:#292524}
 .pub[data-mood=night] .pub-plate .shadow-sm{box-shadow:0 1px 2px 0 rgb(0 0 0/.05)}
 .pub[data-mood=night] .gcs-cta{box-shadow:inset 0 0 0 1px rgb(255 255 255/.28)!important}
-.pub-ui{--background:36 33% 97%;--foreground:24 10% 10%;--card:0 0% 100%;--card-foreground:24 10% 10%;--popover:0 0% 100%;--popover-foreground:24 10% 10%;--muted:30 14% 93%;--muted-foreground:25 5% 38%;
+.pub-ui{--surface:hsl(var(--card));--surface-soft:hsl(var(--muted));--background:36 33% 97%;--foreground:24 10% 10%;--card:0 0% 100%;--card-foreground:24 10% 10%;--popover:0 0% 100%;--popover-foreground:24 10% 10%;--muted:30 14% 93%;--muted-foreground:25 5% 38%;
   --border:30 12% 88%;--input:30 12% 88%;--primary:var(--accent-hsl,24 10% 10%);--primary-foreground:0 0% 100%;--ring:var(--accent-hsl,24 10% 10%);--radius:1rem;font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:hsl(var(--foreground))}
 .pub[data-mood=crisp] .pub-ui{--background:0 0% 100%;--border:240 5% 93%;--input:240 5% 90%;--radius:.625rem}
 .pub[data-mood=night] .pub-ui{--glass-surface:34 35 38;--background:228 8% 9%;--foreground:240 5% 96%;--card:225 6% 14%;--card-foreground:240 5% 96%;--popover:225 6% 14%;--popover-foreground:240 5% 96%;

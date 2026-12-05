@@ -16,7 +16,7 @@ const safe = (v: any) => new Date(v?.toDate ? v.toDate() : v);
 const money = (n: number) => `$${Math.abs(n).toFixed(2)}`;
 const live = (a: any) => !['cancelled', 'declined', 'no_show'].includes(String(a.status));
 const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
-const card = { background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
+const card = { background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
 
 export function clientFacts(client: any, appointments: any[], services: any[], staff: any[], tenant?: any, forms?: any[] | null) {
   const now = new Date();

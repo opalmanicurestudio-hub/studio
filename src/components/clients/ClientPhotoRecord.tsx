@@ -109,7 +109,7 @@ export function ClientPhotoRecord({ tenantId, client, photo, appt, zone, me, isM
     {photo.note && photo.kind !== 'imported' && <p className="mt-2 text-[14px] leading-snug">“{photo.note}”</p>}</div>;
   const opener = opened === null ? 'Loading…' : opened === 'failed' ? 'Not available just now' : opened.length ? opened.slice(0, 3).map((o) => `${o.by}, ${when(o.at)}`).join(' · ') : 'Only you, just now';
   return (
-    <article aria-label={title} className="overflow-hidden rounded-[24px]" style={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', boxShadow: '0 24px 48px -32px rgba(22,23,26,.35)' }}>
+    <article aria-label={title} className="overflow-hidden rounded-[24px]" style={{ background: 'var(--surface)', border: '1px solid hsl(var(--border))', boxShadow: '0 24px 48px -32px rgba(22,23,26,.35)' }}>
       {layered && appt ? <LayeredView key={`${photo.id}-${nonce}`} tenantId={tenantId} apptId={photo.apptId!} photo={photo} name={name} teamBy={teamBy} mine={mine} canvasRef={canvas} exportRef={exporter} head={head} solo={solo} />
         : <><PlainPhoto url={photo.url} alt={`${title}${photo.note ? `: ${photo.note}` : ''}`} /><div className="px-4 pt-4">{head}</div></>}
       <div className="space-y-4 p-4">

@@ -27,7 +27,7 @@ export function ClientPeople({ tenantId, client, clients, onCount, onOpenClient 
     setBusy(false); if (!r?.ok) { setErr(r?.error || 'Couldn’t save that.'); return; } setAdding(false); setOther(null); setQ(''); void load(); };
   const first = String(client.name || 'This client').split(' ')[0];
   return (
-    <section className="space-y-3 rounded-3xl border p-4 sm:p-5" style={{ ...line, background: 'hsl(var(--card))' }} aria-label="Linked people">
+    <section className="space-y-3 rounded-3xl border p-4 sm:p-5" style={{ ...line, background: 'var(--surface)' }} aria-label="Linked people">
       <div className="flex items-center justify-between gap-2"><h3 className="text-[17px] font-semibold">People</h3>{!adding && <button type="button" onClick={() => setAdding(true)} className="h-9 rounded-full px-4 text-[13px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>+ Link someone</button>}</div>
       {err && <p className="text-[13px]" style={{ color: 'var(--warn, #b45309)' }}>{err}</p>}
       {rows === null ? <p className="text-[14px]" style={muted}>Loading…</p> : rows.length === 0 && !adding ? <p className="text-[14px]" style={muted}>No one linked — guardians, households, people who book or pay for {first}.</p> : null}

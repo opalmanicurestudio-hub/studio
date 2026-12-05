@@ -41,7 +41,7 @@ export function MilesCard({ tenantId }: { tenantId: string }) {
   };
   const muted = { color: 'hsl(var(--muted-foreground))' }; const line = '1px solid var(--line, hsl(var(--border)))';
   return (
-    <section className="space-y-3 rounded-3xl p-5" style={{ background: 'hsl(var(--card))', border: line }} aria-labelledby="miles-title">
+    <section className="space-y-3 rounded-3xl p-5" style={{ background: 'var(--surface)', border: line }} aria-labelledby="miles-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="miles-title" className="text-[15px] font-semibold">Miles driven, {monthName(month)}</h2>
         <div className="flex flex-wrap items-center gap-2">

@@ -166,7 +166,7 @@ export function EventCard({
             className={cn(
                 "p-3 rounded-xl bg-card border-2 w-full h-full flex flex-col cursor-pointer transition-all duration-300 overflow-hidden relative group", 
                 typeStyles[event.type],
-                event.type === 'blocked' && "bg-[repeating-linear-gradient(-45deg,hsl(var(--card)),hsl(var(--card))_4px,hsl(var(--muted))_4px,hsl(var(--muted))_5px)]",
+                event.type === 'blocked' && "bg-[repeating-linear-gradient(-45deg,var(--surface),var(--surface)_4px,var(--surface-soft)_4px,var(--surface-soft)_5px)]",
                 event.status === 'pending' && 'opacity-60 hover:opacity-100 border-dashed'
             )}
         >

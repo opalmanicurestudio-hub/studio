@@ -124,7 +124,7 @@ export function MirReportView({ cases, adj, isLoading, tz, tenantName }: { cases
         </div>
         <div className="no-print -mx-5 flex gap-2 overflow-x-auto px-5 pb-1 md:hidden">
           {chips.map((m) => <button key={m} type="button" onClick={() => go(m)} className="h-9 shrink-0 rounded-full px-3.5 text-[13.5px]"
-            style={m === month ? { background: INK, color: 'hsl(var(--background))', fontWeight: 500 } : { background: 'hsl(var(--card))', border: `1px solid ${LINE}` }}>{monthName(m, true)}{m.slice(0, 4) !== thisMonth.slice(0, 4) ? ` ’${m.slice(2, 4)}` : ''}</button>)}
+            style={m === month ? { background: INK, color: 'hsl(var(--background))', fontWeight: 500 } : { background: 'var(--surface)', border: `1px solid ${LINE}` }}>{monthName(m, true)}{m.slice(0, 4) !== thisMonth.slice(0, 4) ? ` ’${m.slice(2, 4)}` : ''}</button>)}
         </div>
 
         {isLoading ? <p style={{ color: MUTED }}>Loading…</p> : <>

@@ -46,7 +46,7 @@ export function TypicalTimes({ tenantId, staffId, staffMember, services = [] }: 
   const addable = services.filter((s: any) => s?.id && !ownIds.includes(s.id));
 
   return (
-    <section className="space-y-3 rounded-3xl p-5" style={{ background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' }} aria-label="Typical times">
+    <section className="space-y-3 rounded-3xl p-5" style={{ background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' }} aria-label="Typical times">
       <p className="text-[15px] font-semibold">Typical times</p>
       {!d.rows.length ? <p className="text-[14px]" style={{ color: 'hsl(var(--muted-foreground))' }}>Not enough timed visits yet — numbers appear after 5 counted visits of a service.</p>
         : d.rows.slice(0, 10).map((r: any) => { const sug = round5(Number(r.typical) || 0); const set = r.serviceId ? own[r.serviceId] : undefined;

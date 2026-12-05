@@ -53,7 +53,7 @@ export function AppPayoutsCard({ tenantId }: { tenantId: string }) {
     : w.status === 'open' ? { text: 'This week so far', style: { background: SOFT, color: 'inherit' } }
     : { text: 'Waiting', style: { background: SOFT, color: 'inherit' } };
   return (
-    <section className="space-y-3 rounded-3xl p-5" style={{ background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' }} aria-labelledby="app-payouts-title">
+    <section className="space-y-3 rounded-3xl p-5" style={{ background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' }} aria-labelledby="app-payouts-title">
       <div>
         <h2 id="app-payouts-title" className="text-[15px] font-semibold">App payouts</h2>
         <p className="text-[13.5px]" style={muted}>What each delivery app should pay you each week: its orders at the app’s price, less its share. Enter what came in to check it. A refund the app gave a guest comes out of its payout, so it shows as short.</p>

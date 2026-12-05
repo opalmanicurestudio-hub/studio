@@ -665,7 +665,7 @@ export const DayTimeline = ({
                 <div className="col-start-2 grid relative bg-card/30" style={gridStyle}>
                     {groupBands.map((b) => (
                         <div key={b.key} aria-hidden className="pointer-events-none absolute z-[3] rounded-2xl" style={{ top: `${b.top}px`, height: `${b.height}px`, left: b.left, width: b.width, background: 'color-mix(in srgb, var(--accent, hsl(var(--primary))) 7%, transparent)', border: '1.5px dashed color-mix(in srgb, var(--accent, hsl(var(--primary))) 45%, transparent)' }}>
-                            <span className="absolute -top-2.5 left-3 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'hsl(var(--card))', color: 'var(--accent, hsl(var(--primary)))', border: '1px solid color-mix(in srgb, var(--accent, hsl(var(--primary))) 35%, transparent)' }}>{b.label}</span>
+                            <span className="absolute -top-2.5 left-3 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'var(--surface)', color: 'var(--accent, hsl(var(--primary)))', border: '1px solid color-mix(in srgb, var(--accent, hsl(var(--primary))) 35%, transparent)' }}>{b.label}</span>
                         </div>
                     ))}
                     {displayedColumns.map(column => (

@@ -8,7 +8,7 @@ import * as React from 'react';
 import { DESK_FONT } from '@/components/pos/desk/kit';
 
 export const SETTINGS_CSS = `
-.cf-settings{--accent:hsl(var(--primary));--accent-ink:hsl(var(--primary-foreground));--toggle-off:#d4d5d9;--ok:#1f7a4d;--warn:#b45309;--danger:#b42318;--paper:#fff;--ink:#16171a;--muted:#6d7075;--cf-muted:#6d7075;--line:#ececee;--card:#fff;--soft:#f5f5f7;
+.cf-settings{--surface:var(--card);--surface-soft:var(--soft);--accent:hsl(var(--primary));--accent-ink:hsl(var(--primary-foreground));--toggle-off:#d4d5d9;--ok:#1f7a4d;--warn:#b45309;--danger:#b42318;--paper:#fff;--ink:#16171a;--muted:#6d7075;--cf-muted:#6d7075;--line:#ececee;--card:#fff;--soft:#f5f5f7;
   background:var(--paper);color:var(--ink);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
 .dark .cf-settings{--toggle-off:#3a3b40;--ok:#7fd1a5;--warn:#f0b35a;--danger:#ff8a80;--paper:#000;--ink:#f5f5f7;--muted:#9a9ca3;--cf-muted:#9a9ca3;--line:#222226;--card:#0c0c0e;--soft:#18181b}
 .cf-settings :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -53,6 +53,18 @@ export const SETTINGS_CSS = `
 .cf-settings .bg-muted\\/90{background-color:color-mix(in srgb,var(--soft) 90%,transparent)}
 .cf-settings .bg-muted\\/95{background-color:color-mix(in srgb,var(--soft) 95%,transparent)}
 .cf-settings .hover\\:bg-muted:hover{background-color:var(--soft)}
+/* the rest of the card and muted theme classes, at any strength: lines and dividers in the line color (only where the
+   class is the element's own, not a hover's), hovers soft */
+.cf-settings :is([class~="border-muted"],[class^="border-muted/"],[class*=" border-muted/"]){border-color:var(--line)}
+.cf-settings :is([class~="divide-muted"],[class^="divide-muted/"],[class*=" divide-muted/"])>:not([hidden])~:not([hidden]){border-color:var(--line)}
+.cf-settings [class*="hover:bg-muted"]:not([class*="hover:bg-muted-foreground"]):hover{background-color:var(--soft)}
+.cf-settings [class*="hover:bg-card"]:hover{background-color:var(--card)}
+.cf-settings .bg-card\\/25{background-color:color-mix(in srgb,var(--card) 25%,transparent)}
+.cf-settings .bg-card\\/45{background-color:color-mix(in srgb,var(--card) 45%,transparent)}
+.cf-settings .bg-card\\/55{background-color:color-mix(in srgb,var(--card) 55%,transparent)}
+.cf-settings .bg-card\\/65{background-color:color-mix(in srgb,var(--card) 65%,transparent)}
+.cf-settings .bg-card\\/75{background-color:color-mix(in srgb,var(--card) 75%,transparent)}
+.cf-settings .bg-card\\/85{background-color:color-mix(in srgb,var(--card) 85%,transparent)}
 .cf-settings .text-muted{color:var(--muted)}
 @media (prefers-reduced-motion: reduce){.cf-row{transition:none}}
 /* ── calming the older settings pages (scoped) ── */

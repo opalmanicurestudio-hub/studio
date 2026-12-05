@@ -59,7 +59,7 @@ export function DayChange({ apt, tenantId, staffName, solo = false }: { apt: any
         {err && <p className="text-[13px]" style={{ color: RED }}>{err}</p>}
       </>}
 
-      {show && q && o && typeof document !== 'undefined' && createPortal(<div className="fixed inset-0 z-[400] flex flex-col overflow-y-auto p-6" role="dialog" aria-modal="true" aria-label="Today’s change" style={{ color: INK, background: 'hsl(var(--card))', fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}>
+      {show && q && o && typeof document !== 'undefined' && createPortal(<div className="fixed inset-0 z-[400] flex flex-col overflow-y-auto p-6" role="dialog" aria-modal="true" aria-label="Today’s change" style={{ color: INK, background: 'var(--surface)', fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}>
         <div className="mx-auto flex w-full max-w-[520px] flex-1 flex-col">
           <p className="text-[13px] tracking-[0.1em]" style={{ color: MUTED }}>today’s visit</p>
           <h2 className="mt-1 text-[30px] font-light leading-tight tracking-[-0.02em]">{first}, here’s what {staffName ? staffName.split(' ')[0] : 'we'} found</h2>

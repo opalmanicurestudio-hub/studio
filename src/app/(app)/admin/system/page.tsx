@@ -90,7 +90,7 @@ function VoiceCalls({ v, error, onAgain, busy }: { v: any | null; error: string;
   return (
     <section className={box}>{head}
       <p className="text-[30px] font-semibold leading-none" aria-live="polite">{v.now} <span className="text-[15px] font-medium text-muted-foreground">of {v.limit} at once</span></p>
-      <div role="meter" aria-label="Voice calls at once" aria-valuemin={0} aria-valuemax={Math.max(1, v.limit)} aria-valuenow={v.now} aria-valuetext={`${v.now} of ${v.limit} calls at once`} className="h-3 overflow-hidden rounded-full" style={{ background: 'hsl(var(--muted))' }}>
+      <div role="meter" aria-label="Voice calls at once" aria-valuemin={0} aria-valuemax={Math.max(1, v.limit)} aria-valuenow={v.now} aria-valuetext={`${v.now} of ${v.limit} calls at once`} className="h-3 overflow-hidden rounded-full" style={{ background: 'var(--surface-soft)' }}>
         <div className="h-full rounded-full" style={{ width: `${share}%`, background: color }} />
       </div>
       {v.level === 'near' && <p className="rounded-2xl px-3 py-2.5 text-[13.5px]" style={{ background: '#fff7ed', color: '#b45309' }}>Close to the limit. {v.limit - v.now} more {v.limit - v.now === 1 ? 'call' : 'calls'} and new ones wait or are turned away. Buy more calls at once in the voice service’s settings.</p>}

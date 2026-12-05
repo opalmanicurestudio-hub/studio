@@ -10,7 +10,7 @@ export function OutreachPause({ tenantId, compact }: { tenantId: string; compact
   if (!s) return null;
   const flip = async () => { setBusy(true); setErr(''); const r: any = await payPost('/api/outreach-pause', { tenantId, action: s.paused ? 'resume' : 'pause' }); setBusy(false); if (r?.ok) load(); else setErr(r?.error || 'That didn’t work.'); };
   return (
-    <div className={`flex flex-wrap items-center gap-3 rounded-[18px] border p-3 ${compact ? '' : 'sm:p-4'}`} style={{ borderColor: s.paused ? '#b45309' : 'hsl(var(--border))', background: 'hsl(var(--card))' }}>
+    <div className={`flex flex-wrap items-center gap-3 rounded-[18px] border p-3 ${compact ? '' : 'sm:p-4'}`} style={{ borderColor: s.paused ? '#b45309' : 'hsl(var(--border))', background: 'var(--surface)' }}>
       <div className="min-w-0 flex-1">
         <p className="text-[14.5px] font-semibold">{s.paused ? 'Automatic offers are on hold today' : 'Busy day?'}</p>
         <p className="text-[12.5px] leading-snug" style={{ color: 'hsl(var(--muted-foreground))' }}>{s.paused ? `Nothing goes out on its own until midnight${s.by ? ` (held by ${s.by})` : ''}. Reminders and receipts still go.` : 'Hold waitlist offers, opportunity texts, reward texts and campaigns until midnight.'}</p>

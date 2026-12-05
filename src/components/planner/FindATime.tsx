@@ -68,7 +68,7 @@ export function FindATime({ tenantId, services, staff, from, isMobile, onBook, o
     return () => { live = false; }; }, [who, serviceId, start, people.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
   const groupByDay = (groupResult || []).reduce((m: Map<string, any[]>, o: any) => { m.set(o.date, [...(m.get(o.date) || []), o]); return m; }, new Map<string, any[]>());
 
-  const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties; const field = 'h-11 w-full rounded-xl border px-3 text-[15px]'; const line = { borderColor: 'hsl(var(--border))', background: 'hsl(var(--card))' } as React.CSSProperties;
+  const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties; const field = 'h-11 w-full rounded-xl border px-3 text-[15px]'; const line = { borderColor: 'hsl(var(--border))', background: 'var(--surface)' } as React.CSSProperties;
   const chip = (on: boolean): React.CSSProperties => (on ? { background: 'hsl(var(--foreground))', color: 'hsl(var(--background))' } : { background: 'hsl(var(--secondary))' });
   const chipCls = 'h-11 rounded-full px-4 text-[14px] font-semibold';
   const lead = days?.length ? (asDate(days[0].date).getDay() + 6) % 7 : 0;   // the grid starts on a Monday
@@ -77,14 +77,14 @@ export function FindATime({ tenantId, services, staff, from, isMobile, onBook, o
 
   return (
     <div role="dialog" aria-label="Find a time" className={`fixed inset-0 z-50 flex ${isMobile ? 'items-end' : 'items-center justify-center p-4'}`} style={{ background: 'rgba(28,25,23,.38)' }} onClick={onClose}>
-      <div className={isMobile ? 'max-h-[90dvh] w-full overflow-auto rounded-t-[28px] p-4 pb-8' : 'max-h-[90dvh] w-full max-w-2xl overflow-auto rounded-[26px] p-5'} style={{ background: 'hsl(var(--card))' }} onClick={(e) => e.stopPropagation()}>
+      <div className={isMobile ? 'max-h-[90dvh] w-full overflow-auto rounded-t-[28px] p-4 pb-8' : 'max-h-[90dvh] w-full max-w-2xl overflow-auto rounded-[26px] p-5'} style={{ background: 'var(--surface)' }} onClick={(e) => e.stopPropagation()}>
         {isMobile && <div className="mx-auto mb-3 h-1 w-10 rounded-full" style={{ background: 'hsl(var(--border))' }} />}
         <div className="mb-3 flex items-baseline justify-between"><h2 className="text-[20px] font-light">Find a time</h2><button type="button" onClick={onClose} className="min-h-11 px-2 text-[14px] font-semibold" style={muted}>Close</button></div>
         <div className="mb-3 inline-flex gap-1 rounded-full p-1" style={{ background: 'hsl(var(--secondary))' }} role="tablist" aria-label="Who for">{([['one', 'One person'], ['group', 'A group']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={who === k} onClick={() => { setWho(k); if (k === 'group' && !people.length) setPeople([serviceId]); }} className="min-h-11 rounded-full px-4 text-[13px] font-semibold" style={who === k ? { background: 'hsl(var(--foreground))', color: 'hsl(var(--background))' } : {}}>{l}</button>)}</div>
 
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-[12px] font-semibold sm:col-span-2">{who === 'group' ? 'Person 1' : 'Service'}<select value={serviceId} onChange={(e) => setServiceId(e.target.value)} className={field} style={line}>{bookable.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}</select></label>
-          <label className="space-y-1 text-[12px] font-semibold">From<input type="date" value={start} onChange={(e) => e.target.value && setStart(e.target.value)} className={field} style={line} /></label>
+          <label className="space-y-1 text-[12px] font-semibold">From<input type="date" value={start} onChange={(e) => e.target.value && setStart(e.target.value)} className={`${field} block min-w-0 appearance-none text-left`} style={line} /></label>
           {who === 'one' && <label className="space-y-1 text-[12px] font-semibold sm:col-span-3">With<select value={staffId} onChange={(e) => setStaffId(e.target.value)} className={field} style={line}><option value="any">Anyone who does it</option>{qualified.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
         </div>
 
@@ -115,15 +115,15 @@ export function FindATime({ tenantId, services, staff, from, isMobile, onBook, o
             {sel && <div className="space-y-3 rounded-2xl p-3" style={{ background: 'hsl(var(--secondary))' }}>
               <p className="text-[15px] font-semibold">{format(asDate(sel), 'EEEE, MMMM d')}</p>
               {ranked && <>
-                <div className="rounded-xl p-3 text-[14px] leading-relaxed" style={{ background: 'hsl(var(--card))' }}><span className="block text-[12px] font-semibold" style={muted}>What to say</span>{sayLine(asDate(sel), ranked.fits, length)}</div>
+                <div className="rounded-xl p-3 text-[14px] leading-relaxed" style={{ background: 'var(--surface-soft)' }}><span className="block text-[12px] font-semibold" style={muted}>What to say</span>{sayLine(asDate(sel), ranked.fits, length)}</div>
                 {ranked.fits.length > 0 && <div className="space-y-2">{(more ? ranked.fits : ranked.fits.slice(0, 6)).map((o) => (
-                  <button key={o.time + o.staffId} type="button" onClick={() => book(o)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left" style={{ background: 'hsl(var(--card))' }}>
+                  <button key={o.time + o.staffId} type="button" onClick={() => book(o)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left" style={{ background: 'var(--surface-soft)' }}>
                     <span className="flex flex-col"><span className="text-[15px] font-semibold">{o.label} to {o.end}</span><span className="text-[13px]" style={muted}>{o.why}{o.others > 0 ? `, or ${o.others} more` : ''}</span></span>
                     <span className="shrink-0 text-[14px] font-semibold">Book</span></button>))}
                   {ranked.fits.length > 6 && !more && <button type="button" onClick={() => setMore(true)} className="min-h-11 px-1 text-[14px] font-semibold" style={muted}>Show all {ranked.fits.length}</button>}
                 </div>}
                 {ranked.close.length > 0 && <div className="space-y-2"><p className="text-[12px] font-semibold" style={muted}>Close, one thing different</p>{ranked.close.map((o) => (
-                  <button key={o.time + o.staffId} type="button" onClick={() => book(o)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left" style={{ background: 'hsl(var(--card))', border: '1px dashed hsl(var(--border))' }}>
+                  <button key={o.time + o.staffId} type="button" onClick={() => book(o)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left" style={{ background: 'var(--surface-soft)', border: '1px dashed hsl(var(--border))' }}>
                     <span className="flex flex-col"><span className="flex flex-wrap items-center gap-2"><span className="text-[15px] font-semibold">{o.label} to {o.end}</span><span className="rounded-full px-2 py-0.5 text-[12px] font-semibold" style={{ background: 'hsl(var(--secondary))' }}>{TAG[o.kind]}</span></span><span className="text-[13px]" style={muted}>{o.why}</span></span>
                     <span className="shrink-0 text-[14px] font-semibold">Book</span></button>))}</div>}
               </>}

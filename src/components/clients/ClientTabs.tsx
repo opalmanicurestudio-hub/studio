@@ -18,7 +18,7 @@ import { shapeOf } from '@/lib/business-shape';
 
 const safe = (v: any) => new Date(v?.toDate ? v.toDate() : v);
 const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
-const card = { background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
+const card = { background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
 const pill = (label: string, tone: 'ok' | 'warn' | 'soft' = 'soft') => <span className="whitespace-nowrap rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={tone === 'ok' ? { background: 'color-mix(in srgb, var(--ok, #15803d) 12%, transparent)', color: 'var(--ok, #15803d)' } : tone === 'warn' ? { background: 'color-mix(in srgb, var(--warn, #b45309) 12%, transparent)', color: 'var(--warn, #b45309)' } : { background: 'hsl(var(--secondary))' }}>{label}</span>;
 async function call(body: any) { const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
   return fetch('/api/clients/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => null); }
@@ -198,7 +198,7 @@ export function ClientPhotos({ tenantId, client, appointments, services, staff =
   const ok = client.marketingConsent?.consented === true; const name = String(client.name || '').split(' ')[0] || 'They';
   const tile = (p: ClientPhoto) => { const id = `${p.apptId || 'old'}:${p.id}`; const on = sel === id; return (
     <button key={id} type="button" onClick={(e) => { lastTile.current = e.currentTarget; setSel(on && wide ? null : id); setSaid(null); }} aria-pressed={on} aria-label={`${PHOTO_LABEL[p.kind]} photo ${p.n}${p.note ? `: ${p.note}` : ''}`}
-      className="relative aspect-square overflow-hidden rounded-2xl outline-none focus-visible:ring-2" style={{ background: 'hsl(var(--secondary))', boxShadow: on ? '0 0 0 2px hsl(var(--card)), 0 0 0 4px hsl(var(--foreground))' : undefined }}>
+      className="relative aspect-square overflow-hidden rounded-2xl outline-none focus-visible:ring-2" style={{ background: 'hsl(var(--secondary))', boxShadow: on ? '0 0 0 2px var(--surface), 0 0 0 4px hsl(var(--foreground))' : undefined }}>
       <TileImg url={p.url} /><span className="absolute bottom-1.5 left-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold" style={{ background: 'rgba(22,23,26,.74)', color: '#fff' }}>{p.kind === 'earlier' ? 'Earlier' : PHOTO_LABEL[p.kind]}</span></button>); };
   const shownVisits = visits.map((v) => ({ ...v, photos: v.photos.filter((p) => kinds.includes(p.kind)) })).filter((v) => v.photos.length);
   const shownOld = imported.filter((p) => kinds.includes(p.kind));

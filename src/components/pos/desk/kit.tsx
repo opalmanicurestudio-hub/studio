@@ -24,7 +24,7 @@ export function deskAccent(accent: string | null | undefined): Record<string, st
 }
 
 export const DESK_CSS = `
-.desk{--accent:var(--biz-accent,#16171a);--accent-ink:var(--biz-ink,#fff);--paper:#fff;--panel:#fff;--ink:#16171a;--muted:#6d7075;--cf-muted:#6d7075;--line:#ececee;--card:#fff;--soft:#f5f5f7;--warn:#a15c07;--ok:#1f7a4d;--danger:#b42318;--shade:0 1px 2px rgba(16,17,20,.04),0 8px 24px -16px rgba(16,17,20,.18);
+.desk{--accent:var(--biz-accent,#16171a);--accent-ink:var(--biz-ink,#fff);--surface:var(--card);--surface-soft:var(--soft);--paper:#fff;--panel:#fff;--ink:#16171a;--muted:#6d7075;--cf-muted:#6d7075;--line:#ececee;--card:#fff;--soft:#f5f5f7;--warn:#a15c07;--ok:#1f7a4d;--danger:#b42318;--shade:0 1px 2px rgba(16,17,20,.04),0 8px 24px -16px rgba(16,17,20,.18);
   background:var(--paper);color:var(--ink);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;color-scheme:light}
 [data-desk-theme=dark].desk,[data-desk-theme=dark] .desk{--accent:var(--biz-accent-dark,#7fd1a5);--accent-ink:var(--biz-ink-dark,#000);--paper:#000;--panel:#0c0c0e;--ink:#f5f5f7;--muted:#9a9ca3;--cf-muted:#9a9ca3;--line:#222226;--card:#0c0c0e;--soft:#18181b;--warn:#f0b35a;--ok:#7fd1a5;--danger:#ff8a80;--shade:0 0 0 1px #1c1c20;color-scheme:dark}
 .desk :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -70,6 +70,18 @@ export const DESK_CSS = `
 .desk .bg-muted\\/90{background-color:color-mix(in srgb,var(--soft) 90%,transparent)}
 .desk .bg-muted\\/95{background-color:color-mix(in srgb,var(--soft) 95%,transparent)}
 .desk .hover\\:bg-muted:hover{background-color:var(--soft)}
+/* the rest of the card and muted theme classes, at any strength: lines and dividers in the line color (only where the
+   class is the element's own, not a hover's), hovers soft */
+.desk :is([class~="border-muted"],[class^="border-muted/"],[class*=" border-muted/"]){border-color:var(--line)}
+.desk :is([class~="divide-muted"],[class^="divide-muted/"],[class*=" divide-muted/"])>:not([hidden])~:not([hidden]){border-color:var(--line)}
+.desk [class*="hover:bg-muted"]:not([class*="hover:bg-muted-foreground"]):hover{background-color:var(--soft)}
+.desk [class*="hover:bg-card"]:hover{background-color:var(--card)}
+.desk .bg-card\\/25{background-color:color-mix(in srgb,var(--card) 25%,transparent)}
+.desk .bg-card\\/45{background-color:color-mix(in srgb,var(--card) 45%,transparent)}
+.desk .bg-card\\/55{background-color:color-mix(in srgb,var(--card) 55%,transparent)}
+.desk .bg-card\\/65{background-color:color-mix(in srgb,var(--card) 65%,transparent)}
+.desk .bg-card\\/75{background-color:color-mix(in srgb,var(--card) 75%,transparent)}
+.desk .bg-card\\/85{background-color:color-mix(in srgb,var(--card) 85%,transparent)}
 .desk .text-muted{color:var(--muted)}
 @media (prefers-reduced-motion:reduce){.desk *,.desk *::after{transition:none!important;animation:none!important}}
 `;

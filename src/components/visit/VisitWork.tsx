@@ -13,7 +13,7 @@ import * as React from 'react';
 const n = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const safe = (v: any) => new Date(v?.toDate ? v.toDate() : v);
 export type FormulaItem = { id: string; name: string; quantity: number; unit: string; costPerUnit: number; note?: string };
-const card = { background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
+const card = { background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
 const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
 const qty = (i: FormulaItem) => `${Math.round(n(i.quantity) * 100) / 100} ${i.unit || ''}`.trim();
 

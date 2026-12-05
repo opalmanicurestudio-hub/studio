@@ -31,7 +31,7 @@ export function RefundSheets({ p, tenant, shape, onPrint }: { p: any; tenant: an
   const Logo = ({ s }: { s: number }) => logo ? <img src={logo} alt="" style={{ width: s, height: s, borderRadius: s * 0.3, objectFit: 'cover' }} /> : <span style={{ width: s, height: s, borderRadius: s * 0.3, background: accent, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 600, fontSize: s * 0.42, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>{name.slice(0, 1)}</span>;
   const [first, ...rest] = String(p.noteText || '').split(/\n\s*\n/);
   return (
-    <div className="sheets" style={{ fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif", color: INK, letterSpacing: '-0.01em', background: 'hsl(var(--card))' }}>
+    <div className="sheets" style={{ fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif", color: INK, letterSpacing: '-0.01em', background: 'var(--surface)' }}>
       <style>{`@page slip { size: 9.5in 4.125in; margin: 0 } @page card { size: 5.5in 4.25in; margin: 0 }
         .slip { page: slip; width: 9.5in; height: 4.125in; } .card { page: card; width: 5.5in; height: 4.25in; }
         .sheet { box-sizing: border-box; break-after: page; overflow: hidden; background: #fff; font-family: ${PRINT_FONT_STACK}; color: ${PRINT.ink}; font-weight: 400; letter-spacing: normal; font-variant-numeric: tabular-nums; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .sheet.card { break-after: auto; } @media print { .sheets, main, body { page: card } }

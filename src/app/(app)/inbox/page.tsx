@@ -12,7 +12,7 @@ import { AppHeader } from '@/components/shared/AppHeader';
 import { payPost } from '@/components/pay/pay-client';
 
 const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
-const card = { background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
+const card = { background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))' } as React.CSSProperties;
 const ink = { background: 'hsl(var(--foreground))', color: 'hsl(var(--background))' } as React.CSSProperties;
 const soft = { background: 'hsl(var(--secondary))' } as React.CSSProperties;
 const warn = { color: 'var(--warn, #b45309)' } as React.CSSProperties;

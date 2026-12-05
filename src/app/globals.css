@@ -760,6 +760,12 @@ main :where(div, section, form, li) { min-width: 0; }
    black look lightened with dark text on it, like the app's own colors there);
    and calmer type — the tiny, letter-
    spaced UPPERCASE labels read as sentence case, extra-bold becomes firm. */
+/* --surface: the card color, ready to use, right in every look. The theme keeps --card as numbers for hsl(); the app's
+   own looks (.cf-settings, .desk, .pub) keep it as a plain color, so hsl(var(--card)) comes out empty inside them and a
+   panel drawn with it shows whatever is behind it. Draw panels with var(--surface) (or the bg-card class) instead. */
+:root, .dark { --surface: hsl(var(--card)); --surface-soft: hsl(var(--muted)); }
+/* An iPhone centers the value in a date or time field; read it from the left like every other field. */
+@supports (-webkit-touch-callout: none) { input::-webkit-date-and-time-value { text-align: left; } }
 html.studio {
   --background: 0 0% 100%;           /* #fff */
   --foreground: 225 8% 9%;           /* #16171a ink */
@@ -830,13 +836,13 @@ html.dark :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-80
 html.dark :is(.text-red-700, .text-red-800, .text-red-600, .text-rose-700, .text-destructive):not(.cf-paper, .cf-paper *) { color: #ff8a80 !important; }
 html.dark :is(.text-blue-700, .text-blue-800, .text-sky-700, .text-indigo-700, .text-violet-700, .text-purple-700, .text-blue-600):not(.cf-paper, .cf-paper *) { color: #9db4e8 !important; }
 html.dark :is(.border-emerald-200, .border-green-200, .border-amber-200, .border-amber-300, .border-red-200, .border-red-300, .border-blue-200, .border-violet-200):not(.cf-paper, .cf-paper *) { border-color: hsl(var(--border)) !important; }
-html.dark :is(.bg-white, .bg-white\/80, .bg-white\/90, .bg-white\/95):not(.cf-paper, .cf-paper *) { background-color: hsl(var(--card)) !important; }
+html.dark :is(.bg-white, .bg-white\/80, .bg-white\/90, .bg-white\/95):not(.cf-paper, .cf-paper *) { background-color: var(--surface) !important; }
 html.dark :is(.bg-slate-50, .bg-gray-50, .bg-zinc-50, .bg-neutral-50, .bg-stone-50, .bg-slate-100, .bg-gray-100, .bg-zinc-100, .bg-neutral-100, .bg-stone-100, .bg-slate-200, .bg-gray-200):not(.cf-paper, .cf-paper *) { background-color: hsl(var(--secondary)) !important; }
 html.dark :is(.text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800, .text-zinc-900, .text-neutral-900, .text-stone-900, .text-black):not(.cf-paper, .cf-paper *) { color: hsl(var(--foreground)) !important; }
 html.dark :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600, .text-zinc-700, .text-stone-700):not(.cf-paper, .cf-paper *) { color: hsl(var(--foreground) / 0.82) !important; }
 html.dark :is(.text-slate-500, .text-slate-400, .text-gray-500, .text-gray-400, .text-zinc-500, .text-stone-500):not(.cf-paper, .cf-paper *) { color: hsl(var(--muted-foreground)) !important; }
 html.dark :is(.border-slate-100, .border-slate-200, .border-slate-300, .border-gray-100, .border-gray-200, .border-gray-300, .border-zinc-200, .border-stone-200):not(.cf-paper, .cf-paper *) { border-color: hsl(var(--border)) !important; }
-html.dark :is([style*="background: rgb(255, 255, 255)"], [style*="background-color: rgb(255, 255, 255)"]):not(.cf-paper, .cf-paper *) { background: hsl(var(--card)) !important; }
+html.dark :is([style*="background: rgb(255, 255, 255)"], [style*="background-color: rgb(255, 255, 255)"]):not(.cf-paper, .cf-paper *) { background: var(--surface) !important; }
 html.dark :is([style*="background: rgb(243, 243, 245)"], [style*="background: rgb(244, 244, 245)"], [style*="background: rgb(245, 245, 247)"], [style*="background: rgb(246, 246, 247)"], [style*="background: rgb(241, 241, 243)"], [style*="background: rgb(247, 247, 248)"], [style*="background: rgb(250, 250, 250)"], [style*="background-color: rgb(245, 245, 247)"], [style*="background-color: rgb(243, 243, 245)"]):not(.cf-paper, .cf-paper *) { background: hsl(var(--secondary)) !important; }
 html.dark [style*="color: rgb(22, 23, 26)"]:not([style*="background-color: rgb(22, 23, 26)"]):not(.cf-paper, .cf-paper *) { color: hsl(var(--foreground)) !important; }
 html.dark [style*="color: rgb(109, 112, 117)"]:not(.cf-paper, .cf-paper *) { color: hsl(var(--muted-foreground)) !important; }
@@ -860,7 +866,7 @@ html.studio .tracking-tighter { letter-spacing: -0.02em; }
    rule above would otherwise paint every page white). */
 html.studio body { background-color: hsl(var(--background)); background-image: none; }
 html.studio .bg-background { background-color: hsl(var(--background)); }
-html.studio [role="dialog"] .bg-background, html.studio [data-radix-popper-content-wrapper] .bg-background { background-color: hsl(var(--card)); }
+html.studio [role="dialog"] .bg-background, html.studio [data-radix-popper-content-wrapper] .bg-background { background-color: var(--surface); }
 /* A screen printed from the browser looks as it does on screen: the same light type, never bolder. */
 
 /* ── CUSTOMER PAGES (.cf-shop, every /shop page: order page, checkout, account, gift exchange). Customers see the

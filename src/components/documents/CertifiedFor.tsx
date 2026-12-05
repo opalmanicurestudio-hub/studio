@@ -35,7 +35,7 @@ export function CertifiedFor({ tenantId, staffId, onOpenDoc, title = 'Certified 
           <div className="h-1.5 overflow-hidden rounded-full bg-card"><div className="h-full rounded-full" style={{ width: `${(done / steps.length) * 100}%`, background: GREEN }} /></div>
           {steps.map((st: any) => { const docId = st.kind === 'doc' ? st.key.slice(4) : ''; const tap = !st.done && docId && onOpenDoc;
             return <div key={st.key} className="flex items-start gap-2.5 text-[13.5px]">
-              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={st.done ? { background: GREEN } : { border: '2px solid hsl(var(--border))', background: 'hsl(var(--card))' }}>{st.done && <Ico d={IC.check} s={11} c="#fff" w={3} />}</span>
+              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={st.done ? { background: GREEN } : { border: '2px solid hsl(var(--border))', background: 'var(--surface)' }}>{st.done && <Ico d={IC.check} s={11} c="#fff" w={3} />}</span>
               <span className="min-w-0 flex-1"><span className="block">{st.label}</span><span className="block text-[12px]" style={{ color: MUTED }}>{st.detail}</span></span>
               {tap && <button type="button" onClick={() => onOpenDoc!(docId)} className="h-8 rounded-full bg-card px-3 text-[12.5px] font-semibold">Open</button>}</div>; })}
         </div>; })}
