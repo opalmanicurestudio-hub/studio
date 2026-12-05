@@ -140,11 +140,12 @@ export async function POST(req: NextRequest) {
   const whenOld = new Date(appt.startTime).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
   const whenNew = start.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
   await logAuditAdmin(db, tenantId, { action: 'appointment.reschedule', targetType: 'appointment', targetId: appointmentId,
-    summary: `Moved ${appt.clientName || 'appointment'} from ${whenOld} to ${whenNew}${staffId !== appt.staffId && who?.name ? ` (now with ${who.name})` : ''}${applyFee ? ` · $${fee} reschedule fee` : ''}${reason ? ` · OVERRIDE: ${reason}` : ''}${rule.staffNote ? ` — ${rule.staffNote}` : ''}${byStudio ? ' — our change (not counted against the client)' : ''}`,
+    summary: `Moved ${appt.clientName || 'the appointment'} from ${whenOld} to ${whenNew}${staffId !== appt.staffId && who?.name ? `, now with ${who.name}` : ''}.${applyFee ? ` A $${fee.toFixed(2)} reschedule fee applies.` : ''}${reason ? ` Moved anyway by a manager: ${String(reason).replace(/[.!]+$/, '')}.` : ''}${rule.staffNote ? ` ${String(rule.staffNote).replace(/[.!]+$/, '')}.` : ''}${byStudio ? ' This was our change, so it doesn’t count against the client.' : ''}`,
     before: { startTime: appt.startTime, staffId: appt.staffId }, after: { startTime: start.toISOString(), staffId },
     actor: { type: 'user', id: actor.uid, name: actor.name, role: actor.role, via: 'planner' } }).catch(() => {});
 
-  // Tell the client — "they will otherwise arrive at the old time".
+  // Tell the client — "they will otherwise arrive at the old time". One shape for every change (lib/change-message):
+  // thanks or an apology, the new time and the old, any fee, the deposit, and what happens next.
   let told = { email: false, sms: false };
   if (b.notify !== false) {
     try {
@@ -153,17 +154,28 @@ export async function POST(req: NextRequest) {
       const svcName = service.name || appt.serviceName || 'appointment'; const studio = t.name || 'Your studio';
       const base = process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin;
       const link = appt.checkInToken ? `${base}/check-in/${appt.checkInToken}` : null;
+      const at = (d: Date, long: boolean) => d.toLocaleString('en-US', { weekday: long ? 'long' : 'short', month: long ? 'long' : 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }).replace(/, (\d{1,2}:\d{2})/, ' at $1');
+      const { movedCopy } = await import('@/lib/change-message');
+      const { replyToFor } = await import('@/lib/notify'); const canReply = !!(await replyToFor(db, tenantId, { clientId: appt.clientId || null }).catch(() => null));
+      const copy = movedCopy({ canReply, contact: t.phone || t.contactPhone || null,
+        first: String(appt.clientName || '').split(' ')[0] || 'there', studio, service: svcName, withWho: who?.name ? String(who.name).split(' ')[0] : null,
+        whenNew: at(start, true), whenNewShort: at(start, false), whenOld: at(new Date(appt.startTime), true), whenOldShort: at(new Date(appt.startTime), false),
+        by: byStudio ? 'studio' : 'client_request',
+        feeLine: applyFee ? `Because your appointment was moved within ${windowH} hours of its start time, our reschedule fee of $${fee.toFixed(2)} applies, and it has been added to your account balance` : null,
+        depositKept: appt.depositStatus === 'paid', link,
+        notes: bookingPolicyLines(t, service).filter((l, i) => i === 0 || /^Running late/.test(l)),
+      });
+      const tokens = { client_first: String(appt.clientName || '').split(' ')[0] || 'there', service: svcName, when: whenNew, old_when: whenOld, link: link || '', studio, amount: applyFee ? `$${fee.toFixed(2)}` : '' };
       const { sendNotification } = await import('@/lib/notify');
       const { brandedEmailHtml } = await import('@/lib/email-template');
       if (email) {
-        const r = await sendNotification(db, { tenantId, channel: 'email', to: email, kind: 'appointment_rescheduled', subject: `Your ${svcName} has been rescheduled to ${whenNew}`,
-          html: brandedEmailHtml({ studioName: studio, title: 'Your appointment has been rescheduled', bodyLines: [`Hi ${String(appt.clientName || '').split(' ')[0] || 'there'},`, `Your ${svcName} has been moved to ${whenNew}${who?.name ? ` with ${who.name}` : ''}. Your previous time was ${whenOld}.`, ...(byStudio ? ['We apologize for any inconvenience this change may cause.'] : []), ...(applyFee ? [`As outlined in our rescheduling policy, appointments moved within ${windowH} hours of their start time are subject to a reschedule fee. As this appointment was moved within that window, a fee of $${fee.toFixed(2)} applies.`] : []), 'If the new time does not work for you, please reply to this email.', ...bookingPolicyLines(t, service).filter((l, i) => i === 0 || /^Running late/.test(l)), `Kind regards, ${studio}`],
-            ...(link ? { cta: { label: 'View my appointment', url: link } } : {}) }),
+        const r = await sendNotification(db, { tenantId, channel: 'email', to: email, kind: 'appointment_rescheduled', subject: copy.subject, tokens,
+          html: brandedEmailHtml({ studioName: studio, title: copy.title, bodyLines: copy.lines, ...(copy.cta ? { cta: copy.cta } : {}) }),
           recipientType: 'client', recipientId: appt.clientId || null, recipientName: appt.clientName || null, appointmentId } as any).catch(() => null);
         told.email = (r as any)?.status === 'sent';
       }
       if (phone) {
-        const r = await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'appointment_rescheduled', text: `Hi ${String(appt.clientName || '').split(' ')[0] || 'there'}, your ${svcName} has been moved to ${whenNew}.${link ? ` For details or to make a change, please use your visit link: ${link}` : ''}`,
+        const r = await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'appointment_rescheduled', text: copy.sms, tokens,
           recipientType: 'client', recipientId: appt.clientId || null, recipientName: appt.clientName || null, appointmentId } as any).catch(() => null);
         told.sms = (r as any)?.status === 'sent';
       }

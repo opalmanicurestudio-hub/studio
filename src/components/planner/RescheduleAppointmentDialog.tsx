@@ -144,13 +144,20 @@ export function useReschedule(props: Props) {
   const shifted = (a: any, by: number) => { const at = new Date(wallOf(a.startTime).getTime() + by * 60000); return { date: key(at), time: format(at, 'HH:mm') }; };
   // Only a change of time moves the rest of the group; a new provider for this person alone leaves them where they are.
   const groupShift = time && day && groupOthers.length ? shiftOf(day, time) : 0;
-  const finish = async (d: any, extra?: { moved: number; total: number; missed: string[] }) => {
+  const finish = async (d: any, extra?: { moved: number; total: number; missed: string[]; untold: string[] }) => {
     fetch('/api/opal/recovery-spawn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, appointmentId: appointment.id, resolutionTicketId: d.auditId, clientId: client?.id || appointment.clientId, eventType: 'reschedule', vacatedSlotStart: appointment.startTime, vacatedSlotEnd: appointment.endTime, locationId: appointment.locationId || null }) }).catch(() => {});
     const told = [d.told?.email && 'email', d.told?.sms && 'text'].filter(Boolean).join(' and ');
-    const parts = [format(safeDate(d.startTime), 'EEE, MMM d, h:mm a'), d.feeApplied ? `$${Number(d.feeApplied).toFixed(2)} fee added` : '', notify ? (told ? `told by ${told}` : 'couldn’t be messaged') : '', d.overrode ? 'outside the rules, recorded' : ''].filter(Boolean);
+    // What happened, who was told, and anything still to do.
+    const parts = [
+      `Now ${format(safeDate(d.startTime), 'EEEE, MMMM d')} at ${format(safeDate(d.startTime), 'h:mm a')}.`,
+      d.feeApplied ? `A $${Number(d.feeApplied).toFixed(2)} reschedule fee was added.` : '',
+      !notify ? `${first} wasn’t messaged, so please let them know the new time.` : told ? `${first} has been sent the new time by ${told}, with how to make another change.` : `${first} couldn’t be messaged, so please let them know the new time another way.`,
+      d.overrode ? 'It was moved outside the usual rules, and that’s recorded.' : '',
+    ].filter(Boolean);
+    const untoldLine = extra?.untold.length ? ` ${extra.untold.join(', ')} couldn’t be messaged, so please let them know the new time another way.` : '';
     toast(extra?.missed.length
-      ? { variant: 'destructive', title: `Moved ${extra.moved} of ${extra.total}`, description: `${parts.join(', ')}. Couldn’t move ${extra.missed.join(', ')}.` }
-      : { title: extra ? 'Whole group moved' : `${first} moved`, description: parts.join(', ') });
+      ? { variant: 'destructive', title: `Moved ${extra.moved} of ${extra.total}`, description: `${parts.join(' ')} Couldn’t move ${extra.missed.join(', ')}. Please contact them to find a new time.${untoldLine}` }
+      : { title: extra ? 'Everyone moved' : `${first} moved`, ...((notify && !told) || untoldLine ? { variant: 'destructive' as const } : {}), description: `${parts.join(' ')}${untoldLine}` });
     if (graceOn && appointment.clientId) { const gu = getAuth().currentUser; const gtk = gu ? await gu.getIdToken() : '';
       await fetch('/api/grace', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${gtk}` }, body: JSON.stringify({ tenantId, action: 'use', event: 'late_reschedule', clientId: appointment.clientId, appointmentId: appointment.id, serviceId: appointment.serviceId || null, staffId: appointment.staffId || null }) }).catch(() => {}); }
     onRescheduled?.(d.startTime); onOpenChange(false);
@@ -161,21 +168,21 @@ export function useReschedule(props: Props) {
     try {
       if (!(whole && groupOthers.length && groupShift !== 0)) {
         const d = await api({ ...base, action: 'move', date: day, time, staffId, applyFee: leadFee, notify, override: force, initiatedBy });
-        if (!d.ok) { if (d.canOverride) { setOverride(true); setReason(d.error); } else toast({ variant: 'destructive', title: 'Couldn’t move it', description: d.error || 'Please try another time.' }); return; }
+        if (!d.ok) { if (d.canOverride) { setOverride(true); setReason(d.error); } else toast({ variant: 'destructive', title: 'That move didn’t go through', description: d.error || 'Please try another time.' }); return; }
         await finish(d); return;
       }
       const by = shiftOf(day, time);
       const plan = [{ a: appointment, sid: staffId, lead: true, at: { date: day, time } }, ...groupOthers.map((o: any) => ({ a: o, sid: o.staffId, lead: false, at: shifted(o, by) }))]
         .sort((x, y) => (safeDate(x.a.startTime).getTime() - safeDate(y.a.startTime).getTime()) * (by > 0 ? -1 : 1));
-      const missed: string[] = []; let moved = 0; let leadResult: any = null;
+      const missed: string[] = []; const untold: string[] = []; let moved = 0; let leadResult: any = null;
       for (const p of plan) {
         // Each visit's own fee window is the route's to decide; only the screen's choice (and this client's grace) is sent.
         const r = await api({ tenantId, appointmentId: p.a.id, action: 'move', date: p.at.date, time: p.at.time, staffId: p.sid, notify, initiatedBy, override: force, applyFee: p.lead ? leadFee : applyFee && initiatedBy === 'client' });
         if (p.lead && !r.ok && r.canOverride && !force && moved === 0) { setOverride(true); setReason(r.error); return; }
-        if (r.ok) { moved++; if (p.lead) leadResult = r; } else missed.push(`${String(p.a.clientName || (p.lead ? first : 'A guest')).split(' ')[0]} (${String(r.error || 'not free').replace(/[.!]+$/, '')})`);
+        if (r.ok) { moved++; if (p.lead) leadResult = r; else if (notify && !(r.told?.email || r.told?.sms)) untold.push(String(p.a.clientName || 'A guest').split(' ')[0]); } else missed.push(`${String(p.a.clientName || (p.lead ? first : 'A guest')).split(' ')[0]} (${String(r.error || 'not free').replace(/[.!]+$/, '')})`);
       }
-      if (!leadResult) { toast({ variant: 'destructive', title: moved ? `Moved ${moved} of ${plan.length}` : 'Couldn’t move the group', description: `Couldn’t move ${missed.join(', ')}.` }); if (moved) { onRescheduled?.(''); onOpenChange(false); } return; }
-      await finish(leadResult, { moved, total: plan.length, missed });
+      if (!leadResult) { toast({ variant: 'destructive', title: moved ? `Moved ${moved} of ${plan.length}` : 'The group couldn’t be moved', description: `Couldn’t move ${missed.join(', ')}. ${moved ? (untold.length ? `${untold.join(', ')} moved but couldn’t be messaged, so please let them know. ` : notify ? 'Everyone who moved has been sent the new time. ' : 'Please let the people who moved know their new time. ') : ''}Please try another time, or contact them to find one.` }); if (moved) { onRescheduled?.(''); onOpenChange(false); } return; }
+      await finish(leadResult, { moved, total: plan.length, missed, untold });
     } finally { setBusy(false); }
   };
 

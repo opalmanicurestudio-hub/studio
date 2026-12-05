@@ -25,12 +25,33 @@ Every message the app sends on a business's behalf (texts, emails, in-app notice
 4. **When a policy applies, say it once in plain words, then what it means for them, with their numbers.**
    > Because your appointment was cancelled 19 hours before it started, our cancellation fee of half the service price applies, which is $32.50. Your $20 deposit goes toward it, and we've charged the remaining $12.50 to your card on file.
 5. **Never blame.** "We didn't receive your deposit", not "You didn't pay". "We weren't able to see you today", not "You missed your appointment".
-6. **Say what happens next, and how to reach us** when they may want to ask: "If you have any questions, please reply to this message or call us at (555) 555-0100."
+6. **Say what happens next, and how to reach us** when they may want to ask: "If you have any questions, just reply to this message and we'll be happy to help."
 7. **Thank them where it's natural:** "Thank you for letting us know." / "Thank you for your patience."
 8. **Close emails** with "Kind regards," and the studio name. Texts need no sign-off.
 9. **Keep texts short but complete,** ideally under 320 characters. Put details in the email, not the text.
 10. **Calm and certain.** At most one exclamation mark, only for good news. No emoji. No ALL CAPS. Prefer periods to dashes.
 11. **Private.** Never mention another client, or why a staff member is away.
+
+## Changes: moves, reschedules, cancellations, running late
+
+When a visit changes, the client must finish reading knowing exactly where they stand. Every one of these messages has the same shape (lib/change-message builds the moved and canceled ones):
+
+1. **Hi {first},** on its own line.
+2. **One genuine line.** Thanks when they asked ("Thank you for letting us know." / "As you asked, we've moved your appointment."). An apology, once, when we caused it ("We're sorry to let you know that we've needed to move your appointment.").
+3. **The facts.** The service, the new day and time in full, and the old one ("Your previous time was…"), and with whom.
+4. **Money, in plain words.** Any fee and why, and what happens to a deposit ("Your deposit stays with your appointment."). A change we made costs them nothing, and says so.
+5. **What happens next.** Start the sentence with "What happens next:" and say whether they need to do anything, and exactly how to make another change: "there's nothing else you need to do", "if the new time doesn't work, you can choose another time using the button below, or reply to this email and we'll find one that suits you".
+6. **How to reach us:** "If you have any questions, just reply to this email and we'll be happy to help." Then "Kind regards," and the business's name.
+
+A text says the same in short: the change, then the next step and the link.
+
+> Hi Nora,
+> We're sorry to let you know that we've needed to move your appointment. Your gel manicure with Mia is now on Friday, December 11 at 6:00 PM. Your previous time was Thursday, December 10 at 4:45 PM.
+> There's no charge for this change, and it doesn't count toward your changes. Your deposit stays with your appointment.
+> What happens next: if the new time works for you, there's nothing you need to do. If it doesn't, you can choose another time using the button below, or reply to this email and we'll find a time that suits you.
+> If you have any questions, just reply to this email and we'll be happy to help.
+> Kind regards,
+> Juniper Nails
 
 ## Staff
 

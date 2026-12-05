@@ -206,7 +206,7 @@ export function cancellationOutcomeLines(o: CancelOutcome, opts: { preview?: boo
   } else if (o.who !== 'studio') out.push("There's no charge for this cancellation.");
   const d = o.deposit;
   if (d && d.dollars > 0 && d.outcome !== 'applied') {
-    out.push(d.outcome === 'refund' ? `${will ? "We'll refund" : "We're refunding"} your ${money(d.dollars)} deposit to your card. Refunds usually appear within 3 to 5 business days.`
+    out.push(d.outcome === 'refund' ? `${will ? "We'll refund" : "We're refunding"} your ${money(d.dollars)} deposit to your card. Once it's sent, it usually appears within 5 to 10 business days.`
       : d.outcome === 'store_credit' || d.outcome === 'rollover' ? `${will ? "We'll save" : "We've saved"} your ${money(d.dollars)} deposit as credit toward your next visit.`
       : `Under our deposit policy, ${will ? "we'll keep" : "we've kept"} your ${money(d.dollars)} deposit.`);
   }

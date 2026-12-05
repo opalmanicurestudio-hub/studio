@@ -71,7 +71,7 @@ export function delayTokens(o: DelayFacts): Record<string, string> {
   const late = Math.max(1, Math.round((o.expectedMs - o.startMs) / 60000)); const credit = Number(o.credit) || 0;
   // (The provider's name alone only when there is one: wording that names them falls back to ours without one.)
   return { client_first: o.first, late: `${late} minute${late === 1 ? '' : 's'}`, old_time: t(o.startMs), new_time: t(o.expectedMs), ...(o.provider ? { staff: o.provider } : {}), with_staff: o.provider ? `with ${o.provider}` : '',
-    choice_line: late >= o.choiceFromMin ? `If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you are able to wait, we will add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}` : '' };
+    choice_line: late >= o.choiceFromMin ? `To keep your appointment, there's nothing you need to do. If the new time doesn't work for you, you're welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you're able to wait, we'll add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}` : `There's nothing you need to do, and we'll see you soon.` };
 }
 
 /** The whole message a client gets when told their visit will start late, as the server sends it (lib/delay-tick

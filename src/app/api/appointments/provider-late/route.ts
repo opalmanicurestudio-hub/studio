@@ -16,6 +16,7 @@ import { verifyStaffActor } from '@/lib/staff-auth';
 import { linkOrigin } from '@/lib/app-origin';
 import { opsCan, opsLevelOf, providerDelayImpact, canSendOverrun } from '@/lib/appointment-ops';
 
+import { tenantTimeZone } from '@/lib/tenant-time';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -76,14 +77,14 @@ export async function POST(req: NextRequest) {
   const { sendNotification } = await import('@/lib/notify');
   const { brandedEmailHtml } = await import('@/lib/email-template');
   for (const { appt: a, delayMin, newStart } of impact) {
-    const when = newStart.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenant.timezone || undefined });
+    const when = newStart.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) });
     const pd = { minutes: delayMin, newStartAt: newStart.toISOString(), at: nowIso, by: auth.actor.name, reply: null };
     const f = { providerDelay: pd, providerLateMinutes: delayMin };
     await db.doc(`${T}/appointments/${a.id}`).set(f, { merge: true }); await mirror(a, f);
     if (b.tell !== false) {
       const first = String(a.clientName || '').split(' ')[0] || 'there';
       const credit = Number(tenant.bookingPolicies?.providerDelayCredit) || 0;
-      const msg = `Hi ${first}, ${pFirst} is running about ${delayMin} minutes behind schedule today, so your appointment is now expected to start at about ${when}. We apologize for the wait and appreciate your patience. You are welcome to keep your appointment, reschedule, or cancel at no charge.${credit > 0 ? ` If you are able to wait, we will add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}`;
+      const msg = `Hi ${first}, ${pFirst} is running about ${delayMin} minute${delayMin === 1 ? '' : 's'} behind schedule today, so your appointment is now expected to start at about ${when}. We're sorry for the wait, and thank you for your patience. What happens next: to keep your appointment, there's nothing you need to do. If the new time doesn't work for you, you're welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you're able to wait, we'll add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}`;
       const link = a.checkInToken ? `${base}/check-in/${a.checkInToken}` : null;
       try {
         const cl: any = a.clientId ? (((await db.doc(`${T}/clients/${a.clientId}`).get()).data() as any) || {}) : {};

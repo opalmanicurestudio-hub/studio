@@ -88,12 +88,23 @@ export const CancelledView = ({
         setFeeSettled(true);
     };
 
-    const why = String(reason || '').replace(/_/g, ' ').trim();
+    // Why, in a sentence the client can read (never a code): only for the reasons that are ours to explain.
+    const WHY: Record<string, string> = {
+        payment_not_received: 'We didn’t receive the deposit in time, so we had to release this time. Nothing has been charged.',
+        no_coverage_available: 'We weren’t able to take this appointment after all. We’re sorry about that.',
+        business_interruption: 'We had to close unexpectedly. We’re sorry about that.',
+        provider_delay: 'We were running too far behind to see you at this time. We’re sorry about that.',
+        rescheduled: 'This time was replaced by your new appointment.',
+        checkout_expired: 'The booking wasn’t finished in time, so this time was released. Nothing has been charged.',
+        checkout_failed: 'The payment didn’t go through, so this time was released. Nothing has been charged.',
+    };
+    const why = WHY[String(reason || '')] || '';
     return (
-        <VisitShell brand={brand} chip="Canceled" title={<>This appointment is <b>canceled</b></>} subtitle={why && !/protocol|void/i.test(why) ? `Reason: ${why}` : undefined}>
+        <VisitShell brand={brand} chip="Canceled" title={<>This appointment is <b>canceled</b></>} subtitle={why || undefined}>
             {owesFee && (
                 <VisitCard tone="warn">
                     <p className="text-[15px] font-semibold">Cancellation fee: ${feeAmount.toFixed(2)}</p>
+                    <p className="text-[14px]">Under the cancellation policy, this fee applies. You can pay it securely here.</p>
                     {clientSecret && stripePromise ? (
                         <EmbeddedCheckoutProvider stripe={stripePromise} options={{ clientSecret, onComplete: handleFeePaid }}>
                             <EmbeddedCheckout />
@@ -108,7 +119,7 @@ export const CancelledView = ({
             )}
             {feeSettled && <VisitCard tone="ok"><p className="text-[15px]">Thank you. Your fee has been paid.</p></VisitCard>}
             <VisitCard>
-                <p className="text-[15px]">We’d love to see you another time.</p>
+                <p className="text-[15px]">What happens next: {owesFee ? 'once the fee is paid, there’s nothing else you need to do.' : 'there’s nothing else you need to do.'} We’d love to see you another time.</p>
                 {brand.bookHref && <VisitButton href={brand.bookHref}>Book a new time</VisitButton>}
                             </VisitCard>
         </VisitShell>

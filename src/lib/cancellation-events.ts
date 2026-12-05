@@ -96,36 +96,58 @@ export async function processCancellationEvent(db: any, stripe: any, tenantId: s
   else updates.chargeStatus = data.chargeStatus;
 
   // The booking's deposit, as the cancellation planned it (lib/deposit-outcome; once).
+  let settledDeposit: any = null;
   if (data.depositPlan?.outcome && !data.depositSettledAt && data.appointmentId) {
     try {
       const { settleCancelledDeposit } = await import('@/lib/deposit-outcome');
-      await settleCancelledDeposit(db, tenantId, { appointmentId: String(data.appointmentId), outcome: data.depositPlan.outcome, reason: String(data.depositPlan.reason || data.reason || 'cancellation'), trigger: actor === 'no_show' ? 'no_show' : actor === 'client' ? 'client_cancel' : 'front_desk', by: String(data.depositPlan.by || 'Cancellation'), creditId: data.depositPlan.creditId || null, clientEmail: data.clientEmail || null });
+      settledDeposit = await settleCancelledDeposit(db, tenantId, { appointmentId: String(data.appointmentId), outcome: data.depositPlan.outcome, reason: String(data.depositPlan.reason || data.reason || 'cancellation'), trigger: actor === 'no_show' ? 'no_show' : actor === 'client' ? 'client_cancel' : 'front_desk', by: String(data.depositPlan.by || 'Cancellation'), creditId: data.depositPlan.creditId || null, clientEmail: data.clientEmail || null });
       updates.depositSettledAt = nowIso();
     } catch (e: any) { updates.depositError = String(e?.message || e).slice(0, 200); updates.status = 'processing'; }
   }
 
   // Tell the client — one email and/or one text, in the business's time zone. (Bookings handled through the visit
-  // link carry no email/phone here: they've already had their one message.)
-  const tz = tenant.timezone || 'America/New_York'; const studio = tenant.name || 'The studio'; const charged = (updates.chargeStatus ?? data.chargeStatus) === 'charged' && fee > 0;
+  // link carry no email/phone here: they've already had their one message.) One shape for every change
+  // (lib/change-message): what happened, any fee, what happens next, and how to reach us.
+  const { tenantTimeZone, hasTimeZone } = await import('@/lib/tenant-time'); const tz = hasTimeZone(tenant) ? tenantTimeZone(tenant) : 'America/New_York'; const studio = tenant.name || 'The studio'; const charged = (updates.chargeStatus ?? data.chargeStatus) === 'charged' && fee > 0;
   const feeText = !fee || updates.chargeStatus === 'waived' ? '' : charged ? `Under our cancellation policy, a fee of ${money(fee)} has been charged to your card on file.` : `Under our cancellation policy, a fee of ${money(fee)} has been added to your account balance.`;
   const { sendNotification } = await import('@/lib/notify');
+  const { internalOrigin } = await import('@/lib/message-policy'); const origin = internalOrigin(tenant, null) || process.env.NEXT_PUBLIC_APP_URL || '';
+  const bookLink = `${origin}/book/${tenantId}${data.serviceId ? `?service=${encodeURIComponent(String(data.serviceId))}` : ''}`;
+  const { cancelledCopy } = await import('@/lib/change-message');
+  // What happened to the deposit, as it was actually settled (the booking's own record, lib/deposit-outcome), said
+  // plainly: never "no charge" when a deposit was kept, and nothing at all when there was no deposit.
+  let depositText = '';
+  if (data.appointmentId && !updates.depositError) {
+    try {
+      const ap: any = (await db.doc(`${T}/appointments/${data.appointmentId}`).get()).data() || {};
+      const disp = String(ap.depositDisposition || '');
+      if (['forfeited', 'rolled_over', 'refund_pending'].includes(disp)) {
+        let amt = Number(settledDeposit?.amount) || 0;
+        if (!amt) { const q = await db.collection(`${T}/depositDecisions`).where('appointmentId', '==', String(data.appointmentId)).limit(1).get().catch(() => null); amt = Number(q?.docs?.[0]?.data()?.amountDollars) || 0; }
+        const dMoney = amt > 0 ? `${money(amt)} ` : '';
+        depositText = disp === 'forfeited' ? `Under our deposit policy, your ${dMoney}deposit is kept.`
+          : disp === 'rolled_over' ? `Your ${dMoney}deposit has been saved as credit toward your next appointment.`
+          : `Your ${dMoney}deposit will be refunded to your card. Once it's sent, it usually appears within 5 to 10 business days.`;
+      }
+    } catch { /* said without the deposit */ }
+  }
+  const { replyToFor } = await import('@/lib/notify'); const canReply = !!(await replyToFor(db, tenantId, { clientId: data.clientId || null }).catch(() => null));
+  const copy = cancelledCopy({ canReply, contact: tenant.phone || tenant.contactPhone || null, first: String(data.clientName || 'there').split(' ')[0], studio, service: data.serviceName || null, when: fmt(data.appointmentStartTime, tz, true), whenShort: fmt(data.appointmentStartTime, tz, false),
+    who: actor === 'no_show' ? 'no_show' : actor === 'client' ? 'client' : 'studio', outcome: feeText || depositText ? [feeText, depositText].filter(Boolean) : ["There's no charge for this."], bookLink });
   // Business's own wording if they've written it (Settings → Messages → We missed you).
-  const tokens = { client_first: String(data.clientName || 'there').split(' ')[0], when: fmt(data.appointmentStartTime, tz, false), service: data.serviceName || '', fee: feeText || "There's no charge for this.", studio };
+  const tokens = { client_first: String(data.clientName || 'there').split(' ')[0], when: fmt(data.appointmentStartTime, tz, false), service: data.serviceName || '', fee: [feeText, depositText].filter(Boolean).join(' ') || "There's no charge for this.", studio };
   if (data.emailDoneAt) { /* sent by an earlier try */ }
   else if (data.clientEmail && tenant.cancellationEmailEnabled !== false) {
     try { const { brandedEmailHtml } = await import('@/lib/email-template');
-      const subject = actor === 'no_show' ? `We missed you — ${studio}` : actor === 'client' ? `Your cancellation is confirmed — ${studio}` : `Your appointment has been canceled — ${studio}`;
-      const r: any = await sendNotification(db, { tenantId, channel: 'email', to: data.clientEmail, kind: 'cancellation', tokens, clientId: data.clientId || null, clientName: data.clientName || null, subject,
-        html: brandedEmailHtml({ studioName: studio, title: subject.split(' — ')[0], bodyLines: [`Hi ${String(data.clientName || 'there').split(' ')[0]},`, actor === 'no_show' ? `We missed you at your ${data.serviceName || 'appointment'} on ${fmt(data.appointmentStartTime, tz, true)}, and we hope everything is all right. The appointment has been canceled.` : `Your ${data.serviceName || 'appointment'} on ${fmt(data.appointmentStartTime, tz, true)} has been canceled.`, ...(feeText ? [feeText] : []), "If you have any questions, just reply to this email and we'll be happy to help.", 'Kind regards,', studio] } as any) } as any);
+      const r: any = await sendNotification(db, { tenantId, channel: 'email', to: data.clientEmail, kind: 'cancellation', tokens, clientId: data.clientId || null, clientName: data.clientName || null, subject: copy.subject,
+        html: brandedEmailHtml({ studioName: studio, title: copy.title, bodyLines: copy.lines, ...(copy.cta ? { cta: copy.cta } : {}) } as any) } as any);
       updates.emailStatus = r?.ok ? 'sent' : 'failed'; } catch (e: any) { updates.emailStatus = 'failed'; updates.emailError = String(e?.message || e); }
     await eventRef.update({ emailStatus: updates.emailStatus, emailDoneAt: nowIso() }).catch(() => {});
   } else updates.emailStatus = 'skipped';
   if (data.smsDoneAt) { /* sent by an earlier try */ }
   else if (data.clientPhone && tenant.cancellationSmsEnabled !== false) {
-    try { const first = String(data.clientName || 'there').split(' ')[0];
-      const lead = actor === 'no_show' ? `Hi ${first}, we missed you today and hope everything is all right. Your appointment` : `Hi ${first}, your ${data.serviceName || ''} appointment`.replace(/\s+appointment$/, ' appointment');
-      const r: any = await sendNotification(db, { tenantId, channel: 'sms', to: data.clientPhone, kind: 'cancellation', tokens, clientId: data.clientId || null, clientName: data.clientName || null,
-        text: `${lead} on ${fmt(data.appointmentStartTime, tz, false)} has been canceled.${feeText ? ` ${feeText}` : ''} If you have any questions, please reply to this message. We're happy to help.` } as any);
+    try {
+      const r: any = await sendNotification(db, { tenantId, channel: 'sms', to: data.clientPhone, kind: 'cancellation', tokens, clientId: data.clientId || null, clientName: data.clientName || null, text: copy.sms } as any);
       updates.smsStatus = r?.ok ? 'sent' : 'failed'; } catch (e: any) { updates.smsStatus = 'failed'; updates.smsError = String(e?.message || e); }
     await eventRef.update({ smsStatus: updates.smsStatus, smsDoneAt: nowIso() }).catch(() => {});
   } else updates.smsStatus = 'skipped';

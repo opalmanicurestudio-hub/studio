@@ -434,7 +434,12 @@ function PlannerPageContent() {
   const tellLate = async (minutes: number) => { if (!tenantId || !lateAsk) return; const staffId = lateAsk.staffId; setLateAsk(null);
     try { const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
       const r: any = await fetch('/api/appointments/provider-late', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, staffId, minutes }) }).then((x) => x.json()).catch(() => null);
-      toast(r?.ok ? { title: `Told ${r.affected ?? r.notified ?? 'the'} client${(r.affected ?? r.notified) === 1 ? '' : 's'} — they can keep, move or cancel` } : { title: r?.error || 'Couldn’t send that', variant: 'destructive' }); } catch { toast({ title: 'Couldn’t send that', variant: 'destructive' }); } };
+      if (!r?.ok) { toast({ title: r?.error || 'That wasn’t sent. Please try again.', variant: 'destructive' }); return; }
+      // Who was told, and what happens next for each of them (the route gives each client their choice).
+      const all: any[] = Array.isArray(r.affected) ? r.affected : []; const told = all.filter((a: any) => a.told); const notTold = all.filter((a: any) => !a.told);
+      toast(!all.length ? { title: 'Nobody else needed to be told', description: 'There are no more visits booked after this one today.' }
+        : { title: `${told.length} client${told.length === 1 ? '' : 's'} told you’re running about ${minutes} minutes behind`, description: `Each one can keep their appointment, or reschedule or cancel at no charge from their visit link.${notTold.length ? ` ${notTold.map((a: any) => String(a.clientName || 'One client').split(' ')[0]).join(', ')} couldn’t be messaged, so please let them know another way.` : ''}`, ...(notTold.length ? { variant: 'destructive' as const } : {}) });
+    } catch { toast({ title: 'That wasn’t sent. Please try again.', variant: 'destructive' }); } };
   // Board density, remembered on this device.
   const [density, setDensity] = useState<'roomy' | 'compact'>(() => { try { return (localStorage.getItem('cf_planner_density') as any) || 'roomy'; } catch { return 'roomy'; } });
   // A card dropped on a new time: ask the server (hours, clashes, the client's say) before it lands; managers may move anyway.
@@ -444,18 +449,25 @@ function PlannerPageContent() {
   const moveGroup = async (lead: any, staffId: string, time: string, others: any[]) => {
     if (!tenantId) return; const dateStr = format(currentDate, 'yyyy-MM-dd'); const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
     const call = (a: any, sid: string) => fetch('/api/appointments/reschedule', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, appointmentId: a.id, staffId: sid, date: dateStr, time, action: 'move' }) }).then((r) => r.json()).catch(() => null);
-    const fails: string[] = []; let moved = 0;
-    for (const [a, sid] of [[lead, staffId], ...others.map((o: any) => [o, o.staffId])] as [any, string][]) { const r: any = await call(a, sid); if (r?.ok) moved++; else fails.push(`${(clients || []).find((c: any) => c.id === a.clientId)?.name || a.clientName || 'Guest'} (${String(r?.error || r?.reason || 'not free').replace(/[.!]+$/, '')})`); }
-    toast(fails.length ? { title: `Moved ${moved} of ${moved + fails.length}`, description: `Couldn’t move ${fails.join(', ')}.`, variant: 'destructive' } : { title: `Whole group moved to ${time}` });
+    const fails: string[] = []; const untold: string[] = []; let moved = 0;
+    const nameOf = (a: any) => (clients || []).find((c: any) => c.id === a.clientId)?.name || a.clientName || 'Guest';
+    for (const [a, sid] of [[lead, staffId], ...others.map((o: any) => [o, o.staffId])] as [any, string][]) { const r: any = await call(a, sid); if (r?.ok) { moved++; if (!(r.told?.email || r.told?.sms)) untold.push(String(nameOf(a)).split(' ')[0]); } else fails.push(`${nameOf(a)} (${String(r?.error || r?.reason || 'not free').replace(/[.!]+$/, '')})`); }
+    const at = format(new Date(`${dateStr}T${time}:00`), 'h:mm a');
+    const toldLine = untold.length ? `${untold.join(', ')} couldn’t be messaged, so please let them know the new time another way.` : moved ? 'Everyone who moved has been sent the new time and how to make another change.' : '';
+    toast(fails.length ? { title: `Moved ${moved} of ${moved + fails.length} to ${at}`, description: `Couldn’t move ${fails.join(', ')}. Please contact them to find a new time. ${toldLine}`.trim(), variant: 'destructive' }
+      : { title: `Everyone moved to ${at}`, description: toldLine, ...(untold.length ? { variant: 'destructive' as const } : {}) });
   };
   const moveAppointment = async (appointment: any, staffId: string, time: string, override = false) => {
     if (!tenantId) return; const dateStr = format(currentDate, 'yyyy-MM-dd');
     try { const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
       const call = (body: any) => fetch('/api/appointments/reschedule', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, appointmentId: appointment.id, staffId, date: dateStr, time, ...body }) }).then((r) => r.json()).catch(() => null);
-      if (!override) { const c: any = await call({ action: 'check' }); if (c && c.ok === false) { toast({ title: c.error || 'That didn’t work', variant: 'destructive' }); return; } if (c?.reason) { setMoveAsk({ appointment, staffId, time, reason: String(c.reason) }); return; } }
+      if (!override) { const c: any = await call({ action: 'check' }); if (c && c.ok === false) { toast({ title: c.error || 'That time couldn’t be checked. Please try again.', variant: 'destructive' }); return; } if (c?.reason) { setMoveAsk({ appointment, staffId, time, reason: String(c.reason) }); return; } }
       const m: any = await call({ action: 'move', override, overrideReason: override ? 'Moved on the planner' : undefined });
-      if (m?.ok) toast({ title: `Moved to ${time}${m.told ? ' — the client has been told' : ''}` }); else toast({ title: m?.error || m?.reason || 'Couldn’t move it', variant: 'destructive' });
-    } catch { toast({ title: 'Couldn’t move it — try again', variant: 'destructive' }); }
+      const who = String(appointment.clientName || 'The client').split(' ')[0]; const at = format(new Date(`${dateStr}T${time}:00`), 'h:mm a');
+      if (m?.ok) toast(m.told?.email || m.told?.sms ? { title: `${who} moved to ${at}`, description: `${who} has been sent the new time and how to make another change.` }
+        : { title: `${who} moved to ${at}`, description: `${who} couldn’t be messaged, so please let them know the new time another way.`, variant: 'destructive' });
+      else toast({ title: m?.error || m?.reason || 'That move didn’t go through. Please try another time.', variant: 'destructive' });
+    } catch { toast({ title: 'That move didn’t go through. Please try again.', variant: 'destructive' }); }
   };
   const [isEditAppointmentOpen, setIsEditAppointmentOpen] = useState(false);
   const [isAddEventOpen, setIsAddEventOpen] = useState(false);
@@ -1118,15 +1130,15 @@ function PlannerPageContent() {
         const fee = data.chargeFee ? Number(data.feeAmount) || 0 : 0;
         const tell: any = await post('/api/appointments/cancel-notify', { appointmentId: selectedAppointment.id, outcome: { who, feeDollars: who === 'studio' ? 0 : Number(data.feeAmount) || 0, collected: !fee && Number(data.feeAmount) > 0 ? 'waived' : intentId ? 'card' : 'balance',
           deposit: who === 'studio' && data.depositDisposition ? { outcome: data.depositDisposition === 'refund' ? 'refund' : 'store_credit', dollars: 0 } : null } });
-        if (!(tell?.told?.email || tell?.told?.sms)) toast({ title: 'The client wasn’t messaged', description: 'No email or mobile number on file — let them know another way.' });
+        const clientFirst = String(selectedAppointment.clientName || 'The client').split(' ')[0];
+        const told = !!(tell?.told?.email || tell?.told?.sms);
         toast({
-            title: "Cancelled",
-            description: siblings.length > 0
-                ? `Cancelled along with ${siblings.length} linked ${siblings.length === 1 ? 'booking' : 'bookings'} on the same visit.`
-                : "The time is free again.",
+            title: `${clientFirst}’s visit is canceled`,
+            description: `${siblings.length > 0 ? `${siblings.length} linked ${siblings.length === 1 ? 'booking' : 'bookings'} on the same visit ${siblings.length === 1 ? 'was' : 'were'} canceled too. ` : ''}${told ? `${clientFirst} has been sent the details, any fee, and how to book again.` : `${clientFirst} couldn’t be messaged because there’s no email or mobile number on file, so please let them know another way.`} The time is free again.`,
+            ...(told ? {} : { variant: 'destructive' as const }),
         });
     } catch (e) {
-        toast({ variant: 'destructive', title: "That didn’t save — try again" });
+        toast({ variant: 'destructive', title: 'That didn’t save. Please try again.' });
     }
     setIsCancelDialogOpen(false);
     setIsDetailsOpen(false);

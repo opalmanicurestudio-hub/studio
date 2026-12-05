@@ -130,7 +130,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{service}}', '{{when}}', '{{link}}', '{{studio}}'],
     requiredTokens: ['{{when}}'],
     defaultSubject: 'Your {{service}} appointment time has been released',
-    defaultBody: 'Hi {{client_first}},\n\nWe didn\'t receive the deposit for your {{service}} on {{when}}, so we\'ve had to release your appointment time. We\'re sorry about that. Nothing has been charged.\n\nWe\'d love to see you another time. You can book a new appointment here: {{link}}',
+    defaultBody: 'Hi {{client_first}},\n\nWe didn\'t receive the deposit for your {{service}} on {{when}}, so we\'ve had to release your appointment time. We\'re sorry about that. Nothing has been charged.\n\nWhat happens next: there\'s nothing you need to do. We\'d love to see you another time, and you can book a new appointment here: {{link}}\n\nIf you have any questions, please get in touch. We\'re happy to help.',
     timing: 'immediate',
   },
   {
@@ -153,7 +153,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{service}}', '{{when}}', '{{outcome}}', '{{link}}', '{{studio}}'],
     requiredTokens: ['{{outcome}}'],
     defaultSubject: 'Your appointment at {{studio}} has been canceled',
-    defaultBody: 'Hi {{client_first}},\n\nYour appointment on {{when}} has been canceled.\n\n{{outcome}}\n\nWe hope to see you again soon. Whenever you\'re ready, you can book a new time here: {{link}}',
+    defaultBody: 'Hi {{client_first}},\n\nYour appointment on {{when}} has been canceled. Thank you for letting us know.\n\n{{outcome}}\n\nWhat happens next: there\'s nothing else you need to do. Whenever you\'re ready, you can book a new time here: {{link}}\n\nIf you have any questions, please get in touch. We\'re happy to help.',
     timing: 'immediate',
   },
   {
@@ -163,7 +163,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{service}}', '{{when}}', '{{fee}}', '{{studio}}'],
     requiredTokens: [],
     defaultSubject: 'We missed you at {{studio}}',
-    defaultBody: 'Hi {{client_first}},\n\nWe missed you at your appointment on {{when}}, and we hope everything is all right.\n\n{{fee}}\n\nWhenever you\'re ready, we\'d be glad to see you again.',
+    defaultBody: 'Hi {{client_first}},\n\nWe missed you at your appointment on {{when}}, and we hope everything is all right.\n\n{{fee}}\n\nWhat happens next: there\'s nothing you need to do right now. Whenever you\'re ready, we\'d be glad to see you again.\n\nIf you have any questions, please get in touch. We\'re happy to help.',
     timing: 'immediate',
   },
   {
@@ -173,7 +173,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{service}}', '{{when}}', '{{reason}}', '{{refund_line}}', '{{link}}', '{{studio}}'],
     requiredTokens: ['{{when}}', '{{refund_line}}', '{{link}}'],
     defaultSubject: 'Your appointment on {{when}} is canceled because {{studio}} is closed',
-    defaultBody: 'Hi {{client_first}},\n\nWe\'re sorry to let you know that we\'re unexpectedly closed ({{reason}}), so we\'ve had to cancel your {{service}} on {{when}}. We know this is disappointing, and we apologize.\n\n{{refund_line}}\n\nWe\'d love to see you as soon as we reopen. You can choose a new time here: {{link}}',
+    defaultBody: 'Hi {{client_first}},\n\nWe\'re sorry to let you know that we\'re unexpectedly closed ({{reason}}), so we\'ve had to cancel your {{service}} on {{when}}. We know this is disappointing, and we apologize.\n\n{{refund_line}}\n\nWhat happens next: there\'s nothing you need to do. We\'d love to see you as soon as we reopen, and you can choose a new time here: {{link}}\n\nIf you have any questions, please get in touch. We\'re happy to help.',
     timing: 'immediate',
   },
   {
@@ -189,7 +189,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{service}}', '{{when}}', '{{reason}}', '{{refund_line}}', '{{link}}', '{{studio}}'],
     requiredTokens: [],
     defaultSubject: 'An update about your appointment on {{when}}',
-    defaultBody: 'Hi {{client_first}},\n\nWe\'re sorry to let you know that we\'ve had to cancel your {{service}} on {{when}}, as we\'re no longer able to take it. We know this is frustrating, and we apologize.\n\n{{refund_line}}\n\nWe\'d be glad to see you another time. You can choose a new time here: {{link}}',
+    defaultBody: 'Hi {{client_first}},\n\nWe\'re sorry to let you know that we\'ve had to cancel your {{service}} on {{when}}, as we\'re no longer able to take it. We know this is frustrating, and we apologize.\n\n{{refund_line}}\n\nWhat happens next: there\'s nothing you need to do. We\'d be glad to see you another time, and you can choose a new time here: {{link}}, or get in touch and we\'ll help you find one.',
     timing: 'immediate',
   },
   {
@@ -200,7 +200,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{when}}', '{{reason}}', '{{link}}', '{{studio}}'],
     requiredTokens: [],
     defaultSubject: 'Your appointment request for {{when}}',
-    defaultBody: 'Hi {{client_first}},\n\nThank you for your request. Unfortunately, we aren\'t able to take {{when}}, and we\'re sorry about that.\n\n{{reason}}\n\nNothing has been charged. We\'d still love to see you, and you can view other available times here: {{link}}',
+    defaultBody: 'Hi {{client_first}},\n\nThank you for your request. Unfortunately, we aren\'t able to take {{when}}, and we\'re sorry about that.\n\n{{reason}}\n\nWhat happens next: nothing has been charged, and there\'s nothing you need to do. We\'d still love to see you, and you can choose another time here: {{link}}',
     timing: 'immediate',
   },
   {
@@ -323,8 +323,8 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     mandatoryNote: 'They will otherwise arrive at the old time.',
     tokens: ['{{client_first}}', '{{service}}', '{{when}}', '{{old_when}}', '{{amount}}', '{{link}}', '{{studio}}'],
     requiredTokens: ['{{when}}'],
-    defaultSubject: 'Your {{service}} has been moved to {{when}}',
-    defaultBody: 'Hi {{client_first}},\n\nYour {{service}} has been moved from {{old_when}} to {{when}}. We\'re looking forward to seeing you then.\n\n{{link}}',
+    defaultSubject: 'Your {{service}} is now {{when}}',
+    defaultBody: 'Hi {{client_first}},\n\nYour {{service}} is now on {{when}}. Your previous time was {{old_when}}.\n\nWhat happens next: there\'s nothing else you need to do, and we look forward to seeing you then. If you need to make another change, you can do it here: {{link}}\n\nIf you have any questions, please get in touch. We\'re happy to help.',
     timing: 'immediate',
   },
   {

@@ -610,7 +610,7 @@ export const CancelAppointmentDialog: React.FC<CancelAppointmentDialogProps> = (
                         >
                           <RefreshCw className={cn('w-4 h-4', depositDisposition === 'refund' ? 'text-primary' : 'text-muted-foreground opacity-40')} />
                           <span className="text-[10px] font-black uppercase tracking-widest leading-none">Refund to Card</span>
-                          <span className="text-[8px] font-bold uppercase opacity-50 leading-tight">3–5 business days</span>
+                          <span className="text-[12px] opacity-60 leading-tight">5 to 10 business days once sent</span>
                         </div>
                       </label>
                       <label htmlFor="deposit-credit" className="cursor-pointer">

@@ -134,7 +134,7 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
       <div className="space-y-3">
         <Card><p className="text-[16px] font-semibold">{first} · {svcName}</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{start ? format(start, 'EEE, MMM d · h:mm a') : ''}</p>
           <ul className="list-disc space-y-1 pl-5 text-[14px]">{done.lines.map((l) => <li key={l}>{l}</li>)}</ul>
-          <p className="text-[12px]" style={{ color: 'var(--muted)' }}>{tell ? (done.told ? `${first} has been told by email/text.` : `${first} has no email or phone on file — not told.`) : `${first} wasn’t messaged.`}</p></Card>
+          <p className="text-[12px]" style={{ color: 'var(--muted)' }}>{tell ? (done.told ? `${first} has been sent the details, any fee, and how to book again.` : `${first} has no email or mobile number on file, so they weren’t messaged. Please let them know another way.`) : `${first} wasn’t messaged, so please let them know.`}</p></Card>
         {err && <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>{err}</p>}
         {start && start.getTime() > Date.now() && onOfferSlot && <Card><p className="text-[14px] font-semibold">This time is free now</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{format(start, 'EEE h:mm a')}{provider ? ` with ${String(provider.name).split(' ')[0]}` : ''} — someone on your waitlist may want it.</p>
           <Btn quiet onClick={() => { close(); onOfferSlot(); }}>Offer it to the waitlist</Btn></Card>}
@@ -188,7 +188,7 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
           {appt.depositStatus === 'paid' && e.selectedTenant?.bookingPolicies?.seriesMoveDeposit !== false && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>If this is cancelled in good time, their deposit is kept as credit and moves to the next visit.</p>}
         </Card>}
         <Card><div className="flex items-center justify-between gap-2"><p className="text-[14px] font-semibold">What {first} will be told</p><label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={tell} onChange={(ev) => setTell(ev.target.checked)} /> Send</label></div>
-          {tell ? <ul className="list-disc space-y-1 pl-5 text-[14px]">{cancellationOutcomeLines(outcome).map((l) => <li key={l}>{l}</li>)}<li>A “Book again” button for their {svcName}.</li></ul>
+          {tell ? <ul className="list-disc space-y-1 pl-5 text-[14px]">{cancellationOutcomeLines(outcome).map((l) => <li key={l}>{l}</li>)}<li>What happens next: there’s nothing else they need to do, with a “Book again” button for their {svcName}.</li></ul>
             : <p className="text-[13px]" style={{ color: 'var(--muted)' }}>They won’t be messaged — tell them yourself.</p>}</Card>
 
         {err && <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>{err}</p>}
