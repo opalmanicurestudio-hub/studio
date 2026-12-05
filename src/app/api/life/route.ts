@@ -6,12 +6,14 @@
 //   { tenantId, action: 'calendar.refresh', calendarId? }       one calendar, or all of yours
 //   { tenantId, action: 'person.save', id?, name, tone }
 //   { tenantId, action: 'person.remove', id }
+//   { tenantId, action: 'reminders.save', morningAt?, eveningAt?, leaveBefore?, changes? }
+//   { tenantId, action: 'devices.list', token? }  |  'device.on', token, label  |  'device.off', id
 // The staff portal's shared sign-in can't keep family plans: they're kept under the person's own account.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb, getAdminAuth } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
 import { limitByKey } from '@/lib/rate-limit';
-import { previewCalendar, addCalendar, updateCalendar, removeCalendar, refreshCalendar, refreshMine, savePerson, removePerson } from '@/lib/life-server';
+import { previewCalendar, addCalendar, updateCalendar, removeCalendar, refreshCalendar, refreshMine, savePerson, removePerson, saveReminders, deviceOn, deviceOff, listDevices } from '@/lib/life-server';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
@@ -33,12 +35,16 @@ export async function POST(req: NextRequest) {
   }
   const id = (v: unknown) => { const s = String(v || ''); return /^[A-Za-z0-9_-]{1,64}$/.test(s) ? s : ''; };
   const r = action === 'calendar.preview' ? await previewCalendar(db, tenantId, who.actor, String(b.url || '').slice(0, 2000))
-    : action === 'calendar.add' ? await addCalendar(db, uid, tenantId, who.actor, { name: b.name, personId: b.personId, kind: b.kind, hold: b.hold !== false, driveThere: b.driveThere, driveBack: b.driveBack, url: String(b.url || '').slice(0, 2000) })
-    : action === 'calendar.update' ? await updateCalendar(db, uid, who.actor, id(b.calendarId), { ...(b.name !== undefined ? { name: b.name } : {}), ...(b.personId !== undefined ? { personId: b.personId } : {}), ...(b.kind !== undefined ? { kind: b.kind } : {}), ...(b.hold !== undefined ? { hold: b.hold === true } : {}), ...(b.driveThere !== undefined ? { driveThere: b.driveThere } : {}), ...(b.driveBack !== undefined ? { driveBack: b.driveBack } : {}) })
+    : action === 'calendar.add' ? await addCalendar(db, uid, tenantId, who.actor, { name: b.name, personId: b.personId, kind: b.kind, hold: b.hold !== false, driveThere: b.driveThere, driveBack: b.driveBack, bring: b.bring, url: String(b.url || '').slice(0, 2000) })
+    : action === 'calendar.update' ? await updateCalendar(db, uid, who.actor, id(b.calendarId), { ...(b.name !== undefined ? { name: b.name } : {}), ...(b.personId !== undefined ? { personId: b.personId } : {}), ...(b.kind !== undefined ? { kind: b.kind } : {}), ...(b.hold !== undefined ? { hold: b.hold === true } : {}), ...(b.driveThere !== undefined ? { driveThere: b.driveThere } : {}), ...(b.driveBack !== undefined ? { driveBack: b.driveBack } : {}), ...(b.bring !== undefined ? { bring: b.bring } : {}) })
     : action === 'calendar.remove' ? await removeCalendar(db, uid, id(b.calendarId))
     : action === 'calendar.refresh' ? (b.calendarId && !id(b.calendarId) ? { ok: false as const, error: 'That calendar isn’t here anymore.' } : await refreshAll(db, uid, id(b.calendarId)))
     : action === 'person.save' ? await savePerson(db, uid, { id: b.id ? id(b.id) : undefined, name: b.name, tone: b.tone })
     : action === 'person.remove' ? await removePerson(db, uid, who.actor, id(b.id))
+    : action === 'devices.list' ? await listDevices(db, uid, b.token)
+    : action === 'device.on' ? await deviceOn(db, uid, tenantId, { token: b.token, label: b.label })
+    : action === 'device.off' ? await deviceOff(db, uid, String(b.id || '').slice(0, 64))
+    : action === 'reminders.save' ? await saveReminders(db, uid, { ...(b.morningAt !== undefined ? { morningAt: b.morningAt } : {}), ...(b.eveningAt !== undefined ? { eveningAt: b.eveningAt } : {}), ...(b.leaveBefore !== undefined ? { leaveBefore: b.leaveBefore } : {}), ...(b.changes !== undefined ? { changes: b.changes } : {}) })
     : { ok: false as const, error: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : 400 });
 }

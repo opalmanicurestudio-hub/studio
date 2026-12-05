@@ -1,10 +1,10 @@
 /**
  * push-notifications — v1
  *
- * Client-side half of real push. Registers THIS device for push and files
- * the token under the PIN-verified staff member's doc (fcmTokens array) —
- * NOT the shared Firebase login — so pushes reach the person, matching
- * the same identity model as everything else in messaging.
+ * Client-side half of real push. Registers THIS device for push and saves
+ * it, through the server (api/push/register), for the PIN-verified staff
+ * member — NOT the shared Firebase login — so pushes reach the person. The
+ * server keeps it where no browser can read it (lib/push-tokens).
  *
  * Requires:
  *   - public/firebase-messaging-sw.js deployed (the service worker)
@@ -23,7 +23,7 @@
 
 import { getApp } from 'firebase/app';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
-import { doc, setDoc, arrayUnion, type Firestore } from 'firebase/firestore';
+import { type Firestore } from 'firebase/firestore';
 
 export async function registerPushForStaff(
   firestore: Firestore,
@@ -51,12 +51,13 @@ export async function registerPushForStaff(
     const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: swReg });
     if (!token) return false;
 
-    await setDoc(
-      doc(firestore, `tenants/${tenantId}/staff`, staffId),
-      { fcmTokens: arrayUnion(token) },
-      { merge: true },
-    );
-    return true;
+    // Saved by the server (api/push/register), where no browser can read it; a phone used with the team's shared sign-in
+    // also comes off anyone's family reminders list there.
+    const { getAuth } = await import('firebase/auth');
+    const idToken = await getAuth().currentUser?.getIdToken();
+    if (!idToken) return false;
+    const r = await fetch('/api/push/register', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` }, body: JSON.stringify({ tenantId, token }) }).then((x) => x.json()).catch(() => ({ ok: false }));
+    return !!r?.ok;
   } catch (e) {
     console.warn('[push] registration failed (non-fatal):', e);
     return false;

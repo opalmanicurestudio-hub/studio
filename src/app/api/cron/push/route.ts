@@ -7,6 +7,7 @@ import { pushNewNotifications } from '@/lib/push';
 import { linkOrigin } from '@/lib/app-origin';
 import { recordCronRun } from '@/lib/cron-heartbeat';
 import { forEachTenant } from '@/lib/cron-fanout';
+import { moveBusinessTokens } from '@/lib/push-tokens';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
@@ -17,6 +18,8 @@ export async function GET(req: NextRequest) {
   try { messaging = getAdminMessaging(); } catch (e: any) { errors.push(`messaging: ${String(e?.message || e).slice(0, 200)}`); }
   // Several businesses at once, within the time limit, resuming where the last run stopped (lib/cron-fanout).
   if (messaging) await forEachTenant(db, 'push', async (t) => {
+    // (Once per business: phone addresses still on team records move to where only the server reads them.)
+    try { await moveBusinessTokens(db, t.id, t.data); } catch { /* next run */ }
     try { sent += await pushNewNotifications(db, messaging, t.id, t.data, linkOrigin(t.data)); }
     catch (e: any) { errors.push(`${t.id}: ${String(e?.message || e).slice(0, 160)}`); }   // shown on the health record, not swallowed
   }, { concurrency: 8, budgetMs: 40_000 });

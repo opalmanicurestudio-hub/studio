@@ -73,7 +73,7 @@ service cloud.firestore {
     // the day it's added (the old block-list missed commission by service, per service pay and booking authority).
     function staffSelfFields() {
       return ['avatarUrl', 'photoURL', 'phone', 'phoneNumber', 'bio', 'specialties', 'pronouns', 'preferredName', 'emergencyContact',
-              'address', 'notificationPrefs', 'notificationAvailability', 'quietHours', 'fcmTokens', 'language', 'updatedAt'];
+              'address', 'notificationPrefs', 'notificationAvailability', 'quietHours', 'language', 'updatedAt'];
     }
     // Pay rates live in staffPay (managers and the person only) — never on the staff record the team reads.
     function payKeys() {
@@ -115,12 +115,13 @@ service cloud.firestore {
       allow get: if isTeam(tenantId) || isSelf(tenantId, staffId) || (isPortalMember(tenantId) && portalStaffId() == staffId);
       allow list: if isTeam(tenantId);
       // Who can sign in is the server's job (authUid / appAccess), and only the business owner hands out the owner role.
-      allow create: if isManager(tenantId) && !('authUid' in request.resource.data) && !('appAccess' in request.resource.data)
+      // Phone notification addresses are the server's too (lib/push-tokens, where only it reads them; never on this record).
+      allow create: if isManager(tenantId) && !('authUid' in request.resource.data) && !('appAccess' in request.resource.data) && !('fcmTokens' in request.resource.data)
         && !request.resource.data.keys().hasAny(payKeys())
         && (!(request.resource.data.get('role', 'staff') in ['owner', 'admin']) || isOwner(tenantId));
       allow delete: if isManager(tenantId);
       allow update: if (isManager(tenantId)
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authUid', 'appAccess', 'appInvitedAt', 'appInvitedBy', 'appAccessOffAt'])
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authUid', 'appAccess', 'appInvitedAt', 'appInvitedBy', 'appAccessOffAt', 'fcmTokens'])
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(payKeys())
           && (request.resource.data.get('role', 'staff') == resource.data.get('role', 'staff') || !(request.resource.data.get('role', 'staff') in ['owner', 'admin']) || isOwner(tenantId))
           && (resource.data.get('role', 'staff') != 'owner' || request.auth.uid == tenantDoc(tenantId).data.userId || isOwner(tenantId)))
@@ -1195,12 +1196,13 @@ service cloud.firestore {
     match /users/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
-    // FAMILY CALENDARS (lib/life-server, canvas PL-09): the people in your life, the calendars you linked and their plans.
-    // Yours alone to read, with your own sign-in (never the team's shared portal sign-in, never a teammate or the
-    // business); only the server writes them, so a plan and the "Away" block it holds always match. The pasted link
-    // itself is kept server only (tenants/{t}/private).
+    // FAMILY CALENDARS (lib/life-server, canvas PL-09): the people in your life, the calendars you linked and their plans,
+    // and your family reminders and their settings (lib/life-reminders). Yours alone to read, with your own sign-in (never
+    // the team's shared portal sign-in, never a teammate or the business); only the server writes them, so a plan and the
+    // "Away" block it holds always match. The pasted link itself is kept server only (tenants/{t}/private), and so is
+    // the record of which reminders were sent (lifeSent).
     match /users/{userId}/{lifeCol}/{docId} {
-      allow read: if isSignedIn() && request.auth.uid == userId && lifeCol in ['lifePeople', 'lifeCalendars', 'lifePlans'];
+      allow read: if isSignedIn() && request.auth.uid == userId && lifeCol in ['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings'];
       allow write: if false;
     }
     match /staffDirectory/{userId} {

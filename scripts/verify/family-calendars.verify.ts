@@ -202,7 +202,7 @@ END:VEVENT
 
   console.log('Who can read it');
   const rules = src('firestore.rules'); const route = src('src/app/api/life/route.ts'); const vercel = JSON.parse(src('vercel.json'));
-  check('people, calendars and plans: yours alone to read, written only by the server', /match \/users\/\{userId\}\/\{lifeCol\}\/\{docId\} \{\n\s+allow read: if isSignedIn\(\) && request\.auth\.uid == userId && lifeCol in \['lifePeople', 'lifeCalendars', 'lifePlans'\];\n\s+allow write: if false;/.test(rules));
+  check('people, calendars and plans: yours alone to read, written only by the server', /match \/users\/\{userId\}\/\{lifeCol\}\/\{docId\} \{\n\s+allow read: if isSignedIn\(\) && request\.auth\.uid == userId && lifeCol in \['lifePeople', 'lifeCalendars', 'lifePlans', 'lifeNotes', 'lifeSettings'\];\n\s+allow write: if false;/.test(rules));
   check('the team’s shared sign-in can’t keep family plans, and reading links is limited per person', /if \(who\.actor\.portal\) return NextResponse\.json\(\{ ok: false, error: 'Family calendars need your own sign-in/.test(route) && /limitByKey\('life_read', uid/.test(route));
   check('the hourly job is scheduled and guarded', vercel.crons.some((c: any) => c.path === '/api/cron/family-calendars' && c.schedule === '20 * * * *') && /process\.env\.CRON_SECRET/.test(src('src/app/api/cron/family-calendars/route.ts')));
   check('no capitals, dots or dashes in what people read', ![src('src/lib/life.ts'), src('src/lib/life-server.ts'), route, pf].some((f) => /error: '[^']*( · | — )[^']*'/.test(f)));
@@ -223,7 +223,9 @@ END:VEVENT
     && /label="Hold my booking time"/.test(sheet) && /label="Drive there"/.test(sheet) && /Private by default\. Your team sees “Away” and when you’re back\. Clients just see fewer times\. Only you see what it is\./.test(sheet));
   check('where personal time needs a yes, the switch says so instead of pretending', /Your business asks for a yes on personal time, so these show on your planner without holding your time\./.test(sheet));
   check('removing asks first, and says what happens', /Its plans come off your planner, and the time they held opens back up for booking\./.test(sheet) && /calendars stay`\}, as yours\. Nothing is lost\./.test(sheet));
-  check('no reminders promised yet (they come next)', !/Tell me when to leave|The night before|buzz/i.test(sheet + plan));
+  check('the reminders shown are the ones built (lib/life-reminders), and they say they come only to your phone', /label="Morning note"/.test(sheet) && /label="The night before"/.test(sheet) && /label="Time to go"/.test(sheet) && /label="When plans change"/.test(sheet)
+    && /They come only to the phones you choose here, never to your team, and your quiet hours apply\./.test(sheet) && /action: 'reminders\.save'/.test(sheet));
+  check('what to bring is kept on each calendar, for the night-before note', /label htmlFor="life-bring">What to bring each time/.test(sheet.replace(/<Label /g, '<label ')) || /What to bring each time/.test(sheet));
   const ui = [sheet, plan].join('\n').replace(/^\s*\/\/.*$/gm, '');
   check('the words: no capitals classes, black weight, dots, dashes, “min” or emojis', !/uppercase|font-black| · | — |(?<!Math\.)\bmin\b(?!-)|✓/.test(ui) && !/[\u{1F300}-\u{1FAFF}]/u.test(ui));
   check('the taps are at least 44 pixels', !/\bh-(8|9|10)\b|min-h-(8|9|10)\b/.test(ui));

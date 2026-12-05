@@ -71,3 +71,4 @@ export async function releasePush(tenantId: string): Promise<void> {
     localStorage.removeItem('cf_push_registered'); localStorage.removeItem('cf_push_token');
   } catch { /* fine */ }
 }
+

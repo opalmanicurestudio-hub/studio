@@ -1,6 +1,6 @@
 // src/lib/push.ts — MAKE PHONES BUZZ for app notifications (the sending half of push).
-// Staff phones register in the staff portal (lib/push-notifications.ts files the device under their staff doc's
-// `fcmTokens`). This used to be sent by a background function (onNotificationCreate) that was never deployed, so no
+// Staff phones register through the server (api/push/register), which keeps each phone in lib/push-tokens, where no
+// browser can read it (they used to sit on the team record's `fcmTokens`, readable by the whole team). This used to be sent by a background function (onNotificationCreate) that was never deployed, so no
 // phone ever buzzed. Now the 5-minute no-shows job sends each new notification (last 20 minutes) to the recipient's
 // phones once — marked `pushedAt` so nothing buzzes twice. A notification for "owner" goes to everyone with the
 // owner role (the old function dropped those); one for nobody in particular (e.g. Station Assist "anyone") goes to owners,
@@ -9,10 +9,10 @@
 // and running-late routes); everything else within a minute (/api/cron/push). Each is claimed once — never twice.
 // Needs NEXT_PUBLIC_FIREBASE_VAPID_KEY in Vercel for phones to register at all; without registered phones this
 // quietly does nothing and the in-app badge still works.
-import { FieldValue } from 'firebase-admin/firestore';
 
 import { PUSH_TIER } from '@/lib/push-tier';
 import { buzzFor } from '@/lib/notify-prefs';
+import { tokensFor, dropTokens } from '@/lib/push-tokens';
 export { PUSH_TIER };
 export const buzzes = (type?: string) => !!PUSH_TIER[String(type || '')];
 
@@ -80,7 +80,7 @@ export async function pushNewNotifications(db: any, messaging: any, tenantId: st
     const outcome: string[] = [];
     if (!people.length) outcome.push('no staff record for this person');
     for (const p of people) {
-      const tokens: string[] = (p.data() as any)?.fcmTokens || [];
+      const tokens: string[] = await tokensFor(db, tenantId, p.id, p.data());
       if (!tokens.length) { outcome.push('no phone registered'); continue; }
       const ok = buzzFor(n.type, p.data(), tenant);   // their own settings: kinds turned off, quiet hours, away
       if (!ok.buzz) { outcome.push(`held: ${ok.why}`); continue; }
@@ -91,7 +91,7 @@ export async function pushNewNotifications(db: any, messaging: any, tenantId: st
         sent += res.successCount || 0;
         outcome.push(res.successCount ? `sent to ${res.successCount} device${res.successCount === 1 ? '' : 's'}` : `failed: ${String(res.responses.find((r: any) => r?.error)?.error?.code || 'unknown')}`);
         const dead = tokens.filter((_, i) => { const r = res.responses[i]; const code = String(r?.error?.code || ''); return !r?.success && (code.includes('registration-token-not-registered') || code.includes('invalid-argument')); });
-        if (dead.length) await p.ref.set({ fcmTokens: FieldValue.arrayRemove(...dead) }, { merge: true }).catch(() => null);
+        if (dead.length) await dropTokens(db, tenantId, dead);
       } catch (e: any) { outcome.push(`failed: ${String(e?.code || e?.message || e).slice(0, 120)}`); }   // a push must never break the job
     }
     // What happened, on the notification itself — so a missing buzz can be explained, not guessed at.

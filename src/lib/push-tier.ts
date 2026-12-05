@@ -30,6 +30,9 @@ export const PUSH_TIER: Record<string, 'now' | 'today'> = {
   // A car in the drive-thru past the business's limit, for the shift lead (lib/speed-server checkLongWaits).
   drive_wait: 'now',
   drive_codes: 'now',
+  // Family plans (lib/life-reminders): time to leave and a moved plan buzz right away; the morning and evening notes
+  // are for today. Sent only to the person's own phones, never through the business's notification list.
+  family_leave: 'now', family_changed: 'now', family_morning: 'today', family_evening: 'today',
   // Other tools
   event_invoice_overpaid: 'today', event_invoice_refunded: 'today',
   // Food cost (lib/price-creep-server): a delivery that pushed a dish over the business's aim

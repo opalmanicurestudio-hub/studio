@@ -95,6 +95,10 @@
     {
       "path": "/api/cron/family-calendars",
       "schedule": "20 * * * *"
+    },
+    {
+      "path": "/api/cron/family-reminders",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

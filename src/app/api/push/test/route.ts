@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { staffIdForLogin } from '@/lib/owner-staff';
 import { pushNow } from '@/lib/push';
+import { tokensFor } from '@/lib/push-tokens';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -13,7 +14,7 @@ export async function POST(req: NextRequest) {
   const db = getAdminDb(); const staffId = tenantId ? await staffIdForLogin(db, tenantId, uid) : null;
   if (!staffId) return NextResponse.json({ ok: false, error: 'We couldn’t find your team profile.' }, { status: 403 });
   const staff: any = (await db.doc(`tenants/${tenantId}/staff/${staffId}`).get()).data() || {};
-  if (!(staff.fcmTokens || []).length) return NextResponse.json({ ok: false, error: 'This phone isn’t registered yet — tap “Turn on notifications” first.' });
+  if (!(await tokensFor(db, tenantId, staffId, staff)).length) return NextResponse.json({ ok: false, error: 'This phone isn’t registered yet — tap “Turn on notifications” first.' });
   const ref = db.collection(`tenants/${tenantId}/notifications`).doc();
   await ref.set({ id: ref.id, userId: staffId, type: 'test', message: `Test notification for ${staff.name || 'you'} — notifications are working.`, link: '/', createdAt: new Date().toISOString(), read: false });
   await pushNow(db, tenantId);

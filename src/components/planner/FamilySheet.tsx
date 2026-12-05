@@ -7,7 +7,7 @@
 // by default: your team sees "Away" and when you're back, clients just see fewer times.
 import React, { useEffect, useMemo, useState } from 'react';
 import { getAuth } from 'firebase/auth';
-import { collection } from 'firebase/firestore';
+import { collection, query, orderBy, limit } from 'firebase/firestore';
 import { formatDistanceToNowStrict, format, parseISO } from 'date-fns';
 import { ChevronRight, ChevronLeft, Plus, Repeat, Loader2 } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -15,7 +15,9 @@ import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
-import { ME, LIFE_TONES, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind } from '@/lib/life';
+import { pushState } from '@/lib/push-client';
+import { PushPrompt } from '@/components/shared/PushPrompt';
+import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
 
 /** A person's color, in light and dark. */
 export const TONE: Record<LifeTone, string> = {
@@ -102,6 +104,9 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName }: { ope
   const { toast } = useToast();
   const { data: peopleDocs } = useCollection<LifePerson>(useMemoFirebase(() => (open && firestore && uid ? collection(firestore, `users/${uid}/lifePeople`) : null), [open, firestore, uid]));
   const { data: calDocs } = useCollection<LifeCalendar>(useMemoFirebase(() => (open && firestore && uid ? collection(firestore, `users/${uid}/lifeCalendars`) : null), [open, firestore, uid]));
+  const { data: settingDocs } = useCollection<any>(useMemoFirebase(() => (open && firestore && uid ? collection(firestore, `users/${uid}/lifeSettings`) : null), [open, firestore, uid]));
+  const { data: noteDocs } = useCollection<any>(useMemoFirebase(() => (open && firestore && uid ? query(collection(firestore, `users/${uid}/lifeNotes`), orderBy('at', 'desc'), limit(5)) : null), [open, firestore, uid]));
+  const settings = useMemo(() => readSettings((settingDocs || []).find((d: any) => d.id === 'reminders') || null), [settingDocs]);
   const people = useMemo(() => [...(peopleDocs || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [peopleDocs]);
   const calendars = useMemo(() => [...(calDocs || [])].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))), [calDocs]);
   const [view, setView] = useState<View>({ at: 'home' });
@@ -118,7 +123,7 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName }: { ope
           <SheetDescription className="text-[14px] text-[var(--muted,#6d7075)]">{view.at === 'home' ? 'Your family’s plans on your planner. Only you see what they are.' : view.at === 'add' ? 'Paste the calendar link from the team, league or school app once.' : ' '}</SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-5 py-5 text-[var(--ink,#16171a)]">
-          {view.at === 'home' && <Home people={people} calendars={calendars} meName={meName} onPerson={(id) => setView({ at: 'person', id })} onAddPerson={() => setView({ at: 'person' })} onCalendar={(id) => setView({ at: 'calendar', id })} onAdd={() => setView({ at: 'add' })} tenantId={tenantId} toast={toast} />}
+          {view.at === 'home' && <Home people={people} calendars={calendars} meName={meName} settings={settings} notes={noteDocs || []} onPerson={(id) => setView({ at: 'person', id })} onAddPerson={() => setView({ at: 'person' })} onCalendar={(id) => setView({ at: 'calendar', id })} onAdd={() => setView({ at: 'add' })} tenantId={tenantId} toast={toast} />}
           {view.at === 'person' && <PersonForm key={view.id || 'new'} person={people.find((p) => p.id === view.id)} calendars={calendars} tenantId={tenantId} onDone={() => setView({ at: 'home' })} toast={toast} />}
           {view.at === 'add' && <CalendarForm people={people} meName={meName} tenantId={tenantId} onDone={() => setView({ at: 'home' })} toast={toast} />}
           {view.at === 'calendar' && <CalendarForm key={view.id} people={people} meName={meName} tenantId={tenantId} calendar={calendars.find((c) => c.id === view.id)} onDone={() => setView({ at: 'home' })} toast={toast} />}
@@ -128,8 +133,8 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName }: { ope
   );
 }
 
-function Home({ people, calendars, meName, onPerson, onAddPerson, onCalendar, onAdd, tenantId, toast }: {
-  people: LifePerson[]; calendars: LifeCalendar[]; meName: string; onPerson: (id: string) => void; onAddPerson: () => void;
+function Home({ people, calendars, meName, settings, notes, onPerson, onAddPerson, onCalendar, onAdd, tenantId, toast }: {
+  people: LifePerson[]; calendars: LifeCalendar[]; meName: string; settings: ReminderSettings; notes: any[]; onPerson: (id: string) => void; onAddPerson: () => void;
   onCalendar: (id: string) => void; onAdd: () => void; tenantId: string | null | undefined; toast: any;
 }) {
   const [busy, setBusy] = useState(false);
@@ -169,8 +174,119 @@ function Home({ people, calendars, meName, onPerson, onAddPerson, onCalendar, on
           {calendars.length > 0 && <button type="button" onClick={refresh} disabled={busy} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[var(--soft,#f5f5f7)] px-4 text-[14.5px] font-semibold disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Repeat className="h-4 w-4" aria-hidden="true" />}Read them now</button>}
         </div>
       </Section>
+      {calendars.length > 0 && <Reminders settings={settings} tenantId={tenantId} toast={toast} />}
+      {notes.length > 0 && <Section title="Recent reminders">
+        <Card>
+          {notes.map((n) => (
+            <div key={n.id} className="space-y-0.5 py-3">
+              <p className="flex items-baseline justify-between gap-3"><span className="text-[15px] font-semibold">{n.title}</span><span className="shrink-0 text-[12.5px] text-[var(--muted,#6d7075)]">{n.at ? formatDistanceToNowStrict(parseISO(n.at), { addSuffix: true }) : ''}</span></p>
+              <p className="text-[14px] leading-relaxed text-[var(--muted,#6d7075)]">{n.body}</p>
+            </div>
+          ))}
+        </Card>
+      </Section>}
       <Note>Private by default. Your team sees “Away” and when you’re back. Clients just see fewer times. Only you see what it is.</Note>
     </div>
+  );
+}
+
+/** What this device is called on the list ("iPhone", "Mac"), from what the browser says it is. */
+function deviceLabel(): string {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  return /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Android phone' : 'Android tablet') : /Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows computer' : 'This device';
+}
+
+/** The phones family reminders go to, chosen one by one. A tablet at the front desk signed in as you still isn't your
+ *  phone, so nothing is added without this switch. */
+function Phones({ tenantId, toast }: { tenantId: string | null | undefined; toast: any }) {
+  const [list, setList] = useState<{ id: string; label: string; at: string }[]>([]);
+  const [thisId, setThisId] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState('');
+  const token = () => { try { return localStorage.getItem('cf_push_token') || ''; } catch { return ''; } };
+  const [canHere, setCanHere] = useState(false);
+  const load = React.useCallback(async () => {
+    const t = pushState() === 'on' ? token() : '';
+    setCanHere(!!t);
+    const r = await callLife({ tenantId, action: 'devices.list', ...(t ? { token: t } : {}) });
+    if (r.ok) { setList(r.devices || []); setThisId(r.thisId || null); }
+    setReady(true);
+  }, [tenantId]);
+  useEffect(() => { void load(); }, [load]);
+  // While notifications are off here, look again now and then: turning them on below makes the switch available.
+  useEffect(() => { if (canHere || !ready) return; const t = setInterval(() => { if (pushState() === 'on' && token()) void load(); }, 2500); return () => clearInterval(t); }, [canHere, ready, load]);
+  const hereOn = !!thisId && list.some((d) => d.id === thisId);
+  const flip = async (v: boolean) => {
+    setBusy('here');
+    const r = v ? await callLife({ tenantId, action: 'device.on', token: token(), label: deviceLabel() }) : await callLife({ tenantId, action: 'device.off', id: thisId });
+    setBusy('');
+    if (!r.ok) toast({ variant: 'destructive', title: 'Not saved', description: r.error }); else void load();
+  };
+  const remove = async (id: string) => {
+    setBusy(id); const r = await callLife({ tenantId, action: 'device.off', id }); setBusy('');
+    if (!r.ok) toast({ variant: 'destructive', title: 'Not removed', description: r.error }); else void load();
+  };
+  if (!ready) return null;
+  return (
+    <div className="space-y-2">
+      <div className="rounded-2xl border border-[var(--line,#ececee)] px-4">
+        <Switch checked={hereOn} disabled={!canHere || busy === 'here'} onChange={flip} label="Send family reminders to this phone"
+          hint={canHere ? 'Only turn this on for a phone that’s yours, not a shared one.' : 'Turn on notifications on this phone first.'} />
+      </div>
+      {!canHere && tenantId && <PushPrompt tenantId={tenantId} />}
+      {list.length > 0 && <Card>
+        {list.map((d) => (
+          <div key={d.id} className="flex min-h-14 items-center gap-3">
+            <span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold">{d.label}{d.id === thisId ? ', this one' : ''}</span>
+              {d.at && <span className="block text-[13px] text-[var(--muted,#6d7075)]">Added {format(parseISO(d.at), 'MMMM d')}</span>}</span>
+            <button type="button" disabled={busy === d.id} onClick={() => remove(d.id)} className="h-11 shrink-0 rounded-full border border-[var(--line,#ececee)] px-4 text-[14px] font-semibold disabled:opacity-40">Remove</button>
+          </div>
+        ))}
+      </Card>}
+    </div>
+  );
+}
+
+/** Reminders: one note in the morning, one the night before, a buzz when it's time to go, and one when a plan moves.
+ *  Each saves the moment it's changed. */
+function Reminders({ settings, tenantId, toast }: { settings: ReminderSettings; tenantId: string | null | undefined; toast: any }) {
+  const [s, setS] = useState<ReminderSettings>(settings);
+  useEffect(() => { setS(settings); }, [settings]);
+  const save = async (patch: Partial<ReminderSettings>) => {
+    const before = s; setS({ ...s, ...patch });
+    const r = await callLife({ tenantId, action: 'reminders.save', ...patch });
+    if (!r.ok) { setS(before); toast({ variant: 'destructive', title: 'Not saved', description: r.error }); }
+  };
+  const time = (id: string, value: string | null, on: (v: string) => void) => (
+    <input id={id} type="time" value={value || ''} onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) on(e.target.value); }} className={cn(fieldCls, 'block w-[132px] appearance-none text-left')} aria-label="Time" />
+  );
+  return (
+    <Section title="Reminders">
+      <div className="divide-y divide-[var(--line,#ececee)] rounded-2xl border border-[var(--line,#ececee)] px-4">
+        <div className="py-1">
+          <Switch checked={!!s.morningAt} onChange={(v) => save({ morningAt: v ? '07:30' : null })} label="Morning note" hint="Your day in one note: visits, family plans and when to leave." />
+          {s.morningAt && <div className="flex items-center justify-between gap-3 pb-3"><Label htmlFor="life-morning">At</Label>{time('life-morning', s.morningAt, (v) => save({ morningAt: v }))}</div>}
+        </div>
+        <div className="py-1">
+          <Switch checked={!!s.eveningAt} onChange={(v) => save({ eveningAt: v ? '19:30' : null })} label="The night before" hint="Tomorrow’s family plans and what to pack." />
+          {s.eveningAt && <div className="flex items-center justify-between gap-3 pb-3"><Label htmlFor="life-evening">At</Label>{time('life-evening', s.eveningAt, (v) => save({ eveningAt: v }))}</div>}
+        </div>
+        <div className="py-1">
+          <Switch checked={s.leaveBefore > 0} onChange={(v) => save({ leaveBefore: v ? 10 : 0 })} label="Time to go" hint="A buzz before Leave by, for plans with drive time." />
+          {s.leaveBefore > 0 && <div className="space-y-2 pb-3">
+            <p className="text-[13px] font-medium text-[var(--ink,#16171a)]">Before Leave by</p>
+            <div role="radiogroup" aria-label="Before Leave by" className="flex flex-wrap gap-2">
+              {LEAVE_CHOICES.filter((n) => n > 0).map((n) => <Chip key={n} on={s.leaveBefore === n} onClick={() => save({ leaveBefore: n })}>{n} minutes</Chip>)}
+            </div>
+          </div>}
+        </div>
+        <div className="py-1">
+          <Switch checked={s.changes} onChange={(v) => save({ changes: v })} label="When plans change" hint="A buzz when a calendar moves a plan in the next two weeks, and whether it runs into a visit." />
+        </div>
+      </div>
+      <Phones tenantId={tenantId} toast={toast} />
+      <p className="text-[13px] leading-relaxed text-[var(--muted,#6d7075)]">They come only to the phones you choose here, never to your team, and your quiet hours apply. On an iPhone, add the app to your Home Screen first.</p>
+    </Section>
   );
 }
 
@@ -221,6 +337,7 @@ function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { p
   const [hold, setHold] = useState(calendar ? !!calendar.hold : true);
   const [there, setThere] = useState(calendar?.driveThere ?? 0);
   const [back, setBack] = useState(calendar?.driveBack ?? 0);
+  const [bring, setBring] = useState((calendar?.bring || []).join(', '));
   const [busy, setBusy] = useState<'' | 'check' | 'save' | 'read' | 'remove'>('');
   const [confirm, setConfirm] = useState(false);
   const holdsAllowed = editing ? true : preview?.ok ? preview.holdsAllowed : true;
@@ -234,8 +351,8 @@ function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { p
   const save = async () => {
     setBusy('save');
     const r = editing
-      ? await callLife({ tenantId, action: 'calendar.update', calendarId: calendar!.id, name, personId, kind, hold, driveThere: there, driveBack: back })
-      : await callLife({ tenantId, action: 'calendar.add', url, name, personId, kind, hold, driveThere: there, driveBack: back });
+      ? await callLife({ tenantId, action: 'calendar.update', calendarId: calendar!.id, name, personId, kind, hold, driveThere: there, driveBack: back, bring })
+      : await callLife({ tenantId, action: 'calendar.add', url, name, personId, kind, hold, driveThere: there, driveBack: back, bring });
     setBusy('');
     if (!r.ok) { toast({ variant: 'destructive', title: editing ? 'Not saved' : 'Not added', description: r.error }); return; }
     if (editing) toast({ title: 'Saved' });
@@ -290,6 +407,11 @@ function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { p
             <Minutes id="life-back" label="Drive back" value={back} onChange={setBack} />
           </div>
         )}
+        <div className="space-y-1.5">
+          <Label htmlFor="life-bring">What to bring each time</Label>
+          <input id="life-bring" value={bring} onChange={(e) => setBring(e.target.value)} placeholder="Shin guards, water bottle" className={fieldCls} />
+          <p className="text-[12px] leading-snug text-[var(--muted,#6d7075)]">For the night-before note. Separate them with commas.</p>
+        </div>
       </>}
       {(editing || preview?.ok) && <MainButton disabled={!ready} busy={busy === 'save'} onClick={save}>{editing ? 'Save' : `Add ${name.trim() || 'this calendar'}`}</MainButton>}
       {editing && <>

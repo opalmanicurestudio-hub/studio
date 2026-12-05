@@ -13,10 +13,14 @@ import { parseIcs } from '@/lib/event-schedule';
 import { resolveBlockPermission } from '@/lib/block-policy';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import {
-  plansFromRows, diffPlans, holdFor, awayBlockDoc, awayBlockId, ymdIn, clampDrive, LIFE_TONES, ME,
-  type LifeCalendar, type LifeCalendarKind, type LifePlan, type LifePerson, type LifeTone, type PlanDiff,
+  plansFromRows, diffPlans, holdFor, awayBlockDoc, awayBlockId, ymdIn, clampDrive, cleanBring, readSettings, LEAVE_CHOICES, LIFE_TONES, ME, NOT_HERE,
+  type LifeCalendar, type LifeCalendarKind, type LifePlan, type LifePerson, type LifeTone, type PlanDiff, type ReminderSettings,
 } from '@/lib/life';
 import { isManagerRole } from '@/lib/permissions';
+import { createHash } from 'crypto';
+import { staffIdForLogin } from '@/lib/owner-staff';
+import { hasToken } from '@/lib/push-tokens';
+
 import type { RequestActor } from '@/lib/request-actor';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
@@ -27,7 +31,6 @@ const MAX_PEOPLE = 12;
 const MIN_GAP_MS = 2 * 60000;
 
 const validId = (id: unknown) => /^[A-Za-z0-9_-]{1,64}$/.test(String(id || ''));
-const NOT_HERE = 'You’re no longer on this business’s team, so this calendar can’t hold time there. Remove it, or link it again from your new business.';
 const linkPath = (tenantId: string, calendarId: string) => `tenants/${tenantId}/private/lifeLink_${calendarId}`;
 const U = (uid: string) => `users/${uid}`;
 
@@ -121,7 +124,7 @@ export async function previewCalendar(db: any, tenantId: string, actor: RequestA
   return { ok: true, found: read.rows.length, first: dates[0], last: dates[dates.length - 1], ...(name ? { name } : {}), holdsAllowed: holdsAllowed(tenant, actor, staffSnap.data()) };
 }
 
-export type CalendarInput = { name?: string; personId?: string; kind?: string; hold?: boolean; driveThere?: number; driveBack?: number; url?: string };
+export type CalendarInput = { name?: string; personId?: string; kind?: string; hold?: boolean; driveThere?: number; driveBack?: number; url?: string; bring?: unknown };
 
 /** Adds a linked calendar for the signed-in person and reads it straight away. Nothing is kept if the link can't be read. */
 export async function addCalendar(db: any, uid: string, tenantId: string, actor: RequestActor, input: CalendarInput, o: { now?: Date; fetchText?: typeof fetchPublicText; newId?: () => string } = {}): Promise<Out<{ calendarId: string; holdsAllowed: boolean } & Omit<Extract<RefreshOut, { ok: true }>, 'ok'>>> {
@@ -143,7 +146,7 @@ export async function addCalendar(db: any, uid: string, tenantId: string, actor:
   const calendarId = o.newId ? o.newId() : db.collection(`${U(uid)}/lifeCalendars`).doc().id;
   const cal: LifeCalendar = {
     id: calendarId, name, personId, kind, hold: allowed && input.hold !== false,
-    driveThere: clampDrive(input.driveThere), driveBack: clampDrive(input.driveBack),
+    driveThere: clampDrive(input.driveThere), driveBack: clampDrive(input.driveBack), bring: cleanBring(input.bring),
     tenantId, staffId: actor.staffId, zone: tenantTimeZone(tenant), status: 'new', createdAt: nowIso,
   };
   await db.doc(linkPath(tenantId, calendarId)).set({ uid, calendarId, url: got.finalUrl, createdAt: nowIso });
@@ -170,6 +173,7 @@ export async function updateCalendar(db: any, uid: string, actor: RequestActor, 
   if (input.hold !== undefined) patch.hold = allowed && input.hold === true;
   if (input.driveThere !== undefined) patch.driveThere = clampDrive(input.driveThere);
   if (input.driveBack !== undefined) patch.driveBack = clampDrive(input.driveBack);
+  if (input.bring !== undefined) patch.bring = cleanBring(input.bring);
   if (!allowed) patch.hold = false;
   const next = { ...cal, ...patch };
   await ref.update(patch);
@@ -291,4 +295,51 @@ export async function refreshDue(db: any, o: { now?: Date; limit?: number; fetch
     } catch { failed++; }
   });
   return { read, failed, moved };
+}
+
+/** Saves the person's reminder settings (anything not given keeps what it was). */
+export async function saveReminders(db: any, uid: string, input: Partial<Record<keyof ReminderSettings, unknown>>): Promise<Out<{ settings: ReminderSettings }>> {
+  const ref = db.doc(`${U(uid)}/lifeSettings/reminders`); const snap = await ref.get();
+  const cur = readSettings(snap.exists ? snap.data() : null);
+  const time = (v: unknown, keep: string | null) => (v === undefined ? keep : v === null || v === '' ? null : /^([01]\d|2[0-3]):([0-5]\d)$/.test(String(v)) ? String(v) : 'bad');
+  const morningAt = time(input.morningAt, cur.morningAt); const eveningAt = time(input.eveningAt, cur.eveningAt);
+  if (morningAt === 'bad' || eveningAt === 'bad') return { ok: false, error: 'Pick a time for the note.' };
+  const leaveBefore = input.leaveBefore === undefined ? cur.leaveBefore : Number(input.leaveBefore);
+  if (!LEAVE_CHOICES.includes(leaveBefore)) return { ok: false, error: 'Pick how long before leaving.' };
+  const settings: ReminderSettings = { morningAt, eveningAt, leaveBefore, changes: input.changes === undefined ? cur.changes : input.changes === true };
+  await ref.set(settings);
+  return { ok: true, settings };
+}
+
+// ── Which phones get family reminders ─────────────────────────────────────────
+// Chosen phone by phone in Family ("Send family reminders to this phone"), never assumed: a front-desk tablet signed in
+// with someone's own account still isn't their phone. One owner per phone (the record is keyed by the phone).
+const deviceId = (token: string) => createHash('sha256').update(token).digest('hex').slice(0, 40);
+const cleanLabel = (v: unknown) => String(v || '').replace(/[^\p{L}\p{N} ’'-]/gu, '').trim().slice(0, 40) || 'A phone';
+
+/** Only this phone, from your own sign-in: it must be registered to you (api/push/register, when you turn notifications on
+ *  here). Phone addresses are kept where only the server can read them (lib/push-tokens), so nobody can copy a teammate's. */
+export async function deviceOn(db: any, uid: string, tenantId: string, input: { token?: unknown; label?: unknown }, o: { now?: Date } = {}): Promise<Out<{ deviceId: string }>> {
+  const token = String(input.token || '');
+  if (!token || token.length > 4096) return { ok: false, error: 'Turn on notifications on this phone first.' };
+  const staffId = await staffIdForLogin(db, tenantId, uid);
+  if (!staffId || !(await hasToken(db, tenantId, staffId, token))) return { ok: false, error: 'Turn on notifications on this phone first.' };
+  const id = deviceId(token);
+  await db.doc(`lifeDevices/${id}`).set({ uid, token, label: cleanLabel(input.label), at: (o.now || new Date()).toISOString() });
+  return { ok: true, deviceId: id };
+}
+
+export async function deviceOff(db: any, uid: string, id: string): Promise<Out> {
+  if (!/^[a-f0-9]{40}$/.test(String(id || ''))) return { ok: false, error: 'That phone isn’t on the list.' };
+  const ref = db.doc(`lifeDevices/${id}`); const d: any = (await ref.get()).data();
+  if (d && d.uid === uid) await ref.delete();
+  return { ok: true };
+}
+
+/** Your phones that get family reminders (never their addresses), and which one is this phone. */
+export async function listDevices(db: any, uid: string, token?: unknown): Promise<Out<{ devices: { id: string; label: string; at: string }[]; thisId: string | null }>> {
+  const docs = (await db.collection('lifeDevices').where('uid', '==', uid).get()).docs;
+  const devices = docs.map((d: any) => ({ id: d.id as string, label: String(d.data()?.label || 'A phone'), at: String(d.data()?.at || '') })).sort((a: any, b: any) => b.at.localeCompare(a.at));
+  const t = String(token || '');
+  return { ok: true, devices, thisId: t ? deviceId(t) : null };
 }

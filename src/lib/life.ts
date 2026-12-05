@@ -28,8 +28,13 @@ export type LifeCalendar = {
   lastReadAt?: string; lastError?: string;
   /** Plans found on the last read. */
   found?: number;
+  /** What to bring each time ("shin guards", "water bottle"), for the night-before note. */
+  bring?: string[];
   createdAt: string;
 };
+/** A "what to bring" list as typed (commas or new lines), tidied: at most 10 things, each kept short. */
+export const cleanBring = (v: unknown): string[] =>
+  Array.from(new Set((Array.isArray(v) ? v : String(v || '').split(/[,\n]/)).map((x) => String(x).trim().replace(/\s+/g, ' ').slice(0, 40)).filter(Boolean))).slice(0, 10);
 export type LifePlan = {
   id: string; calendarId: string; personId: string;
   /** The business whose calendar it holds time on (a person on two teams sees their plans in both; only this one holds). */
@@ -47,6 +52,8 @@ export type LifePlan = {
   updatedAt: string;
 };
 
+/** Said on a calendar whose person left that business's team (lib/life-server stillHere). */
+export const NOT_HERE = 'You’re no longer on this business’s team, so this calendar can’t hold time there. Remove it, or link it again from your new business.';
 export const MAX_DRIVE = 180;
 export const clampDrive = (n: unknown) => Math.max(0, Math.min(MAX_DRIVE, Math.round(Number(n) || 0)));
 
@@ -165,5 +172,31 @@ export function awayBlockDoc(plan: LifePlan, cal: LifeCalendar, ctx: { uid: stri
     notes: '', location: '', checklist: [], staffIds: [cal.staffId],
     source: 'family_calendar', lifeOwner: ctx.uid,
     createdAt: ctx.nowIso, createdBy: ctx.uid,
+  };
+}
+
+// ── Reminders (lib/life-reminders sends them) ────────────────────────────────
+export type ReminderSettings = {
+  /** "07:30" on the business's clock, or null for none. */
+  morningAt: string | null;
+  /** "19:30", or null for none. */
+  eveningAt: string | null;
+  /** Minutes before Leave by to buzz (0 for none). */
+  leaveBefore: number;
+  /** Buzz when a calendar moves a plan in the next two weeks. */
+  changes: boolean;
+};
+export const DEFAULT_REMINDERS: ReminderSettings = { morningAt: '07:30', eveningAt: '19:30', leaveBefore: 10, changes: true };
+export const LEAVE_CHOICES = [0, 5, 10, 15, 20, 30];
+
+const HM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+/** Settings as kept, with anything missing or odd set to the default. */
+export function readSettings(raw: any): ReminderSettings {
+  const time = (v: any, d: string | null) => (v === null ? null : HM.test(String(v || '')) ? String(v) : d);
+  return {
+    morningAt: raw && 'morningAt' in raw ? time(raw.morningAt, DEFAULT_REMINDERS.morningAt) : DEFAULT_REMINDERS.morningAt,
+    eveningAt: raw && 'eveningAt' in raw ? time(raw.eveningAt, DEFAULT_REMINDERS.eveningAt) : DEFAULT_REMINDERS.eveningAt,
+    leaveBefore: LEAVE_CHOICES.includes(Number(raw?.leaveBefore)) ? Number(raw.leaveBefore) : DEFAULT_REMINDERS.leaveBefore,
+    changes: raw?.changes === false ? false : true,
   };
 }

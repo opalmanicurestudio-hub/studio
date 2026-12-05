@@ -409,6 +409,10 @@ function PlannerPageContent() {
   useEffect(() => { if (!tidyParam || !/^[A-Za-z0-9_-]{1,120}$/.test(tidyParam) || openedTidy.current === `${tidyParam}|${tidyDateParam}`) return;
     openedTidy.current = `${tidyParam}|${tidyDateParam}`; const day = tidyDateParam && /^\d{4}-\d{2}-\d{2}$/.test(tidyDateParam) ? tidyDateParam : format(new Date(), 'yyyy-MM-dd');
     setTidyFor({ staffId: tidyParam, date: day }); try { setCurrentDate(new Date(`${day}T12:00:00`)); } catch { /* today */ } }, [tidyParam, tidyDateParam]);
+  // A link to a day (a family reminder opens /planner?date=2026-12-12): that day, once.
+  const openedDay = useRef<string | null>(null);
+  useEffect(() => { if (tidyParam || !tidyDateParam || !/^\d{4}-\d{2}-\d{2}$/.test(tidyDateParam) || openedDay.current === tidyDateParam) return;
+    openedDay.current = tidyDateParam; try { setCurrentDate(new Date(`${tidyDateParam}T12:00:00`)); } catch { /* today */ } }, [tidyParam, tidyDateParam]);
   const [bookMode, setBookMode] = useState<'one' | 'repeat' | 'group' | 'steps'>('one');
   const [bookGuests, setBookGuests] = useState<{ serviceId: string; staffId: string }[] | null>(null);
   // Board or Agenda — remembered per person on this device; providers open on the agenda filtered to themselves.
