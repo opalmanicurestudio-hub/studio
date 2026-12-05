@@ -191,6 +191,9 @@ export function useReschedule(props: Props) {
   const dayTimes = day ? timesFor(day) : undefined;
   const groups: [string, string[]][] = dayTimes ? [['Morning', dayTimes.filter((t) => mins(t) < 720)], ['Afternoon', dayTimes.filter((t) => mins(t) >= 720 && mins(t) < 1020)], ['Evening', dayTimes.filter((t) => mins(t) >= 1020)]] : [];
   const who = providers.find((p) => p.id === staffId)?.name || appointment?.staffName || '';
+  // How long the visit is now, so each time can say when it would end.
+  const lengthMin = Math.max(5, Math.round((safeDate(appointment?.endTime).getTime() - safeDate(appointment?.startTime).getTime()) / 60000) || 60);
+  const endsAt = (t: string) => { const m = (mins(t) + lengthMin) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 
   const body = (
     <div className="space-y-5 px-1">
@@ -242,11 +245,16 @@ export function useReschedule(props: Props) {
       </section>
 
       {day && <section className="space-y-3" aria-live="polite" aria-label="Times">
-        <p className="text-sm font-bold">{format(parseISO(day), 'EEEE, MMMM d')}{who ? <span className="font-normal text-muted-foreground">, with {who.split(' ')[0]}</span> : null}</p>
+        <div className="flex items-baseline justify-between gap-2"><p className="text-[14px] font-semibold">{format(parseISO(day), 'EEEE, MMMM d')}{who ? <span className="font-normal text-muted-foreground">, with {who.split(' ')[0]}</span> : null}</p>
+          {dayTimes && dayTimes.length > 0 && <span className="shrink-0 text-[12.5px] text-muted-foreground">{dayTimes.length} time{dayTimes.length === 1 ? '' : 's'} fit</span>}</div>
         {!dayTimes ? <p className="text-sm text-muted-foreground">Checking…</p> : dayTimes.length === 0 ? <p className="rounded-xl bg-muted/30 p-3 text-sm">No open times that day. Try another day or another provider.</p>
           : groups.filter(([, l]) => l.length).map(([label, list]) => (
             <div key={label} className="space-y-1.5"><p className="text-xs text-muted-foreground">{label}</p>
-              <div className="grid grid-cols-3 gap-2">{list.map((t) => <button key={t} type="button" onClick={() => choose(day, t)} aria-pressed={time === t && !custom} className={`h-11 rounded-xl border text-sm font-semibold transition active:scale-95 ${time === t && !custom ? 'border-primary bg-primary text-primary-foreground shadow' : 'bg-background hover:bg-muted/40'}`}>{clock(t)}{t === usualTime && <span className="ml-1 text-[12px] opacity-70">usual</span>}</button>)}</div></div>))}
+              <div className="grid grid-cols-3 gap-2">{list.map((t) => { const on = time === t && !custom; return (
+                <button key={t} type="button" onClick={() => choose(day, t)} aria-pressed={on} aria-label={`${clock(t)}, ends ${clock(endsAt(t))}${t === usualTime ? ', the usual time' : ''}`}
+                  className="flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-2xl border px-1 transition active:scale-95" style={on ? { background: 'var(--ink, #16171a)', borderColor: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : { borderColor: 'var(--line, #ececee)', background: 'var(--paper, #fff)' }}>
+                  <span className="text-[15px] font-semibold tabular-nums">{clock(t)}</span><span className="text-[12px]" style={on ? { opacity: 0.8 } : { color: 'var(--muted, #6d7075)' }}>{t === usualTime ? 'Usual time' : `Ends ${clock(endsAt(t)).replace(/ (AM|PM)$/, '')}`}</span>
+                </button>); })}</div></div>))}
       </section>}
 
       {reason && <p className="rounded-xl p-3 text-sm" style={{ background: 'var(--warn-soft)', color: 'var(--warn-ink)' }} role="alert">{reason}</p>}
@@ -271,7 +279,7 @@ export function useReschedule(props: Props) {
         <p className="text-center text-xs text-muted-foreground">As a manager you can move it anyway. It’s recorded.</p>
         <Button onClick={() => move(true)} disabled={busy} className="h-12 w-full rounded-2xl font-bold" style={{ background: '#b45309', color: '#fff' }}>{busy ? <Loader className="h-5 w-5 animate-spin" /> : whole && groupOthers.length && groupShift !== 0 ? 'Move everyone anyway' : 'Move anyway'}</Button>
         <Button onClick={() => { setOverride(false); setReason(null); setTime(''); setCustom(''); }} variant="outline" className="h-11 w-full rounded-2xl">Pick another time</Button>
-      </> : <Button onClick={() => move(false)} disabled={busy || !time || !day} className="h-12 w-full rounded-2xl text-base font-bold">{busy ? <Loader className="h-5 w-5 animate-spin" /> : time && day ? (whole && groupOthers.length && groupShift !== 0 ? (groupPeople > 1 ? 'Move everyone' : 'Move all visits') : `Move ${first}`) : 'Pick a day and time'}</Button>}
+      </> : <Button onClick={() => move(false)} disabled={busy || !time || !day} className="h-[50px] w-full rounded-full text-[15px] font-semibold">{busy ? <Loader className="h-5 w-5 animate-spin" /> : time && day ? (whole && groupOthers.length && groupShift !== 0 ? (groupPeople > 1 ? 'Move everyone' : 'Move all visits') : `Move ${first} to ${clock(time)}`) : 'Pick a day and time'}</Button>}
     </div>
   );
 

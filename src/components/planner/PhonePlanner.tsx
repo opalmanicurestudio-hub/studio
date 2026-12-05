@@ -1,12 +1,14 @@
 'use client';
 // src/components/planner/PhonePlanner.tsx — THE PLANNER ON A PHONE (approved design, canvas boards 1–4). A slim header
 // (the date, the day's count, who you're looking at), one "needs you" line instead of a row of badges, and a bar along
-// the bottom: Now · Day · + · Week · More. "+" opens the Book sheet; More holds what needs an answer (with Accept and
+// the bottom: Today, Day, Book, Week, More. Book opens the Book sheet; More holds what needs an answer (with Accept and
 // Decline right there) and everything that used to crowd the header: waiting list, scan, this week, bills, month,
 // view settings.
 import * as React from 'react';
 import { format, addDays, isToday, isSameDay, startOfDay, startOfWeek } from 'date-fns';
 import { DatePicker, dayInfo } from '@/components/planner/PlannerHeader';
+import { Icon, SheetRow } from '@/components/planner/PlannerRows';
+export { Icon, SheetRow };
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useWayHome } from '@/components/shared/WayHome';
 import Link from 'next/link';
@@ -19,8 +21,7 @@ const muted = { color: 'var(--muted, #6d7075)' } as React.CSSProperties;
 const AMBER = 'var(--warn, #b45309)';
 export type PhoneView = 'now' | 'grid' | 'list' | 'week' | 'month';
 export type Row = { key: string; label: string; onClick: () => void; tone?: 'warn' };
-
-function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {   // a sheet from the bottom, the same everywhere on the planner
   React.useEffect(() => { const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [onClose]);
   return (
     <div role="dialog" aria-modal="true" aria-label={label} className="fixed inset-0 z-50 flex items-end" style={{ background: 'rgba(22,23,26,.38)' }} onClick={onClose}>
@@ -47,36 +48,36 @@ export function PhoneHeader({ date, onDate, visits, booked, providers, provider,
   const week = React.useMemo(() => (strip ? Array.from({ length: 7 }, (_, i) => dayInfo(addDays(startOfWeek(date), i), mine, who)) : []), [strip, date, mine, who]);
   const line = [isToday(date) ? 'Today' : null, `${visits} visit${visits === 1 ? '' : 's'}`, booked != null && booked > 0 ? `${money(booked)} booked` : null].filter(Boolean).join(', ');
   const chip = (id: string, label: string, initial: string | null) => { const on = provider === id; return (
-    <button key={id} type="button" aria-pressed={on} onClick={() => onProvider(id)} className="flex h-11 shrink-0 items-center gap-2 rounded-full pl-1.5 pr-4 text-[14px] font-semibold"
-      style={on ? { background: 'var(--paper, #fff)', boxShadow: 'inset 0 0 0 1.5px var(--ink, #16171a)' } : { background: 'var(--soft, #f5f5f7)' }}>
-      {initial ? <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-full text-[13px]" style={{ background: on ? 'var(--ink, #16171a)' : 'var(--paper, #fff)', color: on ? 'var(--paper, #fff)' : 'var(--ink, #16171a)' }}>{initial}</span> : <span className="w-2" />}
+    <button key={id} type="button" aria-pressed={on} onClick={() => onProvider(id)} className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border pr-3 text-[13.5px] font-semibold ${initial ? 'pl-1.5' : 'pl-3'}`}
+      style={{ background: 'var(--paper, #fff)', borderColor: on ? 'var(--ink, #16171a)' : 'var(--line, #ececee)', boxShadow: on ? 'inset 0 0 0 0.5px var(--ink, #16171a)' : undefined }}>
+      {initial && <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold" style={on ? { background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : { background: 'var(--soft, #f5f5f7)', color: 'var(--muted, #6d7075)' }}>{initial}</span>}
       {label}
     </button>); };
   return (
-    <header className="shrink-0 px-4 pb-2" style={{ background: 'var(--paper, #fff)', paddingTop: 'max(10px, env(safe-area-inset-top))' }}
+    <header className="flex shrink-0 flex-col gap-2.5 border-b px-4 pb-2" style={{ background: 'var(--paper, #fff)', borderColor: 'var(--line, #ececee)', paddingTop: 'max(10px, env(safe-area-inset-top))' }}
       onTouchStart={(e) => { x0.current = e.touches[0].clientX; }} onTouchEnd={(e) => { if (x0.current == null) return; const dx = e.changedTouches[0].clientX - x0.current; x0.current = null; if (Math.abs(dx) > 70) onDate(addDays(date, dx < 0 ? 1 : -1)); }}>
       <div className="flex items-center gap-2">
         <SidebarTrigger aria-label="Open the menu" className="-ml-2 h-11 w-11 shrink-0 rounded-full" />
         <button type="button" onClick={() => setPicker(true)} aria-label={`${format(date, 'EEEE, MMMM d, yyyy')}, choose a date`} className="min-h-11 min-w-0 flex-1 text-left">
-          <span className="block text-[20px] font-light leading-tight [text-wrap:balance]">{format(date, 'EEEE, MMMM d')}</span>
+          <span className="block text-[22px] font-semibold leading-tight tracking-[-0.02em] [text-wrap:balance]">{format(date, 'EEEE, MMMM d')}</span>
           <span className="block truncate text-[13px]" style={muted}>{line}</span>
         </button>
-        {!isToday(date) && <button type="button" onClick={() => onDate(startOfDay(new Date()))} className="h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Today</button>}
+        {!isToday(date) && <button type="button" onClick={() => onDate(startOfDay(new Date()))} className="h-11 shrink-0 rounded-full border px-3 text-[13.5px] font-semibold" style={{ borderColor: 'var(--line, #ececee)', background: 'var(--paper, #fff)' }}>Today</button>}
         {providers.length > 1 ? null : dayToggle}
         {bell}
       </div>
-      {strip && <div className="mt-2 grid grid-cols-7 gap-1" role="group" aria-label="This week">
+      {strip && <div className="grid grid-cols-7 gap-1" role="group" aria-label="This week">
         {week.map((d) => { const on = isSameDay(d.date, date); const dot = d.closed ? null : d.full >= 0.85 ? AMBER : d.visits > 0 ? 'var(--muted, #6d7075)' : null;
           return (
             <button key={d.date.toISOString()} type="button" aria-pressed={on} onClick={() => onDate(d.date)}
               aria-label={`${format(d.date, 'EEEE, MMMM d')}${d.closed ? ', closed' : `, ${d.visits} visit${d.visits === 1 ? '' : 's'}${d.full >= 0.85 ? ', nearly full' : ''}`}`}
-              className="flex h-14 flex-col items-center justify-center rounded-2xl" style={on ? { background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : undefined}>
+              className="flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-[14px]" style={on ? { background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : undefined}>
               <span className="text-[12px]" style={on ? undefined : muted}>{format(d.date, 'EEE')}</span>
               <span className="text-[16px] font-semibold leading-tight" style={!on && isToday(d.date) ? { textDecoration: 'underline', textUnderlineOffset: 3 } : undefined}>{format(d.date, 'd')}</span>
-              <span aria-hidden="true" className="mt-0.5 h-1.5 w-1.5 rounded-full" style={{ background: dot || 'transparent' }} />
+              <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full" style={{ background: dot || 'transparent' }} />
             </button>); })}
       </div>}
-      {providers.length > 1 && <div className="mt-2 flex items-center gap-2">
+      {providers.length > 1 && <div className="flex items-center gap-2">
         <div className="-ml-4 flex min-w-0 flex-1 scroll-px-4 gap-2 overflow-x-auto pb-1 pl-4 pr-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Whose day">
           {chip('all', 'Everyone', null)}
           {providers.map((p: any) => chip(p.id, String(p.name || 'Team member').split(' ')[0], String(p.name || '?').charAt(0).toUpperCase()))}
@@ -119,45 +120,46 @@ export function NeedsYouLine({ requests, others, onOpen }: { requests: number; o
   const total = requests + others.length; if (!total) return null;
   const parts = [requests ? `${requests} booking request${requests === 1 ? '' : 's'}` : '', ...others.slice(0, 2).map((o) => o.label.charAt(0).toLowerCase() + o.label.slice(1))].filter(Boolean);
   return (
-    <button type="button" onClick={onOpen} className="mx-3 mb-2 flex items-center gap-2 rounded-2xl px-4 py-3 text-left text-[14px]" style={{ background: 'color-mix(in srgb, #b45309 9%, transparent)', color: AMBER }}>
+    <button type="button" onClick={onOpen} className="mx-3.5 mb-1 mt-3 flex min-h-12 items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-[14px]" style={{ background: 'var(--warn-soft, #fff7ed)', color: AMBER }}>
       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AMBER }} />
-      <span className="min-w-0 flex-1 truncate"><b className="font-semibold">{total} need{total === 1 ? 's' : ''} you:</b> {parts.join(', ')}</span><span aria-hidden="true">›</span>
+      <span className="min-w-0 flex-1 truncate"><b className="font-semibold">{total} need{total === 1 ? 's' : ''} you:</b> {parts.join(', ')}</span><Icon k="chev" size={16} />
     </button>);
 }
 
-/** Now, Day, +, Week, More. */
-export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge }: { view: PhoneView; onView: (v: PhoneView) => void; onBook: () => void; onMore: () => void; moreBadge: number }) {
-  const tab = (v: PhoneView | 'more', label: string, on: boolean, click: () => void, icon: React.ReactNode) => (
-    <button key={label} type="button" onClick={click} aria-current={on ? 'page' : undefined} className="relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold" style={{ color: on ? 'var(--ink, #16171a)' : 'var(--muted, #6d7075)' }}>
-      {icon}<span>{label}</span>
-      {v === 'more' && moreBadge > 0 && <span className="absolute right-[calc(50%-18px)] top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] text-white" style={{ background: AMBER }}>{moreBadge > 9 ? '9+' : moreBadge}</span>}
+/** Today, Day, +, Week, More. Today always goes to today, so it only shows as current when the day showing is today. */
+export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge, onToday = true }: { view: PhoneView; onView: (v: PhoneView) => void; onBook: () => void; onMore: () => void; moreBadge: number; /** The day showing is today. */ onToday?: boolean }) {
+  const tab = (v: PhoneView | 'more', label: string, on: boolean, click: () => void, icon: string) => (
+    <button key={label} type="button" onClick={click} aria-current={on ? 'page' : undefined} className="relative flex min-h-14 flex-1 flex-col items-center justify-center gap-[3px] text-[11.5px] font-semibold" style={{ color: on ? 'var(--ink, #16171a)' : 'var(--muted, #6d7075)' }}>
+      <Icon k={icon} /><span>{label}</span>
+      {v === 'more' && moreBadge > 0 && <span className="absolute right-[calc(50%-20px)] top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-[11px] font-bold text-white" style={{ background: AMBER }}>{moreBadge > 9 ? '9+' : moreBadge}</span>}
     </button>);
-  const I = (d: string) => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
   return (
-    <nav aria-label="Planner" className="fixed inset-x-0 bottom-0 z-40 flex items-center border-t px-2" style={{ background: 'var(--paper, #fff)', borderColor: 'var(--line, #ececee)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      {tab('now', 'Now', view === 'now', () => onView('now'), I('M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'))}
-      {tab('grid', 'Day', view === 'grid' || view === 'list', () => onView(view === 'list' ? 'list' : 'grid'), I('M4 5h16M4 10h16M4 15h10M4 20h7'))}
-      <span className="flex flex-1 justify-center"><button type="button" onClick={onBook} aria-label="Book" className="flex h-12 w-12 items-center justify-center rounded-full text-[26px] font-light leading-none" style={{ background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' }}>+</button></span>
-      {tab('week', 'Week', view === 'week' || view === 'month', () => onView('week'), I('M4 6h16v14H4zM4 10h16M9 6V3M15 6V3'))}
-      {tab('more', 'More', false, onMore, I('M5 12h.01M12 12h.01M19 12h.01'))}
+    <nav aria-label="Planner" className="fixed inset-x-0 bottom-0 z-40 flex items-center border-t px-2 pt-1" style={{ background: 'var(--paper, #fff)', borderColor: 'var(--line, #ececee)', paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
+      {tab('now', 'Today', view === 'now' && onToday, () => onView('now'), 'home')}
+      {tab('grid', 'Day', view === 'grid' || view === 'list', () => onView(view === 'list' ? 'list' : 'grid'), 'day')}
+      <span className="flex flex-1 justify-center"><button type="button" onClick={onBook} aria-label="Book" className="flex h-12 w-12 items-center justify-center rounded-full" style={{ background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' }}><Icon k="plus" /></button></span>
+      {tab('week', 'Week', view === 'week' || view === 'month', () => onView('week'), 'week')}
+      {tab('more', 'More', false, onMore, 'more')}
     </nav>);
 }
 
-/** The Book sheet: a visit, find a time, block time, then the other kinds. */
+/** The Book sheet: a visit, find a time, block time, then the other kinds, each a row with an icon (canvas PL-06). */
+const BOOK_ROWS: Record<string, [string, string]> = { Group: ['user', 'Friends booked together'], Repeat: ['cal', 'Every few weeks'], 'Several providers': ['user', 'One visit, more than one person'], Class: ['list', 'In Events'] };
+const BOOK_NAMES: Record<string, string> = { Group: 'A group', Repeat: 'Repeat visits', Class: 'A class' };
 export function BookSheet({ onClose, onVisit, onFind, onBlock, others }: { onClose: () => void; onVisit: () => void; onFind: () => void; onBlock: () => void; others: [string, () => void][] }) {
   const go = (f: () => void) => () => { onClose(); f(); };
-  const big = (title: string, sub: string, f: () => void) => <button type="button" onClick={go(f)} className="block w-full rounded-2xl px-4 py-3.5 text-left hover:bg-black/5"><span className="block text-[17px]">{title}</span><span className="block text-[13px]" style={muted}>{sub}</span></button>;
   return (
     <Sheet label="Book" onClose={onClose}>
-      <p className="px-4 pb-1 text-[22px] font-light">Book</p>
-      {big('A visit', 'Client, service, time', onVisit)}
-      {big('Find a time', 'The next openings for a service', onFind)}
-      {big('Block time', 'Breaks, events, time off', onBlock)}
-      {others.length > 0 && <><p className="px-4 pb-1 pt-3 text-[13px]" style={muted}>Other bookings</p>
-        <div className="flex flex-wrap gap-2 px-4 pb-2">{others.map(([l, f]) => <button key={l} type="button" onClick={go(f)} className="h-10 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>{l}</button>)}</div></>}
+      <p className="px-4 pb-2 text-[20px] font-semibold tracking-[-0.01em]">Book</p>
+      <SheetRow first icon="user" label="A visit" sub="Client, service, time" onClick={go(onVisit)} />
+      <SheetRow icon="cal" label="Find a time" sub="Six weeks at a glance, what fits and what’s close" onClick={go(onFind)} />
+      <SheetRow icon="tidy" label="Block time" sub="A break, an errand or time off" onClick={go(onBlock)} />
+      {others.map(([l, f]) => <SheetRow key={l} icon={(BOOK_ROWS[l] || ['list'])[0]} label={BOOK_NAMES[l] || l} sub={(BOOK_ROWS[l] || ['', ''])[1]} onClick={go(f)} />)}
     </Sheet>);
 }
 
+const MORE_ROWS: [RegExp, string, string][] = [[/^Waiting list/, 'wait', 'People waiting for a time'], [/^Scan/, 'scan', 'A client’s code from their visit link'], [/^Tidy/, 'tidy', 'Close what’s open, check what’s left'],
+  [/^This week/, 'chart', 'Visits, money and how full'], [/^Bills/, 'bill', 'What the business owes'], [/^Month/, 'week', 'Every day of the month'], [/^Day by/, 'room', 'People or rooms'], [/^View settings/, 'gear', 'Just for you, on this device']];
 /** More: what needs you first (booking requests answered right here), then the rest of the planner's tools. */
 export function MoreSheet({ onClose, requests, onOpenVisit, onApprove, onDecline, canDecline, staff, others, items }: {
   onClose: () => void; requests: any[]; onOpenVisit: (a: any) => void; onApprove?: (a: any) => void; onDecline?: (a: any) => void; canDecline?: boolean; staff: any[];
@@ -169,7 +171,7 @@ export function MoreSheet({ onClose, requests, onOpenVisit, onApprove, onDecline
   return (
     <Sheet label="More" onClose={onClose}>
       {total > 0 && <section aria-label="Needs you" className="mb-2">
-        <p className="px-4 pb-1 text-[13px] font-semibold" style={{ color: AMBER }}>Needs you, {total}</p>
+        <p className="px-4 pb-1 text-[20px] font-semibold tracking-[-0.01em]">Needs you <span className="text-[14px] font-semibold" style={{ color: AMBER }}>{total}</span></p>
         {requests.map((a) => (<div key={a.id} className="mx-2 border-t px-2 py-3" style={{ borderColor: 'var(--line, #ececee)' }}>
           <button type="button" onClick={() => { onClose(); onOpenVisit(a); }} className="block w-full text-left text-[15px]"><b className="font-semibold">{a.clientName || 'A client'}</b> asked to book<br />
             <span className="text-[13px]" style={muted}>{a.serviceName || 'Service'}, {isToday(safe(a.startTime)) ? 'today' : format(safe(a.startTime), 'EEE, MMM d')} at {format(safe(a.startTime), 'h:mm a')}{prov(a) ? `, with ${prov(a)}` : ''}</span></button>
@@ -179,7 +181,8 @@ export function MoreSheet({ onClose, requests, onOpenVisit, onApprove, onDecline
         </div>))}
         {others.map((o) => <button key={o.key} type="button" onClick={() => { onClose(); o.onClick(); }} className="mx-2 block w-[calc(100%-16px)] border-t px-2 py-3.5 text-left text-[15px]" style={{ borderColor: 'var(--line, #ececee)', color: o.tone === 'warn' ? AMBER : undefined }}>{o.label} ›</button>)}
       </section>}
-      <p className="px-4 pb-1 pt-2 text-[13px]" style={muted}>More</p>
-      {items.map(([l, f]) => <button key={l} type="button" onClick={() => { onClose(); f(); }} className="block w-full rounded-2xl px-4 py-3.5 text-left text-[16px] hover:bg-black/5">{l}</button>)}
+      <p className="px-4 pb-2 pt-2 text-[20px] font-semibold tracking-[-0.01em]">More</p>
+      {items.map(([l, f], i) => { const m = /^(.*?), (\d+)$/.exec(l); const name = m ? m[1] : l; const meta = MORE_ROWS.find(([re]) => re.test(name));
+        return <SheetRow key={l} first={i === 0} icon={meta ? meta[1] : 'list'} label={name} sub={meta ? meta[2] : undefined} right={m ? m[2] : undefined} onClick={() => { onClose(); f(); }} />; })}
     </Sheet>);
 }

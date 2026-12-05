@@ -20,6 +20,7 @@ import { shrink } from '@/components/making-it-right/VoiceNote';
 import { AssistPicker } from '@/components/planner/AssistPicker';
 import { StepTimeline } from '@/components/planner/StepTimeline';
 import { stateOf, elapsedLabel, useNow } from '@/components/planner/AgendaView';
+import { timeSpan, Icon } from '@/components/planner/PlannerRows';
 import { LastFormula, PartsPlan, AddAsYouGo, ThisVisitFormula, VisitCharges, HandoffLog, recipeFormula, addToFormula } from '@/components/visit/VisitWork';
 import { ProductsUsed } from '@/components/visit/ProductsUsed';
 import { SettingsStyle } from '@/components/settings/settings-style';
@@ -2527,11 +2528,36 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     </div>
   );
 
+  // ── On a phone, the visit at a glance (canvas PL-04): what, how much, the deposit, the ticket ──────────────
+  const summaryRows: [string, string, string?][] = (() => {
+    const out: [string, string, string?][] = [];
+    const addOns = Array.isArray(appointment?.addOnIds) ? appointment.addOnIds.length : 0;
+    out.push(['Service', `${service?.name || appointment?.serviceName || 'Service'}${addOns ? `, and ${addOns} add-on${addOns === 1 ? '' : 's'}` : ''}`]);
+    const amount = Number(financialData?.revenue) || 0;
+    // A canceled or declined visit has no price to show; "not paid yet" only matters while the visit is still to come or under way.
+    const off = isCancelled || appointment?.status === 'declined';
+    const over = isCompleted || ['no_show', 'checked_out', 'paid'].includes(String(appointment?.status));
+    if (amount > 0 && !off) out.push([isCompleted ? 'Paid' : 'Price', `$${amount.toFixed(2).replace(/\.00$/, '')}`]);
+    if (depositOwedCents > 0 && !off) {
+      const dep = `$${(depositOwedCents / 100).toFixed(2).replace(/\.00$/, '')}`;
+      if (hasLiveDeposit || appointment?.depositStatus === 'paid') out.push(['Deposit', `${dep} paid`, 'var(--ok-ink)']);
+      else if (depositUnpaid && !over) out.push(['Deposit', `${dep}, not paid yet`, 'var(--warn-ink)']);
+    }
+    out.push(['Ticket', String(ticketId)]);
+    return out;
+  })();
+  const SummaryCard = (
+    <div className="overflow-hidden rounded-[20px]" style={{ border: '1px solid var(--line)', background: 'var(--card)' }} aria-label="This visit">
+      {summaryRows.map(([k, v, tone], i) => <div key={k} className="flex min-h-12 items-center justify-between gap-3 px-3.5 py-2.5 text-[14.5px]" style={i ? { borderTop: '1px solid var(--line)' } : undefined}>
+        <span className="shrink-0" style={{ color: 'var(--muted)' }}>{k}</span><span className="min-w-0 text-right font-semibold" style={tone ? { color: tone } : undefined}>{v}</span></div>)}
+    </div>);
+
   // ── Sheet body ─────────────────────────────────────────────────────────────
   const SheetBody = (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="space-y-5 p-4 md:p-6 pb-6">
         <div hidden={visitTab !== 'now'} className="space-y-5">
+        {asPage && SummaryCard}
         {klairSettings(selectedTenant).on && !['cancelled', 'declined'].includes(String(appointment?.status || '')) && (
           <button type="button" onClick={() => { onOpenChange(false); openKlair({ appointmentId: appointment.id, clientName: client?.name || appointment.clientName || 'this client' }); }}
             className="flex h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-[14.5px]" style={{ background: '#000', color: '#e6e7ea' }}>
@@ -3474,6 +3500,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const isWalkInVisit = String(appointment?.id || '').startsWith('apt-walkin-');
   const copyVisitLink = async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); toast({ title: 'Link copied' }); } catch { window.prompt('Link to this visit', url); } };
   type PageRow = { key: string; label: string; sub?: string; tone?: 'amber' | 'red'; onClick?: () => void; href?: string };
+  const ROW_ICON: Record<string, string> = { move: 'move', next: 'cal', addon: 'plus', handoff: 'user', send: 'msg', email: 'mail', call: 'phone', text: 'msg', profile: 'user', print: 'print', link: 'copy', issue: 'flag', cancel: 'flag' };
   const pageRows: PageRow[] = [
     ...(!isCancelled && !isCompleted ? [{ key: 'move', label: 'Move to another time', sub: 'Only times that fit are shown', onClick: () => { setMoreOpen(false); setMoveOpen(true); } }] : []),
     ...(!isCancelled && onBookNewForClient ? [{ key: 'next', label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }] : []),
@@ -3481,6 +3508,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       { key: 'handoff', label: 'Hand off to someone else', sub: 'Another provider finishes the visit', onClick: () => setIsHandoffOpen(true) }] : []),
     ...(!isCancelled ? [{ key: 'send', label: `Send ${firstName} something`, sub: 'Forms, a photo request, running late', onClick: () => setSendOpen(true) }] : []),
     ...(client.email ? [{ key: 'email', label: `Email ${firstName}`, sub: 'From your own email', href: `mailto:${client.email}` }] : []),
+    ...(client.phone ? [{ key: 'call', label: `Call ${firstName}`, sub: safeFormatPhone(client.phone), href: `tel:${client.phone}` }] : []),
     ...(client.phone ? [{ key: 'text', label: `Text ${firstName}`, sub: 'From your own phone', href: `sms:${client.phone}` }] : []),
     { key: 'profile', label: `${firstName}’s profile`, sub: 'Past visits, notes and forms', href: `/clients/${client.id}` },
     ...(onPrintTicket ? [{ key: 'print', label: 'Print the ticket', onClick: () => onPrintTicket(appointment) }] : []),
@@ -3496,31 +3524,44 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     : isCancelled && onRebook ? { label: 'Rebook', onClick: () => onRebook(appointment) }
     : isCompleted && onBookNewForClient ? { label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }
     : null;
-  const pill = 'flex h-12 items-center justify-center rounded-full px-5 text-[15px] font-semibold';
+  const pill = 'flex h-[50px] items-center justify-center rounded-full px-5 text-[15px] font-semibold';
+  // The page's header: when and with whom ("4:45 to 5:45 PM, with Mia", with the day when it isn't today), then its state.
+  const pageWhen = (() => { try { const s0 = new Date(msOf(appointment.startTime)), e0 = new Date(msOf(appointment.endTime || appointment.startTime)); const prov = (staff || []).find((x: any) => x.id === appointment.staffId);
+    const sameDay = new Date().toDateString() === s0.toDateString();
+    return `${sameDay ? '' : `${format(s0, 'EEE, MMM d')}, `}${timeSpan(s0, e0)}${prov?.name ? `, with ${String(prov.name).split(' ')[0]}` : ''}`; } catch { return ''; } })();
+  const pageChips = (() => { const st = stateOf(appointment, service);
+    const before = (allAppointments || []).filter((x: any) => x.clientId === appointment.clientId && x.status === 'completed' && x.id !== appointment.id).length;
+    const chip = (t: string, c?: string) => <span key={t} className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={c ? { background: `color-mix(in srgb, ${c} 12%, transparent)`, color: c } : { background: 'var(--soft)', color: 'var(--ink)' }}>{t}</span>;
+    return [chip(st.word, st.color), before === 0 ? chip('First visit', 'var(--accent)') : chip(`${before} visit${before === 1 ? '' : 's'} before`),
+      client.activeMembershipId ? chip('Member') : null, client.status === 'banned' ? chip('Banned', 'var(--warn-ink)') : null, client.hasOpenDispute ? chip('Open dispute', 'var(--warn-ink)') : null, Number(totalStoreCreditAvailable) > 0 ? chip(`$${Number(totalStoreCreditAvailable).toFixed(2).replace(/\.00$/, '')} store credit`, 'var(--ok-ink)') : null]; })();
   const rowTone = (t?: 'amber' | 'red') => (t === 'red' ? 'var(--bad-ink)' : t === 'amber' ? 'var(--warn-ink)' : 'var(--ink)');
   const PhonePage = (
     <div className="flex min-h-0 flex-1 flex-col" style={{ background: 'var(--paper)', color: 'var(--ink)' }}>
-      <div className="flex-shrink-0 border-b px-2 pb-3" style={{ borderColor: 'var(--line)', paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
-        <button type="button" onClick={() => (moveOpen ? setMoveOpen(false) : moreOpen ? setMoreOpen(false) : onOpenChange(false))} className="flex h-11 items-center gap-1 rounded-full px-3 text-[15px] font-semibold">
-          <ChevronLeft className="h-5 w-5" aria-hidden="true" />{moreOpen || moveOpen ? 'The visit' : 'Planner'}
-        </button>
-        {moveOpen
-          ? <div className="px-3 pt-1"><h1 className="truncate text-[22px] font-light leading-tight">Move {client.name}</h1><p className="truncate text-[13px]" style={{ color: 'var(--muted)' }}>{[service?.name || appointment.serviceName, lengthLine].filter(Boolean).join(', ')}</p></div>
-          : moreOpen
-          ? <div className="px-3 pt-1"><h1 className="truncate text-[22px] font-light leading-tight">{client.name}</h1><p className="text-[13px]" style={{ color: 'var(--muted)' }}>Everything for this visit</p></div>
-          : <div className="px-2 pt-1">
-              {IdentityHeader}
-              <nav className="mt-3 flex gap-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="h-11 shrink-0 rounded-full px-4 text-[14px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { background: 'var(--soft)' }}>{l}</button>)}</nav>
-            </div>}
+      <div className="flex-shrink-0 border-b px-3.5 pb-3" style={{ borderColor: 'var(--line)', paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => (moveOpen ? setMoveOpen(false) : moreOpen ? setMoreOpen(false) : onOpenChange(false))} aria-label={moreOpen || moveOpen ? 'Back to the visit' : 'Back to the planner'}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border" style={{ borderColor: 'var(--line)', background: 'var(--paper)' }}>
+            <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[22px] font-semibold leading-tight tracking-[-0.02em]">{moveOpen ? `Move ${client.name}` : client.name}</h1>
+            <p className="truncate text-[13px]" style={{ color: 'var(--muted)' }}>{moveOpen ? [service?.name || appointment.serviceName, lengthLine].filter(Boolean).join(', ') : moreOpen ? 'Everything for this visit' : pageWhen}</p>
+          </div>
+          {!moreOpen && !moveOpen && elapsedLabel(appointment) && <span className="shrink-0 text-[17px] font-semibold tabular-nums" style={{ color: stateOf(appointment, service).over ? 'var(--warn-ink)' : 'var(--ink)' }} aria-label="Time so far">{elapsedLabel(appointment)}</span>}
+        </div>
+        {!moreOpen && !moveOpen && <>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">{pageChips}</div>
+          <nav className="-mx-3.5 mt-2.5 flex gap-2 overflow-x-auto px-3.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="flex min-h-11 shrink-0 items-center rounded-full border px-4 text-[13.5px] font-semibold" style={{ background: 'var(--paper)', borderColor: visitTab === k ? 'var(--ink)' : 'var(--line)', boxShadow: visitTab === k ? 'inset 0 0 0 0.5px var(--ink)' : undefined }}>{l}</button>)}</nav>
+        </>}
       </div>
       {moveOpen
         ? <RescheduleAppointmentDialog inline open onOpenChange={(o: boolean) => { if (!o) setMoveOpen(false); }} appointment={appointment} client={client} tenant={selectedTenant} tenantId={tenantId}
             actorName={currentUser?.displayName || 'Staff'} actorId={currentUser?.uid || 'system'} isMobile groupOthers={groupOthers} onRescheduled={() => onOpenChange(false)} />
         : moreOpen
         ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-            <div className="overflow-hidden rounded-2xl border" style={{ borderColor: 'var(--line)', background: 'var(--card)' }}>
-              {pageRows.map((r, i) => { const inner = <><span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold" style={{ color: rowTone(r.tone) }}>{r.label}</span>{r.sub && <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{r.sub}</span>}</span><ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" /></>;
-                const cls = 'flex min-h-[56px] w-full items-center gap-3 px-4 py-3 text-left'; const st = i ? { borderTop: '1px solid var(--line)' } : undefined;
+            <div className="overflow-hidden rounded-[20px] border" style={{ borderColor: 'var(--line)', background: 'var(--card)' }}>
+              {pageRows.map((r, i) => { const inner = <><span style={{ color: rowTone(r.tone) }}><Icon k={ROW_ICON[r.key] || 'list'} /></span><span className="min-w-0 flex-1"><span className="block text-[15.5px] font-semibold" style={{ color: rowTone(r.tone) }}>{r.label}</span>{r.sub && <span className="block text-[12.5px]" style={{ color: 'var(--muted)' }}>{r.sub}</span>}</span><ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" /></>;
+                const cls = 'flex min-h-[58px] w-full items-center gap-3 px-3.5 py-2.5 text-left'; const st = i ? { borderTop: '1px solid var(--line)' } : undefined;
                 return r.href ? (r.href.startsWith('/') ? <Link key={r.key} href={r.href} className={cls} style={st}>{inner}</Link> : <a key={r.key} href={r.href} className={cls} style={st}>{inner}</a>)
                   : <button key={r.key} type="button" onClick={r.onClick} className={cls} style={st}>{inner}</button>; })}
             </div>
@@ -3532,7 +3573,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           {primary && (primary.href
             ? <Link href={primary.href} className={cn(pill, 'flex-1')} style={{ background: 'var(--ink)', color: 'var(--paper)' }}>{primary.label}</Link>
             : <button type="button" onClick={primary.onClick} disabled={primary.disabled} className={cn(pill, 'flex-1 disabled:opacity-45')} style={{ background: 'var(--ink)', color: 'var(--paper)' }}>{primary.label}</button>)}
-          <button type="button" onClick={() => setMoreOpen(true)} className={cn(pill, primary ? '' : 'flex-1')} style={{ background: 'var(--soft)' }}>More</button>
+          <button type="button" onClick={() => setMoreOpen(true)} className={cn(pill, 'border', primary ? '' : 'flex-1')} style={{ borderColor: 'var(--line)', background: 'var(--paper)' }}>More</button>
         </div>
       </div>}
     </div>

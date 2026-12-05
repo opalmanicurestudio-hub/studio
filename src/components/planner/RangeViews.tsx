@@ -6,7 +6,8 @@
 //               tap a day's heading → that day's board. On phones: the week as one list grouped by day.
 import * as React from 'react';
 import { format, addDays, addMonths, startOfWeek, startOfMonth, isSameDay, isToday, isBefore, startOfDay, differenceInMinutes } from 'date-fns';
-import { dayInfo } from '@/components/planner/PlannerHeader';
+import { DayRow, plannerCard } from '@/components/planner/PlannerRows';
+import { dayInfo, openTimes } from '@/components/planner/PlannerHeader';
 import { stateOf } from '@/components/planner/AgendaView';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
@@ -68,8 +69,10 @@ export function MonthView({ date, appointments, services, staff, events = [], bl
     </section>);
 }
 
-export function WeekView({ date, appointments, clients, services, staff, events = [], blocks = [], isMobile, onOpenDay, onOpenVisit, onWeek, onAddOn }: {
+export function WeekView({ date, appointments, clients, services, staff, events = [], blocks = [], isMobile, onOpenDay, onOpenVisit, onWeek, onAddOn, showMoney = false, provider = 'all' }: {
   date: Date; appointments: any[]; clients: any[]; services: any[]; staff: any[]; events?: any[]; blocks?: any[]; isMobile?: boolean; onOpenDay: (d: Date) => void; onOpenVisit: (a: any) => void; onWeek: (d: Date) => void; onAddOn?: (d: Date) => void;
+  /** Money on each day (the people who may see it). */ showMoney?: boolean;
+  /** On a phone, whose week: the header's bar of people. */ provider?: string;
 }) {
   const w0 = startOfWeek(date); const days = Array.from({ length: 7 }, (_, i) => addDays(w0, i));
   const name = (a: any) => clients.find((c) => c.id === a.clientId)?.name || a.clientName || 'Client';
@@ -97,7 +100,20 @@ export function WeekView({ date, appointments, clients, services, staff, events 
         <p className="text-[13px]" style={muted}>{cols.reduce((n, c) => n + c.list.length, 0)} visits</p>
       </div>
       {isMobile ? (
-        <div className="min-h-0 flex-1 space-y-3 overflow-auto pb-24">{cols.map((c) => (<div key={c.d.toISOString()} className="rounded-2xl p-1" style={{ background: 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' }}>{head(c)}{c.list.length ? c.list.map(row) : !c.info.closed && <p className="px-2 pb-2 text-[12px]" style={muted}>Nothing booked</p>}</div>))}</div>
+        // On a phone the week is a list of days (canvas PL-03): the count and money, how full, and what's special. Tap a day to open it.
+        <div className="min-h-0 flex-1 overflow-auto pb-24"><div className="overflow-hidden rounded-[20px]" style={plannerCard}>{cols.map((c, i) => {
+          const mine = provider === 'all' ? c.list : c.list.filter((a: any) => a.staffId === provider);
+          const info = provider === 'all' ? c.info : dayInfo(c.d, appointments.filter((a: any) => a.staffId === provider), staff.filter((m: any) => m.id === provider));
+          const money = showMoney ? mine.reduce((n: number, a: any) => n + (Number(a.price ?? services.find((x: any) => x.id === a.serviceId)?.price) || 0), 0) : 0;
+          const who = provider === 'all' ? staff : staff.filter((m: any) => m.id === provider);
+          const off = provider === 'all' ? c.off : c.off.filter((n: string) => n === who[0]?.name);
+          // One person on their day off while others work: "Mia is off", not "Closed".
+          const personOff = info.closed && !c.info.closed && provider !== 'all';
+          const opens = info.closed ? 0 : openTimes(c.d, appointments, who, blocks);
+          const room = info.closed ? '' : info.full >= 0.95 ? 'Full' : info.full >= 0.85 ? 'Nearly full' : opens ? `${opens} open time${opens === 1 ? '' : 's'}` : `${Math.round(info.full * 100)}% full`;
+          const extra = [isToday(c.d) ? 'Today' : '', ...c.evs.slice(0, 1).map((e: any) => String(e.title || e.name || 'An event')), ...(personOff ? [] : off.slice(0, 2).map((n: string) => `${String(n).split(' ')[0]} is off`)), room].filter(Boolean).join('. ');
+          return <DayRow key={c.d.toISOString()} first={i === 0} date={c.d} today={isSameDay(c.d, date)} count={info.closed && !mine.length ? (personOff ? `${String(who[0]?.name || 'They').split(' ')[0]} is off` : 'Closed') : `${mine.length} visit${mine.length === 1 ? '' : 's'}`} money={money ? `$${Math.round(money).toLocaleString('en-US')}` : null}
+            full={info.closed ? 0 : info.full} line={extra} onOpen={() => onOpenDay(c.d)} />; })}</div></div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-7 gap-2 overflow-hidden">{cols.map((c) => (
           <div key={c.d.toISOString()} className="flex min-h-0 min-w-0 flex-col rounded-2xl p-1" style={{ background: c.info.closed ? 'hsl(var(--secondary))' : 'hsl(var(--card))', border: '1px solid var(--line, hsl(var(--border)))' }}>

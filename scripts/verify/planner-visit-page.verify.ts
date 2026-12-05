@@ -24,20 +24,23 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('…the planner asks for the page only on a phone', /const visitPage = !!isMobile && isDetailsOpen && !!liveSelectedAppointment/.test(page) && /\{visitPage && <DebugErrorBoundary>\{visitDetails\(true\)\}/.test(page) && /\{!isMobile && <DebugErrorBoundary>\{visitDetails\(false\)\}/.test(page));
   check('…the planner stays mounted underneath, hidden, so Back returns to the same spot', /display: visitPage \? 'none' : 'contents'/.test(page) && /display: visitPage \? 'none' : undefined/.test(page));
   check('…one header: no app header on a phone, and the bottom bar steps aside while the visit shows', /\{isMobile !== true && <AppHeader title="Planner" \/>\}/.test(page) && /\{isMobile && !visitPage && <PhoneBottomBar/.test(page));
-  check('…Back returns to the planner, or from More to the visit', /moreOpen \? setMoreOpen\(false\) : onOpenChange\(false\)/.test(phone) && /\{moreOpen \|\| moveOpen \? 'The visit' : 'Planner'\}/.test(phone));
+  check('…Back returns to the planner, or from More to the visit', /moreOpen \? setMoreOpen\(false\) : onOpenChange\(false\)/.test(phone) && /aria-label=\{moreOpen \|\| moveOpen \? 'Back to the visit' : 'Back to the planner'\}/.test(phone));
   check('…a missing client or service still shows Back, never a blank screen', /return asPage \? \(/.test(sheet) && /no longer on file/.test(sheet));
 
   console.log('No pop-up menus on the phone');
   check('the phone page has no pop-up menu, tooltip or sliding panel', start > 0 && !/DropdownMenu|Tooltip|SheetContent|<Sheet\b/.test(phone));
   check('the next step is a big button', ["'Start'", "'Finished'", "'Take payment'", "'Rebook'", "'Book the next visit'"].every((l) => sheet.includes(`label: ${l}`)) && /className=\{cn\(pill/.test(phone));
   check('…a blocked start says why in words', /\{primary\?\.disabled && <p/.test(phone) && /The deposit is needed before starting\./.test(sheet) && /The health form is needed before starting\./.test(sheet));
-  check('everything else is a full row, at least 56 pixels tall', /min-h-\[56px\] w-full/.test(phone) && /pageRows\.map/.test(phone));
+  check('everything else is a full row with an icon, at least 58 pixels tall', /min-h-\[58px\] w-full/.test(phone) && /<Icon k=\{ROW_ICON\[r\.key\] \|\| 'list'\} \/>/.test(phone) && /pageRows\.map/.test(phone));
   const rows = sheet.slice(sheet.indexOf('const pageRows: PageRow[] = ['), sheet.indexOf('const startWhy'));
   const want = ["'move'", "'next'", "'addon'", "'handoff'", "'send'", "'email'", "'text'", "'profile'", "'print'", "'link'", "'issue'", "'cancel'"];
   check('…the rows reach every action the computer’s menu has, and more', want.every((k) => rows.includes(`key: ${k}`)), want.filter((k) => !rows.includes(`key: ${k}`)));
   check('…cancel closes the visit first and asks there, in red', /key: 'cancel'.*tone: 'red' as const.*onOpenChange\(false\); onCancel\(appointment\.id/.test(rows));
   check('…report a problem reaches the planner’s own report', /onReportIssue=\{\(a: any\) => setIssueFor\(a\)\}/.test(page) && /key: 'issue'.*onReportIssue\(appointment\)/.test(rows));
-  check('tabs and buttons are 44 pixels or more', /h-11 shrink-0 rounded-full px-4/.test(phone) && /h-11 items-center gap-1/.test(phone) && /const pill = 'flex h-12/.test(sheet));
+  check('tabs and buttons are 44 pixels or more', /flex min-h-11 shrink-0 items-center rounded-full border px-4/.test(phone) && /flex h-11 w-11 shrink-0 items-center justify-center rounded-full border/.test(phone) && /const pill = 'flex h-\[50px\]/.test(sheet));
+  check('the page looks like the canvas (PL-04): a round Back, the name and when, its state, then the visit at a glance', /text-\[22px\] font-semibold leading-tight tracking-\[-0\.02em\]">\{moveOpen \? `Move \$\{client\.name\}` : client\.name\}/.test(phone) && /: pageWhen\}/.test(sheet) && /\{asPage && SummaryCard\}/.test(sheet) && /out\.push\(\['Ticket', String\(ticketId\)\]\)/.test(sheet));
+  check('…the deposit reads paid in green or not paid yet in amber, and money is the visit’s own price', /\['Deposit', `\$\{dep\} paid`, 'var\(--ok-ink\)'\]/.test(sheet) && /\['Deposit', `\$\{dep\}, not paid yet`, 'var\(--warn-ink\)'\]/.test(sheet) && /Number\(financialData\?\.revenue\)/.test(sheet) && /const off = isCancelled \|\| appointment\?\.status === 'declined';/.test(sheet) && /else if \(depositUnpaid && !over\)/.test(sheet));
+  check('…flags a client carries still show on the page: member, banned, an open dispute, store credit', /chip\('Member'\)/.test(sheet) && /chip\('Banned', 'var\(--warn-ink\)'\)/.test(sheet) && /chip\('Open dispute'/.test(sheet) && /store credit`/.test(sheet));
 
   console.log('Phone details');
   const hook = src('src/hooks/use-back-layers.ts');

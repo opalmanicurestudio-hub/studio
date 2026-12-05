@@ -24,7 +24,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('…the inline move has no sliding panel or dialog, and keeps its button at the bottom', /if \(props\.inline\) return \(<>/.test(move) && /paddingBottom: 'calc\(12px \+ env\(safe-area-inset-bottom\)\)' \}\}>\{footer\}/.test(move));
   check('…a finished move closes the visit and returns to the planner', /onRescheduled=\{\(\) => onOpenChange\(false\)\} \/>/.test(sheet));
   check('…the phone’s own Back closes Move before the visit', /useBackLayers\(asPage && open \? \(moreOpen \|\| moveOpen \? 2 : 1\) : 0, \(\) => \{ if \(moveOpen\) setMoveOpen\(false\)/.test(sheet));
-  check('…the header names who and what, and how long', /Move \{client\.name\}/.test(sheet) && /lengthLine/.test(sheet));
+  check('…the header names who and what, and how long', /Move \$\{client\.name\}/.test(sheet) && /lengthLine/.test(sheet));
 
   console.log('A group');
   check('the visit finds the rest of its group still to come and not started', /const groupOthers = \(appointment as any\)\?\.groupId \?/.test(sheet) && /'servicing', 'ready_for_checkout', 'checked_out', 'paid'\]\.includes\(String\(x\.status\)\) && !x\.actualStartTime && x\.checkInStatus !== 'arrived'/.test(sheet) && /groupOthers=\{groupOthers\}/.test(sheet));
@@ -42,17 +42,19 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('no check marks, dots between words or dashes for pauses on screen', !/✓|· now|· usually| — same time| — nearest free|Fuller dot = /.test(move));
   check('“Tell the client” doesn’t promise a text', !/email \+ text with the new time/.test(move) && /Sends \{first\} the new time/.test(move));
   check('the move is called Move, in the app’s own weight', /Move \{first\}<\/SheetTitle>/.test(move) && !/font-black/.test(move));
-  check('taps are 44 pixels or more', /min-h-11 shrink-0 items-center gap-2 rounded-full border/.test(move) && /h-11 rounded-xl border text-sm/.test(move));
+  check('taps are 44 pixels or more', /min-h-11 shrink-0 items-center gap-2 rounded-full border/.test(move) && /flex min-h-\[58px\] flex-col items-center justify-center gap-0\.5 rounded-2xl border/.test(move));
+  check('times are tiles with when each would end, and the day says how many fit (canvas PL-05)', /`Ends \$\{clock\(endsAt\(t\)\)/.test(move) && /time\{dayTimes\.length === 1 \? '' : 's'\} fit/.test(move) && /'Usual time'/.test(move));
+  check('…the button says where it moves to: “Move Nora to 6:00 PM”', /`Move \$\{first\} to \$\{clock\(time\)\}`/.test(move));
   check('notes and suggestion lines follow dark mode', !/bg-amber-50|text-emerald-700|text-amber-700/.test(move) && /var\(--warn-soft\)/.test(move) && /color: 'var\(--ok-ink\)'/.test(move));
   check('the length line reads a stored date or text', /const msOf = \(v: any\) => \(v\?\.toDate \?/.test(sheet));
 
   console.log('The day’s header');
   check('the date reads the US way, with commas, not dots', /format\(date, 'EEEE, MMMM d'\)/.test(header) && !/'EEEE d'/.test(header) && /\.join\(', '\)/.test(header));
-  check('a week to tap a day, with how full each one is', /role="group" aria-label="This week"/.test(header) && /dayInfo\(addDays\(startOfWeek\(date\), i\), mine, who\)/.test(header) && /h-14 flex-col items-center/.test(header));
+  check('a week to tap a day, with how full each one is', /role="group" aria-label="This week"/.test(header) && /dayInfo\(addDays\(startOfWeek\(date\), i\), mine, who\)/.test(header) && /flex min-h-\[58px\] flex-col items-center justify-center gap-0\.5 rounded-\[14px\]/.test(header));
   check('…shown on the Day view', /strip=\{phoneDayView\}/.test(page));
   check('a bar of people to tap, instead of a pop-up list with a check mark', /role="group" aria-label="Whose day"/.test(header) && /chip\('all', 'Everyone', null\)/.test(header) && !/Whose day to show/.test(header) && !/✓/.test(header));
-  check('…the chosen person has a filled outline', /inset 0 0 0 1\.5px var\(--ink/.test(header));
-  check('header buttons are 44 pixels', /h-11 shrink-0 rounded-full px-3 text-\[13px\] font-semibold" style=\{\{ background: 'var\(--soft\)' \}\}>Today/.test(header) && /className="h-11 shrink-0 rounded-full px-3 text-\[13px\] font-semibold" style=\{\{ background: 'var\(--soft\)' \}\}>\{phoneView === 'grid' \? 'List' : 'Grid'\}/.test(page));
+  check('…the chosen person has an ink outline', /borderColor: on \? 'var\(--ink, #16171a\)' : 'var\(--line, #ececee\)'/.test(header) && /inset 0 0 0 0\.5px var\(--ink/.test(header));
+  check('header buttons are 44 pixels and outlined', /h-11 shrink-0 rounded-full border px-3 text-\[13\.5px\] font-semibold" style=\{\{ borderColor: 'var\(--line, #ececee\)', background: 'var\(--paper, #fff\)' \}\}>Today/.test(header) && /className="h-11 shrink-0 rounded-full border px-3 text-\[13\.5px\] font-semibold" style=\{\{ borderColor: 'var\(--line, #ececee\)', background: 'var\(--paper, #fff\)' \}\}>\{phoneView === 'grid' \? 'List' : 'Grid'\}/.test(page));
 
   console.log('One header on a phone');
   check('the planner’s header carries the app’s menu button and tells the app it has a way home', /<SidebarTrigger aria-label="Open the menu" className="-ml-2 h-11 w-11/.test(header) && /useWayHome\(true\);/.test(header));

@@ -7,7 +7,8 @@ import { useInventoryOptional } from '@/context/InventoryContext';
 // filtered to themselves. Tapping any row opens the full visit.
 import * as React from 'react';
 import { format, differenceInMinutes } from 'date-fns';
-import { stateOf, visitMarks, MARK_COLOR, elapsedLabel, useNow } from '@/components/planner/AgendaView';
+import { stateOf, visitMarks, MARK_COLOR, elapsedLabel, useNow, duration } from '@/components/planner/AgendaView';
+import { VisitRow, GapCard, SectionHead, PLANNER_PAGE, plannerCard, timeSpan } from '@/components/planner/PlannerRows';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const money = (n: number) => `$${Math.round(Number(n) || 0)}`;
@@ -41,12 +42,13 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
     return minutes >= 30 ? { at: from, minutes } : null; };
   const booked = mine.reduce((n, a) => n + (Number(a.price ?? svc(a)?.price) || 0), 0);
   const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
-  const row = (a: any) => { const st = stateOf(a, svc(a)); return (
-    <button key={a.id} type="button" onClick={() => onOpen(a)} className="grid min-h-[60px] w-full grid-cols-[52px_5px_minmax(0,1fr)] items-center gap-3 border-t px-4 py-3 text-left text-[14px]" style={{ borderColor: 'var(--line)' }}>
-      <span style={muted}>{format(safe(a.startTime), 'h:mm')}</span><span className="h-9 w-[5px] rounded-full" style={{ background: st.color }} />
-      <span className="min-w-0"><b>{name(a)}</b>, {svc(a)?.name || a.serviceName || 'Service'}<br /><span className="text-[12px]" style={{ color: st.over || /late|due|unpaid/i.test(st.word) ? 'var(--warn, #b45309)' : 'hsl(var(--muted-foreground))', fontWeight: st.over ? 600 : 400 }}>{prov(a)?.name ? `${prov(a).name}, ` : ''}{st.word}</span>
-      {(() => { const mk = visitMarks(a, clients.find((c) => c.id === a.clientId), svc(a), tenantNow, formDefs).filter((m) => !/Needs an answer|^Here$/.test(m.label)).slice(0, 3); return mk.length ? <span className="mt-1 flex flex-wrap gap-1">{mk.map((m) => <span key={m.label} className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: `color-mix(in srgb, ${MARK_COLOR[m.tone]} 12%, transparent)`, color: MARK_COLOR[m.tone] }}>{m.label}</span>)}</span> : null; })()}</span>
-    </button>); };
+  // A visit as a row (canvas PL-01, components/planner/PlannerRows).
+  const row = (a: any, i = 1, dim = false) => <VisitRow key={a.id} a={a} first={i === 0} dim={dim} clientName={String(name(a))} service={svc(a)} providerName={prov(a)?.name || null} showProvider={providerFilter === 'all'}
+    client={clients.find((c) => c.id === a.clientId)} tenant={tenantNow} forms={formDefs} onOpen={onOpen} />;
+  // Up next, with an open stretch shown as its own dashed card where there's room to book.
+  const nextGroups: { gap?: { at: Date; minutes: number; a: any }; rows: any[] }[] = [];
+  for (const a of upNext) { const g = gapBefore(a); if (g || !nextGroups.length) nextGroups.push({ ...(g ? { gap: { ...g, a } } : {}), rows: [] }); nextGroups[nextGroups.length - 1].rows.push(a); }
+  const gaps = nextGroups.filter((g) => g.gap).length;
   const card = { background: 'var(--card)', border: '1px solid var(--line)' } as React.CSSProperties;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -55,7 +57,7 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
         <button type="button" onClick={onBook} className="h-10 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>+ Book</button>
       </div>
       <div className="flex gap-1.5 overflow-x-auto px-4 pb-2">{[{ id: 'all', name: 'Everyone' }, ...staff].map((s: any) => <button key={s.id} type="button" aria-pressed={providerFilter === s.id} onClick={() => onProviderFilter(s.id)} className="h-9 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={providerFilter === s.id ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{s.name}</button>)}</div></>}
-      <div className="min-h-0 flex-1 space-y-3 overflow-auto px-3 pb-28">
+      <div className={`min-h-0 flex-1 space-y-2.5 overflow-auto px-3.5 pb-28 pt-3 ${PLANNER_PAGE}`}>
         {!bare && requests.length > 0 && <section className="overflow-hidden rounded-3xl" style={{ ...card, borderLeft: '5px solid var(--warn, #b45309)' }} aria-label="Needs an answer">
           <h2 className="px-4 pb-1 pt-3 text-[12px] font-semibold" style={{ color: 'var(--warn, #b45309)' }}>{requests.length} need{requests.length === 1 ? 's' : ''} an answer</h2>
           {requests.map((a) => (<div key={a.id} className="border-t px-4 py-3" style={{ borderColor: 'var(--line)' }}>
@@ -64,26 +66,49 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
               ? <div className="mt-2 flex gap-2"><button type="button" onClick={() => { setDeclining(null); onDecline?.(a); }} className="h-10 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--danger, #b91c1c)', color: '#fff' }}>Yes, decline</button><button type="button" onClick={() => setDeclining(null)} className="h-10 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Keep it</button></div>
               : <div className="mt-2 flex gap-2">{onApprove && <button type="button" onClick={() => onApprove(a)} className="h-10 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Accept</button>}{onDecline && canDecline && <button type="button" onClick={() => setDeclining(a.id)} className="h-10 flex-1 rounded-full text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Decline</button>}</div>}
           </div>))}</section>}
-        {now ? (() => { const st = stateOf(now, svc(now)); const nx = nextAfter(now); const elapsed = now.actualStartTime ? differenceInMinutes(new Date(), safe(now.actualStartTime)) : null;
+        {now ? (() => { const st = stateOf(now, svc(now)); const nx = nextAfter(now);
+          // The visit happening now, as one dark card (canvas PL-01): in progress in ink, over time in amber, here or ready to pay in green.
+          const started = now.actualStartTime ? safe(now.actualStartTime) : null; const bookedMin = Math.max(5, Number(svc(now)?.duration) || Math.round((safe(now.endTime || now.startTime).getTime() - safe(now.startTime).getTime()) / 60000) || 60);
+          const inMin = started ? Math.max(0, differenceInMinutes(new Date(), started)) : 0; const pct = started ? Math.min(100, Math.round((inMin / bookedMin) * 100)) : 0;
+          const kicker = now.status === 'servicing' ? (st.over > 0 ? st.word : 'In progress') : now.status === 'ready_for_checkout' ? 'Ready to pay' : now.checkInStatus === 'arrived' ? 'Here now' : 'Next';
+          // Classes, not inline colors: dark mode remaps an inline ink or white (globals.css), and this card stays dark in both.
+          const tone = now.status === 'servicing' ? (st.over > 0 ? 'bg-[#7a3e09]' : 'bg-[#16171a] dark:bg-[#24262b]') : 'bg-[#1f4d36]';
+          const solid = 'bg-[#fff] text-[#16171a]';
+          const when = started ? `${format(started, 'h:mm')} to about ${format(new Date(started.getTime() + bookedMin * 60000), 'h:mm a')}` : `Booked ${format(safe(now.startTime), 'h:mm a')}`;
+          const marks = visitMarks(now, clients.find((c) => c.id === now.clientId), svc(now), tenantNow, formDefs).filter((m) => !/Needs an answer|^Here$/.test(m.label)).slice(0, 3);
+          const main = 'h-[50px] rounded-full px-3.5 text-[15px] font-semibold';
+          const chip = (t: string) => <span key={t} className="rounded-full px-[9px] py-[3px] text-[12px] font-semibold" style={{ background: 'rgba(255,255,255,.12)' }}>{t}</span>;
           return (
-            <section className="rounded-3xl p-4" style={{ ...card, borderLeft: `5px solid ${st.color}` }} aria-label="Now">
-              <div className="flex items-start justify-between gap-3"><p className="text-[12px]" style={muted}>Now{prov(now) ? `, ${prov(now).name}` : ''}, <span style={st.over ? { color: st.color, fontWeight: 600 } : undefined}>{st.word}</span></p>
-                {elapsedLabel(now) && <span className="text-[22px] font-light tabular-nums leading-none" style={{ color: st.over ? 'var(--warn, #b45309)' : 'var(--ink)' }}>{elapsedLabel(now)}</span>}</div>
-              <button type="button" onClick={() => onOpen(now)} className="mt-1 block text-left"><span className="block text-[19px] font-semibold leading-tight">{name(now)}, {svc(now)?.name || 'Service'}</span>
-                <span className="block text-[13px]" style={muted}>{format(safe(now.startTime), 'h:mm')} to {format(safe(now.endTime || now.startTime), 'h:mm a')}{nx ? `. Next: ${first(nx)} at ${format(safe(nx.startTime), 'h:mm')}${nx.checkInStatus === 'arrived' ? ', waiting' : ''}` : ''}</span></button>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                {now.status === 'servicing' && <button type="button" onClick={() => onFinish(now)} className="h-12 rounded-full text-[15px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Finished</button>}
-                {now.status === 'ready_for_checkout' && <button type="button" onClick={() => onToDesk(now)} className="h-12 rounded-full text-[15px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Take payment</button>}
-                {now.status === 'confirmed' && <button type="button" onClick={() => onStart(now)} className="h-12 rounded-full text-[15px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Start</button>}
-                {nx ? <button type="button" onClick={() => onRunningLate(nx)} className="h-12 rounded-full text-[15px] font-semibold" style={{ background: 'var(--soft)' }}>Tell {first(nx)} I’m late</button>
-                  : <button type="button" onClick={() => onOpen(now)} className="h-12 rounded-full text-[15px] font-semibold" style={{ background: 'var(--soft)' }}>Open</button>}
+            <section className={`flex flex-col gap-2.5 rounded-3xl p-4 text-[#fff] ${tone}`} aria-label="Now">
+              <div className="flex items-center justify-between gap-2"><span className="rounded-full px-2.5 py-[3px] text-[12px] font-semibold" style={{ background: 'rgba(255,255,255,.16)' }}>{kicker}</span>
+                {elapsedLabel(now) ? <span className="text-[15px] tabular-nums" style={{ opacity: 0.9 }} aria-label="Time so far">{elapsedLabel(now)}</span> : <span className="text-[13px]" style={{ opacity: 0.8 }}>{when}</span>}</div>
+              <button type="button" onClick={() => onOpen(now)} className="flex flex-col gap-1 text-left">
+                <span className="text-[26px] font-semibold leading-[1.1] tracking-[-0.02em]">{name(now)}</span>
+                <span className="text-[14px]" style={{ opacity: 0.85 }}>{svc(now)?.name || now.serviceName || 'Service'}{prov(now)?.name && providerFilter === 'all' ? `, with ${String(prov(now).name).split(' ')[0]}` : ''}</span>
+              </button>
+              {started && now.status === 'servicing' && <div className="flex flex-col gap-[5px]"><div className="relative h-1.5 rounded-full" style={{ background: 'rgba(255,255,255,.22)' }}><span className="absolute inset-y-0 left-0 rounded-full bg-[#fff]" style={{ width: `${pct}%` }} /></div>
+                <span className="text-[12.5px]" style={{ opacity: 0.85 }}>{st.over > 0 ? `${when}, ${st.word}` : `${inMin} minute${inMin === 1 ? '' : 's'} in, about ${Math.max(0, bookedMin - inMin)} to go`}</span></div>}
+              {(marks.length > 0 || nx) && <div className="flex flex-wrap gap-1.5">{nx && chip(`Next: ${first(nx)} at ${format(safe(nx.startTime), 'h:mm')}${nx.checkInStatus === 'arrived' ? ', here' : ''}`)}{marks.map((m) => chip(m.label))}</div>}
+              <div className="mt-0.5 grid grid-cols-2 gap-2">
+                {now.status === 'servicing' && <button type="button" onClick={() => onFinish(now)} className={`${main} ${solid}`}>Finished</button>}
+                {now.status === 'ready_for_checkout' && <button type="button" onClick={() => onToDesk(now)} className={`${main} ${solid}`}>Take payment</button>}
+                {now.status === 'confirmed' && <button type="button" onClick={() => onStart(now)} className={`${main} ${solid}`}>Start</button>}
+                {nx ? <button type="button" onClick={() => onRunningLate(nx)} className={main} style={{ border: '1px solid rgba(255,255,255,.35)' }}>Tell {first(nx)} I’m late</button>
+                  : <button type="button" onClick={() => onOpen(now)} className={main} style={{ border: '1px solid rgba(255,255,255,.35)' }}>Open</button>}
               </div>
             </section>); })()
           : open.length || requests.length ? null : <p className="px-2 pt-6 text-center text-[15px]" style={muted}>{done.length ? 'All done for the day.' : 'Nothing booked yet.'}</p>}
-        {upNext.length > 0 && <section className="overflow-hidden rounded-3xl" style={card} aria-label="Up next"><h2 className="px-4 pb-1 pt-3 text-[12px] font-semibold" style={muted}>Up next, {upNext.length}</h2>{upNext.map((a) => { const g = gapBefore(a); return <React.Fragment key={a.id}>{g && <div className="grid min-h-[52px] grid-cols-[52px_5px_minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-2 text-[14px]" style={{ borderColor: 'var(--line)' }}><span style={muted}>{format(g.at, 'h:mm')}</span><span className="h-7 w-[5px] rounded-full border border-dashed" style={{ borderColor: 'hsl(var(--border))' }} /><span className="min-w-0" style={muted}>Open, {g.minutes} minutes<br /><span className="text-[12px]">{prov(a)?.name ? `${String(prov(a).name).split(' ')[0]} is free` : 'Free'}</span></span>{onBookAt && <button type="button" onClick={() => onBookAt(a.staffId, g.at)} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Book</button>}</div>}{row(a)}</React.Fragment>; })}</section>}
-        {done.length > 0 && <section className="overflow-hidden rounded-3xl" style={{ ...card, opacity: 0.9 }} aria-label="Done">
-          <button type="button" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)} className="flex w-full items-center justify-between px-4 py-3 text-[13px] font-semibold" style={muted}><span>Done today, {done.length}</span><span>{showDone ? 'Hide' : 'Show'}</span></button>
-          {showDone && done.map(row)}</section>}
+        {upNext.length > 0 && <section className="flex flex-col gap-2.5" aria-label="Up next">
+          <SectionHead title="Up next" right={`${upNext.length} visit${upNext.length === 1 ? '' : 's'}${gaps ? `, ${gaps === 1 ? 'an open stretch' : `${gaps} open stretches`}` : ''}`} />
+          {nextGroups.map((g, gi) => <React.Fragment key={gi}>
+            {g.gap && <GapCard head={`Open ${timeSpan(g.gap.at, safe(g.gap.a.startTime))}`} text={`${prov(g.gap.a)?.name ? `${String(prov(g.gap.a).name).split(' ')[0]} is free, ` : ''}${duration(g.gap.minutes)} nobody has booked`}
+              onAction={onBookAt ? () => onBookAt(g.gap!.a.staffId, g.gap!.at) : undefined} />}
+            {g.rows.length > 0 && <div className="overflow-hidden rounded-[20px]" style={plannerCard}>{g.rows.map((a, i) => row(a, i))}</div>}
+          </React.Fragment>)}
+        </section>}
+        {done.length > 0 && <section className="flex flex-col gap-2.5" aria-label="Done">
+          <SectionHead title="Done today" right={`${done.length} visit${done.length === 1 ? '' : 's'}, ${showDone ? 'hide' : 'show'}`} onClick={() => setShowDone((v) => !v)} expanded={showDone} />
+          {showDone && <div className="overflow-hidden rounded-[20px]" style={plannerCard}>{done.map((a, i) => row(a, i, true))}</div>}</section>}
       </div>
     </div>);
 }

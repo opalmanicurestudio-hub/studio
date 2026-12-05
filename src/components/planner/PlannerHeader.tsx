@@ -29,6 +29,24 @@ export function dayInfo(date: Date, appointments: any[], staff: any[]): DayInfo 
   return { date, closed: false, visits: visits.length, full: capacity ? Math.min(1, booked / capacity) : 0, shape: shape.map((m) => Math.min(1, m / (w * working.length))), working };
 }
 
+/** Open times in one day: stretches of at least `min` minutes, person by person, inside their hours and clear of visits
+ *  and blocked time. Today counts from now on; a past day has none. (The week on a phone says "3 open times".) */
+export function openTimes(date: Date, appointments: any[], staff: any[], blocks: any[] = [], min = 60): number {
+  const today0 = startOfDay(new Date()); const d0 = startOfDay(date); if (isBefore(d0, today0)) return 0;
+  const k = DAY_KEYS[date.getDay()]; const from0 = isSameDay(d0, today0) ? differenceInMinutes(new Date(), d0) : 0; let n = 0;
+  const span = (x: any, fallback: number): [number, number] | null => { try { const a = safe(x.startTime); if (!isSameDay(a, date)) return null; const b = x.endTime ? safe(x.endTime) : new Date(a.getTime() + (Number(x.durationMin) || fallback) * 60000); return [differenceInMinutes(a, d0), differenceInMinutes(b, d0)]; } catch { return null; } };
+  for (const s of staff) {
+    const h = s.availability?.week?.[k]; if (!h || h.enabled === false || !h.start || !h.end) continue;
+    const to = toMin(h.end); let t = Math.max(toMin(h.start), from0); if (to - t < min) continue;
+    if (blocks.some((b) => b.staffId === s.id && b.allDay && (() => { try { return isSameDay(safe(b.startTime), date); } catch { return false; } })())) continue;
+    const busy = [...appointments.filter((a) => a.staffId === s.id && !['cancelled', 'declined', 'no_show'].includes(String(a.status))).map((a) => span(a, 60)),
+      ...blocks.filter((b) => b.staffId === s.id && !b.allDay).map((b) => span(b, 60))].filter(Boolean).sort((x, y) => x![0] - y![0]) as [number, number][];
+    for (const [a0, a1] of busy) { if (Math.min(a0, to) - t >= min) n++; t = Math.max(t, a1); if (t >= to) break; }
+    if (to - t >= min) n++;
+  }
+  return n;
+}
+
 /** "Go to…" in plain words: today · tomorrow · fri / next friday · in 3 weeks · +2w · 14 nov · nov 14 · 2026-11-14. */
 export function parseGoTo(text: string, from: Date): Date | null {
   const t = text.trim().toLowerCase(); if (!t) return null; const today = startOfDay(new Date());

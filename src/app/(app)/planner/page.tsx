@@ -43,6 +43,7 @@ import { dayInfo } from '@/components/planner/PlannerHeader';
 import { UnconfirmedSheet } from '@/components/planner/UnconfirmedSheet';
 import { TidySheet } from '@/components/tidy/TidySheet';
 import { PhoneHeader, NeedsYouLine, PhoneBottomBar, BookSheet, MoreSheet, PhoneBell } from '@/components/planner/PhonePlanner';
+import { DayList } from '@/components/planner/DayList';
 import { DayTimeline } from '@/components/planner/DayTimeline';
 import { WeeklyKpiSheet } from '@/components/planner/WeeklyKpiSheet';
 import { BillsDueSheet } from '@/components/planner/BillsDueSheet';
@@ -423,7 +424,9 @@ function PlannerPageContent() {
   const [phoneView, setPhoneView] = useState<'now' | 'grid' | 'list' | 'week' | 'month'>(() => { try { const v = localStorage.getItem('cf_planner_phone_view'); if (v === 'now' || v === 'grid' || v === 'list' || v === 'week' || v === 'month') return v as any; } catch { /* fine */ } return 'now'; });
   const [unconfOpen, setUnconfOpen] = useState(false);
   const [phoneBookOpen, setPhoneBookOpen] = useState(false); const [phoneMoreOpen, setPhoneMoreOpen] = useState(false);
-  const choosePhoneView = (v: 'now' | 'grid' | 'list' | 'week' | 'month') => { setPhoneView(v); try { localStorage.setItem('cf_planner_phone_view', v); } catch { /* fine */ } };
+  // The day as a grid or a list, whichever the person used last: a day opened from the week or month, or the Day tab from Today, opens that way.
+  const [phoneDayPick, setPhoneDayPick] = useState<'grid' | 'list'>(() => { try { return typeof window !== 'undefined' && localStorage.getItem('cf_planner_phone_day') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } });
+  const choosePhoneView = (v: 'now' | 'grid' | 'list' | 'week' | 'month') => { setPhoneView(v); if (v === 'grid' || v === 'list') setPhoneDayPick(v); try { localStorage.setItem('cf_planner_phone_view', v); if (v === 'grid' || v === 'list') localStorage.setItem('cf_planner_phone_day', v); } catch { /* fine */ } };
   const [panelAppt, setPanelAppt] = useState<any | null>(null);
   const [lateAsk, setLateAsk] = useState<any | null>(null);
   useEffect(() => { if (role === 'staff' && currentUser?.uid) { setPlannerView((v) => { try { if (localStorage.getItem(`cf_planner_view_${currentUser.uid}`)) return v; } catch { /* fine */ } return 'agenda'; }); setAgendaProvider(currentUser.uid); } }, [role, currentUser?.uid]);
@@ -1571,7 +1574,7 @@ function PlannerPageContent() {
           providers={phoneProviders} provider={phoneView === 'grid' && agendaProvider === 'all' && phoneProviders.some((st: any) => st.id === mobileSelectedColumnId) ? mobileSelectedColumnId : agendaProvider}
           onProvider={(id: string) => { setAgendaProvider(id); if (id !== 'all' && columns.some((c: any) => c.id === id)) setMobileSelectedColumnId(id); }}
           strip={phoneDayView} bell={<PhoneBell />}
-          dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
+          dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-11 shrink-0 rounded-full border px-3 text-[13.5px] font-semibold" style={{ borderColor: 'var(--line, #ececee)', background: 'var(--paper, #fff)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
         <NeedsYouLine requests={awaitingUpcoming.length} others={needsYouOthers} onOpen={() => setPhoneMoreOpen(true)} />
       </div> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
         appointments={appointments || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []}
@@ -1619,13 +1622,17 @@ function PlannerPageContent() {
           onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline} bare
           onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
         {(isMobile ? phoneView === 'month' : plannerView === 'month') && <MonthView date={currentDate} appointments={appointments || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
-          showMoney={!!showProfitability} goal={(d: Date) => goalForDate(selectedTenant, d)} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView('now'); else choosePlannerView('board'); }} />}
+          showMoney={!!showProfitability} goal={(d: Date) => goalForDate(selectedTenant, d)} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
         {(isMobile ? phoneView === 'week' : plannerView === 'week') && <WeekView date={currentDate} appointments={appointments || []} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
-          isMobile={isMobile} onWeek={(d: Date) => setCurrentDate(d)} onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView('now'); else choosePlannerView('board'); }} />}
-        {(isMobile ? phoneView === 'list' : plannerView === 'agenda') && (
+          isMobile={isMobile} showMoney={!!showProfitability} provider={agendaProvider} onWeek={(d: Date) => setCurrentDate(d)} onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
+        {isMobile && phoneView === 'list' && <DayList date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))}
+          providerFilter={agendaProvider} extras={dayExtras} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }}
+          onOpenExtra={(x: any) => { if (x.itemType === 'event') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
+          onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
+        {!isMobile && plannerView === 'agenda' && (
           <div className="flex min-h-0 flex-1 gap-4 p-3 sm:p-4">
             <AgendaView date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} selectedId={panelAppt?.id || null}
-              onSelect={(a: any) => setPanelAppt(a)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider} hideProviders={!!isMobile}
+              onSelect={(a: any) => setPanelAppt(a)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
               extras={dayExtras} onOpenExtra={(x: any) => { if (x.itemType === 'event') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
               onBookAt={(staffId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId }); setIsAddAppointmentOpen(true); }} />
             {panelAppt && <div className="hidden w-[380px] shrink-0 lg:block"><VisitPanel appointment={dayAppointments.find((a: any) => a.id === panelAppt.id) || panelAppt} appointments={appointments || []} clients={clients || []} services={services || []} staff={allStaff || []}
@@ -1671,7 +1678,7 @@ function PlannerPageContent() {
       {visitPage && <DebugErrorBoundary>{visitDetails(true)}</DebugErrorBoundary>}
       {tidyFor && tenantId && <TidySheet tenantId={tenantId} staffId={tidyFor.staffId} date={tidyFor.date} onClose={() => setTidyFor(null)} />}
       {unconfOpen && tenantId && <UnconfirmedSheet tenantId={tenantId} visits={unconfirmedTomorrow} staff={allStaff || []} onClose={() => setUnconfOpen(false)} onOpenVisit={(a: any) => { setUnconfOpen(false); setSelectedAppointment(a); setIsDetailsOpen(true); }} />}
-      {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={choosePhoneView} onBook={() => setPhoneBookOpen(true)} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
+      {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={(v) => { if (v === 'now') setCurrentDate(startOfDay(new Date())); choosePhoneView(v === 'grid' && phoneView !== 'grid' && phoneView !== 'list' ? phoneDayPick : v); }} onToday={isToday(currentDate)} onBook={() => setPhoneBookOpen(true)} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
       {isMobile && phoneBookOpen && <BookSheet onClose={() => setPhoneBookOpen(false)} onVisit={() => openBook()} onFind={() => setFindOpen(true)} onBlock={() => setIsAddEventOpen(true)}
         others={[['Group', () => openBook('group')], ['Repeat', () => openBook('repeat')], ['Several providers', () => openBook('steps')], ['Class', () => router.push('/events')]]} />}
       {isMobile && phoneMoreOpen && <MoreSheet onClose={() => setPhoneMoreOpen(false)} requests={awaitingUpcoming} staff={allStaff || []}

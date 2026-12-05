@@ -31,9 +31,9 @@ const shown = (p: string) => src(p).split('\n').filter((l) => !/^\s*(\/\/|\*|\/\
 
   console.log('Today on a phone');
   check('no dots between words', !/· /.test(files.today));
-  check('“2 need an answer”, “Up next, 1”, “Done today, 3”', /\{requests\.length\} need\{requests\.length === 1 \? 's' : ''\} an answer/.test(files.today) && /Up next, \{upNext\.length\}/.test(files.today) && /Done today, \{done\.length\}/.test(files.today));
-  check('the current visit reads “3:02 to 4:30 PM. Next: Nora at 4:45”', /'h:mm'\)\} to \{format\(safe\(now\.endTime/.test(files.today) && /`\. Next: \$\{first\(nx\)\}/.test(files.today));
-  check('an open stretch says minutes', /Open, \{g\.minutes\} minutes/.test(files.today) && !/\} min\b/.test(files.today));
+  check('“2 need an answer”; “Up next” and “Done today” with “4 visits, an open stretch” on the right', /\{requests\.length\} need\{requests\.length === 1 \? 's' : ''\} an answer/.test(files.today) && /title="Up next" right=\{`\$\{upNext\.length\} visit\$\{upNext\.length === 1 \? '' : 's'\}\$\{gaps \? `, \$\{gaps === 1 \? 'an open stretch'/.test(files.today) && /title="Done today" right=\{`\$\{done\.length\} visit/.test(files.today));
+  check('the current visit reads “40 minutes in, about 50 to go” and “Next: Nora at 4:45”', /`\$\{inMin\} minute\$\{inMin === 1 \? '' : 's'\} in, about \$\{Math\.max\(0, bookedMin - inMin\)\} to go`/.test(files.today) && /`Next: \$\{first\(nx\)\} at \$\{format\(safe\(nx\.startTime\), 'h:mm'\)\}/.test(files.today) && /`\$\{format\(started, 'h:mm'\)\} to about /.test(files.today));
+  check('an open stretch says when, who’s free and how long, in hours and minutes', /head=\{`Open \$\{timeSpan\(g\.gap\.at, /.test(files.today) && /\$\{duration\(g\.gap\.minutes\)\} nobody has booked`/.test(files.today) && /export const duration = /.test(files.agenda) && !/\} min\b/.test(files.today));
 
   console.log('The day, the list, the week and the month');
   check('cards: minutes over, minutes late, on the way, in progress', /`\$\{mins\(overMinutes\)\} over`/.test(files.card) && /mins\(Number\(appointment\.lateTimeMinutes\) \|\| 0\)\} late/.test(files.card) && /'On the way'/.test(files.card) && !/En route|Late · |· ~|In service/.test(files.card));
@@ -42,7 +42,7 @@ const shown = (p: string) => src(p).split('\n').filter((l) => !/^\s*(\/\/|\*|\/\
   check('the grid: “Over by” in amber (red is for destructive), minutes open, times “to”, no capitals or dots', /style=\{\{ color: 'var\(--warn-ink\)' \}\}>Over by \{fmt\(now - endMs\)\}/.test(files.grid) && /\{mins\(b - a\)\} open/.test(files.grid) && /\$\{fmtT\(startTime\)\} to \$\{fmtT\(endTime\)\}/.test(files.grid) && !/OVER \+|` · |'· /.test(files.grid));
   check('the week: “Dec 7 to 13”, “Today”, “19 visits, 62% full”, 44-pixel arrows', /`\$\{format\(w0, 'MMM d'\)\} to /.test(files.ranges) && /font-semibold" style=\{\{ color: 'var\(--accent\)' \}\}>Today<\/span>/.test(files.ranges) && /% full<\/span>/.test(files.ranges) && /aria-label="Previous week" onClick=\{\(\) => onWeek\(addDays\(w0, -7\)\)\} className="h-11 w-11/.test(files.ranges));
   check('…dates the US way, no capitals, no dots', !/'EEEE d MMMM'|'d MMM'|'d MMMM'|TODAY|` · /.test(files.ranges));
-  check('the list: no dots, and on a phone no second bar of people', !/` · |<\/b> · /.test(files.agenda) && /\{!hideProviders && <div className="flex gap-2 overflow-x-auto border-b/.test(files.agenda) && /hideProviders=\{!!isMobile\}/.test(files.page));
+  check('the list: no dots, and on a phone no second bar of people', !/` · |<\/b> · /.test(files.agenda) && /\{!hideProviders && <div className="flex gap-2 overflow-x-auto border-b/.test(files.agenda) && /\{isMobile && phoneView === 'list' && <DayList /.test(files.page) && !/from '@\/components\/planner\/PhonePlanner'/.test(shown('src/components/planner/DayList.tsx')));
 
   console.log('The planner page and More');
   check('“Running late” offers 10 minutes, not 10 min', /\{m\} minutes<\/button>/.test(files.page) && !/\{m\} min<\/button>/.test(files.page));

@@ -12,6 +12,8 @@ import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
 /** "1 minute", "5 minutes". */
 export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
+/** "45 minutes", "1 hour", "3 hours 20 minutes". */
+export const duration = (n: number) => { const h = Math.floor(n / 60), m = n % 60; return h ? `${h} hour${h === 1 ? '' : 's'}${m ? ` ${mins(m)}` : ''}` : mins(m); };
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In progress', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Cancelled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
@@ -54,6 +56,30 @@ export function stateOf(a: any, service: any): { word: string; color: string; ov
   return { word: STATE_WORD[a.status] || a.status, color: STATE_COLOR[a.status] || 'hsl(var(--muted-foreground))', over: 0 };
 }
 
+/** The day's rows in time order: visits (not canceled or declined), open stretches of 20 minutes or more inside each
+ *  person's hours, clear of their visits and blocked time (from now on, today), and events and blocks. The list on a computer and the list on a phone share it. */
+export type DayRowItem = { kind: 'visit'; at: Date; a: any } | { kind: 'gap'; at: Date; minutes: number; staff: any } | { kind: 'extra'; at: Date; x: any };
+export function useDayRows({ date, appointments, staff, providerFilter, extras = [], withGaps }: { date: Date; appointments: any[]; staff: any[]; providerFilter: string; extras?: any[]; withGaps: boolean }): DayRowItem[] {
+  const dayKey = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][date.getDay()];
+  const minute = isToday(date) ? Math.floor(Date.now() / 60000) : 0;   // today's open stretches start from now, so they're worked out again each minute
+  return React.useMemo(() => {
+    const visits = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || a.staffId === providerFilter)).map((a) => ({ kind: 'visit' as const, at: safe(a.startTime), a }));
+    const gaps: any[] = [];
+    if (withGaps) for (const s of staff) { if (providerFilter !== 'all' && s.id !== providerFilter) continue; const d = s.availability?.week?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) continue;
+      const toMin = (t: string) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); }; const start = toMin(d.start), end = toMin(d.end); const d0 = startOfDay(date);
+      // Blocked time is taken too (a break, an errand), and a day off has nothing open, as the week counts it (openTimes).
+      const theirBlocks = extras.filter((x: any) => x.itemType === 'block' && (!x.staffId || x.staffId === s.id));
+      if (theirBlocks.some((x: any) => x.allDay)) continue;
+      const blockSpans = theirBlocks.map((x: any) => { try { const a0 = safe(x.startTime || x.date); const b0 = x.endTime ? safe(x.endTime) : new Date(a0.getTime() + (Number(x.durationMin) || 60) * 60000); return [differenceInMinutes(a0, d0), differenceInMinutes(b0, d0)]; } catch { return null; } }).filter((x: any) => x && !isNaN(x[0]) && !isNaN(x[1])) as number[][];
+      const busy = [...appointments.filter((a) => a.staffId === s.id && !['cancelled', 'declined'].includes(String(a.status))).map((a) => [differenceInMinutes(safe(a.startTime), d0), differenceInMinutes(safe(a.endTime), d0)]), ...blockSpans].sort((x, y) => x[0] - y[0]);
+      let cursor = Math.max(start, isToday(date) ? Math.ceil(differenceInMinutes(new Date(), d0) / 5) * 5 : start);
+      const push = (a: number, b: number) => gaps.push({ kind: 'gap', at: new Date(d0.getTime() + a * 60000), minutes: b - a, staff: s });
+      for (const [a, b] of busy) { if (a - cursor >= 20) push(cursor, a); cursor = Math.max(cursor, b); } if (end - cursor >= 20) push(cursor, end); }
+    const others = extras.filter((x: any) => providerFilter === 'all' || !x.staffId || x.staffId === providerFilter).map((x: any) => ({ kind: 'extra' as const, at: safe(x.startTime || x.date), x })).filter((r: any) => !isNaN(r.at.getTime()));   // an item with no usable time can't be placed — never crash the day on it
+    return [...visits, ...gaps, ...others].sort((x, y) => x.at.getTime() - y.at.getTime());
+  }, [appointments, staff, providerFilter, date, dayKey, withGaps, extras, minute]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function AgendaView({ date, appointments, clients, services, staff, selectedId, onSelect, onOpen, onBookAt, providerFilter, onProviderFilter, extras = [], onOpenExtra, hideProviders = false }: {
   date: Date; appointments: any[]; clients: any[]; services: any[]; staff: any[]; selectedId: string | null; onSelect: (a: any) => void; onOpen: (a: any) => void;
   extras?: any[]; onOpenExtra?: (x: any) => void;   // events and blocks for the day (itemType 'event' | 'block'), shown in time order
@@ -62,19 +88,7 @@ export function AgendaView({ date, appointments, clients, services, staff, selec
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;   // the business's forms rules (lib/forms), when there's an app context
   const formDefs = useInventoryOptional()?.consentForms;   // the forms themselves, so a change of wording or a deleted form counts
-  const dayKey = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][date.getDay()];
-  const rows = React.useMemo(() => {
-    const visits = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || a.staffId === providerFilter)).map((a) => ({ kind: 'visit' as const, at: safe(a.startTime), a }));
-    const gaps: any[] = [];
-    if (onBookAt) for (const s of staff) { if (providerFilter !== 'all' && s.id !== providerFilter) continue; const d = s.availability?.week?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) continue;
-      const toMin = (t: string) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); }; const start = toMin(d.start), end = toMin(d.end); const d0 = startOfDay(date);
-      const busy = appointments.filter((a) => a.staffId === s.id && !['cancelled', 'declined'].includes(String(a.status))).map((a) => [differenceInMinutes(safe(a.startTime), d0), differenceInMinutes(safe(a.endTime), d0)]).sort((x, y) => x[0] - y[0]);
-      let cursor = Math.max(start, isToday(date) ? Math.ceil(differenceInMinutes(new Date(), d0) / 5) * 5 : start);
-      const push = (a: number, b: number) => gaps.push({ kind: 'gap', at: new Date(d0.getTime() + a * 60000), minutes: b - a, staff: s });
-      for (const [a, b] of busy) { if (a - cursor >= 20) push(cursor, a); cursor = Math.max(cursor, b); } if (end - cursor >= 20) push(cursor, end); }
-    const others = extras.filter((x: any) => providerFilter === 'all' || !x.staffId || x.staffId === providerFilter).map((x: any) => ({ kind: 'extra' as const, at: safe(x.startTime || x.date), x })).filter((r: any) => !isNaN(r.at.getTime()));   // an item with no usable time can't be placed — never crash the day on it
-    return [...visits, ...gaps, ...others].sort((x, y) => x.at.getTime() - y.at.getTime());
-  }, [appointments, staff, providerFilter, date, dayKey, onBookAt, extras]);
+  const rows: any[] = useDayRows({ date, appointments, staff, providerFilter, extras, withGaps: !!onBookAt });
   useNow(15000);   // keeps "N min over" and timers current
   const listRef = React.useRef<HTMLDivElement>(null);
   const onKey = (e: React.KeyboardEvent) => { const visits = rows.filter((r) => r.kind === 'visit'); if (!visits.length) return; const i = visits.findIndex((r: any) => r.a.id === selectedId);
