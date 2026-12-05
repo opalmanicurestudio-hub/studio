@@ -15,7 +15,7 @@ export const GROUPS: { id: NotifyGroup; label: string; hint: string }[] = [
   { id: 'orders', label: 'Online orders', hint: 'The cutoff, busy days and missed pickups' },
   { id: 'rent', label: 'Rent and booth', hint: 'Rent, bookings and booth notices' },
   { id: 'business', label: 'Running the business', hint: 'Approvals, quotes, maintenance and reports' },
-  { id: 'family', label: 'Family plans', hint: 'Time to leave, changed plans and your morning and evening notes' },
+  { id: 'family', label: 'Family plans', hint: 'Time to leave, changed plans, budgets and your morning and evening notes' },
 ];
 
 const OF: Record<string, NotifyGroup> = {};
@@ -29,7 +29,7 @@ put('pay', 'pay_question pay_question_update clock_reminder timeclock clock_fix 
 put('floor', 'drive_wait drive_codes assist assist_escalation floor_assist back_call_waiting dish_machine_out bar_running_out table_ask food_ready table_seated table_given table_moved kitchen_call kitchen_note turnover_due turnover_escalation kit_timer kit_cleansed contact_reached cycle_done linen_timer kit_none_usable kit_short');
 put('orders', 'orders_cutoff orders_missed orders_big_day orders_fast curbside_here');
 put('rent', 'renter_arrived booth_reservation booth_tour booth_application booth_no_show renter_leave renter_document renter_concern renter_message renter_swap credential rent_late renter_barred tour_followup');
-put('family', 'family_morning family_evening family_leave family_changed');
+put('family', 'family_morning family_evening family_leave family_changed family_budget');
 export const groupOf = (type?: string): NotifyGroup => OF[String(type || '')] || 'business';
 
 /** Always buzz, whatever the settings — someone's safety or a test the person ran themselves. */

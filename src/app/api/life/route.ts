@@ -8,11 +8,14 @@
 //   { tenantId, action: 'person.remove', id }
 //   { tenantId, action: 'reminders.save', morningAt?, eveningAt?, leaveBefore?, changes? }
 //   { tenantId, action: 'devices.list', token? }  |  'device.on', token, label  |  'device.off', id
+//   { tenantId, action: 'spend.add', amount, category, personId, note?, date?, planId?, business? }  |  'spend.update', id, …  |  'spend.remove', id
+//   { tenantId, action: 'budgets.save', categories?, alerts? }
 // The staff portal's shared sign-in can't keep family plans: they're kept under the person's own account.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb, getAdminAuth } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
 import { limitByKey } from '@/lib/rate-limit';
+import { addSpend, updateSpend, removeSpend, saveBudgets } from '@/lib/life-spend';
 import { previewCalendar, addCalendar, updateCalendar, removeCalendar, refreshCalendar, refreshMine, savePerson, removePerson, saveReminders, deviceOn, deviceOff, listDevices } from '@/lib/life-server';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -41,6 +44,10 @@ export async function POST(req: NextRequest) {
     : action === 'calendar.refresh' ? (b.calendarId && !id(b.calendarId) ? { ok: false as const, error: 'That calendar isn’t here anymore.' } : await refreshAll(db, uid, id(b.calendarId)))
     : action === 'person.save' ? await savePerson(db, uid, { id: b.id ? id(b.id) : undefined, name: b.name, tone: b.tone })
     : action === 'person.remove' ? await removePerson(db, uid, who.actor, id(b.id))
+    : action === 'spend.add' ? await addSpend(db, spendInput(b), { uid, tenantId, actor: who.actor })
+    : action === 'spend.update' ? await updateSpend(db, id(b.id), spendInput(b), { uid, tenantId, actor: who.actor })
+    : action === 'spend.remove' ? await removeSpend(db, uid, id(b.id))
+    : action === 'budgets.save' ? await saveBudgets(db, uid, { ...(b.categories !== undefined ? { categories: b.categories } : {}), ...(b.alerts !== undefined ? { alerts: b.alerts } : {}) })
     : action === 'devices.list' ? await listDevices(db, uid, b.token)
     : action === 'device.on' ? await deviceOn(db, uid, tenantId, { token: b.token, label: b.label })
     : action === 'device.off' ? await deviceOff(db, uid, String(b.id || '').slice(0, 64))
@@ -51,4 +58,12 @@ export async function POST(req: NextRequest) {
 
 async function refreshAll(db: any, uid: string, calendarId: string) {
   return calendarId ? refreshCalendar(db, uid, calendarId) : refreshMine(db, uid, { budgetMs: 40000 });
+}
+
+/** What was typed for an entry, only the fields given (an edit changes just those). */
+function spendInput(b: any) {
+  const o: Record<string, unknown> = {};
+  for (const k of ['amount', 'category', 'personId', 'note', 'date', 'planId']) if (b[k] !== undefined) o[k] = typeof b[k] === 'string' ? b[k].slice(0, 200) : b[k];
+  if (b.business === true) o.business = true;
+  return o;
 }

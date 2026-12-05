@@ -8,7 +8,8 @@ import { writePartHandoff } from '@/lib/part-handoff';
 import { startBlocker } from '@/lib/visit-requests';
 import { StaffBookSheet } from '@/components/pos/desk/StaffBookSheet';
 import { FindATime } from '@/components/planner/FindATime';
-import { FamilySheet } from '@/components/planner/FamilySheet';
+import { FamilySheet, type FamilyStart } from '@/components/planner/FamilySheet';
+import { readBudgets } from '@/lib/life';
 import { FamilyPlanSheet } from '@/components/planner/FamilyPlanCard';
 import { MonthView, WeekView } from '@/components/planner/RangeViews';
 import { PlannerHeader } from '@/components/planner/PlannerHeader';
@@ -401,6 +402,8 @@ function PlannerPageContent() {
   const [bookPreset, setBookPreset] = useState<{ date: Date; time: string; staffId?: string; serviceId?: string; addOnIds?: string[] } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [familyOpen, setFamilyOpen] = useState(false);
+  const [familyStart, setFamilyStart] = useState<FamilyStart | null>(null);
+  const openFamily = (start: FamilyStart | null = null) => { setFamilyStart(start); setFamilyOpen(true); };
   const [familyPlan, setFamilyPlan] = useState<any>(null);
   // Tidy a day (Tidy my day lives here now, design boards L and M): from More, or /planner?tidy=<provider, or me>&date=
   // <yyyy-mm-dd> (Today's opening card, and the old Tidy my day page and its notes). A manager can pick any provider.
@@ -409,6 +412,9 @@ function PlannerPageContent() {
   useEffect(() => { if (!tidyParam || !/^[A-Za-z0-9_-]{1,120}$/.test(tidyParam) || openedTidy.current === `${tidyParam}|${tidyDateParam}`) return;
     openedTidy.current = `${tidyParam}|${tidyDateParam}`; const day = tidyDateParam && /^\d{4}-\d{2}-\d{2}$/.test(tidyDateParam) ? tidyDateParam : format(new Date(), 'yyyy-MM-dd');
     setTidyFor({ staffId: tidyParam, date: day }); try { setCurrentDate(new Date(`${day}T12:00:00`)); } catch { /* today */ } }, [tidyParam, tidyDateParam]);
+  // A budget reminder opens /planner?family=spending: Family, on Spending, once.
+  const familyParam = searchParams.get('family'); const openedFamily = useRef(false);
+  useEffect(() => { if (familyParam !== 'spending' || openedFamily.current) return; openedFamily.current = true; setFamilyStart({ tab: 'spending' }); setFamilyOpen(true); }, [familyParam]);
   // A link to a day (a family reminder opens /planner?date=2026-12-12): that day, once.
   const openedDay = useRef<string | null>(null);
   useEffect(() => { if (tidyParam || !tidyDateParam || !/^\d{4}-\d{2}-\d{2}$/.test(tidyDateParam) || openedDay.current === tidyDateParam) return;
@@ -560,6 +566,12 @@ function PlannerPageContent() {
   const lifeFrom = format(addDays(currentDate, -1), 'yyyy-MM-dd'); const lifeTo = format(addDays(currentDate, 7), 'yyyy-MM-dd');
   const { data: lifePlans } = useCollection<any>(useMemoFirebase(() => (firestore && currentUser?.uid && !String(currentUser.uid).startsWith('portal:')
     ? query(collection(firestore, `users/${currentUser.uid}/lifePlans`), where('date', '>=', lifeFrom), where('date', '<=', lifeTo)) : null), [firestore, currentUser?.uid, lifeFrom, lifeTo]));
+  // What was spent at each family plan (Spent at the game, canvas PL-11), and the category names for it.
+  const { data: lifeSpend } = useCollection<any>(useMemoFirebase(() => (firestore && currentUser?.uid && !String(currentUser.uid).startsWith('portal:')
+    ? query(collection(firestore, `users/${currentUser.uid}/lifeSpend`), where('date', '>=', lifeFrom), where('date', '<=', lifeTo)) : null), [firestore, currentUser?.uid, lifeFrom, lifeTo]));
+  const { data: lifeSettingDocs } = useCollection<any>(useMemoFirebase(() => (firestore && currentUser?.uid && !String(currentUser.uid).startsWith('portal:')
+    ? collection(firestore, `users/${currentUser.uid}/lifeSettings`) : null), [firestore, currentUser?.uid]));
+  const lifeCategories = useMemo(() => readBudgets((lifeSettingDocs || []).find((d: any) => d.id === 'budgets') || null).categories, [lifeSettingDocs]);
   const { data: lifePeople } = useCollection<any>(useMemoFirebase(() => (firestore && currentUser?.uid && !String(currentUser.uid).startsWith('portal:')
     ? collection(firestore, `users/${currentUser.uid}/lifePeople`) : null), [firestore, currentUser?.uid]));
   const myStaffId = useMemo(() => (allStaff || []).find((s: any) => s.id === currentUser?.uid || s.userId === currentUser?.uid)?.id || null, [allStaff, currentUser?.uid]);
@@ -1606,8 +1618,10 @@ function PlannerPageContent() {
             <LeftOpen firestore={firestore} tenantId={tenantId} items={leftOpenList} staff={allStaff || []} who={(currentUser as any)?.displayName || 'Planner'} />
           </div>
         </div>)}
-      <FamilyPlanSheet item={familyPlan} open={!!familyPlan} onOpenChange={(v) => { if (!v) setFamilyPlan(null); }} onManage={() => setFamilyOpen(true)} />
-      {familyOpen && <FamilySheet open={familyOpen} onOpenChange={setFamilyOpen} tenantId={tenantId} uid={currentUser?.uid} myName={(allStaff || []).find((s: any) => s.id === myStaffId)?.name} />}
+      <FamilyPlanSheet item={familyPlan} open={!!familyPlan} onOpenChange={(v) => { if (!v) setFamilyPlan(null); }} onManage={() => openFamily()}
+        spent={familyPlan ? (lifeSpend || []).filter((e: any) => e.planId === familyPlan.planId).map((e: any) => ({ id: e.id, cents: e.amountCents, title: e.note || lifeCategories.find((c) => c.id === e.category)?.label || 'Spent', sub: lifeCategories.find((c) => c.id === e.category)?.label || 'Other' })) : []}
+        onAddSpent={() => { const p = familyPlan; setFamilyPlan(null); setTimeout(() => openFamily({ spend: { planId: p?.planId, personId: p?.personId && p.personId !== 'me' ? p.personId : undefined, category: lifeCategories.some((c) => c.id === 'kids') ? 'kids' : undefined } }), 150); }} />
+      {familyOpen && <FamilySheet open={familyOpen} onOpenChange={(v) => { setFamilyOpen(v); if (!v) setFamilyStart(null); }} tenantId={tenantId} uid={currentUser?.uid} myName={(allStaff || []).find((s: any) => s.id === myStaffId)?.name} canBooks={can('money.manage')} start={familyStart} />}
       {findOpen && tenantId && <FindATime tenantId={tenantId} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} from={currentDate < new Date() ? new Date() : currentDate} isMobile={isMobile} onClose={() => setFindOpen(false)}
         onBookGroup={(x) => { setFindOpen(false); setCurrentDate(x.date); const [lead, ...rest] = x.people; setBookPreset({ date: x.date, time: x.time, staffId: lead.staffId, serviceId: lead.serviceId }); setBookGuests(rest); setBookMode('group'); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
         onBook={(x) => { setFindOpen(false); setCurrentDate(x.date); setBookPreset({ date: x.date, time: x.time, staffId: x.staffId, serviceId: x.serviceId, addOnIds: x.addOnIds || [] }); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }} />}
@@ -1636,7 +1650,7 @@ function PlannerPageContent() {
         onScan={() => setIsScannerOpen(true)} onWaitlist={() => setIsWaitlistSheetOpen(true)} waitlistCount={openWaitlistCount}
         moreItems={[
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? `, ${billInstancesWithDefinitions.length}` : ''}`, () => setIsBillsSheetOpen(true)] as [string, () => void]] : []),
-          ['Find a time', () => setFindOpen(true)], ['Family calendars', () => setFamilyOpen(true)], ['Classes and events', () => router.push('/events')], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
+          ['Find a time', () => setFindOpen(true)], ['Family', () => openFamily()], ['Classes and events', () => router.push('/events')], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
           [density === 'compact' ? 'Roomy cards' : 'Compact cards', () => setDensity((d) => { const n = d === 'compact' ? 'roomy' : 'compact'; try { localStorage.setItem('cf_planner_density', n); } catch { /* fine */ } return n; })],
         ]}
         onFindTime={() => setFindOpen(true)}
@@ -1720,7 +1734,7 @@ function PlannerPageContent() {
         items={[
           [openWaitlistCount ? `Waiting list, ${openWaitlistCount}` : 'Waiting list', () => setIsWaitlistSheetOpen(true)],
           ['Find a time', () => setFindOpen(true)],
-          ['Family calendars', () => setFamilyOpen(true)],
+          ['Family', () => openFamily()],
           ['Scan check-in', () => setIsScannerOpen(true)],
           ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })],
           ['Classes and events', () => router.push('/events')],

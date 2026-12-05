@@ -53,7 +53,8 @@ async function remindOne(db: any, uid: string, cals: LifeCalendar[], ctx: Ctx): 
   const tally = (r: { sent: number; held?: string }) => { if (r.sent) sent++; else if (r.held && r.held !== 'already sent') held++; };
   if (morning) {
     const dayName = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long' }).format(ctx.now);
-    const note = morningNote({ plans: plans.filter((p) => p.date === today), people, visits: await visitsOn(db, home, today), zone, dayName });
+    const { budgetLines } = await import('@/lib/life-spend');
+    const note = morningNote({ plans: plans.filter((p) => p.date === today), people, visits: await visitsOn(db, home, today), zone, dayName, budgetLines: await budgetLines(db, uid, today).catch(() => []) });
     if (note) tally(await send('family_morning', note, `m_${today}`, today));
   }
   if (evening) {

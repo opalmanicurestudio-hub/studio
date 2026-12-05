@@ -36,7 +36,7 @@ const who = (p: LifePlan, people: Map<string, LifePerson>) => people.get(p.perso
 const named = (p: LifePlan, people: Map<string, LifePerson>) => { const n = who(p, people); return n ? `${n}: ${p.title}` : p.title; };
 
 /** The morning note: visits, then each family plan with where and when to leave. Nothing to say, no note. */
-export function morningNote(o: { plans: LifePlan[]; people: Map<string, LifePerson>; visits: { start: string; end: string }[]; zone: string; dayName: string }): { title: string; body: string } | null {
+export function morningNote(o: { plans: LifePlan[]; people: Map<string, LifePerson>; visits: { start: string; end: string }[]; zone: string; dayName: string; budgetLines?: string[] }): { title: string; body: string } | null {
   const today = [...o.plans].sort((a, b) => (a.allDay === b.allDay ? a.start.localeCompare(b.start) : a.allDay ? -1 : 1));
   if (!today.length) return null;
   const parts: string[] = [];
@@ -50,6 +50,8 @@ export function morningNote(o: { plans: LifePlan[]; people: Map<string, LifePers
     parts.push(`${bits.join(', ')}${p.leaveBy ? `. Leave by ${clockIn(p.leaveBy, o.zone)}.` : '.'}`);
   }
   if (today.length > 4) parts.push(`And ${today.length - 4} more on your planner.`);
+  // A budget that's close or over: one line, on a day the note goes anyway (lib/life-spend budgetLines).
+  parts.push(...(o.budgetLines || []));
   return { title: `Your ${o.dayName}`, body: parts.join(' ') };
 }
 
@@ -88,7 +90,7 @@ export type SendOut = { sent: number; held?: string };
 /** Sends a note to the person's own phones and keeps it in their own notes. Only phones turned on from their own sign-in
  *  (lifeDevices, kept by api/push/register): never a phone shared through the team's portal sign-in, like a front-desk
  *  tablet. Their team record is read for their alert settings (quiet hours, away, kinds turned off). */
-export async function sendToPerson(db: any, messaging: any, o: { uid: string; tenantId: string; staffId: string; kind: 'family_morning' | 'family_evening' | 'family_leave' | 'family_changed'; title: string; body: string; link: string; key: string; base: string; nowIso?: string }): Promise<SendOut> {
+export async function sendToPerson(db: any, messaging: any, o: { uid: string; tenantId: string; staffId: string; kind: 'family_morning' | 'family_evening' | 'family_leave' | 'family_changed' | 'family_budget'; title: string; body: string; link: string; key: string; base: string; nowIso?: string }): Promise<SendOut> {
   if (!(await claim(db, o.uid, o.key))) return { sent: 0, held: 'already sent' };
   const at = o.nowIso || new Date().toISOString();
   await db.collection(`users/${o.uid}/lifeNotes`).doc(o.key).set({ id: o.key, kind: o.kind, title: o.title.slice(0, 120), body: o.body.slice(0, 600), link: o.link, at });

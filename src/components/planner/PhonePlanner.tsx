@@ -143,7 +143,7 @@ export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge, onToda
     </nav>);
 }
 
-const MORE_ROWS: [RegExp, string, string][] = [[/^Find a time/, 'cal', 'Six weeks at a glance, what fits and what’s close'], [/^Classes and events/, 'list', 'Sign-ups and tickets, in Events'], [/^Waiting list/, 'wait', 'People waiting for a time'], [/^Scan/, 'scan', 'A client’s code from their visit link'], [/^Tidy/, 'tidy', 'Close what’s open, check what’s left'],
+const MORE_ROWS: [RegExp, string, string][] = [[/^Find a time/, 'cal', 'Six weeks at a glance, what fits and what’s close'], [/^Family$/, 'user', 'Family plans, spending and reminders, just for you'], [/^Classes and events/, 'list', 'Sign-ups and tickets, in Events'], [/^Waiting list/, 'wait', 'People waiting for a time'], [/^Scan/, 'scan', 'A client’s code from their visit link'], [/^Tidy/, 'tidy', 'Close what’s open, check what’s left'],
   [/^This week/, 'chart', 'Visits, money and how full'], [/^Bills/, 'bill', 'What the business owes'], [/^Month/, 'week', 'Every day of the month'], [/^Day by/, 'room', 'People or rooms'], [/^View settings/, 'gear', 'Just for you, on this device']];
 /** More: what needs you first (booking requests answered right here), then the rest of the planner's tools. */
 export function MoreSheet({ onClose, requests, onOpenVisit, onApprove, onDecline, canDecline, staff, others, items }: {

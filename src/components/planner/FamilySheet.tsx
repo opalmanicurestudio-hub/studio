@@ -6,10 +6,10 @@
 // it holds your booking time (with drive time), and add it. It keeps itself up to date from then on (api/life). Private
 // by default: your team sees "Away" and when you're back, clients just see fewer times.
 import React, { useEffect, useMemo, useState } from 'react';
-import { getAuth } from 'firebase/auth';
-import { collection, query, orderBy, limit } from 'firebase/firestore';
+import { collection, query, orderBy, limit, where } from 'firebase/firestore';
 import { formatDistanceToNowStrict, format, parseISO } from 'date-fns';
-import { ChevronRight, ChevronLeft, Plus, Repeat, Loader2 } from 'lucide-react';
+import { ChevronLeft, Plus, Repeat, Loader2 } from 'lucide-react';
+import { TONE, Initial, fieldCls, Label, Section, Card, Note, Switch, Chip, Row, MainButton, QuietButton, Minutes, callLife } from '@/components/planner/family-kit';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -17,76 +17,11 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { pushState } from '@/lib/push-client';
 import { PushPrompt } from '@/components/shared/PushPrompt';
-import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
+import { SpendingMonth, SpendForm, BudgetEditor } from '@/components/planner/FamilySpending';
+import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, readBudgets, type SpendEntry, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
 
-/** A person's color, in light and dark. */
-export const TONE: Record<LifeTone, string> = {
-  green: 'bg-[#eaf6ef] text-[#1f7a4d] dark:bg-[rgb(127_209_165_/_0.14)] dark:text-[#7fd1a5]',
-  blue: 'bg-[#eef2fa] text-[#3d5a99] dark:bg-[rgb(157_180_232_/_0.14)] dark:text-[#9db4e8]',
-  amber: 'bg-[#fff7ed] text-[#b45309] dark:bg-[rgb(240_179_90_/_0.14)] dark:text-[#f0b35a]',
-  soft: 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]',
-};
-const TONE_NAMES: Record<LifeTone, string> = { green: 'Green', blue: 'Blue', amber: 'Amber', soft: 'Gray' };
 const KIND_NAMES: [LifeCalendarKind, string][] = [['team', 'Team or league'], ['school', 'School'], ['other', 'Something else']];
-
-export function Initial({ name, tone, size = 40 }: { name: string; tone: LifeTone; size?: number }) {
-  return <span aria-hidden="true" className={cn('inline-flex shrink-0 items-center justify-center rounded-full font-semibold', TONE[tone] || TONE.soft)} style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }}>{(name.trim()[0] || '?').toUpperCase()}</span>;
-}
-
-const fieldCls = 'h-11 w-full rounded-xl border border-[var(--line,#ececee)] bg-[var(--surface,#fff)] px-3 text-[15px] text-[var(--ink,#16171a)] outline-none focus:border-[var(--ink,#16171a)]';
-const Label = ({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) => <label htmlFor={htmlFor} className="block text-[13px] font-medium text-[var(--ink,#16171a)]">{children}</label>;
-const Section = ({ title, aside, children }: { title: string; aside?: string; children: React.ReactNode }) => (
-  <section className="space-y-2">
-    <h3 className="flex items-baseline justify-between text-[13px] font-semibold text-[var(--muted,#6d7075)]"><span>{title}</span>{aside && <span className="font-medium">{aside}</span>}</h3>
-    {children}
-  </section>
-);
-const Card = ({ children }: { children: React.ReactNode }) => <div className="divide-y divide-[var(--line,#ececee)] rounded-2xl border border-[var(--line,#ececee)] px-4">{children}</div>;
-const Note = ({ tone = 'soft', children }: { tone?: 'soft' | 'green' | 'amber'; children: React.ReactNode }) => (
-  <p className={cn('rounded-2xl px-4 py-3 text-[14px] leading-relaxed', tone === 'green' ? TONE.green : tone === 'amber' ? TONE.amber : 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]')}>{children}</p>
-);
-function Switch({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)} className="flex min-h-14 w-full items-center justify-between gap-3 text-left disabled:opacity-60">
-      <span className="min-w-0"><span className="block text-[15px] font-semibold text-[var(--ink,#16171a)]">{label}</span>{hint && <span className="block text-[13px] text-[var(--muted,#6d7075)]">{hint}</span>}</span>
-      <span className={cn('relative h-7 w-12 shrink-0 rounded-full transition-colors', checked ? 'bg-[var(--ink,#16171a)]' : 'bg-[var(--toggle-off,#d9d9de)]')}>
-        <span className={cn('absolute top-0.5 h-6 w-6 rounded-full bg-[var(--paper,#fff)] shadow transition-all', checked ? 'left-[22px]' : 'left-0.5')} />
-      </span>
-    </button>
-  );
-}
-const Chip = ({ on, onClick, children, label }: { on: boolean; onClick: () => void; children: React.ReactNode; label?: string }) => (
-  <button type="button" role="radio" aria-checked={on} aria-label={label} onClick={onClick}
-    className={cn('inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[14.5px] font-semibold', on ? 'bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]')}>{children}</button>
-);
-const Row = ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) => (
-  <button type="button" onClick={onClick} className="flex min-h-[60px] w-full items-center gap-3 text-left">{children}<ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted,#6d7075)]" aria-hidden="true" /></button>
-);
-const MainButton = ({ children, disabled, onClick, busy }: { children: React.ReactNode; disabled?: boolean; onClick: () => void; busy?: boolean }) => (
-  <button type="button" disabled={disabled || busy} onClick={onClick} className="inline-flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-[var(--ink,#16171a)] text-[15px] font-semibold text-[var(--paper,#fff)] disabled:opacity-40">
-    {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{children}
-  </button>
-);
-const QuietButton = ({ children, onClick, danger, disabled }: { children: React.ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean }) => (
-  <button type="button" disabled={disabled} onClick={onClick} className={cn('h-[50px] w-full rounded-full border text-[15px] font-semibold disabled:opacity-40', danger ? 'border-[#b42318] text-[#b42318] dark:border-[#ff8a80] dark:text-[#ff8a80]' : 'border-[var(--line,#ececee)] text-[var(--ink,#16171a)]')}>{children}</button>
-);
-function Minutes({ id, label, value, onChange }: { id: string; label: string; value: number; onChange: (n: number) => void }) {
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="relative">
-        <input id={id} inputMode="numeric" value={value ? String(value) : ''} placeholder="0" onChange={(e) => onChange(Math.max(0, Math.min(180, Number(e.target.value.replace(/\D/g, '')) || 0)))} className={cn(fieldCls, 'pr-[76px]')} />
-        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[14px] text-[var(--muted,#6d7075)]">minutes</span>
-      </div>
-    </div>
-  );
-}
-
-async function callLife(body: Record<string, unknown>): Promise<any> {
-  const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
-  return fetch('/api/life', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify(body) })
-    .then((r) => r.json()).catch(() => ({ ok: false, error: 'No connection. Try again.' }));
-}
+const TONE_NAMES: Record<LifeTone, string> = { green: 'Green', blue: 'Blue', amber: 'Amber', soft: 'Gray' };
 
 /** "Updated 12 minutes ago, holds your time" and the like. */
 function calendarLine(c: LifeCalendar): string {
@@ -96,9 +31,12 @@ function calendarLine(c: LifeCalendar): string {
   return `${when}, ${holds}`;
 }
 
-type View = { at: 'home' } | { at: 'person'; id?: string } | { at: 'add' } | { at: 'calendar'; id: string };
+type View = { at: 'home' } | { at: 'person'; id?: string } | { at: 'add' } | { at: 'calendar'; id: string } | { at: 'spend'; id?: string } | { at: 'budgets' };
+/** How Family opens: on a tab, or straight on "Spent" (from a family plan: Spent at the game). */
+export type FamilyStart = { tab?: 'plans' | 'spending'; spend?: { planId?: string; personId?: string; category?: string } };
 
-export function FamilySheet({ open, onOpenChange, tenantId, uid, myName }: { open: boolean; onOpenChange: (v: boolean) => void; tenantId: string | null | undefined; uid: string | null | undefined; myName?: string }) {
+export function FamilySheet({ open, onOpenChange, tenantId, uid, myName, canBooks = false, start }: { open: boolean; onOpenChange: (v: boolean) => void; tenantId: string | null | undefined; uid: string | null | undefined; myName?: string;
+  /** Can send a cost to the business's books ("This was for the business"). */ canBooks?: boolean; start?: FamilyStart | null }) {
   const isMobile = useIsMobile();
   const { firestore } = useFirebase();
   const { toast } = useToast();
@@ -107,23 +45,38 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName }: { ope
   const { data: settingDocs } = useCollection<any>(useMemoFirebase(() => (open && firestore && uid ? collection(firestore, `users/${uid}/lifeSettings`) : null), [open, firestore, uid]));
   const { data: noteDocs } = useCollection<any>(useMemoFirebase(() => (open && firestore && uid ? query(collection(firestore, `users/${uid}/lifeNotes`), orderBy('at', 'desc'), limit(5)) : null), [open, firestore, uid]));
   const settings = useMemo(() => readSettings((settingDocs || []).find((d: any) => d.id === 'reminders') || null), [settingDocs]);
+  const budgets = useMemo(() => readBudgets((settingDocs || []).find((d: any) => d.id === 'budgets') || null), [settingDocs]);
+  // This month and last, for the month at a glance and what was added lately.
+  const since = useMemo(() => { const d = new Date(); return format(new Date(d.getFullYear(), d.getMonth() - 1, 1), 'yyyy-MM-dd'); }, [open]);
+  const { data: spendDocs } = useCollection<SpendEntry>(useMemoFirebase(() => (open && firestore && uid ? query(collection(firestore, `users/${uid}/lifeSpend`), where('date', '>=', since)) : null), [open, firestore, uid, since]));
+  const spending = useMemo(() => (spendDocs || []) as SpendEntry[], [spendDocs]);
   const people = useMemo(() => [...(peopleDocs || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [peopleDocs]);
   const calendars = useMemo(() => [...(calDocs || [])].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))), [calDocs]);
   const [view, setView] = useState<View>({ at: 'home' });
-  useEffect(() => { if (!open) setView({ at: 'home' }); }, [open]);
+  const [tab, setTab] = useState<'plans' | 'spending'>('plans');
+  useEffect(() => { if (!open) { setView({ at: 'home' }); return; } setTab(start?.tab || (start?.spend ? 'spending' : 'plans')); if (start?.spend) setView({ at: 'spend' }); }, [open, start]);
+  const home = () => setView({ at: 'home' });
   const meName = myName?.trim() || 'Me';
 
-  const title = view.at === 'home' ? 'Family' : view.at === 'add' ? 'Link a calendar' : view.at === 'person' ? (view.id ? 'Change this person' : 'Add someone') : 'This calendar';
+  const editing = view.at === 'spend' && view.id ? spending.find((e) => e.id === view.id) : undefined;
+  const title = view.at === 'home' ? 'Family' : view.at === 'add' ? 'Link a calendar' : view.at === 'person' ? (view.id ? 'Change this person' : 'Add someone') : view.at === 'spend' ? (editing ? 'Change this' : 'Spent') : view.at === 'budgets' ? 'Budgets' : 'This calendar';
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side={isMobile ? 'bottom' : 'right'} className={cn(isMobile ? 'h-[92vh] rounded-t-[22px]' : 'sm:max-w-md', 'cf-settings cf-legacy flex flex-col gap-0 border-none bg-background p-0')}>
         <SheetHeader className="flex-shrink-0 space-y-1 border-b border-[var(--line,#ececee)] px-5 pb-4 pt-5 text-left">
-          {view.at !== 'home' && <button type="button" onClick={() => setView({ at: 'home' })} className="-ml-2 mb-1 inline-flex h-11 items-center gap-1 self-start rounded-full px-2 text-[14px] font-medium text-[var(--muted,#6d7075)]"><ChevronLeft className="h-4 w-4" aria-hidden="true" />Family</button>}
+          {view.at !== 'home' && <button type="button" onClick={home} className="-ml-2 mb-1 inline-flex h-11 items-center gap-1 self-start rounded-full px-2 text-[14px] font-medium text-[var(--muted,#6d7075)]"><ChevronLeft className="h-4 w-4" aria-hidden="true" />Family</button>}
           <SheetTitle className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--ink,#16171a)]">{title}</SheetTitle>
-          <SheetDescription className="text-[14px] text-[var(--muted,#6d7075)]">{view.at === 'home' ? 'Your family’s plans on your planner. Only you see what they are.' : view.at === 'add' ? 'Paste the calendar link from the team, league or school app once.' : ' '}</SheetDescription>
+          <SheetDescription className="text-[14px] text-[var(--muted,#6d7075)]">{view.at === 'home' ? (tab === 'spending' ? 'What the family spends, and the budgets for it. Only you see this.' : 'Your family’s plans on your planner. Only you see what they are.') : view.at === 'add' ? 'Paste the calendar link from the team, league or school app once.' : view.at === 'budgets' ? format(new Date(), 'MMMM') : ' '}</SheetDescription>
+          {view.at === 'home' && <div role="tablist" aria-label="Family" className="!mt-3 grid grid-cols-2 gap-1 rounded-full bg-[var(--soft,#f5f5f7)] p-1">
+            {(['plans', 'spending'] as const).map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+              className={cn('h-11 rounded-full text-[14.5px] font-semibold', tab === t ? 'bg-[var(--surface,#fff)] text-[var(--ink,#16171a)]' : 'text-[var(--muted,#6d7075)]')}>{t === 'plans' ? 'Plans' : 'Spending'}</button>)}
+          </div>}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-5 py-5 text-[var(--ink,#16171a)]">
-          {view.at === 'home' && <Home people={people} calendars={calendars} meName={meName} settings={settings} notes={noteDocs || []} onPerson={(id) => setView({ at: 'person', id })} onAddPerson={() => setView({ at: 'person' })} onCalendar={(id) => setView({ at: 'calendar', id })} onAdd={() => setView({ at: 'add' })} tenantId={tenantId} toast={toast} />}
+          {view.at === 'home' && tab === 'spending' && <SpendingMonth entries={spending} budgets={budgets} people={people} onAdd={() => setView({ at: 'spend' })} onEdit={(id) => setView({ at: 'spend', id })} onBudgets={() => setView({ at: 'budgets' })} />}
+          {view.at === 'spend' && <SpendForm key={view.id || 'new'} entry={editing} entries={spending} budgets={budgets} people={people} meName={meName} tenantId={tenantId} canBooks={canBooks} start={view.id ? undefined : start?.spend} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
+          {view.at === 'budgets' && <BudgetEditor budgets={budgets} tenantId={tenantId} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
+          {view.at === 'home' && tab === 'plans' && <Home people={people} calendars={calendars} meName={meName} settings={settings} notes={noteDocs || []} onPerson={(id) => setView({ at: 'person', id })} onAddPerson={() => setView({ at: 'person' })} onCalendar={(id) => setView({ at: 'calendar', id })} onAdd={() => setView({ at: 'add' })} tenantId={tenantId} toast={toast} />}
           {view.at === 'person' && <PersonForm key={view.id || 'new'} person={people.find((p) => p.id === view.id)} calendars={calendars} tenantId={tenantId} onDone={() => setView({ at: 'home' })} toast={toast} />}
           {view.at === 'add' && <CalendarForm people={people} meName={meName} tenantId={tenantId} onDone={() => setView({ at: 'home' })} toast={toast} />}
           {view.at === 'calendar' && <CalendarForm key={view.id} people={people} meName={meName} tenantId={tenantId} calendar={calendars.find((c) => c.id === view.id)} onDone={() => setView({ at: 'home' })} toast={toast} />}

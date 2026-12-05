@@ -4,12 +4,12 @@
 // what your team sees ("Away", and when you're back), and what changed if the calendar moved it.
 import React from 'react';
 import { format, differenceInMinutes, parseISO } from 'date-fns';
-import { Car, MapPin, Repeat } from 'lucide-react';
+import { Car, MapPin, Repeat, Plus } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
-import { Initial } from '@/components/planner/FamilySheet';
-import type { LifeTone } from '@/lib/life';
+import { Initial } from '@/components/planner/family-kit';
+import { money, type LifeTone } from '@/lib/life';
 
 export const GREEN = 'bg-[#eaf6ef] text-[#1f7a4d] shadow-[inset_3px_0_0_#1f7a4d] dark:bg-[#12261b] dark:text-[#7fd1a5] dark:shadow-[inset_3px_0_0_#7fd1a5]';
 const DRIVE = { background: 'repeating-linear-gradient(135deg, var(--ok-soft, #eaf6ef) 0 6px, transparent 6px 11px)' } as React.CSSProperties;
@@ -52,7 +52,8 @@ export function FamilyPlanBlock({ item, pxPerMin, style, onOpen }: { item: Famil
 }
 
 /** Its own page: what, when, when to leave, what your team sees, and what changed. */
-export function FamilyPlanSheet({ item, open, onOpenChange, onManage }: { item: FamilyItem | null; open: boolean; onOpenChange: (v: boolean) => void; onManage: () => void }) {
+export function FamilyPlanSheet({ item, open, onOpenChange, onManage, spent = [], onAddSpent }: { item: FamilyItem | null; open: boolean; onOpenChange: (v: boolean) => void; onManage: () => void;
+  /** What was spent at it (lib/life-spend), and adding more (canvas PL-11, Spent at the game). */ spent?: { id: string; cents: number; title: string; sub: string }[]; onAddSpent?: () => void }) {
   const isMobile = useIsMobile();
   if (!item) return null;
   const rows: [React.ReactNode, string][] = [];
@@ -77,6 +78,15 @@ export function FamilyPlanSheet({ item, open, onOpenChange, onManage }: { item: 
             <Repeat className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>The calendar changed this. It was {span(was.start, was.end)}{was.location && was.location !== item.location ? ` at ${was.location}` : ''}.</span>
           </p>}
+          {onAddSpent && <section className="space-y-1.5">
+            {spent.length > 0 && <>
+              <h3 className="flex justify-between text-[13px] font-semibold text-[var(--muted,#6d7075)]"><span>Spent</span><span>{money(spent.reduce((n, x) => n + x.cents, 0))}</span></h3>
+              <div className="divide-y divide-[var(--line,#ececee)] rounded-2xl border border-[var(--line,#ececee)] px-4">
+                {spent.map((x) => <p key={x.id} className="flex min-h-[56px] items-center justify-between gap-3"><span className="min-w-0"><span className="block truncate text-[15px] font-semibold">{x.title}</span><span className="block text-[13px] text-[var(--muted,#6d7075)]">{x.sub}</span></span><span className="shrink-0 font-semibold tabular-nums">{money(x.cents)}</span></p>)}
+              </div>
+            </>}
+            <button type="button" onClick={onAddSpent} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--soft,#f5f5f7)] px-4 text-[14.5px] font-semibold"><Plus className="h-4 w-4" aria-hidden="true" />Add what you spent</button>
+          </section>}
           <p className="rounded-2xl bg-[var(--soft,#f5f5f7)] px-4 py-3 text-[14px] leading-relaxed">
             {item.holds && item.holdStart && item.holdEnd
               ? (item.allDay ? 'Your team sees Away all day, and clients can’t book you. Only you see what it is.' : `Your team sees Away from ${t(item.holdStart)} to ${t(item.holdEnd)}, and clients can’t book you then. Only you see what it is.`)
