@@ -63,8 +63,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Label } from '../ui/label';
 import { cn, safeNumber } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useBackLayers } from '@/hooks/use-back-layers';
 import { type Appointment, type Client, type Service, type Staff, type AppointmentCheckoutState, type ConsentForm } from '@/lib/data';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import Link from 'next/link';
 import { useInventory } from '@/context/InventoryContext';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
@@ -1628,6 +1628,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   open, onOpenChange, appointment: initialAppointment, client, service, tmhr,
   transactions: _transactionsFromParent, onStartService, onFinishService, onEdit, onDelete, onCancel,
   onReschedule, onRebook, onBookNewForClient, onPrintTicket, onOverride, onWaiveFee,
+  asPage = false, onReportIssue,
 }) => {
   const isMobile = useIsMobile();
   // This visit's own money records, whenever they happened (hooks/use-transactions), rather than whatever list the
@@ -1704,6 +1705,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const [reqSending, setReqSending] = useState(false);
   const [reqCopied, setReqCopied] = useState(false);
   const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false);
+  // On a phone the visit is its own page (asPage): every action is a full row on a second screen, More, not a pop-up menu.
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => { setMoreOpen(false); }, [initialAppointment?.id]);
+  // The phone's own Back closes More, then the visit, instead of leaving the planner.
+  useBackLayers(asPage && open ? (moreOpen ? 2 : 1) : 0, () => { if (moreOpen) setMoreOpen(false); else onOpenChange(false); });
   // A new visit starts with a clean request composer: never the last client's link or ticks.
   useEffect(() => { setReqLink(null); setReqCopied(false); setIsRequestOpen(false); setRequestPhotos(false); setSelectedExtraFormIds([]); setCustomFileLabel(''); setRequestPhotoId(false); setPersistCustomFile(false); setRequestMarketingConsent(false); setRequestEmergencyContact(false); setRequestAcknowledgment(false); }, [initialAppointment?.id]);
   const [isCollectingDeposit, setIsCollectingDeposit] = useState(false);
@@ -2416,7 +2422,12 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   };
 
   // ── All hooks done — safe to early-return ──────────────────────────────────
-  if (!mounted || !open || !appointment || !client || !service) return null;
+  if (!mounted || !open) return null;
+  if (!appointment || !client || !service) return asPage ? (
+    <div className="flex min-h-0 flex-1 flex-col" style={{ background: 'var(--paper)' }}>
+      <div className="px-2" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}><button type="button" onClick={() => onOpenChange(false)} className="flex h-11 items-center gap-1 rounded-full px-3 text-[15px] font-semibold"><ChevronLeft className="h-5 w-5" aria-hidden="true" />Planner</button></div>
+      <p className="px-5 pt-6 text-[15px]" style={{ color: 'var(--muted)' }}>This visit is still loading, or its client or service is no longer on file.</p>
+    </div>) : null;
 
   const isOwnerOrAdminUser = can('money.view');
   const ticketId = safeTicketId(appointment.id);
@@ -2432,8 +2443,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const sourceLabel = appointment.source === 'online' ? 'Online' : appointment.isWalkIn || appointment.source === 'walk-in' ? 'Walk-in' : 'Manual';
 
   const statusLabel: Record<string, string> = {
-    confirmed: 'Confirmed', deposit_pending: 'Awaiting Deposit', ready_for_checkout: 'Ready',
-    servicing: 'In Session', completed: 'Completed', cancelled: 'Cancelled',
+    confirmed: 'Confirmed', deposit_pending: 'Waiting for the deposit', ready_for_checkout: 'Ready to pay',
+    servicing: 'In progress', completed: 'Completed', cancelled: 'Cancelled',
   };
 
   // Preferred staff detection — guarded against the loading state so a slow
@@ -2460,7 +2471,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         <div className="flex items-center gap-1.5 flex-wrap">
           <Link href={`/clients/${client.id}`} className="hover:underline">
             <h2 className="truncate text-[22px] font-light leading-tight" style={{ color: 'var(--ink)' }}>{client.name}</h2>
-            {elapsedLabel(appointment) && <span className="ml-auto shrink-0 text-[22px] font-light tabular-nums" style={{ color: stateOf(appointment, service).over ? 'var(--warn, #b45309)' : 'var(--ink)' }} aria-label="Time in the chair">{elapsedLabel(appointment)}</span>}
+            {elapsedLabel(appointment) && <span className="ml-auto shrink-0 text-[22px] font-light tabular-nums" style={{ color: stateOf(appointment, service).over ? 'var(--warn, #b45309)' : 'var(--ink)' }} aria-label="Time so far">{elapsedLabel(appointment)}</span>}
           </Link>
           {client.activeMembershipId && <Badge className="h-[16px] px-1.5 rounded-full font-semibold text-[12px] bg-indigo-600 text-white border-none shrink-0"><Award className="w-2 h-2 mr-0.5" />Member</Badge>}
           {client.status === 'banned' && <Badge className="h-[16px] px-1.5 rounded-full font-semibold text-[12px] bg-foreground text-background border-none shrink-0"><Ban className="w-2 h-2 mr-0.5" />Banned</Badge>}
@@ -2469,10 +2480,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </div>
         {(() => { const prov = (staff || []).find((x: any) => x.id === appointment.staffId); const st = stateOf(appointment, service);
           const visits = (allAppointments || []).filter((x: any) => x.clientId === appointment.clientId && x.status === 'completed' && x.id !== appointment.id).length;
-          let when = ''; try { when = `${format(new Date(appointment.startTime?.toDate ? appointment.startTime.toDate() : appointment.startTime), 'EEE d MMM · h:mm')}–${format(new Date(appointment.endTime?.toDate ? appointment.endTime.toDate() : appointment.endTime), 'h:mm a')}`; } catch { /* fine */ }
+          let when = ''; try { const s0 = new Date(appointment.startTime?.toDate ? appointment.startTime.toDate() : appointment.startTime); const e0 = new Date(appointment.endTime?.toDate ? appointment.endTime.toDate() : appointment.endTime);
+            when = `${format(s0, (s0.getHours() < 12) === (e0.getHours() < 12) ? 'EEE, MMM d, h:mm' : 'EEE, MMM d, h:mm a')} to ${format(e0, 'h:mm a')}`; } catch { /* fine */ }
           const chip = (t: string, c?: string) => <span key={t} className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={c ? { background: `color-mix(in srgb, ${c} 12%, transparent)`, color: c } : { background: 'var(--soft)', color: 'var(--ink)' }}>{t}</span>;
           return (<>
-            <p className="mt-1 truncate text-[13px]" style={{ color: 'var(--muted)' }}>{service?.name || appointment.serviceName || 'Service'}{when ? ` · ${when}` : ''}{prov ? ` · ${prov.name}` : ''}</p>
+            <p className="mt-1 truncate text-[13px]" style={{ color: 'var(--muted)' }}>{service?.name || appointment.serviceName || 'Service'}{when ? `, ${when}` : ''}{prov ? `, with ${prov.name}` : ''}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">{chip(st.word, st.color)}{visits === 0 ? chip('First visit', 'var(--accent)') : chip(`${visits} visit${visits === 1 ? '' : 's'} before`)}{Array.isArray(appointment.addOnIds) && appointment.addOnIds.length > 0 && chip(`+${appointment.addOnIds.length} add-on${appointment.addOnIds.length === 1 ? '' : 's'}`)}</div>
           </>); })()}
         <div className="flex items-center gap-2 mt-0.5 flex-wrap">
@@ -2515,7 +2527,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
   // ── Sheet body ─────────────────────────────────────────────────────────────
   const SheetBody = (
-    <ScrollArea className="flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="space-y-5 p-4 md:p-6 pb-6">
         <div hidden={visitTab !== 'now'} className="space-y-5">
         {klairSettings(selectedTenant).on && !['cancelled', 'declined'].includes(String(appointment?.status || '')) && (
@@ -2558,7 +2570,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           : isCompleted
             ? <div className="space-y-3">
                 <CompletionReceipt appointment={appointment} transactions={transactions} staff={staff || []} providers={providers} />
-                <AfterCard appointment={appointment} nextVisit={nextVisitForClient} suggestDate={suggestNextLabel} onBookNext={() => onBookNewForClient?.(client)} onSend={(k) => { void sendKind(k); }} />
+                <AfterCard appointment={appointment} nextVisit={nextVisitForClient} suggestDate={suggestNextLabel} onBookNext={() => onBookNewForClient?.(client.id)} onSend={(k) => { void sendKind(k); }} />
               </div>
             : isAwaitingApproval(appointment)
               // A waiting request gets its answer here — not "ready to start".
@@ -3339,7 +3351,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         )}
 
       </div>
-    </ScrollArea>
+    </div>
   );
 
   // ── Action bar ─────────────────────────────────────────────────────────────
@@ -3378,7 +3390,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </Button>
       )}
       {isCompleted && (
-        <Button onClick={() => onBookNewForClient?.(client)} variant="outline" className="flex-1 h-11 rounded-2xl font-bold border text-sm">
+        <Button onClick={() => onBookNewForClient?.(client.id)} variant="outline" className="flex-1 h-11 rounded-2xl font-bold border text-sm">
           <Calendar className="mr-2 h-4 w-4" /> Book Next
         </Button>
       )}
@@ -3424,17 +3436,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             </DropdownMenuItem>
           )}
           {isCompleted && onBookNewForClient && (
-            <DropdownMenuItem onClick={() => onBookNewForClient(client)} className="font-bold text-[12px] tracking-wide">
+            <DropdownMenuItem onClick={() => onBookNewForClient(client.id)} className="font-bold text-[12px] tracking-wide">
               <Calendar className="mr-2 h-3.5 w-3.5" /> Book Next Appointment
             </DropdownMenuItem>
-          )}
-          {onWaiveFee && !isCancelled && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => onWaiveFee(appointment)} className="font-bold text-[12px] tracking-wide text-amber-700 focus:text-amber-700">
-                <HeartHandshake className="mr-2 h-3.5 w-3.5" /> Waive Fee
-              </DropdownMenuItem>
-            </>
           )}
           {!isCancelled && (
             <>
@@ -3449,9 +3453,82 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     </div>
   );
 
+  const OfferLine = ((appointment as any)?.pendingDiscountCode || (appointment as any)?.renterOfferLine) ? (
+    <div className="mx-4 mt-2 rounded-2xl px-4 py-3 text-[13px] font-semibold" style={{ background: 'var(--ok-soft)', color: 'var(--ok-ink)' }}>
+      {(appointment as any).pendingDiscountCode
+        ? <>Offer at checkout: code <span className="font-semibold">{(appointment as any).pendingDiscountCode}</span>. It’s applied when you check them out.</>
+        : <>Offer to honor: {(appointment as any).renterOfferLine}</>}
+    </div>) : null;
+
+  // ── The visit as its own page (phones) ─────────────────────────────────────
+  // No sliding panel and no pop-up menus: Back returns to the planner, the next step is a big button at the bottom, and
+  // everything else is a full row on More.
+  const firstName = String(client?.name || appointment?.clientName || 'them').split(' ')[0];
+  const isWalkInVisit = String(appointment?.id || '').startsWith('apt-walkin-');
+  const copyVisitLink = async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); toast({ title: 'Link copied' }); } catch { window.prompt('Link to this visit', url); } };
+  type PageRow = { key: string; label: string; sub?: string; tone?: 'amber' | 'red'; onClick?: () => void; href?: string };
+  const pageRows: PageRow[] = [
+    ...(!isCancelled && !isCompleted ? [{ key: 'move', label: 'Move to another time', sub: 'A new day, time or provider', onClick: () => setIsRescheduleOpen(true) }] : []),
+    ...(!isCancelled && onBookNewForClient ? [{ key: 'next', label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }] : []),
+    ...(appointment.status === 'servicing' ? [{ key: 'addon', label: 'Add something', sub: `An add-on, with ${firstName}’s yes`, onClick: () => setAddOnOpen(true) },
+      { key: 'handoff', label: 'Hand off to someone else', sub: 'Another provider finishes the visit', onClick: () => setIsHandoffOpen(true) }] : []),
+    ...(!isCancelled ? [{ key: 'send', label: `Send ${firstName} something`, sub: 'Forms, a photo request, running late', onClick: () => setSendOpen(true) }] : []),
+    ...(client.email ? [{ key: 'email', label: `Email ${firstName}`, sub: 'From your own email', href: `mailto:${client.email}` }] : []),
+    ...(client.phone ? [{ key: 'text', label: `Text ${firstName}`, sub: 'From your own phone', href: `sms:${client.phone}` }] : []),
+    { key: 'profile', label: `${firstName}’s profile`, sub: 'Past visits, notes and forms', href: `/clients/${client.id}` },
+    ...(onPrintTicket ? [{ key: 'print', label: 'Print the ticket', onClick: () => onPrintTicket(appointment) }] : []),
+    ...(!isWalkInVisit ? [{ key: 'link', label: 'Copy a link to this visit', onClick: () => { void copyVisitLink(); } }] : []),
+    ...(onReportIssue && !isCancelled && !isCompleted ? [{ key: 'issue', label: 'Report a problem', sub: 'A manager hears about it', tone: 'amber' as const, onClick: () => onReportIssue(appointment) }] : []),
+    ...(!isCancelled && onCancel ? [{ key: 'cancel', label: 'Cancel the visit', sub: 'Asks first, with any fee shown', tone: 'red' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
+  ];
+  const startWhy = complianceInfo.healthPendingForms.length > 0 ? 'The health form is needed before starting.' : depositActuallyMissing ? 'The deposit is needed before starting.' : 'Forms are still to be signed before starting.';
+  const primary: { label: string; onClick?: () => void; href?: string; disabled?: boolean } | null =
+    canStart ? { label: 'Start', onClick: () => onStartService(appointment.id), disabled: startDisabled }
+    : canFinish ? { label: 'Finished', onClick: () => onFinishService(appointment) }
+    : appointment.status === 'ready_for_checkout' && can('checkout.take') ? { label: 'Take payment', href: `/pos?checkout_id=${encodeURIComponent(String(appointment.id))}` }
+    : isCancelled && onRebook ? { label: 'Rebook', onClick: () => onRebook(appointment) }
+    : isCompleted && onBookNewForClient ? { label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }
+    : null;
+  const pill = 'flex h-12 items-center justify-center rounded-full px-5 text-[15px] font-semibold';
+  const rowTone = (t?: 'amber' | 'red') => (t === 'red' ? 'var(--bad-ink)' : t === 'amber' ? 'var(--warn-ink)' : 'var(--ink)');
+  const PhonePage = (
+    <div className="flex min-h-0 flex-1 flex-col" style={{ background: 'var(--paper)', color: 'var(--ink)' }}>
+      <div className="flex-shrink-0 border-b px-2 pb-3" style={{ borderColor: 'var(--line)', paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+        <button type="button" onClick={() => (moreOpen ? setMoreOpen(false) : onOpenChange(false))} className="flex h-11 items-center gap-1 rounded-full px-3 text-[15px] font-semibold">
+          <ChevronLeft className="h-5 w-5" aria-hidden="true" />{moreOpen ? 'The visit' : 'Planner'}
+        </button>
+        {moreOpen
+          ? <div className="px-3 pt-1"><h1 className="truncate text-[22px] font-light leading-tight">{client.name}</h1><p className="text-[13px]" style={{ color: 'var(--muted)' }}>Everything for this visit</p></div>
+          : <div className="px-2 pt-1">
+              {IdentityHeader}
+              <nav className="mt-3 flex gap-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="h-11 shrink-0 rounded-full px-4 text-[14px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { background: 'var(--soft)' }}>{l}</button>)}</nav>
+            </div>}
+      </div>
+      {moreOpen
+        ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+            <div className="overflow-hidden rounded-2xl border" style={{ borderColor: 'var(--line)', background: 'var(--card)' }}>
+              {pageRows.map((r, i) => { const inner = <><span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold" style={{ color: rowTone(r.tone) }}>{r.label}</span>{r.sub && <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{r.sub}</span>}</span><ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" /></>;
+                const cls = 'flex min-h-[56px] w-full items-center gap-3 px-4 py-3 text-left'; const st = i ? { borderTop: '1px solid var(--line)' } : undefined;
+                return r.href ? (r.href.startsWith('/') ? <Link key={r.key} href={r.href} className={cls} style={st}>{inner}</Link> : <a key={r.key} href={r.href} className={cls} style={st}>{inner}</a>)
+                  : <button key={r.key} type="button" onClick={r.onClick} className={cls} style={st}>{inner}</button>; })}
+            </div>
+          </div>
+        : <>{OfferLine}{SheetBody}</>}
+      {!moreOpen && <div className="flex-shrink-0 border-t px-4 pt-3" style={{ borderColor: 'var(--line)', background: 'var(--paper)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+        {primary?.disabled && <p className="pb-2 text-[13px]" style={{ color: 'var(--warn-ink)' }}>{startWhy}</p>}
+        <div className="flex gap-2">
+          {primary && (primary.href
+            ? <Link href={primary.href} className={cn(pill, 'flex-1')} style={{ background: 'var(--ink)', color: 'var(--paper)' }}>{primary.label}</Link>
+            : <button type="button" onClick={primary.onClick} disabled={primary.disabled} className={cn(pill, 'flex-1 disabled:opacity-45')} style={{ background: 'var(--ink)', color: 'var(--paper)' }}>{primary.label}</button>)}
+          <button type="button" onClick={() => setMoreOpen(true)} className={cn(pill, primary ? '' : 'flex-1')} style={{ background: 'var(--soft)' }}>More</button>
+        </div>
+      </div>}
+    </div>
+  );
+
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange}>
+      {asPage ? PhonePage : <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
           side={isMobile ? 'bottom' : 'right'}
           className={cn(
@@ -3468,17 +3545,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <nav className="mt-3 flex gap-1 overflow-x-auto" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="h-9 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{l}</button>)}
               {appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && <button type="button" onClick={async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); } catch { window.prompt('Link to this visit', url); } }} className="ml-auto h-9 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ color: 'var(--muted)' }} aria-label="Copy a link to this visit">Copy link</button>}</nav>
           </SheetHeader>
-          {((appointment as any)?.pendingDiscountCode || (appointment as any)?.renterOfferLine) && (
-            <div className="glass relative mx-4 mt-2 overflow-hidden rounded-2xl px-4 py-3 text-xs font-bold text-emerald-900 shadow-[0_8px_24px_-12px_rgba(16,185,129,0.35)]">
-              🎁 {(appointment as any).pendingDiscountCode
-                ? <>Offer at checkout: code <span className="font-semibold">{(appointment as any).pendingDiscountCode}</span> — applied automatically when you check them out.</>
-                : <>Offer to honor: {(appointment as any).renterOfferLine}</>}
-            </div>
-          )}
+          {OfferLine}
           {SheetBody}
           {ActionBar}
         </SheetContent>
-      </Sheet>
+      </Sheet>}
 
       <AddAndConfigurePartsDialog
         open={isAddAndConfigureOpen}

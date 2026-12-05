@@ -48,6 +48,7 @@ import { WeeklyKpiSheet } from '@/components/planner/WeeklyKpiSheet';
 import { BillsDueSheet } from '@/components/planner/BillsDueSheet';
 import { WaitlistSheet } from '@/components/planner/WaitlistSheet';
 import { AppointmentDetailsSheet } from '@/components/planner/AppointmentDetailsSheet';
+import { useSkipStaleLayers } from '@/hooks/use-back-layers';
 import { LogPaymentDialog } from '@/components/bills/LogPaymentDialog';
 import { OverrideCancellationDialog } from '@/components/planner/OverrideCancellationDialog';
 import { CancelAppointmentDialog } from '@/components/planner/CancelAppointmentDialog';
@@ -117,6 +118,7 @@ function PlannerPageContent() {
   const viewParam = searchParams.get('view');
 
   const isMobile = useIsMobile();
+  useSkipStaleLayers();   // coming back from a page opened inside a visit steps over the visit's old history entries
   // Wide enough to keep a visit open beside the board instead of covering it.
   const [wideScreen, setWideScreen] = useState(false);
   useEffect(() => { const m = window.matchMedia('(min-width: 1180px)'); const f = () => setWideScreen(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
@@ -1494,11 +1496,31 @@ function PlannerPageContent() {
   ];
   const phoneProviders = (allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st));
   const phoneDayView = isMobile && (phoneView === 'grid' || phoneView === 'list');
+  // On a phone a visit is its own page: the planner stays mounted underneath (hidden), so Back returns to the same spot.
+  const visitPage = !!isMobile && isDetailsOpen && !!liveSelectedAppointment;
+
+  // The visit: a side panel on computers, its own page on phones (see visitPage).
+  const visitDetails = (asPage: boolean) => (
+    <AppointmentDetailsSheet
+      // The LIVE row, not the snapshot taken when it opened: after Accept, Decline or any change it shows the new state at once.
+      open={isDetailsOpen} asPage={asPage} onReportIssue={(a: any) => setIssueFor(a)} onOpenChange={setIsDetailsOpen} appointment={liveSelectedAppointment}
+      client={clients?.find(c => c.id === liveSelectedAppointment?.clientId) || null}
+      service={services?.find(s => s.id === liveSelectedAppointment?.serviceId) || null}
+      tmhr={tmhr} transactions={transactions || []}
+      onStartService={handleStartService} onFinishService={handleFinishService}
+      onEdit={(a: any) => { setSelectedAppointment(a); setIsEditAppointmentOpen(true); }}
+      onDelete={(id: string) => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))}
+      onCancel={(id: string) => { setSelectedAppointment((appointments || []).find(a => a.id === id) || null); setIsCancelDialogOpen(true); }}
+      onRebook={(a: any) => { setAppointmentToRebook(a); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
+      onBookNewForClient={(id: string) => { setClientForNewApt(clients?.find(c => c.id === id) || null); setAppointmentToRebook(null); setIsAddAppointmentOpen(true); }}
+      onPrintTicket={handlePrintTicket} onOverride={handleOverrideConfirm}
+    />
+  );
 
   return (
     <div className="cf-settings cf-legacy flex h-[100dvh] w-full flex-col overflow-hidden" style={{ background: 'var(--paper)' }}>
       <SettingsStyle />
-      <AppHeader title="Planner" />
+      {!visitPage && <AppHeader title="Planner" />}
                     {groupMoveAsk && <div role="dialog" aria-label="Move the group?" className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.35)' }} onClick={() => setGroupMoveAsk(null)}>
         <div className="w-full max-w-sm space-y-3 rounded-3xl p-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
           <p className="text-[17px] font-semibold">Move just this person, or the whole group?</p>
@@ -1530,7 +1552,7 @@ function PlannerPageContent() {
       {findOpen && tenantId && <FindATime tenantId={tenantId} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} from={currentDate < new Date() ? new Date() : currentDate} isMobile={isMobile} onClose={() => setFindOpen(false)}
         onBookGroup={(x) => { setFindOpen(false); setCurrentDate(x.date); const [lead, ...rest] = x.people; setBookPreset({ date: x.date, time: x.time, staffId: lead.staffId, serviceId: lead.serviceId }); setBookGuests(rest); setBookMode('group'); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
         onBook={(x) => { setFindOpen(false); setCurrentDate(x.date); setBookPreset({ date: x.date, time: x.time, staffId: x.staffId, serviceId: x.serviceId, addOnIds: x.addOnIds || [] }); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }} />}
-      {isMobile ? <>
+      {isMobile ? <div style={{ display: visitPage ? 'none' : 'contents' }}>
         <PhoneHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} appointments={appointments || []} staff={phoneProviders} events={studioEventsRaw || []} onFindTime={() => setFindOpen(true)}
           visits={dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status)) && (agendaProvider === 'all' || a.staffId === agendaProvider)).length}
           booked={can('money.view') && dayPulse ? dayPulse.booked : null}
@@ -1538,7 +1560,7 @@ function PlannerPageContent() {
           onProvider={(id: string) => { setAgendaProvider(id); if (id !== 'all' && columns.some((c: any) => c.id === id)) setMobileSelectedColumnId(id); }}
           dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
         <NeedsYouLine requests={awaitingUpcoming.length} others={needsYouOthers} onOpen={() => setPhoneMoreOpen(true)} />
-      </> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
+      </div> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
         appointments={appointments || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []}
         figures={{ visits: dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status))).length, booked: dayPulse ? dayPulse.booked : null, goal: goalForDate(selectedTenant, currentDate) }}
         onFigures={can('money.view') ? () => setIsKpiSheetOpen(true) : undefined}
@@ -1578,7 +1600,7 @@ function PlannerPageContent() {
               {hiddenCols.length > 0 && <button type="button" onClick={() => { setHiddenCols([]); try { localStorage.removeItem('cf_planner_hidden_cols'); } catch { /* fine */ } }} className="w-full border-t px-4 py-2.5 text-left text-[13px] font-semibold" style={{ borderColor: 'var(--line)' }}>Show everyone</button>}
             </div></>}
           </span>}</>} />}
-      <main className="flex-1 flex flex-col min-h-0 bg-muted/50" style={isMobile ? { paddingBottom: 'calc(56px + env(safe-area-inset-bottom))' } : undefined}>
+      <main className="flex-1 flex flex-col min-h-0 bg-muted/50" style={isMobile ? { paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', display: visitPage ? 'none' : undefined } : undefined}>
         {isMobile && phoneView === 'now' && <NowFirst appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
           onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nx: any) => setLateAsk(nx)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onBook={() => openBook()}
           onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline} bare
@@ -1633,9 +1655,10 @@ function PlannerPageContent() {
             onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nextA: any) => setLateAsk(nextA)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
         </div>}
       </main>
+      {visitPage && <DebugErrorBoundary>{visitDetails(true)}</DebugErrorBoundary>}
       {tidyFor && tenantId && <TidySheet tenantId={tenantId} staffId={tidyFor.staffId} date={tidyFor.date} onClose={() => setTidyFor(null)} />}
       {unconfOpen && tenantId && <UnconfirmedSheet tenantId={tenantId} visits={unconfirmedTomorrow} staff={allStaff || []} onClose={() => setUnconfOpen(false)} onOpenVisit={(a: any) => { setUnconfOpen(false); setSelectedAppointment(a); setIsDetailsOpen(true); }} />}
-      {isMobile && <PhoneBottomBar view={phoneView} onView={choosePhoneView} onBook={() => setPhoneBookOpen(true)} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
+      {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={choosePhoneView} onBook={() => setPhoneBookOpen(true)} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
       {isMobile && phoneBookOpen && <BookSheet onClose={() => setPhoneBookOpen(false)} onVisit={() => openBook()} onFind={() => setFindOpen(true)} onBlock={() => setIsAddEventOpen(true)}
         others={[['Group', () => openBook('group')], ['Repeat', () => openBook('repeat')], ['Several providers', () => openBook('steps')], ['Class', () => router.push('/events')]]} />}
       {isMobile && phoneMoreOpen && <MoreSheet onClose={() => setPhoneMoreOpen(false)} requests={awaitingUpcoming} staff={allStaff || []}
@@ -1651,32 +1674,7 @@ function PlannerPageContent() {
           ['View settings', () => setPrefsOpen(true)],
         ]} />}
 
-      <DebugErrorBoundary>
-        <AppointmentDetailsSheet
-          // The LIVE row, not the snapshot taken when the sheet opened — after
-          // Accept/Decline/any change the sheet shows the new state at once.
-          open={isDetailsOpen} onOpenChange={setIsDetailsOpen} appointment={liveSelectedAppointment}
-          client={clients?.find(c => c.id === liveSelectedAppointment?.clientId) || null}
-          service={services?.find(s => s.id === liveSelectedAppointment?.serviceId) || null}
-          tmhr={tmhr} transactions={transactions || []}
-          onStartService={handleStartService} onFinishService={handleFinishService}
-          onEdit={a => { setSelectedAppointment(a); setIsEditAppointmentOpen(true); }}
-          onDelete={id => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))}
-          onCancel={id => { setSelectedAppointment((appointments || []).find(a => a.id === id) || null); setIsCancelDialogOpen(true); }}
-          onRebook={a => { setAppointmentToRebook(a); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
-          onBookNewForClient={id => { setClientForNewApt(clients?.find(c => c.id === id) || null); setAppointmentToRebook(null); setIsAddAppointmentOpen(true); }}
-          onPrintTicket={handlePrintTicket} onOverride={handleOverrideConfirm}
-          onWaiveFee={(id: string, aut: any, res: string) => {
-            if (!firestore || !tenantId) return;
-            const apt = (appointments || []).find(a => a.id === id);
-            if (!apt) return;
-            const batch = writeBatch(firestore);
-            batch.update(doc(firestore, `tenants/${tenantId}/appointments`, id), { cancellationFeeWaived: true, waivedBy: aut.id, waivedReason: res, waivedAt: new Date().toISOString() });
-            batch.update(doc(firestore, `tenants/${tenantId}/clients`, apt.clientId), { outstandingBalance: increment(-(apt.cancellationFeeApplied || 0)) });
-            batch.commit().then(() => toast({ title: "Fee Absorbed" }));
-          }}
-        />
-      </DebugErrorBoundary>
+      {!isMobile && <DebugErrorBoundary>{visitDetails(false)}</DebugErrorBoundary>}
 
       <ResolveIssueSheet
         open={!!resolveFor}
