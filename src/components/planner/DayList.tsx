@@ -46,17 +46,21 @@ export function DayList({ date, appointments, clients, services, staff, provider
       providerName={prov?.name} showProvider={everyone} client={client} tenant={tenant} forms={forms} onOpen={onOpen} />;
   };
   const extra = (r: any, i: number) => {
-    const x = r.x; const block = x.itemType === 'block'; const who = x.staffId ? staff.find((s) => s.id === x.staffId)?.name : '';
+    // Blocked time (a lease or renter hold, or a block on the calendar) is grey and says nobody can book it; an event is
+    // blue with what kind it is and where (canvas PL-08).
+    const x = r.x; const block = x.itemType === 'block' || x.type === 'blocked'; const who = x.staffId ? staff.find((s) => s.id === x.staffId)?.name : '';
     const inner = <>
       <span className="w-[58px] shrink-0 text-[14px] font-semibold tabular-nums">{format(r.at, 'h:mm')}</span>
-      <span className="w-1 shrink-0 self-stretch rounded-full" style={{ background: block ? 'var(--line, #ececee)' : 'var(--accent)' }} />
+      <span className="w-1 shrink-0 self-stretch rounded-full" style={{ background: block ? 'var(--line, #ececee)' : 'var(--info-ink, #3d5a99)' }} />
       <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-        <span className="truncate text-[15px] font-semibold">{block ? x.label || x.reason || 'Blocked' : x.title || x.name || 'Event'}</span>
-        <span className="truncate text-[13px]" style={plannerMuted}>{block ? `Not bookable${who ? `, ${first(who)}` : ''}` : `Event${x.type ? `, ${String(x.type).replace(/_/g, ' ')}` : ''}`}</span>
+        <span className="truncate text-[15px] font-semibold">{block ? x.label || x.title || x.reason || 'Blocked' : x.title || x.name || 'Event'}</span>
+        <span className="truncate text-[13px]" style={block && x.status === 'pending' ? { color: 'var(--warn, #b45309)' } : plannerMuted}>{block ? (x.status === 'pending' ? 'Waiting for a yes' : `Nobody can book this${who ? `, ${first(who)}` : ''}`) : [x.type === 'personal' ? 'Personal' : x.type === 'business' ? 'Business event' : 'Event', x.location].filter(Boolean).join(', ')}</span>
       </span></>;
     const cls = 'flex min-h-[58px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left'; const st = i ? { borderTop: '1px solid var(--line, #ececee)' } : undefined;
-    return block || !onOpenExtra ? <div key={`x-${x.id}`} className={cls} style={st}>{inner}</div>
-      : <button key={`x-${x.id}`} type="button" onClick={() => onOpenExtra(x)} className={cls} style={st}>{inner}</button>;
+    // A lease or renter hold isn't the planner's to change; a block put on the calendar opens like an event.
+    const inert = x.itemType === 'block' || !onOpenExtra;
+    return inert ? <div key={`x-${x.id}`} className={cls} style={st}>{inner}</div>
+      : <button key={`x-${x.id}`} type="button" onClick={() => onOpenExtra!(x)} className={cls} style={st}>{inner}</button>;
   };
   const gap = (r: any) => {
     const end = new Date(r.at.getTime() + r.minutes * 60000);

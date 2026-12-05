@@ -79,6 +79,18 @@ export async function decideRequest(db: any, tenantId: string, me: RequestActor,
     if (!a.exists || !c.exists || (a.data() as any).staffId !== r.staffId || (c.data() as any).staffId !== r.swapWithStaffId) return { ok: false, error: 'One of these shifts has changed since the request was made. Please ask them to request the swap again.' };
     b.update(a.ref, { staffId: r.swapWithStaffId, swappedAt: now, swapRequestId: requestId }); b.update(c.ref, { staffId: r.staffId, swappedAt: now, swapRequestId: requestId });
   }
+  // A request to block time (lib/block-submit, when the business asks for a yes): approving it puts the block on their
+  // calendar, as they asked for it, with its reason and its place in a series.
+  if (r.type === 'calendar_block' && approve) {
+    const start = String(r.startTime || ''); const end = String(r.endTime || '');
+    if (!start || !end || isNaN(Date.parse(start)) || isNaN(Date.parse(end)) || Date.parse(end) <= Date.parse(start) || !r.staffId) return { ok: false, error: 'This request is missing its time. Ask them to send it again.' };
+    const e = db.collection(`${T}/events`).doc();
+    const keep = ['blockReason', 'seriesId', 'seriesIndex', 'seriesCount', 'seriesTitle', 'rowLabel'].filter((k) => r[k] != null && r[k] !== '');
+    b.set(e, { id: e.id, tenantId, title: String(r.title || 'Blocked').slice(0, 120), type: 'blocked', blockType: String(r.blockType || 'personal'),
+      startTime: start, endTime: end, allDay: !!r.allDay, notes: String(r.reason || '').slice(0, 300), location: '', checklist: [],
+      staffIds: [String(r.staffId)], source: 'block_request_approved', requestId, createdAt: now, createdBy: r.requestedBy || null, approvedBy: me.staffId,
+      ...Object.fromEntries(keep.map((k) => [k, r[k]])) });
+  }
   b.update(ref, { status: approve ? 'approved' : 'denied', approvedBy: me.staffId, approvedByName: me.name, resolvedAt: now, managerNote: msgNote || null,
     // (Approved from Today: the clients booked that day are sent their choices next, and Today keeps an eye on it until
     // that's done: api/appointments/disruption moves it to 'sending', then 'done'.)
@@ -91,7 +103,7 @@ export async function decideRequest(db: any, tenantId: string, me: RequestActor,
       const clash = await dayOffClears(db, T, b, r.staffId, String(r.date || '').slice(0, 10), requestId, now);
       if (clash.visits && !o.clientsHandled) for (const m of await managers(db, T)) note(db, b, T, m, 'day_off_approved', `Action needed: ${who} has ${clash.visits} visit${clash.visits === 1 ? '' : 's'} booked on ${day(r.date)}, which is an approved day off. Please move ${clash.visits === 1 ? 'it' : 'them'} to another team member or another day.`, '/planner', now); }
   }
-  const what = r.type === 'swap' ? 'shift swap' : r.type === 'day_off' ? 'day off' : 'request';
+  const what = r.type === 'swap' ? 'shift swap' : r.type === 'day_off' ? 'day off' : r.type === 'calendar_block' ? 'request to block time' : 'request';
   for (const uid of [r.staffId, ...(r.type === 'swap' ? [r.swapWithStaffId] : [])].filter(Boolean)) note(db, b, T, uid, approve ? 'request_approved' : 'request_denied', `Your ${what} for ${day(r.date)} has been ${approve ? 'approved' : 'declined'}.${msgNote ? ` Note: ${msgNote}` : ''}`, 'schedule', now);
   await b.commit();
   return { ok: true, message: approve ? 'Approved.' : 'Not approved.' };

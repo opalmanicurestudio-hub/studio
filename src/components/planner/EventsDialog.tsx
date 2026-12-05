@@ -11,6 +11,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { NewTabs } from '@/components/planner/NewTabs';
+import { BLOCK_REASONS, blockReasonLabel, type BlockReason } from '@/lib/block-reasons';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet';
@@ -47,20 +48,20 @@ const nice = (d: Date) => format(d, 'EEE, MMM d');
 const clock = (d: Date) => format(d, 'h:mm a');
 
 // ── Shared pieces, in the app's current look ─────────────────────────────────
-const fieldCls = 'h-11 w-full rounded-xl border border-[#ececee] bg-white px-3 text-[15px] text-[#16171a] outline-none focus:border-[#16171a]';
+const fieldCls = 'h-11 w-full rounded-xl border border-[var(--line,#ececee)] bg-[var(--surface,#fff)] px-3 text-[15px] text-[var(--ink,#16171a)] outline-none focus:border-[var(--ink,#16171a)]';
 const Field = ({ label, hint, children, htmlFor }: { label: string; hint?: string; children: React.ReactNode; htmlFor?: string }) => (
   <div className="space-y-1.5">
-    <label htmlFor={htmlFor} className="block text-[13px] font-medium text-[#16171a]">{label}</label>
+    <label htmlFor={htmlFor} className="block text-[13px] font-medium text-[var(--ink,#16171a)]">{label}</label>
     {children}
-    {hint && <p className="text-[12px] leading-snug text-[#6d7075]">{hint}</p>}
+    {hint && <p className="text-[12px] leading-snug text-[var(--muted,#6d7075)]">{hint}</p>}
   </div>
 );
 function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: [T, string][]; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="grid gap-1 rounded-xl bg-[#f5f5f7] p-1" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+    <div role="radiogroup" aria-label={label} className="grid gap-1 rounded-xl bg-[var(--soft,#f5f5f7)] p-1" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
       {options.map(([v, l]) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
-          className={cn('h-11 rounded-full px-2 text-[14px] font-medium transition-colors', value === v ? 'bg-white text-[#16171a]' : 'text-[#6d7075] hover:text-[#16171a]')}>
+          className={cn('h-11 rounded-full px-2 text-[14px] font-medium transition-colors', value === v ? 'bg-[var(--surface,#fff)] text-[var(--ink,#16171a)]' : 'text-[var(--muted,#6d7075)] hover:text-[var(--ink,#16171a)]')}>
           {l}
         </button>
       ))}
@@ -70,11 +71,11 @@ function Segmented<T extends string>({ value, onChange, options, label }: { valu
 const Toggle = ({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) => (
   <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left">
     <span>
-      <span className="block text-[14px] font-medium text-[#16171a]">{label}</span>
-      {hint && <span className="block text-[12px] text-[#6d7075]">{hint}</span>}
+      <span className="block text-[14px] font-medium text-[var(--ink,#16171a)]">{label}</span>
+      {hint && <span className="block text-[12px] text-[var(--muted,#6d7075)]">{hint}</span>}
     </span>
-    <span className={cn('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-[#16171a]' : 'bg-[#d9d9de]')}>
-      <span className={cn('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all', checked ? 'left-[18px]' : 'left-0.5')} />
+    <span className={cn('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-[var(--ink,#16171a)]' : 'bg-[var(--toggle-off,#d9d9de)]')}>
+      <span className={cn('absolute top-0.5 h-5 w-5 rounded-full bg-[var(--paper,#fff)] shadow transition-all', checked ? 'left-[18px]' : 'left-0.5')} />
     </span>
   </button>
 );
@@ -88,7 +89,7 @@ function WhoPicker({ staff, value, onChange, canPickOthers, meId }: { staff: Sta
   // Someone who can't plan others' time adds events for themselves only (never one on everyone's calendar).
   if (!canPickOthers) {
     const me = staff.find((s) => s.id === meId);
-    return me ? <Field label="Who it’s for"><p className="text-[14px] text-[#16171a]">{me.name || 'You'}</p></Field> : null;
+    return me ? <Field label="Who it’s for"><p className="text-[14px] text-[var(--ink,#16171a)]">{me.name || 'You'}</p></Field> : null;
   }
   const people = staff;
   if (!people.length) return null;
@@ -101,7 +102,7 @@ function WhoPicker({ staff, value, onChange, canPickOthers, meId }: { staff: Sta
           return (
             <button key={s.id} type="button" aria-pressed={on} onClick={() => toggle(s.id)}
               className={cn('inline-flex h-11 items-center gap-2 rounded-full border px-4 text-[14px] font-medium transition-colors',
-                on ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#ececee] bg-white text-[#16171a] hover:bg-[#f5f5f7]')}>
+                on ? 'border-[var(--ink,#16171a)] bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'border-[var(--line,#ececee)] bg-[var(--surface,#fff)] text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]')}>
               {on && <Check className="h-4 w-4" />}{s.name || 'Team member'}
             </button>
           );
@@ -117,24 +118,24 @@ function Checklist({ items, onChange, done, disabled }: { items: EventChecklistI
   return (
     <Field label="Checklist" hint={items.length ? undefined : 'Things to bring or do. Optional.'}>
       {items.length > 0 && (
-        <ul className="divide-y divide-[#ececee] rounded-xl border border-[#ececee]">
+        <ul className="divide-y divide-[var(--line,#ececee)] rounded-xl border border-[var(--line,#ececee)]">
           {items.map((it) => (
             <li key={it.id} className="flex min-h-[44px] items-center gap-3 px-3">
               {done && (
                 <button type="button" role="checkbox" disabled={disabled} aria-checked={it.completed} aria-label={`Done: ${it.text}`} onClick={() => onChange(items.map((x) => (x.id === it.id ? { ...x, completed: !x.completed } : x)))}
-                  className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded border', it.completed ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#c9c9cf]')}>
+                  className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded border', it.completed ? 'border-[var(--ink,#16171a)] bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'border-[var(--toggle-off,#c9c9cf)]')}>
                   {it.completed && <Check className="h-3.5 w-3.5" />}
                 </button>
               )}
-              <span className={cn('flex-1 text-[14px] text-[#16171a]', it.completed && 'text-[#6d7075] line-through')}>{it.text}</span>
-              {!disabled && <button type="button" aria-label={`Remove ${it.text}`} onClick={() => onChange(items.filter((x) => x.id !== it.id))} className="flex h-11 w-11 items-center justify-center text-[#6d7075] hover:text-[#16171a]"><X className="h-4 w-4" /></button>}
+              <span className={cn('flex-1 text-[14px] text-[var(--ink,#16171a)]', it.completed && 'text-[var(--muted,#6d7075)] line-through')}>{it.text}</span>
+              {!disabled && <button type="button" aria-label={`Remove ${it.text}`} onClick={() => onChange(items.filter((x) => x.id !== it.id))} className="flex h-11 w-11 items-center justify-center text-[var(--muted,#6d7075)] hover:text-[var(--ink,#16171a)]"><X className="h-4 w-4" /></button>}
             </li>
           ))}
         </ul>
       )}
       {!disabled && <div className="flex gap-2">
         <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} placeholder="Add an item" className={fieldCls} />
-        <button type="button" onClick={add} aria-label="Add item" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#ececee] text-[#16171a] hover:bg-[#f5f5f7]"><Plus className="h-4 w-4" /></button>
+        <button type="button" onClick={add} aria-label="Add item" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--line,#ececee)] text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]"><Plus className="h-4 w-4" /></button>
       </div>}
     </Field>
   );
@@ -154,9 +155,13 @@ export type NewEventsInput = {
   how: 'once' | 'repeat' | 'dates';
   /** The words each row added after the name ("vs Tigers"), by occurrence, so a later rename keeps them. */
   rowLabels: string[];
+  /** Why the time is blocked (canvas PL-08): break, lunch, errand, time off, closed, other. Its name when none is typed. */
+  reason?: BlockReason;
 };
 
-export type EventPreset = { type?: 'personal' | 'business' | 'blocked'; date?: Date; time?: string; duration?: number; staffIds?: string[]; allDay?: boolean };
+export { BLOCK_REASONS, blockReasonLabel, type BlockReason };
+
+export type EventPreset = { type?: 'personal' | 'business' | 'blocked'; date?: Date; time?: string; duration?: number; staffIds?: string[]; allDay?: boolean; reason?: BlockReason };
 
 const WEEKDAYS: [number, string, string][] = [[0, 'S', 'Sunday'], [1, 'M', 'Monday'], [2, 'T', 'Tuesday'], [3, 'W', 'Wednesday'], [4, 'T', 'Thursday'], [5, 'F', 'Friday'], [6, 'S', 'Saturday']];
 
@@ -183,6 +188,7 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
 
   const canPickOthers = can('schedule.manage');
   const [title, setTitle] = useState('');
+  const [reason, setReason] = useState<BlockReason | ''>(preset?.reason || '');
   const [type, setType] = useState<'personal' | 'business' | 'blocked'>(preset?.type || 'business');
   const [staffIds, setStaffIds] = useState<string[]>(() => (preset?.staffIds?.length ? preset.staffIds : !canPickOthers && user ? [user.uid] : []));
   const [how, setHow] = useState<'once' | 'repeat' | 'dates'>('once');
@@ -216,14 +222,17 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
 
   const repeatRows = useMemo<ScheduleRow[]>(() => (how === 'repeat' ? repeatDates({ from: date, until, weekdays, everyWeeks: Number(everyWeeks) }).map((d) => ({ date: d, start: null, end: null, label: '' })) : []), [how, date, until, weekdays, everyWeeks]);
   const sourceRows: ScheduleRow[] = how === 'once' ? [{ date, start: null, end: null, label: '' }] : how === 'repeat' ? repeatRows : rows;
-  const all = useMemo(() => occurrencesFrom(sourceRows, { title, defaultStart: start, minutes, location, allDay }), [sourceRows, title, start, minutes, location, allDay]);
+  // A block is named by what's typed, or else by its reason ("Lunch"), which is what the calendar shows.
+  // A block can be named by its reason alone ("Lunch"); "Other" needs a few words.
+  const name = type === 'blocked' ? (title.trim() || (reason && reason !== 'other' ? blockReasonLabel(reason) : '')) : title.trim();
+  const all = useMemo(() => occurrencesFrom(sourceRows, { title: name, defaultStart: start, minutes, location, allDay }), [sourceRows, name, start, minutes, location, allDay]);
   const keyOf = (o: Occurrence) => `${o.startTime.getTime()}|${o.label}`;   // not the name, which may still be typed
   const clashOf = (o: Occurrence) => booked.find((b) => (staffIds.length === 0 || b.who.length === 0 || b.who.some((w) => staffIds.includes(w)))
     && areIntervalsOverlapping({ start: o.startTime, end: o.endTime }, { start: b.start, end: b.end }, { inclusive: false }));
   const chosen = all.map((o, i) => ({ o, i })).filter(({ o }) => !left.has(keyOf(o)));
   const pastCount = chosen.filter(({ o }) => o.endTime.getTime() < Date.now()).length;
   const badRow = how === 'dates' && rows.some((r) => !r.date || (!!r.start && !!r.end && minutesBetween(r.start, r.end) <= 0));
-  const ready = !!title.trim() && chosen.length > 0 && !badRow && (allDay || minutesBetween(start, end) > 0 || (how === 'dates' && rows.every((r) => !!r.start)));
+  const ready = !!name && chosen.length > 0 && !badRow && (allDay || minutesBetween(start, end) > 0 || (how === 'dates' && rows.every((r) => !!r.start)));
 
   useEffect(() => { setLeft(new Set()); }, [how]);
   useEffect(() => { onSummary?.({ count: chosen.length, ready }); }, [chosen.length, ready, onSummary]);
@@ -268,16 +277,23 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
     setTried(true);
     if (!ready) return;
     onConfirm({
-      title: title.trim().slice(0, 120), type, staffIds, notes: notes.slice(0, 2000), location: location.trim().slice(0, 200), checklist, allDay,
+      title: name.slice(0, 120), type, staffIds, notes: notes.slice(0, 2000), location: location.trim().slice(0, 200), checklist, allDay,
       occurrences: chosen.map(({ o }) => o), how, rowLabels: chosen.map(({ o }) => o.label || ''),
+      ...(type === 'blocked' && reason ? { reason } : {}),
     });
   };
 
   return (
     <form id="add-event-form" onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-6 text-left">
-      <Field label="Name" htmlFor="add-title">
-        <input id="add-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Soccer, staff meeting, school pickup" className={cn(fieldCls, tried && !title.trim() && 'border-[#b45309]')} />
-        {tried && !title.trim() && <p className="text-[12px] text-[#b45309]">Give it a name.</p>}
+      {type === 'blocked' && <Field label="Why" hint={reason === 'closed' ? 'The business is closed: leave Who it’s for empty to block everyone.' : undefined}>
+        <div role="radiogroup" aria-label="Why" className="flex flex-wrap gap-2">
+          {BLOCK_REASONS.filter(([k]) => k !== 'closed' || canPickOthers).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={reason === k} onClick={() => { setReason(k); if (k === 'closed' && canPickOthers) setStaffIds([]); }}
+            className={cn('min-h-11 rounded-full px-4 text-[14.5px] font-semibold', reason === k ? 'bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]')}>{l}</button>)}
+        </div>
+      </Field>}
+      <Field label={type === 'blocked' ? (reason === 'other' ? 'What for' : 'What for (optional)') : 'Name'} htmlFor="add-title">
+        <input id="add-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={type === 'blocked' ? 'Dentist, a school play' : 'Soccer, staff meeting, school pickup'} className={cn(fieldCls, tried && !name && 'border-[var(--warn,#b45309)]')} />
+        {tried && !name && <p className="text-[12px] text-[var(--warn,#b45309)]">{type === 'blocked' ? (reason === 'other' ? 'Say what it’s for.' : 'Pick why, or say what it’s for.') : 'Give it a name.'}</p>}
       </Field>
 
       {kind !== 'block' && <Field label="Kind" hint={KIND_HINT[type]}>
@@ -299,7 +315,7 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
                 const on = weekdays.includes(n);
                 return (
                   <button key={n} type="button" aria-pressed={on} aria-label={long} onClick={() => setWeekdays(on ? weekdays.filter((x) => x !== n) : [...weekdays, n].sort())}
-                    className={cn('h-11 w-11 rounded-full border text-[14px] font-medium transition-colors', on ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#ececee] bg-white text-[#16171a] hover:bg-[#f5f5f7]')}>
+                    className={cn('h-11 w-11 rounded-full border text-[14px] font-medium transition-colors', on ? 'border-[var(--ink,#16171a)] bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'border-[var(--line,#ececee)] bg-[var(--surface,#fff)] text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]')}>
                     {short}
                   </button>
                 );
@@ -327,10 +343,10 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
           {!allDay && (
             <div className="grid grid-cols-2 gap-3">
               <Field label={how === 'dates' ? 'Starts, when a date has no time' : 'Starts'} htmlFor="ev-start"><input id="ev-start" type="time" value={start} onChange={(e) => setStartKeep(e.target.value)} className={fieldCls} /></Field>
-              <Field label="Ends" htmlFor="ev-end"><input id="ev-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} className={cn(fieldCls, minutesBetween(start, end) <= 0 && 'border-[#b45309]')} /></Field>
+              <Field label="Ends" htmlFor="ev-end"><input id="ev-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} className={cn(fieldCls, minutesBetween(start, end) <= 0 && 'border-[var(--warn,#b45309)]')} /></Field>
             </div>
           )}
-          {!allDay && minutesBetween(start, end) <= 0 && <p className="text-[12px] text-[#b45309]">The end is before the start.</p>}
+          {!allDay && minutesBetween(start, end) <= 0 && <p className="text-[12px] text-[var(--warn,#b45309)]">The end is before the start.</p>}
         </>
         )}
       </div>
@@ -338,39 +354,39 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
       {how === 'dates' && (
         <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => setPasteOpen((v) => !v)} className={cn('inline-flex h-11 items-center rounded-full border px-4 text-[14px] font-medium', pasteOpen ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#ececee] text-[#16171a] hover:bg-[#f5f5f7]')}>Paste a schedule</button>
-            <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-11 items-center rounded-full border border-[#ececee] px-4 text-[14px] font-medium text-[#16171a] hover:bg-[#f5f5f7]">Import a calendar file</button>
-            <button type="button" onClick={addOneRow} className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[#ececee] px-4 text-[14px] font-medium text-[#16171a] hover:bg-[#f5f5f7]"><Plus className="h-4 w-4" />Add a date</button>
+            <button type="button" onClick={() => setPasteOpen((v) => !v)} className={cn('inline-flex h-11 items-center rounded-full border px-4 text-[14px] font-medium', pasteOpen ? 'border-[var(--ink,#16171a)] bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'border-[var(--line,#ececee)] text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]')}>Paste a schedule</button>
+            <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-11 items-center rounded-full border border-[var(--line,#ececee)] px-4 text-[14px] font-medium text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]">Import a calendar file</button>
+            <button type="button" onClick={addOneRow} className="inline-flex h-11 items-center gap-1.5 rounded-full border border-[var(--line,#ececee)] px-4 text-[14px] font-medium text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]"><Plus className="h-4 w-4" />Add a date</button>
             <input ref={fileRef} type="file" accept=".ics,text/calendar,.txt,.csv,text/plain" className="hidden" onChange={(e) => void readFile(e.target.files?.[0])} />
           </div>
           {pasteOpen && (
             <div className="space-y-2">
               <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={6} aria-label="Pasted schedule"
                 placeholder={'One event a line, copied from the team’s schedule, an email or a website:\nSat Nov 14  9:00 AM  vs Tigers, Field 3\nTue 11/17  5:30-7 pm  Practice'}
-                className="w-full rounded-xl border border-[#ececee] bg-white px-3 py-2.5 text-[14px] text-[#16171a] outline-none focus:border-[#16171a]" />
-              <button type="button" onClick={readPasted} disabled={!pasted.trim()} className="h-11 rounded-full bg-[#16171a] px-5 text-[14px] font-medium text-white disabled:opacity-40">Read the dates</button>
+                className="w-full rounded-xl border border-[var(--line,#ececee)] bg-[var(--surface,#fff)] px-3 py-2.5 text-[14px] text-[var(--ink,#16171a)] outline-none focus:border-[var(--ink,#16171a)]" />
+              <button type="button" onClick={readPasted} disabled={!pasted.trim()} className="h-11 rounded-full bg-[var(--ink,#16171a)] px-5 text-[14px] font-medium text-[var(--paper,#fff)] disabled:opacity-40">Read the dates</button>
             </div>
           )}
-          {readNote && <p className="text-[13px] leading-snug text-[#6d7075]">{readNote}</p>}
+          {readNote && <p className="text-[13px] leading-snug text-[var(--muted,#6d7075)]">{readNote}</p>}
           {rows.length > 0 ? (
-            <ul className="divide-y divide-[#ececee] rounded-xl border border-[#ececee]">
+            <ul className="divide-y divide-[var(--line,#ececee)] rounded-xl border border-[var(--line,#ececee)]">
               {rows.map((r, i) => (
                 <li key={i} className="grid grid-cols-[1fr_auto] gap-2 p-2.5">
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_132px_132px]">
                     <input type="date" aria-label="Date" value={r.date} onChange={(e) => setRow(i, { date: e.target.value })} className={cn(fieldCls, 'col-span-2 sm:col-span-1')} />
-                    <input type="time" aria-label="Starts" value={r.start || ''} onChange={(e) => setRow(i, { start: e.target.value || null, end: r.end && e.target.value && minutesBetween(e.target.value, r.end) <= 0 ? null : r.end })} className={cn(fieldCls, r.guessed && 'border-[#b45309]')} />
+                    <input type="time" aria-label="Starts" value={r.start || ''} onChange={(e) => setRow(i, { start: e.target.value || null, end: r.end && e.target.value && minutesBetween(e.target.value, r.end) <= 0 ? null : r.end })} className={cn(fieldCls, r.guessed && 'border-[var(--warn,#b45309)]')} />
                     <input type="time" aria-label="Ends" value={r.end || ''} onChange={(e) => setRow(i, { end: e.target.value || null })} className={fieldCls} />
                     <input aria-label="What it is" value={r.label} onChange={(e) => setRow(i, { label: e.target.value.slice(0, 80) })} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} placeholder="vs Tigers, at Field 3" className={cn(fieldCls, 'col-span-2 sm:col-span-3')} />
-                    {!r.date && <p className="col-span-2 text-[12px] text-[#b45309] sm:col-span-3">Pick a date, or remove this one.</p>}
-                    {!!r.start && !!r.end && minutesBetween(r.start, r.end) <= 0 && <p className="col-span-2 text-[12px] text-[#b45309] sm:col-span-3">It ends before it starts.</p>}
-                    {r.guessed && <p className="col-span-2 text-[12px] text-[#b45309] sm:col-span-3">No am or pm in the schedule. Check this time.</p>}
+                    {!r.date && <p className="col-span-2 text-[12px] text-[var(--warn,#b45309)] sm:col-span-3">Pick a date, or remove this one.</p>}
+                    {!!r.start && !!r.end && minutesBetween(r.start, r.end) <= 0 && <p className="col-span-2 text-[12px] text-[var(--warn,#b45309)] sm:col-span-3">It ends before it starts.</p>}
+                    {r.guessed && <p className="col-span-2 text-[12px] text-[var(--warn,#b45309)] sm:col-span-3">No am or pm in the schedule. Check this time.</p>}
                   </div>
-                  <button type="button" aria-label="Remove this date" onClick={() => setRows((cur) => cur.filter((_, j) => j !== i))} className="flex h-11 w-11 items-center justify-center self-start text-[#6d7075] hover:text-[#16171a]"><X className="h-4 w-4" /></button>
+                  <button type="button" aria-label="Remove this date" onClick={() => setRows((cur) => cur.filter((_, j) => j !== i))} className="flex h-11 w-11 items-center justify-center self-start text-[var(--muted,#6d7075)] hover:text-[var(--ink,#16171a)]"><X className="h-4 w-4" /></button>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="rounded-xl bg-[#f5f5f7] px-4 py-3 text-[13px] leading-relaxed text-[#6d7075]">Paste the dates from a team or school schedule, import the calendar file their app gives you, or add dates one at a time.</p>
+            <p className="rounded-xl bg-[var(--soft,#f5f5f7)] px-4 py-3 text-[13px] leading-relaxed text-[var(--muted,#6d7075)]">Paste the dates from a team or school schedule, import the calendar file their app gives you, or add dates one at a time.</p>
           )}
         </div>
       )}
@@ -380,40 +396,40 @@ const AddEventForm = ({ onConfirm, staff, preset, onSummary, kind, onWhere }: {
       {how !== 'once' && all.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-3">
-            <p className="text-[13px] font-medium text-[#16171a]">{chosen.length === all.length ? `${all.length} event${all.length === 1 ? '' : 's'} to add` : `${chosen.length} of ${all.length} events to add`}</p>
-            {all.length >= MAX_AT_ONCE && <p className="text-[12px] text-[#6d7075]">{MAX_AT_ONCE} at most at once</p>}
+            <p className="text-[13px] font-medium text-[var(--ink,#16171a)]">{chosen.length === all.length ? `${all.length} event${all.length === 1 ? '' : 's'} to add` : `${chosen.length} of ${all.length} events to add`}</p>
+            {all.length >= MAX_AT_ONCE && <p className="text-[12px] text-[var(--muted,#6d7075)]">{MAX_AT_ONCE} at most at once</p>}
           </div>
-          <ul className="max-h-[260px] divide-y divide-[#ececee] overflow-y-auto rounded-xl border border-[#ececee]">
+          <ul className="max-h-[260px] divide-y divide-[var(--line,#ececee)] overflow-y-auto rounded-xl border border-[var(--line,#ececee)]">
             {all.map((o, i) => {
               const out = left.has(keyOf(o)); const clash = clashOf(o);
               return (
                 <li key={`${keyOf(o)}-${i}`} className={cn('flex min-h-[44px] items-center gap-3 px-3 py-2', out && 'opacity-50')}>
                   <button type="button" role="checkbox" aria-checked={!out} aria-label={`Add ${o.title} on ${nice(o.startTime)}`}
                     onClick={() => setLeft((cur) => { const n = new Set(cur); const k = keyOf(o); if (n.has(k)) n.delete(k); else n.add(k); return n; })}
-                    className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded border', !out ? 'border-[#16171a] bg-[#16171a] text-white' : 'border-[#c9c9cf] bg-white')}>
+                    className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded border', !out ? 'border-[var(--ink,#16171a)] bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'border-[var(--toggle-off,#c9c9cf)] bg-[var(--surface,#fff)]')}>
                     {!out && <Check className="h-3.5 w-3.5" />}
                   </button>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px] text-[#16171a]">{nice(o.startTime)} · {o.allDay ? 'All day' : `${clock(o.startTime)} to ${clock(o.endTime)}`}</span>
-                    <span className="block truncate text-[12px] text-[#6d7075]">{o.title}{o.location ? ` · ${o.location}` : ''}</span>
-                    {clash && !out && <span className="block truncate text-[12px] text-[#b45309]">Overlaps {clash.what}</span>}
+                    <span className="block truncate text-[14px] text-[var(--ink,#16171a)]">{nice(o.startTime)} · {o.allDay ? 'All day' : `${clock(o.startTime)} to ${clock(o.endTime)}`}</span>
+                    <span className="block truncate text-[12px] text-[var(--muted,#6d7075)]">{o.title}{o.location ? ` · ${o.location}` : ''}</span>
+                    {clash && !out && <span className="block truncate text-[12px] text-[var(--warn,#b45309)]">Overlaps {clash.what}</span>}
                   </span>
                 </li>
               );
             })}
           </ul>
-          {pastCount > 0 && <p className="text-[12px] text-[#b45309]">{pastCount} of these {pastCount === 1 ? 'is' : 'are'} already over.</p>}
+          {pastCount > 0 && <p className="text-[12px] text-[var(--warn,#b45309)]">{pastCount} of these {pastCount === 1 ? 'is' : 'are'} already over.</p>}
         </div>
       )}
       {how === 'once' && all[0] && clashOf(all[0]) && (
-        <p className="rounded-xl bg-[#fdf3e7] px-4 py-3 text-[13px] text-[#b45309]">This overlaps {clashOf(all[0])!.what}.</p>
+        <p className="rounded-xl bg-[var(--warn-soft,#fff7ed)] px-4 py-3 text-[13px] text-[var(--warn,#b45309)]">This overlaps {clashOf(all[0])!.what}.</p>
       )}
 
       <Checklist items={checklist} onChange={setChecklist} />
       <Field label="Notes" htmlFor="ev-notes">
-        <textarea id="ev-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" className="w-full rounded-xl border border-[#ececee] bg-white px-3 py-2.5 text-[15px] text-[#16171a] outline-none focus:border-[#16171a]" />
+        <textarea id="ev-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" className="w-full rounded-xl border border-[var(--line,#ececee)] bg-[var(--surface,#fff)] px-3 py-2.5 text-[15px] text-[var(--ink,#16171a)] outline-none focus:border-[var(--ink,#16171a)]" />
       </Field>
-      {tried && !ready && title.trim() && <p className="text-[13px] text-[#b45309]">{badRow ? 'Check the dates and times marked above.' : chosen.length === 0 ? (how === 'dates' ? 'Add at least one date.' : how === 'repeat' ? 'Pick a weekday and a last date after the first.' : 'Pick a date.') : 'Check the times.'}</p>}
+      {tried && !ready && name && <p className="text-[13px] text-[var(--warn,#b45309)]">{badRow ? 'Check the dates and times marked above.' : chosen.length === 0 ? (how === 'dates' ? 'Add at least one date.' : how === 'repeat' ? 'Pick a weekday and a last date after the first.' : 'Pick a date.') : 'Check the times.'}</p>}
     </form>
   );
 };
@@ -489,10 +505,10 @@ const EditEventForm = ({ event, onConfirm, staff, laterCount, readOnly }: {
 
   return (
     <form id="edit-event-form" onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-6 text-left">
-      {locked && <p className="rounded-xl bg-[#f5f5f7] px-4 py-3 text-[13px] text-[#6d7075]">{readOnly || 'Changing the time of a block goes through a manager. You can still add notes.'}</p>}
+      {locked && <p className="rounded-xl bg-[var(--soft,#f5f5f7)] px-4 py-3 text-[13px] text-[var(--muted,#6d7075)]">{readOnly || 'Changing the time of a block goes through a manager. You can still add notes.'}</p>}
       <Field label="Name" htmlFor="edit-title">
         <input id="edit-title" value={title} onChange={(e) => setTitle(e.target.value)} disabled={locked} className={fieldCls} />
-        {rowLabel && <p className="text-[12px] text-[#6d7075]">Shown as “{title.trim() || '…'} · {rowLabel}”.</p>}
+        {rowLabel && <p className="text-[12px] text-[var(--muted,#6d7075)]">Shown as “{title.trim() || '…'} · {rowLabel}”.</p>}
       </Field>
       {!locked && (
         <Field label="Kind" hint={KIND_HINT[type]}>
@@ -511,16 +527,16 @@ const EditEventForm = ({ event, onConfirm, staff, laterCount, readOnly }: {
               <Field label="Ends" htmlFor="edit-end"><input id="edit-end" type="time" value={end} onChange={(e) => setEnd(e.target.value)} className={fieldCls} /></Field>
             </div>
           )}
-          {overnight && <p className="text-[12px] text-[#6d7075]">Ends the next day.</p>}
+          {overnight && <p className="text-[12px] text-[var(--muted,#6d7075)]">Ends the next day.</p>}
         </div>
       )}
       <Field label="Place" htmlFor="edit-place"><input id="edit-place" value={location} onChange={(e) => setLocation(e.target.value)} disabled={locked} placeholder="Optional" className={fieldCls} /></Field>
       <Checklist items={checklist} onChange={setChecklist} done disabled={!!readOnly} />
       <Field label="Notes" htmlFor="edit-notes">
-        <textarea id="edit-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!!readOnly} className="w-full rounded-xl border border-[#ececee] bg-white px-3 py-2.5 text-[15px] text-[#16171a] outline-none focus:border-[#16171a]" />
+        <textarea id="edit-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!!readOnly} className="w-full rounded-xl border border-[var(--line,#ececee)] bg-[var(--surface,#fff)] px-3 py-2.5 text-[15px] text-[var(--ink,#16171a)] outline-none focus:border-[var(--ink,#16171a)]" />
       </Field>
       {laterCount > 0 && !locked && (
-        <div className="rounded-xl border border-[#ececee] p-3">
+        <div className="rounded-xl border border-[var(--line,#ececee)] p-3">
           <Toggle checked={later} onChange={setLater} label={`Also change the ${laterCount} after this one`}
             hint="Each keeps its own date. Only what you changed here is changed on them." />
         </div>
@@ -536,25 +552,25 @@ function Shell({ open, onOpenChange, title, desc, children, footer }: { open: bo
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent side="bottom" className="cf-settings cf-legacy flex h-[95vh] flex-col overflow-hidden rounded-t-[20px] border-none bg-background p-0">
-          <SheetHeader className="flex-shrink-0 border-b border-[#ececee] px-5 py-4 text-left">
-            <SheetTitle className="text-[20px] font-semibold tracking-tight text-[#16171a]">{title}</SheetTitle>
-            <SheetDescription className="text-[13px] text-[#6d7075]">{desc}</SheetDescription>
+          <SheetHeader className="flex-shrink-0 border-b border-[var(--line,#ececee)] px-5 py-4 text-left">
+            <SheetTitle className="text-[20px] font-semibold tracking-tight text-[var(--ink,#16171a)]">{title}</SheetTitle>
+            <SheetDescription className="text-[13px] text-[var(--muted,#6d7075)]">{desc}</SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
-          <SheetFooter className="flex-shrink-0 border-t border-[#ececee] bg-white px-5 py-3">{footer}</SheetFooter>
+          <SheetFooter className="flex-shrink-0 border-t border-[var(--line,#ececee)] bg-[var(--surface,#fff)] px-5 py-3">{footer}</SheetFooter>
         </SheetContent>
       </Sheet>
     );
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="cf-settings cf-legacy flex max-h-[90vh] flex-col gap-0 overflow-hidden rounded-2xl border border-[#ececee] bg-background p-0 sm:max-w-xl">
-        <DialogHeader className="flex-shrink-0 border-b border-[#ececee] px-6 py-5 text-left">
-          <DialogTitle className="text-[20px] font-semibold tracking-tight text-[#16171a]">{title}</DialogTitle>
-          <DialogDescription className="text-[13px] text-[#6d7075]">{desc}</DialogDescription>
+      <DialogContent className="cf-settings cf-legacy flex max-h-[90vh] flex-col gap-0 overflow-hidden rounded-2xl border border-[var(--line,#ececee)] bg-background p-0 sm:max-w-xl">
+        <DialogHeader className="flex-shrink-0 border-b border-[var(--line,#ececee)] px-6 py-5 text-left">
+          <DialogTitle className="text-[20px] font-semibold tracking-tight text-[var(--ink,#16171a)]">{title}</DialogTitle>
+          <DialogDescription className="text-[13px] text-[var(--muted,#6d7075)]">{desc}</DialogDescription>
         </DialogHeader>
         <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
-        <DialogFooter className="flex-shrink-0 border-t border-[#ececee] px-6 py-4">{footer}</DialogFooter>
+        <DialogFooter className="flex-shrink-0 border-t border-[var(--line,#ececee)] px-6 py-4">{footer}</DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -587,8 +603,8 @@ export const AddEventDialog = ({ open, onOpenChange, onConfirm, staff, preset, o
       desc={blocking ? 'Nobody can book this time.' : 'One event, or a whole schedule at once.'}
       footer={(
         <div className="flex w-full gap-3">
-          <button type="button" onClick={() => onOpenChange(false)} className="h-11 flex-1 rounded-full border border-[#ececee] px-5 text-[14px] font-medium text-[#16171a] hover:bg-[#f5f5f7]">Cancel</button>
-          <button type="submit" form="add-event-form" disabled={saving} className="h-11 flex-[2] rounded-full bg-[#16171a] px-5 text-[14px] font-medium text-white disabled:opacity-40">
+          <button type="button" onClick={() => onOpenChange(false)} className="h-11 flex-1 rounded-full border border-[var(--line,#ececee)] px-5 text-[14px] font-medium text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]">Cancel</button>
+          <button type="submit" form="add-event-form" disabled={saving} className="h-11 flex-[2] rounded-full bg-[var(--ink,#16171a)] px-5 text-[14px] font-medium text-[var(--paper,#fff)] disabled:opacity-40">
             {saving ? 'Adding…' : blocking ? (summary.count > 1 ? `Block ${summary.count} dates` : 'Block this time') : summary.count > 1 ? `Add ${summary.count} events` : 'Add event'}
           </button>
         </div>
@@ -629,14 +645,14 @@ export const EditEventDialog = ({ open, onOpenChange, event, onConfirm, onDelete
       footer={asking ? (
         <div className="flex w-full flex-col gap-2">
           <button type="button" disabled={busy} onClick={() => void del('one')} className="h-11 w-full shrink-0 rounded-full bg-[#b42318] px-5 text-[14px] font-medium text-white disabled:opacity-40">{delLater > 0 ? 'Delete this one' : 'Delete it'}</button>
-          {delLater > 0 && <button type="button" disabled={busy} onClick={() => void del('later')} className="h-11 w-full shrink-0 rounded-full border border-[#b42318] px-5 text-[14px] font-medium text-[#b42318] disabled:opacity-40">Delete this and the {delLater} after</button>}
-          <button type="button" onClick={() => setAsking(false)} className="h-11 w-full shrink-0 rounded-full border border-[#ececee] px-5 text-[14px] font-medium text-[#16171a]">Keep it</button>
+          {delLater > 0 && <button type="button" disabled={busy} onClick={() => void del('later')} className="h-11 w-full shrink-0 rounded-full border border-[var(--danger,#b42318)] px-5 text-[14px] font-medium text-[var(--danger,#b42318)] disabled:opacity-40">Delete this and the {delLater} after</button>}
+          <button type="button" onClick={() => setAsking(false)} className="h-11 w-full shrink-0 rounded-full border border-[var(--line,#ececee)] px-5 text-[14px] font-medium text-[var(--ink,#16171a)]">Keep it</button>
         </div>
       ) : (
         <div className="flex w-full gap-3">
-          {onDelete && <button type="button" onClick={() => setAsking(true)} className="h-11 rounded-full border border-[#ececee] px-5 text-[14px] font-medium text-[#b42318] hover:bg-[#f5f5f7]">Delete</button>}
-          <button type="button" onClick={() => onOpenChange(false)} className="ml-auto h-11 rounded-full border border-[#ececee] px-5 text-[14px] font-medium text-[#16171a] hover:bg-[#f5f5f7]">{readOnly ? 'Close' : 'Cancel'}</button>
-          {!readOnly && <button type="submit" form="edit-event-form" disabled={busy} className="h-11 rounded-full bg-[#16171a] px-6 text-[14px] font-medium text-white disabled:opacity-40">{busy ? 'Saving…' : 'Save'}</button>}
+          {onDelete && <button type="button" onClick={() => setAsking(true)} className="h-11 rounded-full border border-[var(--line,#ececee)] px-5 text-[14px] font-medium text-[var(--danger,#b42318)] hover:bg-[var(--soft,#f5f5f7)]">Delete</button>}
+          <button type="button" onClick={() => onOpenChange(false)} className="ml-auto h-11 rounded-full border border-[var(--line,#ececee)] px-5 text-[14px] font-medium text-[var(--ink,#16171a)] hover:bg-[var(--soft,#f5f5f7)]">{readOnly ? 'Close' : 'Cancel'}</button>
+          {!readOnly && <button type="submit" form="edit-event-form" disabled={busy} className="h-11 rounded-full bg-[var(--ink,#16171a)] px-6 text-[14px] font-medium text-[var(--paper,#fff)] disabled:opacity-40">{busy ? 'Saving…' : 'Save'}</button>}
         </div>
       )}>
       {open && <EditEventForm key={event.id} event={event} staff={staff} laterCount={laterCount} readOnly={readOnly} onConfirm={(r) => void save(r)} />}

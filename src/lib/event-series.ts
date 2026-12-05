@@ -32,6 +32,7 @@ export function eventDocs(input: NewEventsInput, ctx: { tenantId: string; ids: s
     staffIds: input.staffIds || [],
     createdAt: ctx.nowIso,
     createdBy: ctx.by || null,
+    ...(input.type === 'blocked' && input.reason ? { blockReason: input.reason } : {}),
     ...(many ? { seriesId: ctx.seriesId, seriesIndex: i + 1, seriesCount: input.occurrences.length, seriesTitle: input.title, rowLabel: input.rowLabels[i] || '' } : {}),
   }));
 }
@@ -67,6 +68,7 @@ export async function saveNewEvents(firestore: Firestore, tenantId: string, inpu
         policy: ctx.policy || null, events: seen, staff: ctx.staff || [], ownerUid: ctx.ownerUid || null,
         quiet: many,
         extra: {
+          ...(input.reason ? { blockReason: input.reason } : {}),
           ...(o.location ? { location: o.location } : {}),
           ...((input.checklist || []).length ? { checklist: input.checklist.map((c, j) => ({ ...c, id: `${c.id || 'cl'}-${i}-${j}`, completed: false })) } : {}),
           ...(many ? { seriesId, seriesIndex: i + 1, seriesCount: input.occurrences.length, seriesTitle: input.title, rowLabel: input.rowLabels[i] || '' } : {}),
@@ -84,7 +86,7 @@ export async function saveNewEvents(firestore: Firestore, tenantId: string, inpu
       await notifyStaff(firestore, tenantId, managerIds(ctx.staff || [], ctx.by, ctx.ownerUid).map((id) => ({
         userId: id,
         type: 'appointment_issue_raised' as const,
-        message: requested > 0 ? `${who} asked to block time on ${requested} date${requested === 1 ? '' : 's'} — ${input.title}.` : `${who} blocked time on ${added} dates — ${input.title}.`,
+        message: requested > 0 ? `${who} asked to block time on ${requested} date${requested === 1 ? '' : 's'}: ${input.title}.` : `${who} blocked time on ${added} dates: ${input.title}.`,
         link: requested > 0 ? '/schedule/requests' : '/planner',
       })));
     }

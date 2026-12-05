@@ -95,7 +95,8 @@ export async function submitCalendarBlock(
         type: 'calendar_block',
         blockType: String(input.blockType),
         title: input.title.trim().slice(0, 120),
-        date: input.startTime.toISOString().slice(0, 10),
+        // The day it's on where they are (an evening block in UTC would read as the next day).
+        date: `${input.startTime.getFullYear()}-${String(input.startTime.getMonth() + 1).padStart(2, '0')}-${String(input.startTime.getDate()).padStart(2, '0')}`,
         startTime: input.startTime.toISOString(),
         endTime: input.endTime.toISOString(),
         allDay: !!input.allDay,

@@ -49,6 +49,7 @@ const TYPE_META: Record<string, { label: string; icon: any; color: string; bg: s
   day_off:       { label: 'Day Off Request',   icon: Calendar, color: 'text-blue-600',   bg: 'bg-blue-50 border-blue-200' },
   swap:          { label: 'Shift Swap',         icon: Repeat,   color: 'text-purple-600', bg: 'bg-purple-50 border-purple-200' },
   early_release: { label: 'Early Release',      icon: Zap,      color: 'text-amber-600',  bg: 'bg-amber-50 border-amber-200' },
+  calendar_block: { label: 'Block time',        icon: Clock,    color: 'text-slate-600',  bg: 'bg-slate-50 border-slate-200' },
 };
 
 const STATUS_BADGE: Record<string, string> = {
@@ -138,12 +139,13 @@ export default function ScheduleRequestsPage() {
         status: 'approved', managerNote: managerNote || '', resolvedAt: now,
       });
 
-      if (selected.type === 'day_off') {
+      if (selected.type === 'day_off' || selected.type === 'calendar_block') {
         // Day off: decided on the server, which also takes that day's shifts off the schedule and flags visits to move.
+        // Block time: the server puts the block on their calendar.
         const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
         const r = await fetch('/api/shifts/request', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, action: 'decide', requestId: selected.id, approve: true, note: managerNote || '' }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'No connection — try again.' }));
         if (!r.ok) { toast({ variant: 'destructive', title: 'Not approved', description: r.error || 'That didn’t work.' }); return; }
-        toast({ title: 'Approved', description: 'Day blocked, that day’s shift taken off the schedule, and they’ve been told.' });
+        toast({ title: 'Approved', description: selected.type === 'calendar_block' ? 'The time is blocked on their calendar, and they’ve been told.' : 'Day blocked, that day’s shift taken off the schedule, and they’ve been told.' });
         setSelected(null); setManagerNote(''); return;
       }
       {
@@ -312,7 +314,12 @@ export default function ScheduleRequestsPage() {
                       {req.date && (
                         <p className="text-[10px] font-black uppercase text-foreground/80">
                           <span className="opacity-50">Date: </span>
-                          {format(safeDate(req.date), 'EEEE, MMMM d, yyyy')}
+                          {format(req.type === 'calendar_block' && req.startTime ? safeDate(req.startTime) : safeDate(req.date), 'EEEE, MMMM d, yyyy')}
+                        </p>
+                      )}
+                      {req.type === 'calendar_block' && (
+                        <p className="text-[13px] font-semibold text-foreground/80">
+                          {[req.title, req.allDay ? 'All day' : req.startTime && req.endTime ? `${format(safeDate(req.startTime), 'h:mm a')} to ${format(safeDate(req.endTime), 'h:mm a')}` : ''].filter(Boolean).join(', ')}
                         </p>
                       )}
 

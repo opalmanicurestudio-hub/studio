@@ -1503,6 +1503,11 @@ function PlannerPageContent() {
 
 
 
+  // A tick on an event's checklist saves (it used to do nothing).
+  const toggleEventItem = (eventId: string, itemId: string, completed: boolean) => {
+    const ev: any = (events || []).find((e: any) => e.id === eventId); if (!ev || !firestore || !tenantId) return;
+    updateDocumentNonBlocking(doc(firestore, 'tenants', tenantId, 'events', eventId), { checklist: (ev.checklist || []).map((c: any) => (c.id === itemId ? { ...c, completed } : c)) });
+  };
   const closeBooking = () => { setIsAddAppointmentOpen(false); setClientForNewApt(null); setAppointmentToRebook(null); setBookPreset(null); setBookMode('one'); setBookGuests(null); setBookAway(false); };
   const openBook = (mode: 'one' | 'group' | 'steps' | 'repeat' = 'one', preset: any = null) => { setBookPreset(preset); setAppointmentToRebook(null); setClientForNewApt(null); setBookGuests(null); setBookMode(mode); setIsAddAppointmentOpen(true); };
   // Tomorrow's visits nobody has confirmed (lib/confirm-ask) — one line, a sheet to ask them.
@@ -1651,7 +1656,7 @@ function PlannerPageContent() {
           onDeleteAppointment={id => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))}
           onPrintReceipt={() => {}} onPrintTicket={handlePrintTicket}
           onEditAppointment={a => { setSelectedAppointment(a); setIsEditAppointmentOpen(true); }}
-          onEditEvent={e => { setSelectedEvent(e); setIsEditEventOpen(true); }} onChecklistItemToggle={() => {}} onChecklistItemToggleCallback={() => {}} onUpdateEvent={() => {}}
+          onEditEvent={e => { setSelectedEvent(e); setIsEditEventOpen(true); }} onChecklistItemToggle={toggleEventItem} onChecklistItemToggleCallback={() => {}} onUpdateEvent={() => {}}
           dailyTransactions={transactions?.filter(t => isSameDay(safeDate(t.date), currentDate)) || []} allTransactions={transactions || []} onAddTransaction={() => {}}
           onReschedule={a => { setSelectedAppointment(a); setIsDetailsOpen(true); }}
           onRebook={a => { setAppointmentToRebook(a); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}

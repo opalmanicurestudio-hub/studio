@@ -471,7 +471,7 @@ export const DayTimeline = ({
         const style = { top: `${mins * PX_PER_MIN}px`, height: `${differenceInMinutes(endTime, startTime) * PX_PER_MIN}px`, width: `calc(${item.layout.width} - 0.5rem)`, left: item.layout.left };
         return (
              <div key={item.id} className="absolute pr-2 z-10" style={style}>
-                <EventCard event={item} transactions={dailyTransactions?.filter(t => t.relatedEventId === item.id) || []} onChecklistItemToggle={onChecklistItemToggle} onUpdateEvent={onUpdateEvent} onEditEvent={onEditEvent} onAddTransaction={() => {}} onDeleteEvent={onDeleteEvent} />
+                <EventCard event={item} transactions={dailyTransactions?.filter(t => t.relatedEventId === item.id) || []} onChecklistItemToggle={onChecklistItemToggle} onEditEvent={onEditEvent} />
             </div>
         )
     };
@@ -700,10 +700,10 @@ export const DayTimeline = ({
                                     const height = Math.max(22, differenceInMinutes(endTime, startTime) * PX_PER_MIN);
                                     const style = { top: `${mins * PX_PER_MIN}px`, height: `${height}px`, width: `calc(${item.layout.width} - 0.5rem)`, left: item.layout.left };
                                     return (
-                                        <div key={item.id} style={style} title={`${item.label || item.reason || 'Blocked'}, ${item.source === 'renter_portal' ? 'set by the renter' : 'blocked'}`}
-                                             className="absolute z-[5] overflow-hidden rounded-lg border border-border bg-muted/90 px-2 py-1 text-left">
-                                            <p className="truncate text-[12px] font-semibold text-muted-foreground">{item.label || item.reason || 'Blocked'}</p>
-                                            {height > 34 && <p className="truncate text-[12px] font-bold text-muted-foreground">{item.source === 'renter_portal' ? 'Set by renter' : 'Not bookable'}</p>}
+                                        <div key={item.id} style={{ ...style, background: 'repeating-linear-gradient(135deg, var(--surface-soft) 0 7px, var(--surface) 7px 13px)' }} title={`${item.label || item.reason || 'Blocked'}, ${item.source === 'renter_portal' ? 'set by the renter' : 'blocked'}`}
+                                             className="absolute z-[5] overflow-hidden rounded-xl border border-[var(--line,#ececee)] px-3 py-1.5 text-left">
+                                            <p className="truncate text-[13.5px] font-semibold text-[var(--ink,#16171a)]">{item.label || item.reason || 'Blocked'}</p>
+                                            {height > 34 && <p className="truncate text-[12.5px] text-[var(--muted,#6d7075)]">{item.source === 'renter_portal' ? 'Set by the renter' : 'Nobody can book this'}</p>}
                                         </div>
                                     );
                                 }
