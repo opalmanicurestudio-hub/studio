@@ -1274,7 +1274,7 @@ export async function GET(req: NextRequest) {
                   `Kind regards, ${studio}`,
                 ],
                 cta: { label: 'Choose a new time', url: `${origin}/tour/${tDoc.id}` },
-                footerNote: `Sent by ${studio}. You're receiving this because you asked to visit us.`,
+                footerNote: `Sent by ${studio}. You’re receiving this because you asked to visit us.`,
               }),
               kind: 'tour_request_expired',
               recipientType: 'contact', recipientId: td.id, recipientName: t.name || null,

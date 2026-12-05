@@ -593,7 +593,7 @@ async function handle(req: NextRequest) {
         <p style="font-size:15px;font-weight:800;color:#0f172a;margin:0">${cents ? 'Your refund is on its way' : 'Your refund is ready to use'}</p>
         <p style="font-size:28px;font-weight:900;color:#0f172a;margin:12px 0 0;font-variant-numeric:tabular-nums">$${(total / 100).toFixed(2)}</p>
         <p style="font-size:13px;color:#334155;line-height:1.7;margin:12px 0 0">${how}</p>
-        <p style="font-size:11px;color:#64748b;margin:14px 0 0">Order ${num}${refundId ? ` · refund reference ${refundId.slice(-8)}` : ''}</p>
+        <p style="font-size:11px;color:#64748b;margin:14px 0 0">Order ${num}${refundId ? `, refund reference ${refundId.slice(-8)}` : ''}</p>
         ${emailButton(link, 'View my order', emailBrand)}
         <p style="font-size:13px;color:#334155;line-height:1.7;margin:16px 0 0">If you have any questions, please reply to this email.</p>
         <p style="font-size:13px;color:#334155;line-height:1.7;margin:12px 0 0">Kind regards,<br>${emailBrand.shopName}</p>`,

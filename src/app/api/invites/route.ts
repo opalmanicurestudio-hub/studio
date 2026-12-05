@@ -113,10 +113,12 @@ export async function POST(req: NextRequest) {
     let emailed = false;
     if (b.send && email && process.env.RESEND_API_KEY) {
       const first = String(lead?.name || '').split(/\s+/)[0] || 'there';
-      const text = `Hi ${first},\n\nYou’re in — ${business || 'your business'} has early access to ClarityFlow.\n\nSet up here (takes a few minutes):\n${link}\n\nYour invite code: ${code}\n\nReply to this email any time — I’ll help you move your clients, services and team over.\n\n— ClarityFlow`;
+      const { platformEmail, PLATFORM_NAME } = await import('@/lib/email-template');
+      const mail = platformEmail({ eyebrow: 'Early access', title: 'You’re in', preheader: `${business || 'Your business'} has early access.`, lines: [`Hi ${first},`, `${business || 'Your business'} has early access to ${PLATFORM_NAME}. Setting up takes a few minutes.`, 'Reply to this email any time, and I’ll help you move your clients, services and team over.'],
+        code: { label: 'Your invite code', value: code }, cta: { label: 'Set up your business', url: link }, signoff: ['Kind regards,', PLATFORM_NAME] });
       try {
         const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: resolveFromAddress(), to: email, reply_to: admin.email, subject: `You’re in — ClarityFlow early access`, text }) });
+          body: JSON.stringify({ from: resolveFromAddress(), to: email, reply_to: admin.email, subject: `You’re in: ${PLATFORM_NAME} early access`, text: mail.text, html: mail.html }) });
         emailed = r.ok;
       } catch { /* the code still works */ }
     }

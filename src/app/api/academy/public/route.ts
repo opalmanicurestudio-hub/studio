@@ -28,6 +28,7 @@ import { translateTexts, translateLong, LANGUAGES } from '@/lib/translate';
 import { findLive, studentBeat, studentAnswer, askQuestion, upvote, queueFor } from '@/lib/academy-live';
 import { askAI, aiConfigured } from '@/lib/ai';
 import { postMessage, sendEmail as sendJourneyEmail } from '@/lib/academy-journey';
+import { PLATFORM_NAME } from '@/lib/email-template';
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -158,7 +159,7 @@ export async function POST(req: NextRequest) {
       const course = ((await db.doc(`tenants/${tenantId}/courses/${s.metadata?.courseId}`).get()).data() as any) || {};
       if (r.created) {
         const link = `${origin}/learn/${tenantId}/my?login=${await createLoginLink(tenantId, r.studentId)}`;
-        await sendEmail(String(s.metadata?.email), `You’re in — ${course.title || 'your course'}`, `Welcome to ${course.title || 'your course'} with ${brand.name}!\n\nStart learning any time:\n${origin}/learn/${tenantId}/${course.slug || ''}\n\nOn another device? Sign in here (link works for 30 minutes):\n${link}\n\nOr visit ${origin}/learn/${tenantId}/my and enter this email for a fresh link.`, tenantId);
+        await sendEmail(String(s.metadata?.email), `You’re in: ${course.title || 'your course'}`, `Welcome to ${course.title || 'your course'} with ${brand.name}!\n\nStart learning any time:\n${origin}/learn/${tenantId}/${course.slug || ''}\n\nOn another device? Sign in here (link works for 30 minutes):\n${link}\n\nOr visit ${origin}/learn/${tenantId}/my and enter this email for a fresh link.`, tenantId);
       }
       return NextResponse.json({ ok: true, token: await createStudentSession(tenantId, r.studentId), slug: course.slug || null, title: course.title || null });
     }
@@ -169,7 +170,7 @@ export async function POST(req: NextRequest) {
         const sid = studentIdFor(email);
         if ((await db.doc(`tenants/${tenantId}/students/${sid}`).get()).exists) {
           const link = `${origin}/learn/${tenantId}/my?login=${await createLoginLink(tenantId, sid)}`;
-          await sendEmail(email, `Your sign-in link — ${brand.name}`, `Here’s your link to continue learning with ${brand.name} (works for 30 minutes):\n\n${link}\n\nIf you didn’t ask for this, you can ignore it.`, tenantId);
+          await sendEmail(email, `Your sign-in link for ${brand.name}`, `Here’s your link to continue learning with ${brand.name} (works for 30 minutes):\n\n${link}\n\nIf you didn’t ask for this, you can ignore it.`, tenantId);
         }
       }
       return NextResponse.json({ ok: true });   // same answer either way — no one can probe for students
@@ -442,7 +443,7 @@ export async function POST(req: NextRequest) {
       if (wantsToApply) {
         const token = await issueApplicationLink(tenantId, id!);
         const link = `${origin}/learn/${tenantId}/application/${token}`;
-        await sendEmail(mail, `Your application — ${brand.name}`, `Hi ${name.split(' ')[0]},
+        await sendEmail(mail, `Your application to ${brand.name}`, `Hi ${name.split(' ')[0]},
 
 Thanks for applying to ${p.name}! Your private application page is here:
 
@@ -837,7 +838,7 @@ Keep this link private — you can use it any time to check your status.
         const stLang = (((await db.doc(`tenants/${tenantId}/students/${student.id}`).get()).data() as any) || {}).language;
         const inEnglish = stLang && stLang !== 'en' ? (await translateTexts(tenantId, [String(b.text)], 'en'))[0] : null;
         await postMessage({ tenantId, studentId: student.id, from: 'student', by: student.email, text: b.text, studentEmail: student.email, studentName: student.name, translated: inEnglish, lang: stLang || null });
-        try { const { getAdminAuth } = await import('@/lib/firebase-admin'); const owner = t.userId ? (await getAdminAuth().getUser(t.userId)).email : null; if (owner) await sendJourneyEmail(owner, `Message from ${student.name || student.email}`, `${String(b.text).slice(0, 1500)}\n\nReply in ClarityFlow → Academy → Students → Messages.`); } catch { /* no owner email */ }
+        try { const { getAdminAuth } = await import('@/lib/firebase-admin'); const owner = t.userId ? (await getAdminAuth().getUser(t.userId)).email : null; if (owner) await sendJourneyEmail(owner, `Message from ${student.name || student.email}`, `${String(b.text).slice(0, 1500)}\n\nReply in ${PLATFORM_NAME} under Academy, then Students, then Messages.`, tenantId, { voice: 'team', eyebrow: 'Messages' }); } catch { /* no owner email */ }
         return NextResponse.json({ ok: true });
       }
       const [m, anns, pe] = await Promise.all([ref.collection('messages').orderBy('at').limit(300).get(), db.collection(`tenants/${tenantId}/academyAnnouncements`).orderBy('at', 'desc').limit(30).get(),

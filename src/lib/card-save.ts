@@ -87,12 +87,14 @@ export async function sendCardLink(db: any, tenantId: string, clientId: string, 
   const biz = t.name || 'Your studio'; const first = String(c.name || '').split(' ')[0];
   const when = c.subscription?.nextBillingDate ? fmtDay(c.subscription.nextBillingDate, t.timezone) : null;
   const text = plan
-    ? `${biz}: Hi ${first}! To keep your ${plan.name} membership going${when ? ` (next charge ${when})` : ''}, please add your card here — it takes a minute: ${link}`
+    ? `${biz}: Hi ${first}! To keep your ${plan.name} membership going${when ? ` (next charge ${when})` : ''}, please add your card here (it takes a minute): ${link}`
     : `${biz}: Hi ${first}! Please add a card to keep on file with us: ${link}`;
   const { sendNotification } = await import('@/lib/notify'); let sent = false; let via: 'text' | 'email' | null = null;
   if (c.phone) { const r: any = await sendNotification(db, { tenantId, channel: 'sms', to: c.phone, text, kind: 'card_on_file', clientId, clientName: c.name || null, recipientType: 'client' } as any).catch(() => null); sent = ['sent', 'queued', 'delivered'].includes(String(r?.status)); if (sent) via = 'text'; }
-  if (!sent && c.email) { const r: any = await sendNotification(db, { tenantId, channel: 'email', to: c.email, subject: plan ? `Keep your ${plan.name} membership going` : `Add your card — ${biz}`, text,
-    html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#16171a;max-width:520px;margin:0 auto;padding:24px"><p style="font-size:13px;color:#6d7075;margin:0 0 6px">${biz}</p><h1 style="font-weight:400;font-size:26px;letter-spacing:-.02em;margin:0 0 12px">${plan ? `Keep your ${plan.name} membership going` : 'Add your card'}</h1><p style="font-size:15px;line-height:1.55;margin:0 0 18px">We’ve moved to a new booking system. Add your card here so ${plan ? `your membership carries on${when ? ` — your next charge is ${when}` : ''}` : 'it’s on file for your visits'}. Nothing else changes.</p><p><a href="${link}" style="display:inline-block;background:#16171a;color:#fff;text-decoration:none;border-radius:999px;padding:13px 24px;font-weight:600;font-size:15px">Add my card</a></p></div>`,
+  if (!sent && c.email) { const r: any = await sendNotification(db, { tenantId, channel: 'email', to: c.email, subject: plan ? `Keep your ${plan.name} membership going` : `Add your card for ${biz}`, text,
+    html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: biz, eyebrow: plan ? 'Membership' : 'Card on file', title: plan ? `Keep your ${plan.name} membership going` : 'Add your card',
+      bodyLines: [first ? `Hi ${first},` : 'Hello,', `We’ve moved to a new booking system. Add your card so ${plan ? `your membership carries on${when ? `. Your next charge is ${when}` : ''}` : 'it’s on file for your visits'}. Nothing else changes.`],
+      cta: { label: 'Add my card', url: link } }),
     kind: 'card_on_file', clientId, clientName: c.name || null, recipientType: 'client' } as any).catch(() => null); sent = ['sent', 'queued', 'delivered'].includes(String(r?.status)); if (sent) via = 'email'; }
   if (!sent) return { ok: false as const, error: c.phone || c.email ? 'It didn’t send — check their number and email.' : 'They have no phone or email on file.' };
   await ref.set({ cardLink: { ...(c.cardLink || {}), sentAt: new Date().toISOString(), count: (Number(c.cardLink?.count) || 0) + 1, lastWhy: why, lastVia: via } }, { merge: true });

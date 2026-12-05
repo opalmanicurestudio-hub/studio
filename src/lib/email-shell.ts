@@ -63,15 +63,18 @@ export function emailButton(href: string, label: string, brand: EmailBrand): str
  * customer-entered text must be escaped by the CALLER before interpolation
  * (the claim-decision sender already does).
  */
-export function brandedEmail(brand: EmailBrand, bodyHtml: string, opts?: { preheader?: string; title?: string; tag?: string }): string {
-  const accent = /^#[0-9a-f]{6}$/i.test(String(brand.brandColor || '').trim()) ? String(brand.brandColor).trim() : '#16171a';
+export function brandedEmail(brand: EmailBrand, bodyHtml: string, opts?: { preheader?: string; title?: string; tag?: string; voice?: 'team' }): string {
+  // voice 'team': the business writing to its own team (the night report): its logo and name in ink, no color line.
+  const team = opts?.voice === 'team';
+  const accent = team ? '#16171a' : /^#[0-9a-f]{6}$/i.test(String(brand.brandColor || '').trim()) ? String(brand.brandColor).trim() : '#16171a';
   /* The news itself in big type ("Out for delivery today") when a sender passes a title, with the small line above it
    * in the shop's color (usually the order number). Callers that pass neither get the body under the shop's name.
    * title and tag are trusted markup from our own senders, as before; the preheader is plain text (it can quote a
    * customer's message), so it's escaped here. */
   return emailFrame({
-    look: { name: brand.shopName || 'Your shop', accent, logoUrl: brand.logoUrl || null, show: brand.show },
+    look: { name: brand.shopName || 'Your shop', accent, logoUrl: brand.logoUrl || null, show: brand.show }, voice: team ? 'team' : undefined,
     preheader: String(opts?.preheader || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]), eyebrowHtml: opts?.tag || '', titleHtml: opts?.title || '',
-    contentHtml: `<div style="margin:${opts?.title ? 14 : 0}px 0 0;font-family:${EMAIL_FONT};font-size:15px;line-height:1.6;color:#2c2d31">${bodyHtml}</div>`,
+    contentHtml: `<div class="cf-body" style="margin:${opts?.title ? 14 : 0}px 0 0;font-family:${EMAIL_FONT};font-size:15px;line-height:1.6;color:#2c2d31">${bodyHtml}</div>`,
+    footerLines: [team ? `Sent to the ${brand.shopName || 'business'} team.` : `You’re receiving this because of an order or an account with ${brand.shopName || 'this shop'}.`],
   });
 }

@@ -184,7 +184,7 @@ export async function POST(req: NextRequest) {
       const token = await issueApplicationLink(tenantId, String(b.id));
       const link = `${origin}/learn/${tenantId}/application/${token}`;
       if (['inquiry', 'tour'].includes(a.stage)) await setStage(tenantId, String(b.id), 'applied', who, 'Application link sent');
-      const sent = await email(a.email, `Your application — ${t.name || 'our academy'}`, `Hi ${String(a.name).split(' ')[0]},\n\nHere is the link to your private application page. On this page you can upload your documents, read and sign your enrollment agreement, and make your down payment:\n\n${link}\n\nPlease keep this link private. If you have any questions, please reply to this email.\n\nKind regards,\n${t.name || 'The academy'}`, tenantId);
+      const sent = await email(a.email, `Your application to ${t.name || 'our academy'}`, `Hi ${String(a.name).split(' ')[0]},\n\nHere is the link to your private application page. On this page you can upload your documents, read and sign your enrollment agreement, and make your down payment:\n\n${link}\n\nPlease keep this link private. If you have any questions, please reply to this email.\n\nKind regards,\n${t.name || 'The academy'}`, tenantId);
       return NextResponse.json({ ok: true, link, emailed: sent });
     }
 

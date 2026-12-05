@@ -34,9 +34,9 @@ export const dynamic = 'force-dynamic';
 
 const GRACE_DAYS = 7;
 
-async function email(to: string, subject: string, text: string) {
+async function email(to: string, subject: string, text: string, html?: string) {
   if (!process.env.RESEND_API_KEY || !to) return;
-  try { await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: resolveFromAddress(), to, subject, text }) }); } catch { /* ignore */ }
+  try { await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: resolveFromAddress(), to, subject, text, ...(html ? { html } : {}) }) }); } catch { /* ignore */ }
 }
 
 /** What a business paid for ClarityFlow, as an expense in its own books (tenants/{t}/transactions/clarityflow_{invoice}). */
@@ -137,7 +137,10 @@ export async function POST(req: NextRequest) {
         if (!t) break;
         let owner = ''; try { owner = t.data.userId ? String((await getAdminAuth().getUser(t.data.userId)).email || '') : ''; } catch { /* none */ }
         const base = linkOrigin(t.data, req.nextUrl.origin);
-        await email(owner, 'Your ClarityFlow payment didn’t go through', `Hi,\n\nWe couldn’t take this month’s ClarityFlow payment for ${t.data.name || 'your business'}. Nothing changes for ${GRACE_DAYS} days — please update your card here:\n\n${base}/subscriptions\n\nIf you need a hand, just reply.\n\n— ClarityFlow`);
+        { const { platformEmail, PLATFORM_NAME } = await import('@/lib/email-template');
+          const m = platformEmail({ eyebrow: 'Billing', title: 'Your payment didn’t go through', lines: ['Hi,', `We couldn’t take this month’s ${PLATFORM_NAME} payment for ${t.data.name || 'your business'}. Nothing changes for ${GRACE_DAYS} days. Please update your card using the button below.`, 'If you need a hand, just reply to this email.'],
+            amounts: inv.amount_due ? [{ label: 'Amount due', value: `$${((inv.amount_due || 0) / 100).toFixed(2)}`, strong: true }] : null, cta: { label: 'Update your card', url: `${base}/subscriptions` }, signoff: ['Kind regards,', PLATFORM_NAME] });
+          await email(owner, `Your ${PLATFORM_NAME} payment didn’t go through`, m.text, m.html); }
         await email(process.env.LEADS_NOTIFY_EMAIL || platformAdminEmails()[0] || '', `Payment failed · ${t.data.name || t.id}`, `A subscription payment failed for ${t.data.name || t.id} ($${((inv.amount_due || 0) / 100).toFixed(2)}). HQ: ${base}/admin/tenants/${t.id}`);
         break;
       }

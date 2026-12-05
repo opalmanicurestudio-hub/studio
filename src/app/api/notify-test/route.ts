@@ -18,6 +18,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { sendNotification } from '@/lib/notify';
+import { PLATFORM_NAME } from '@/lib/email-template';
 import { smsConfigured, sendTenantSms } from '@/lib/sms';
 
 export const dynamic = 'force-dynamic';
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest) {
     if (to && to.includes('@')) {
       const r = await sendNotification(db, {
         tenantId, channel: 'email', to,
-        subject: 'ClarityFlow test — notifications are working',
+        subject: `${PLATFORM_NAME} test: notifications are working`,
         text: 'This is a test message from your notification self-test page. If you are reading this, email sending works.',
         kind: 'self_test',
       });

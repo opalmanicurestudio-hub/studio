@@ -53,7 +53,7 @@ export async function sendSignedCopy(db: any, tenantId: string, documentId: stri
     const res: any = await sendNotification(db, {
       tenantId, channel: 'email', to: oEmail, kind: 'signed_copy', recipientType: 'other', recipientId: null,
       subject: `${renterName} signed: ${d.title || 'document'}`,
-      html: brandedEmailHtml({ studioName: biz, title: `${renterName} signed`, bodyLines: [`${renterName} signed “${d.title || 'this document'}” in their portal. Here is the whole text as signed, with its signature certificate, for your records.`], bodyHtml: certHtml }),
+      html: brandedEmailHtml({ studioName: biz, voice: 'owner', ownerOf: biz, eyebrow: 'Signed', title: `${renterName} signed`, bodyLines: [`${renterName} signed “${d.title || 'this document'}” in their portal. Here is the whole text as signed, with its signature certificate, for your records.`], bodyHtml: certHtml }),
       text: `${renterName} signed "${d.title}".\n\n${certText}\n\n${text}`,
     } as any).catch(() => null);
     sent.owner = !!res && res.ok !== false;

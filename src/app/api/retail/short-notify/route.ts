@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
   const remaining = (order.lines || [])
     .filter((l: any) => String(l?.lineId) !== lineId && (Number(l?.qtyShorted) || 0) === 0).length;
 
-  const contact = [tenant.phone, tenant.email].filter(Boolean).map(String).join(' · ');
+  const contact = [tenant.phone, tenant.email].filter(Boolean).map(String).join(', ');
   const origin = originFrom(req);
   const orderUrl = origin ? `${origin}/shop/${tenantId}/order/${orderId}` : '';
 

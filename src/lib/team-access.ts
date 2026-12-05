@@ -29,7 +29,7 @@ export async function syncAccess(db: any, tenantId: string, staffId: string): Pr
   return { ok: true, message: `Access updated — ${String(m.role || 'staff')}.` };
 }
 
-export async function inviteToApp(db: any, auth: any, tenantId: string, staffId: string, emailIn: string, opts: { send?: (to: string, subject: string, text: string) => Promise<boolean>; studioName?: string; by?: string } = {}): Promise<AccessResult> {
+export async function inviteToApp(db: any, auth: any, tenantId: string, staffId: string, emailIn: string, opts: { send?: (to: string, subject: string, text: string, html?: string) => Promise<boolean>; studioName?: string; by?: string } = {}): Promise<AccessResult> {
   const T = `tenants/${tenantId}`; const email = String(emailIn || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Enter their email address.' };
   const sRef = db.doc(`${T}/staff/${staffId}`); const s = await sRef.get();
@@ -54,8 +54,12 @@ export async function inviteToApp(db: any, auth: any, tenantId: string, staffId:
   let link = '';
   try { link = await auth.generatePasswordResetLink(email); } catch { link = ''; }
   let sent = false;
-  if (link && opts.send) sent = await opts.send(email, `You’re invited to ${opts.studioName || 'the team'} on ClarityFlow`,
-    `Hi ${String(m.name || '').split(' ')[0] || 'there'},\n\nYou’ve been given access to ${opts.studioName || 'your team'}’s app (role: ${String(m.role || 'staff')}).\n\nSet your password here, then sign in with ${email}:\n${link}\n\nYour PIN for the time clock and staff portal stays the same.\n`);
+  if (link && opts.send) {
+    const { platformEmail, PLATFORM_NAME } = await import('@/lib/email-template');
+    const mail = platformEmail({ eyebrow: opts.studioName || 'Your team', title: 'You’ve been added to the team', lines: [`Hi ${String(m.name || '').split(' ')[0] || 'there'},`, `You’ve been given access to ${opts.studioName || 'your team'}’s app, as ${String(m.role || 'staff')}. Choose a password using the button below, then sign in with ${email}.`, 'Your PIN for the time clock and the staff portal stays the same.'],
+      cta: { label: 'Choose a password', url: link } });
+    sent = await opts.send(email, `You’re invited to ${opts.studioName || 'the team'} on ${PLATFORM_NAME}`, mail.text, mail.html);
+  }
   return { ok: true, uid, link: link || undefined, message: sent ? `Invite emailed to ${email}.` : link ? 'Invite link created — copy it and send it to them.' : 'Access linked — they can use “Forgot password” on the sign-in page.' };
 }
 

@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
       }
       if (okEmail(email)) {
         const html = brandedEmailHtml({ studioName: school, title: 'We have received your message', bodyLines: [`Hi ${name.split(' ')[0]},`, `Thank you for contacting us about ${TOPICS[topic].toLowerCase()}. We have received your message.`, `We will ${contactBy === 'email' ? 'reply by email' : contactBy === 'text' ? 'text you' : 'call you'} within ${hrs} hour${hrs === 1 ? '' : 's'}${bestTime ? `, and we will aim for your preferred time (${bestTime})` : ''}.`, 'Kind regards,', school], footerNote: `Sent by ${school} because you contacted us on our website.` });
-        await sendNotification(db, { tenantId, channel: 'email', to: email, subject: `We have received your message — ${school}`, html, kind: 'website_inquiry_receipt', recipientType: 'contact', recipientId: tenantId, recipientName: name }).catch(() => null);
+        await sendNotification(db, { tenantId, channel: 'email', to: email, subject: `We’ve received your message`, html, kind: 'website_inquiry_receipt', recipientType: 'contact', recipientId: tenantId, recipientName: name }).catch(() => null);
       }
       await alertSchool(tenantId, t, `New ${TOPICS[topic].toLowerCase()} question: ${name}`, [`Action needed: ${name} would like a reply by ${contactBy}${bestTime ? ` (${bestTime})` : ''}. Please respond within ${hrs} hours.`, [email, phone].filter(Boolean).join(' · '), message].filter(Boolean), `${origin}/academy?section=${where === 'admissions' ? 'admissions' : 'website'}`);
       return NextResponse.json({ ok: true, respondHours: hrs, contactBy });

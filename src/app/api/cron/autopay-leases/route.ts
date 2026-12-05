@@ -5,7 +5,7 @@ import { linkOrigin } from '@/lib/app-origin';
 import { mintRenterLink } from '@/lib/renter-link';
 import Stripe from 'stripe';
 import { todayIn, tenantTimeZone } from '@/lib/tenant-time';
-import { brandedEmailHtml } from '@/lib/email-template';
+import { brandedEmailHtml, PLATFORM_NAME } from '@/lib/email-template';
 import { renterBusinessCard, spacePayAccount } from '@/lib/space-stripe';
 import { stripeRefused } from '@/lib/stripe-said-no';
 import { accessLockOf } from '@/lib/tenant-access';
@@ -382,7 +382,7 @@ export async function POST(req: NextRequest) {
       try {
         const tData: any = tenantDoc.data() || {};
         const comms: any = { sendReceipts: true, ownerEmailOnFailedAutopay: true, ...(tData.rentComms || {}) };
-        const businessName = String(tData.name || 'ClarityFlow');
+        const businessName = String(tData.name || PLATFORM_NAME);
         const base = linkOrigin(tData, 'https://studio-one-blue.vercel.app');
         const portalUrl = renter?.email && lease.renterId ? ((await mintRenterLink(db, tenantId, String(lease.renterId), base, { renter }).catch(() => null)) || '') : '';
         const amountStr = `$${(chargeCents / 100).toFixed(2)}`;
@@ -435,16 +435,15 @@ export async function POST(req: NextRequest) {
               const rn = `${renter?.firstName || ''} ${renter?.lastName || ''}`.trim() || 'A renter';
               await sendRentEmail({
                 db, tenantId, kind: 'rent_failed', recipientType: 'other', recipientName: 'Owner',
-                to: ownerEmail, fromName: 'ClarityFlow',
+                to: ownerEmail, fromName: PLATFORM_NAME,
                 subject: `Autopay declined: ${rn} (${amountStr})`,
                 html: brandedEmailHtml({
-                  studioName: 'ClarityFlow',
+                  studioName: PLATFORM_NAME, voice: 'owner', ownerOf: String(tData?.name || tData?.businessName || '') || undefined, eyebrow: 'Rent',
                   title: `${rn}\u2019s autopay was declined`,
                   bodyLines: [
                     `The rent payment of ${amountStr} for ${boothName} was not collected (${failureReason}). It has been recorded as owed, and the renter has been asked to update their card.`,
                   ],
                   cta: { label: 'Open Booths', url: `${base}/booths` },
-                  footerNote: 'You\u2019re receiving this because you own this business on ClarityFlow.',
                 }),
               });
             }

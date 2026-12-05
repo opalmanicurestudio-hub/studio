@@ -301,7 +301,7 @@ export async function POST(req: NextRequest) {
     if (email) {
       const r = await sendNotification(db, {
         tenantId, channel: 'email', to: email,
-        subject: `${studioName} — a spot just opened up`,
+        subject: `A spot just opened up at ${studioName}`,
         text, kind: 'waitlist_opening',
         clientId: entry.clientId || null, clientName: who,
         recipientType: 'client', recipientId: entry.clientId || null, recipientName: who,

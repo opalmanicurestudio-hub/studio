@@ -229,7 +229,7 @@ export async function runReminderSweep(db: Db, tenantId: string, now: Date = new
                   ...(t.manageToken
                     ? { cta: { label: 'Change or cancel my visit', url: `${process.env.NEXT_PUBLIC_APP_URL || 'https://studio-one-blue.vercel.app'}/tour-manage/${tenantId}/${doc.id}/${t.manageToken}` } }
                     : {}),
-                  footerNote: `Sent by ${studio}. You're receiving this because you booked a visit with us.`,
+                  footerNote: `Sent by ${studio}. You’re receiving this because you booked a visit with us.`,
                 }),
                 kind: 'tour_reminder',
                 recipientType: 'contact', recipientId: doc.id, recipientName: t.name || null,
@@ -290,7 +290,7 @@ export async function runReminderSweep(db: Db, tenantId: string, now: Date = new
               db, tenantId, kind: 'renter_rent_due',
               recipientId: lease?.renterId || null, recipientName: `${r.firstName || ''} ${r.lastName || ''}`.trim() || null,
               to: r.email, fromName: businessName,
-              subject: `Rent due ${relDay(d, v.dueDate)} — ${money(total)}`,
+              subject: `Rent due ${relDay(d, v.dueDate)}: ${money(total)}`,
               html: brandedEmailHtml({
                 studioName: businessName,
                 title: `Your rent is due ${relDay(d, v.dueDate)}.`,

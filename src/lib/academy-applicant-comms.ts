@@ -38,7 +38,7 @@ export async function notifyApplicant(tenantId: string, a: any, m: { kind: strin
   const first = String(a.name || '').split(' ')[0] || 'there';
   const link = m.link === false ? '' : await appLink(tenantId, a.id, m.origin);
   const text = `Hi ${first},\n\n${m.body}${link ? `\n\n${link}` : ''}\n\nKind regards,\n${name}`;
-  const emailed = a.email ? await sendAcademyEmail(tenantId, a.email, `${m.subject} — ${name}`, text, { official: m.official }) : false;
+  const emailed = a.email ? await sendAcademyEmail(tenantId, a.email, m.subject, text, { official: m.official, eyebrow: 'Your application' }) : false;
   let texted = false;
   if (m.sms && a.textOk && a.phone) {
     const r = await sendNotification(getAdminDb(), { tenantId, channel: 'sms', to: a.phone, text: `Hi ${first}, ${m.sms}${link ? ` ${link}` : ''}`.slice(0, 480), kind: 'admissions_update', recipientType: 'contact', recipientId: a.id, recipientName: a.name || null }).catch(() => null);
@@ -53,7 +53,7 @@ export async function notifyApplicant(tenantId: string, a: any, m: { kind: strin
 /** Tell the school (the admissions inbox) that an applicant did something. */
 export async function alertSchool(tenantId: string, subject: string, body: string, origin: string) {
   const { alertTo } = await schoolName(tenantId); if (!alertTo) return false;
-  return sendAcademyEmail(tenantId, alertTo, subject, `${body}\n\n${origin}/academy?section=admissions`);
+  return sendAcademyEmail(tenantId, alertTo, subject, `${body}\n\n${origin}/academy?section=admissions`, { voice: 'team', eyebrow: 'Admissions' });
 }
 
 const cleanSlots = (xs: any[]) => [...new Set((Array.isArray(xs) ? xs : []).map((v) => String(v || '')).filter((v) => v && !isNaN(Date.parse(v))).map((v) => new Date(v).toISOString()))]

@@ -11,7 +11,7 @@ import { dayOf } from '@/lib/write-offs';
 import { tripsOf, todayFor } from '@/lib/trip-log-server';
 import { amountCents } from '@/lib/trip-log';
 import { carriedKept, dueSoon, paidToward, remindChannelOf } from '@/lib/renter-taxes';
-import { brandedEmailHtml } from '@/lib/email-template';
+import { brandedEmailHtml, PLATFORM_NAME } from '@/lib/email-template';
 import { sendNotification } from '@/lib/notify';
 
 const IN = 30;
@@ -97,7 +97,7 @@ export async function remindOwnerTaxes(db: any, t: string, tenant: any, today: s
   const when = mdy(soon.due);
   try {
     const res: any = await sendNotification(db, { tenantId: t, channel: 'email', to, subject: `Estimated taxes are due ${when}`,
-      html: brandedEmailHtml({ studioName: String(tenant?.name || 'ClarityFlow'), title: `Estimated taxes are due ${when}`, bodyLines: [
+      html: brandedEmailHtml({ studioName: String(tenant?.name || PLATFORM_NAME), voice: 'owner', ownerOf: String(tenant?.name || '') || undefined, eyebrow: 'Taxes', title: `Estimated taxes are due ${when}`, bodyLines: [
         `Your next estimated tax payment toward ${soon.forYear} is due ${when}.`,
         'Open Money, then Taxes, to see what to send the IRS and your state, then mark it paid there.',
         'An estimate to set money aside by: your accountant works out what you owe. To stop these emails, choose In ClarityFlow or Off under Reminders on that tab.',

@@ -82,7 +82,7 @@ export async function monthReviewNotice(db: any, t: string, tenant: any, now = D
     if (o.email) await o.email(to, `${r.label} in review`, lines);
     else { const { sendNotification } = await import('@/lib/notify'); const { brandedEmailHtml } = await import('@/lib/email-template'); const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(tenant, ''); const studio = String(tenant.name || 'Your business');
       await sendNotification(db, { tenantId: t, channel: 'email', to, subject: `${studio}: ${r.label} in review`, kind: 'month_review', recipientType: 'staff', text: lines.join('\n\n'),
-        html: brandedEmailHtml({ studioName: studio, title: `${r.label} in review`, bodyLines: lines, cta: base ? { label: 'See the whole month', url: `${base}/month?m=${last}` } : null }) }).catch(() => null); }
+        html: brandedEmailHtml({ studioName: studio, voice: 'owner', ownerOf: studio, eyebrow: studio, title: `${r.label} in review`, bodyLines: lines, cta: base ? { label: 'See the whole month', url: `${base}/month?m=${last}` } : null }) }).catch(() => null); }
   }
   return { sent: true, lines };
 }

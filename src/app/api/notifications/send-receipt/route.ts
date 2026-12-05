@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
         html: buildEmailHtml(receipt, await (async () => { try {
           const { tenantTimeZone, formatShortDay, formatTime } = await import('@/lib/tenant-time');
           const z = tenantTimeZone(((await getAdminDb().doc(`tenants/${tenantId}`).get()).data() as any) || {}); const now = new Date();
-          return `${formatShortDay(now, z)} · ${formatTime(now, z)}`; } catch { return 'Today'; } })()),
+          return `${formatShortDay(now, z)} at ${formatTime(now, z)}`; } catch { return 'Today'; } })()),
         kind: 'receipt',
         recipientType: 'client',
         recipientName: receipt.clientName || null,

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { brandedEmailHtml } from '@/lib/email-template';
+import { brandedEmailHtml, PLATFORM_NAME } from '@/lib/email-template';
 
 // ─── /api/comms/dispatch ──────────────────────────────────────────────────────
 // POST { kind, tenantId, ...ids }
@@ -125,17 +125,17 @@ async function ownerEmailFor(db: any, tenantId: string): Promise<string> {
 async function notifyOwner(db: any, tenantId: string, subject: string, title: string, bodyHtml: string, cta?: { label: string; url: string }) {
   const ownerEmail = await ownerEmailFor(db, tenantId);
   if (!ownerEmail) return;
+  const ownerOf = await tenantName(db, tenantId).catch(() => '');
   await sendEmail({
     db, tenantId, kind: 'hiring_owner_alert', recipientType: 'other', recipientName: 'Owner',
-    from: fromFor('ClarityFlow'),
+    from: fromFor(PLATFORM_NAME),
     to: ownerEmail,
     subject,
     html: brandedEmailHtml({
-      studioName: 'ClarityFlow',
+      studioName: PLATFORM_NAME, voice: 'owner', ownerOf: ownerOf && ownerOf !== 'Our team' ? ownerOf : undefined, eyebrow: 'Hiring',
       title,
       bodyHtml,
       cta: cta || { label: 'Open Applicants', url: `${appBase()}/applicants` },
-      footerNote: 'You\u2019re receiving this because you own this business on ClarityFlow.',
     }),
   });
 }

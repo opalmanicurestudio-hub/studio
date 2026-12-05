@@ -99,8 +99,7 @@ export async function POST(req: NextRequest) {
       sent = r.ok === true; if (r.status === 'failed') failed = true;
     }
     if (!sent && o.customerEmail) {
-      const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const html = `<p style="font-size:14px;color:#16171a;line-height:1.6">${esc(text.replace(/: https?:\/\/\S+$/, '.'))}</p><p><a href="${esc(link)}" style="color:#16171a;font-weight:600">Open your order</a></p>`;
+      const html = (await import('@/lib/email-template')).brandedEmailHtml({ studioName: '', title: subject, bodyLines: [text.replace(/: https?:\/\/\S+$/, '.')], cta: { label: 'Open your order', url: link } });
       const r = await sendNotification(db, { tenantId, channel: 'email', to: String(o.customerEmail), subject, html, kind: KIND[moment], recipientType: 'client', recipientId: orderId, recipientName: o.customerName || null } as any);
       sent = r.ok === true; if (r.status === 'failed') failed = true;
     }

@@ -970,7 +970,7 @@ export async function POST(req: NextRequest) {
               `Kind regards, ${studioName}`,
             ],
             ...(confirmed ? { cta: { label: 'Change or cancel my visit', url: manageUrl } } : {}),
-            footerNote: `Sent by ${studioName}. You're receiving this because you ${confirmed ? 'booked' : 'requested'} a tour with us.`,
+            footerNote: `Sent by ${studioName}. You’re receiving this because you ${confirmed ? 'booked' : 'requested'} a tour with us.`,
           });
           const sent = await sendNotification(db, {
             tenantId, channel: 'email', to: email,

@@ -102,7 +102,7 @@ export function receiptLines(g: any, w: DonorWho) {
 /** The thank-you letter with the receipt — branded, signed, with the seal. */
 export async function sendReceipt(tenantId: string, g: any) {
   if (!g.email) return false; const w = await who(tenantId);
-  return sendAcademyEmail(tenantId, g.email, `Thank you for your gift — ${w.school}`, thankYouLetter(g, w, w.settings.donors.thankYou), { official: true });
+  return sendAcademyEmail(tenantId, g.email, `Thank you for your gift to ${w.school}`, thankYouLetter(g, w, w.settings.donors.thankYou), { official: true, eyebrow: 'Giving', why: `You’re receiving this because you gave to ${w.school}.` });
 }
 /** A donor's gifts for one year (matched by email). */
 export async function giftsFor(tenantId: string, email: string, year: number) {
@@ -112,7 +112,7 @@ export async function giftsFor(tenantId: string, email: string, year: number) {
 export async function sendStatement(tenantId: string, email: string, year: number) {
   const gifts = await giftsFor(tenantId, email, year); if (!gifts.length) throw new Error('No gifts from that donor that year.');
   const w = await who(tenantId);
-  return sendAcademyEmail(tenantId, email, `Your ${year} giving statement — ${w.school}`, yearStatement(gifts, w, year), { official: true });
+  return sendAcademyEmail(tenantId, email, `Your ${year} giving statement from ${w.school}`, yearStatement(gifts, w, year), { official: true, eyebrow: 'Giving', why: `You’re receiving this because you gave to ${w.school}.` });
 }
 export async function letterWho(tenantId: string) { const w = await who(tenantId); return { school: w.school, legal: w.legal, nonprofit: w.nonprofit, ein: w.ein, thankYou: w.settings.donors.thankYou || '' }; }
 
@@ -170,7 +170,7 @@ export async function scholarshipApply(tenantId: string, v: { scholarship: strin
   await ref.set({ id: ref.id, kind: 'application', scholarship: s.name, fund: (s as any).fund || GENERAL, maxCents: s.amountCents || 0, name: v.name, email: v.email, phone: v.phone || null, programId: v.programId || adm?.data()?.programId || null, admissionId: adm?.id || null,
     answers: { why: v.why.slice(0, 3000), need: v.need.slice(0, 3000), goals: v.goals.slice(0, 3000) }, status: 'new', notes: [], createdAt: now, updatedAt: now });
   await appendAudit(tenantId, { type: 'funding.scholarship_applied', by: v.email, summary: `${v.name} applied for “${s.name}”` });
-  await mail(tenantId, v.email, `Your scholarship application — ${w.school}`, w.school, 'We have received your application', [`Hi ${v.name.split(' ')[0]},`, `Thank you for applying for the ${s.name}. We have received your application.`, `Our team reviews every application${s.deadline ? ` after the deadline (${niceDay(s.deadline + 'T12:00:00')})` : ''} and will email you our decision. Please note that submitting an application does not guarantee an award.`, 'Kind regards,', w.school], 'scholarship_receipt');
+  await mail(tenantId, v.email, `Your scholarship application to ${w.school}`, w.school, 'We have received your application', [`Hi ${v.name.split(' ')[0]},`, `Thank you for applying for the ${s.name}. We have received your application.`, `Our team reviews every application${s.deadline ? ` after the deadline (${niceDay(s.deadline + 'T12:00:00')})` : ''} and will email you our decision. Please note that submitting an application does not guarantee an award.`, 'Kind regards,', w.school], 'scholarship_receipt');
   return ref.id;
 }
 
@@ -194,7 +194,7 @@ export async function decideScholarship(tenantId: string, id: string, d: { outco
   const lines = d.outcome === 'awarded'
     ? [`Hi ${first},`, `Congratulations! We are pleased to let you know that you have been awarded ${usd(amt)} from the ${a.scholarship}.`, 'This award will be applied to your tuition as a credit. You will see it on your tuition balance once your enrollment agreement has been signed.', ...(message ? [message] : []), 'Kind regards,', w.school]
     : [`Hi ${first},`, `Thank you for applying for the ${a.scholarship}. We received more applications than we have awards available, and we are sorry that we are not able to offer you this scholarship at this time.`, ...(message ? [message] : []), 'Please feel free to ask us about other funding options. We would be glad to help.', 'Kind regards,', w.school];
-  const emailed = await mail(tenantId, a.email, d.outcome === 'awarded' ? `You have been awarded a scholarship — ${w.school}` : `Your scholarship application — ${w.school}`, w.school, d.outcome === 'awarded' ? 'Scholarship awarded' : 'About your application', lines, 'scholarship_decision');
+  const emailed = await mail(tenantId, a.email, d.outcome === 'awarded' ? `You’ve been awarded a scholarship from ${w.school}` : `Your scholarship application to ${w.school}`, w.school, d.outcome === 'awarded' ? 'Scholarship awarded' : 'About your application', lines, 'scholarship_decision');
   await ref.set({ letterEmailed: emailed }, { merge: true });
   if (d.outcome === 'awarded') await applyAward(tenantId, id, by).catch(() => null);
   return { emailed };

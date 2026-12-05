@@ -18,7 +18,6 @@ const HOLD_MIN = 32;   // a little longer than the shop's payment page lives (31
 // Message greetings: "Hi Ana," (or "Hello," when there is no name). Texts get the business name in front automatically.
 const firstOf = (n: any) => String(n || '').trim().split(/\s+/)[0] || '';
 const hiLine = (n: any) => (firstOf(n) ? `Hi ${firstOf(n)},` : 'Hello,');
-const htmlText = (x: string) => x.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' } as any)[c]).replace(/\n/g, '<br>');
 export type GiftCard = { id: string; code: string; codeKey: string; initialCents: number; balanceCents: number; status: 'active' | 'used' | 'void'; [k: string]: any };
 
 /** What's free to spend: the balance less any holds still open on another checkout. */
@@ -175,15 +174,17 @@ export async function deliverGiftCard(db: any, tenantId: string, tenant: any, g:
   let status = 'skipped';
   if (g.sendVia === 'text' && g.recipientPhone) status = (await sendNotification(db, { tenantId, channel: 'sms', to: String(g.recipientPhone), text: smsText, kind: 'gift_card', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => ({ status: 'failed' })))?.status || 'failed';
   else if (g.sendVia === 'email' && g.recipientEmail) {
-    const esc = (x: any) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
-    const { brandAccent } = await import('@/lib/brand-accent'); const A = brandAccent(tenant);
-    const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#16171a;max-width:520px;margin:0 auto;padding:24px">
-<p style="font-size:13px;color:#6d7075;margin:0 0 6px">${esc(biz)}</p><h1 style="font-weight:400;font-size:28px;letter-spacing:-.02em;margin:0 0 18px">${from ? `${esc(from)} has sent you a gift` : 'You have received a gift'}</h1>
-<p style="font-size:15px;line-height:1.55;margin:0 0 6px">${esc(hiLine(g.recipientName))}</p><p style="font-size:15px;line-height:1.55;margin:0 0 18px">You have received a ${esc(amount)} gift card${from ? ` from ${esc(from)}` : ''}. You can use it at ${esc(biz)}.</p>
-<div style="border-radius:20px;background:${A};color:#fff;padding:24px 26px;margin:0 0 18px"><div style="font-size:13px;font-weight:500;opacity:.85">Gift card${g.line ? ` · ${esc(g.line)}` : ''}</div><div style="font-size:44px;font-weight:300;letter-spacing:-.03em;margin:12px 0 10px">${amount}</div><div style="font-size:18px;font-weight:500;letter-spacing:.08em">${esc(g.code)}</div><div style="font-size:13px;opacity:.85;margin-top:12px">For ${esc(String(g.recipientName || 'you'))} · ${g.expiresAt ? `Expires ${esc(new Date(g.expiresAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }))}` : 'Never expires'}</div></div>
-${g.message ? `<p style="font-size:17px;line-height:1.55;font-style:italic;margin:0 0 6px">“${esc(String(g.message))}”</p><p style="font-size:13px;color:#6d7075;margin:0 0 18px">— ${esc(from || '')}</p>` : ''}
-${link ? `<p style="margin:0 0 18px"><a href="${link}" style="display:inline-block;background:#16171a;color:#fff;text-decoration:none;border-radius:999px;padding:13px 24px;font-weight:600;font-size:15px">Open your gift card</a></p>` : ''}
-<p style="font-size:13px;color:#6d7075;line-height:1.5;margin:0 0 18px">Please show your code when you pay, or book online and use it at your visit. Your gift card link always shows your remaining balance.</p><p style="font-size:15px;line-height:1.55;margin:0">${htmlText(closing)}</p></div>`;
+    // The approved look (Emails EM-03, "A gift for you"): what it is, their note, the code, one button to open it.
+    const { brandedEmailHtml, emailQuote } = await import('@/lib/email-template');
+    const expires = g.expiresAt ? new Date(g.expiresAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : null;
+    const html = brandedEmailHtml({ studioName: biz, eyebrow: 'A gift for you', title: from ? `${from} sent you a gift` : 'You’ve received a gift',
+      preheader: `A ${amount} gift card to use at ${biz}`,
+      bodyLines: [hiLine(g.recipientName), `You’ve received a ${amount} gift card${from ? ` from ${from}` : ''} to use at ${biz}.`],
+      bodyHtml: g.message ? emailQuote(String(g.message), from) : '',
+      bigCode: String(g.code), codeLabel: g.line ? String(g.line) : 'Your gift card code',
+      codeNote: `${expires ? `It expires ${expires}.` : 'It never expires.'} Show it when you pay, or use it when you book online.`,
+      cta: link ? { label: 'Open your gift card', url: link } : null,
+      smallPrint: link ? 'Your gift card link always shows what’s left on it.' : '' });
     status = (await sendNotification(db, { tenantId, channel: 'email', to: String(g.recipientEmail), subject: `${from ? `${from} has sent you` : 'You have received'} a gift card for ${biz}`, text, html, kind: 'gift_card', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => ({ status: 'failed' })))?.status || 'failed';
   }
   const sent = ['sent', 'queued', 'delivered'].includes(String(status));
@@ -199,13 +200,13 @@ async function deliverBonus(db: any, tenantId: string, tenant: any, g: any, link
   const { sendNotification } = await import('@/lib/notify'); let status = 'skipped';
   if (g.sendVia === 'text' && g.recipientPhone) status = (await sendNotification(db, { tenantId, channel: 'sms', to: String(g.recipientPhone), text: smsText, kind: 'gift_card', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => ({ status: 'failed' })))?.status || 'failed';
   else if (g.sendVia === 'email' && g.recipientEmail) {
-    const esc = (x: any) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
-    const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#16171a;max-width:520px;margin:0 auto;padding:24px">
-<p style="font-size:13px;color:#6d7075;margin:0 0 6px">${esc(biz)}</p><h1 style="font-weight:400;font-size:28px;letter-spacing:-.02em;margin:0 0 10px">${esc(amount)} for you</h1>
-<p style="font-size:15px;line-height:1.55;margin:0 0 6px">${esc(hiLine(g.recipientName))}</p><p style="font-size:15px;line-height:1.55;margin:0 0 18px">Thank you for giving a gift card${g.offerName ? `. This is your ${esc(g.offerName)}` : ''}.</p>
-<div style="border-radius:20px;background:#f3f3f5;padding:20px 22px;margin:0 0 18px"><div style="font-size:12px;letter-spacing:.16em;color:#6d7075">BONUS</div><div style="font-size:40px;letter-spacing:-.03em;margin:8px 0">${esc(amount)}</div><div style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.14em;font-size:16px">${esc(g.code)}</div>${when ? `<div style="font-size:13px;color:#6d7075;margin-top:10px">${esc(when)}.</div>` : ''}</div>
-${link ? `<p style="margin:0 0 18px"><a href="${link}" style="display:inline-block;background:#16171a;color:#fff;text-decoration:none;border-radius:999px;padding:13px 24px;font-weight:600;font-size:15px">See your bonus</a></p>` : ''}
-<p style="font-size:13px;color:#6d7075;line-height:1.5;margin:0 0 18px">You can use it on your next visit with us. As this is a thank-you gift, it cannot be exchanged for cash.</p><p style="font-size:15px;line-height:1.55;margin:0">Kind regards,<br>${esc(tenant?.name || biz)}</p></div>`;
+    const { brandedEmailHtml } = await import('@/lib/email-template');
+    const html = brandedEmailHtml({ studioName: biz, eyebrow: 'A thank-you', title: `${amount} for you`,
+      preheader: `A ${amount} bonus to use at ${biz}`,
+      bodyLines: [hiLine(g.recipientName), `Thank you for giving a gift card${g.offerName ? `. This is your ${g.offerName}` : ''}. You can use it on your next visit with us.`],
+      bigCode: String(g.code), codeLabel: 'Your bonus', codeNote: when ? `${when}.` : '',
+      cta: link ? { label: 'See your bonus', url: link } : null,
+      smallPrint: 'As this is a thank-you gift, it can’t be exchanged for cash.' });
     status = (await sendNotification(db, { tenantId, channel: 'email', to: String(g.recipientEmail), subject: `A ${amount} thank-you gift from ${biz}`, text, html, kind: 'gift_card', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => ({ status: 'failed' })))?.status || 'failed';
   }
   const sent = ['sent', 'queued', 'delivered'].includes(String(status));
@@ -251,7 +252,11 @@ export async function notifyGiftUse(db: any, tenantId: string, id: string, cents
   const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
   const usedSms = firstOf(g.recipientName) ? `Hi ${firstOf(g.recipientName)}, ${usedFacts('')}` : cap(usedFacts(''));
   const used = `${hiLine(g.recipientName)}\n\n${cap(usedFacts(` at ${biz}`))}\n\nKind regards,\n${t.name || biz}`;
-  if (g.recipientEmail) await sendNotification(db, { tenantId, channel: 'email', to: String(g.recipientEmail), subject: g.balanceCents > 0 ? `Your gift card balance: ${$(g.balanceCents)} remaining` : 'Your gift card has been fully used', text: used, html: `<p style="font-size:16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">${htmlText(used).replace(link, `<a href="${link}">${link}</a>`)}</p>`, kind: 'gift_card_used', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => {});
+  if (g.recipientEmail) await sendNotification(db, { tenantId, channel: 'email', to: String(g.recipientEmail), subject: g.balanceCents > 0 ? `Your gift card balance: ${$(g.balanceCents)} remaining` : 'Your gift card has been fully used', text: used, html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(t.name || biz), eyebrow: 'Gift card',
+    title: g.balanceCents > 0 ? `${$(g.balanceCents)} left on your gift card` : 'Your gift card is all used',
+    bodyLines: [hiLine(g.recipientName), `You used ${$(cents)} of your gift card at ${biz}.${g.balanceCents > 0 ? '' : ' We hope you enjoyed it.'}`],
+    amounts: g.balanceCents > 0 ? [{ label: 'Used today', value: $(cents) }, { label: 'Left on your card', value: $(g.balanceCents), strong: true }] : [{ label: 'Used today', value: $(cents) }],
+    cta: link && g.balanceCents > 0 ? { label: 'See your gift card', url: link } : null }), kind: 'gift_card_used', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => {});
   else if (g.recipientPhone) await sendNotification(db, { tenantId, channel: 'sms', to: String(g.recipientPhone), text: usedSms, kind: 'gift_card_used', recipientType: 'client', recipientName: g.recipientName || null } as any).catch(() => {});
   // The buyer, once — the first time their gift is used.
   const spends = (g.history || []).filter((h: any) => h.type === 'spend').length;
@@ -259,7 +264,8 @@ export async function notifyGiftUse(db: any, tenantId: string, id: string, cents
     let to = g.purchaserEmail || null; if (!to && g.purchaserId) to = (((await db.doc(`${T(tenantId)}/clients/${g.purchaserId}`).get()).data() as any) || {}).email || null;
     if (to) { const who = String(g.recipientName || 'They').split(' ')[0];
       const text = `${hiLine(g.purchaserName)}\n\n${who} has used the gift card you gave them at ${biz}. Thank you for sending them our way!\n\nKind regards,\n${t.name || biz}`;
-      await sendNotification(db, { tenantId, channel: 'email', to: String(to), subject: `${who} has used your gift card`, text, html: `<p style="font-size:16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">${htmlText(text)}</p>`, kind: 'gift_card_buyer_used', recipientType: 'client', recipientName: g.purchaserName } as any).catch(() => {});
+      await sendNotification(db, { tenantId, channel: 'email', to: String(to), subject: `${who} has used your gift card`, text, html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(t.name || biz), eyebrow: 'Your gift', title: `${who} used your gift card`,
+        bodyLines: [hiLine(g.purchaserName), `${who} has used the gift card you gave them at ${biz}. Thank you for sending them our way!`] }), kind: 'gift_card_buyer_used', recipientType: 'client', recipientName: g.purchaserName } as any).catch(() => {});
       await db.doc(`${T(tenantId)}/giftCards/${id}`).set({ buyerToldAt: now() }, { merge: true }); }
   }
 }
@@ -333,7 +339,9 @@ export async function giftReminderSweep(db: any, tenantId: string, tenant: any) 
     const name = g.recipientName || cl?.name || cl?.firstName || '';
     const smsText = `${firstOf(name) ? `Hi ${firstOf(name)}, this` : 'This'} is a friendly reminder that you have ${$(g.balanceCents)} remaining on your gift card.${link ? ` To see what it covers and book, please visit ${link}` : ''}`;
     const text = `${hiLine(name)}\n\nThis is a friendly reminder that you have ${$(g.balanceCents)} remaining on your gift card at ${tenant?.name || 'us'}.${link ? ` To see what it covers and book, please visit ${link}` : ''}\n\nKind regards,\n${tenant?.name || ''}`.trimEnd();
-    const r: any = okEmail ? await sendNotification(db, { tenantId, channel: 'email', to: String(email), subject: `You have ${$(g.balanceCents)} remaining on your gift card`, text, html: `<p style="font-size:16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">${htmlText(text).replace(link, `<a href="${link}">${link}</a>`)}</p>`, kind: 'gift_card_balance', recipientType: 'client', recipientId: g.recipientId || null, recipientName: g.recipientName || null } as any).catch(() => null)
+    const r: any = okEmail ? await sendNotification(db, { tenantId, channel: 'email', to: String(email), subject: `You have ${$(g.balanceCents)} remaining on your gift card`, text, html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(tenant?.name || ''), eyebrow: 'Gift card', title: `${$(g.balanceCents)} left on your gift card`,
+      bodyLines: [hiLine(name), `A friendly reminder that you have ${$(g.balanceCents)} left on your gift card at ${tenant?.name || 'us'}.`], amounts: [{ label: 'Left on your card', value: $(g.balanceCents), strong: true }],
+      cta: link ? { label: 'See what it covers and book', url: link } : null }), kind: 'gift_card_balance', recipientType: 'client', recipientId: g.recipientId || null, recipientName: g.recipientName || null } as any).catch(() => null)
       : await sendNotification(db, { tenantId, channel: 'sms', to: String(phone), text: smsText, kind: 'gift_card_balance', recipientType: 'client', recipientId: g.recipientId || null, recipientName: g.recipientName || null } as any).catch(() => null);
     if (r && ['sent', 'queued', 'delivered'].includes(String(r.status))) { await d.ref.set({ lastReminderAt: new Date().toISOString(), reminders: (g.reminders || 0) + 1 }, { merge: true }); n++; } }
   return n;

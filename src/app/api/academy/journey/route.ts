@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
       let recipients = (await db.collection(`tenants/${tenantId}/programEnrollments`).where('status', '==', 'active').limit(3000).get()).docs.map((d: any) => d.data() as any).filter((e: any) => !target.programId || e.programId === target.programId);
       if (target.cohortId) { const inCohort = new Set((await db.collection(`tenants/${tenantId}/admissions`).where('cohortId', '==', target.cohortId).limit(1000).get()).docs.map((d: any) => String((d.data() as any).email).toLowerCase())); recipients = recipients.filter((e: any) => inCohort.has(String(e.email).toLowerCase())); }
       let emailed = 0;
-      if (b.email) for (const r of recipients.slice(0, 500)) { if (await sendEmail(r.email, `${title} — ${t.name || 'your academy'}`, `${body}\n\n— ${who}\n\n${origin}/learn/${tenantId}/my`, tenantId)) emailed++; }
+      if (b.email) for (const r of recipients.slice(0, 500)) { if (await sendEmail(r.email, String(title), `${body}\n\n— ${who}\n\n${origin}/learn/${tenantId}/my`, tenantId)) emailed++; }
       await ref.set({ recipientCount: recipients.length }, { merge: true });
       await appendAudit(tenantId, { type: 'announcement', by: who, summary: `Announcement “${title}” to ${recipients.length} student${recipients.length === 1 ? '' : 's'}${b.email ? ` (${emailed} emailed)` : ''}` });
       return NextResponse.json({ ok: true, recipients: recipients.length, emailed });

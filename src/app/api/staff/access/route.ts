@@ -22,8 +22,8 @@ export async function POST(req: NextRequest) {
   const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
   let r;
   if (b.action === 'invite') {
-    const send = async (to: string, subject: string, text: string) => { if (!process.env.RESEND_API_KEY) return false;
-      const x = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: resolveFromAddress(), to, subject, text }) }).catch(() => null); return !!x?.ok; };
+    const send = async (to: string, subject: string, text: string, html?: string) => { if (!process.env.RESEND_API_KEY) return false;
+      const x = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: resolveFromAddress(), to, subject, text, ...(html ? { html } : {}) }) }).catch(() => null); return !!x?.ok; };
     r = await inviteToApp(db, getAdminAuth(), tenantId, staffId, String(b.email || target.email || ''), { send, studioName: tenant.name || tenant.businessName, by: who.actor.staffId });
   } else if (b.action === 'sync') {
     r = await syncAccess(db, tenantId, staffId);

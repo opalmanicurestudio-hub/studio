@@ -26,6 +26,8 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { appendAudit } from '@/lib/academy-compliance';
 import { programProgress } from '@/lib/academy-school';
 import { resolveFromAddress } from '@/lib/notify';
+import { PLATFORM_NAME } from '@/lib/email-template';
+import type { AcademyEmailOpts } from '@/lib/academy-email';
 
 export interface SapPolicy { checkpoints: number[]; minAttendancePct: number; minQuizAvg: number; minPracticalAvg: number }
 export const DEFAULT_SAP: SapPolicy = { checkpoints: [150, 300, 450], minAttendancePct: 67, minQuizAvg: 70, minPracticalAvg: 3 };
@@ -34,7 +36,7 @@ const DAY = 86400000;
 /** Academy email. With the school's id it's sent in the school's own design
  * (logo, colour, buttons — see academy-email.ts); official letters add the
  * seal and signature. Without it, plain text (kept for any older caller). */
-export async function sendEmail(to: string, subject: string, text: string, tenantId?: string, opts?: { official?: boolean }) {
+export async function sendEmail(to: string, subject: string, text: string, tenantId?: string, opts?: AcademyEmailOpts) {
   if (!process.env.RESEND_API_KEY || !to) return false;
   if (tenantId) { const { sendAcademyEmail } = await import('@/lib/academy-email'); return sendAcademyEmail(tenantId, to, subject, text, opts); }
   try { const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: resolveFromAddress(), to, subject, text }) }); return r.ok; } catch { return false; }
@@ -142,7 +144,7 @@ export async function sweepJourney() {
       try {
         const { getAdminAuth } = await import('@/lib/firebase-admin');
         const owner = (await getAdminAuth().getUser(tv.userId)).email || '';
-        await sendEmail(owner, `Students who need attention — ${tv.name || 'your academy'}`, `Good morning,\n\nAction needed: the following students would benefit from a check-in this week:\n\n${high.join('\n')}\n\nYou can see all of your students in Academy → Students.\n\nKind regards,\nClarityFlow`, t.id);
+        await sendEmail(owner, `Students who need attention at ${tv.name || 'your academy'}`, `Good morning,\n\nAction needed: the following students would benefit from a check-in this week:\n\n${high.join('\n')}\n\nYou can see all of your students under Academy, then Students.\n\nKind regards,\n${PLATFORM_NAME}`, t.id, { voice: 'team', eyebrow: 'Students' });
       } catch { /* no owner email */ }
     }
   }

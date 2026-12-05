@@ -457,9 +457,8 @@ async function tellCustomerRefund(db: any, tenantId: string, orderId: string, ke
   const base = { tenantId, kind: 'refund_issued', recipientType: 'client', recipientId: orderId, orderId, recipientName: order.customerName || null,
     cardKey: `retrypay-${key}`, nudgeLine: `The ${money(cents)} you paid for another delivery try on order ${num(order)} was refunded.` };
   if (order.customerEmail) {
-    const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     await sendNotification(db, { ...base, channel: 'email', to: String(order.customerEmail), subject: `Your ${money(cents)} for another delivery try was refunded`,
-      html: `<p style="font-size:14px;color:#16171a;line-height:1.6">${esc(text)}</p>` } as any);
+      html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: '', eyebrow: `Order ${num(order)}`, title: 'Your delivery refund', bodyLines: [text] }) } as any);
   } else if (order.customerPhone) {
     await sendNotification(db, { ...base, channel: 'sms', to: String(order.customerPhone), text } as any);
   }

@@ -106,7 +106,7 @@ async function sendLetter(tenantId: string, a: any, letter: { title: string; bod
   const lang = a.language && a.language !== 'en' && LANGUAGES[a.language] ? a.language : null;
   let text = plain(letter.body);
   if (lang) { const tr = await translateLong(tenantId, letter.body, lang).catch(() => ''); if (tr && tr !== letter.body) text = `${plain(tr)}\n\n——— English (official copy) ———\n\n${plain(letter.body)}`; }
-  return sendEmail(a.email, `${letter.title} — ${school}`, text, tenantId, { official: true });
+  return sendEmail(a.email, String(letter.title), text, tenantId, { official: true });
 }
 
 async function context(tenantId: string, a: any) {
@@ -235,14 +235,14 @@ export async function admissionsDaily(originFor: (t: any) => string) {
             await setStage(tenantId, a.id, 'withdrawn', 'automatic', 'Offer expired');
             await appendAudit(tenantId, { type: 'admissions.offer_expired', by: 'automatic', summary: `${a.name}’s offer expired`, data: { admissionId: a.id } });
             const { school, contact } = await context(tenantId, a);
-            await sendEmail(a.email, `Your offer has expired — ${school}`, `Hi ${String(a.name).split(' ')[0]},\n\nAs we did not receive your acceptance by the deadline, your offer has now expired and the place has been released. If you would still like to join us, please contact us${contact ? ` at ${contact}` : ''} and we will do our best to help.\n\nKind regards,\n${school}`, tenantId);
+            await sendEmail(a.email, `Your offer from ${school} has expired`, `Hi ${String(a.name).split(' ')[0]},\n\nAs we did not receive your acceptance by the deadline, your offer has now expired and the place has been released. If you would still like to join us, please contact us${contact ? ` at ${contact}` : ''} and we will do our best to help.\n\nKind regards,\n${school}`, tenantId);
             await textApplicant(tenantId, a, 'your offer has now expired and the place has been released. If you would still like to join us, please contact us.', 'offer_expired').catch(() => null);
             if (a.cohortId) await promoteWaitlist(tenantId, a.cohortId, origin);
             out.expired++;
           } else if (left < 2 * DAY && !a.offer.remindedAt) {
             await d.ref.set({ offer: { ...a.offer, remindedAt: new Date().toISOString() } }, { merge: true });
             const { school } = await context(tenantId, a);
-            await sendEmail(a.email, `Reminder: accept your place by ${niceDate(a.offer.expiresAt)} — ${school}`, `Hi ${String(a.name).split(' ')[0]},\n\nThis is a friendly reminder that your offer to join us is open until ${niceDate(a.offer.expiresAt)}. You can accept your place, or let us know you will not be joining, on your application page:\n\n${await linkFor(tenantId, a.id, origin)}\n\nKind regards,\n${school}`, tenantId);
+            await sendEmail(a.email, `Reminder: accept your place at ${school} by ${niceDate(a.offer.expiresAt)}`, `Hi ${String(a.name).split(' ')[0]},\n\nThis is a friendly reminder that your offer to join us is open until ${niceDate(a.offer.expiresAt)}. You can accept your place, or let us know you will not be joining, on your application page:\n\n${await linkFor(tenantId, a.id, origin)}\n\nKind regards,\n${school}`, tenantId);
             await textApplicant(tenantId, a, `this is a reminder to accept your place by ${niceDate(a.offer.expiresAt)}. Please see your email for details.`, 'offer_reminder').catch(() => null);
             out.reminded++;
           }
@@ -253,7 +253,7 @@ export async function admissionsDaily(originFor: (t: any) => string) {
           if (missing.length && (a.docsNudges || 0) < 3 && now - last > 4 * DAY) {
             await d.ref.set({ docsNudges: (a.docsNudges || 0) + 1, docsNudgedAt: new Date().toISOString() }, { merge: true });
             const { school } = await context(tenantId, a);
-            await sendEmail(a.email, `Your application: a few documents are still needed — ${school}`, `Hi ${String(a.name).split(' ')[0]},\n\nThank you for your application. We are still waiting on the following documents: ${missing.join(', ')}. Once they have been uploaded, our admissions team will be able to review your application.\n\n${await linkFor(tenantId, a.id, origin)}\n\nKind regards,\n${school}`, tenantId);
+            await sendEmail(a.email, `A few documents are still needed for your application`, `Hi ${String(a.name).split(' ')[0]},\n\nThank you for your application. We are still waiting on the following documents: ${missing.join(', ')}. Once they have been uploaded, our admissions team will be able to review your application.\n\n${await linkFor(tenantId, a.id, origin)}\n\nKind regards,\n${school}`, tenantId);
             out.nudged++;
           }
         }

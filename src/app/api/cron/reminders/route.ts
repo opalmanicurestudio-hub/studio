@@ -443,8 +443,8 @@ export async function GET(req: NextRequest) {
               bodyLines: ownEmail?.ok ? [...ownEmail.body.split(/\n{2,}/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean), needLine]
                 : [group ? 'Hello, here are your group’s visits.' : `${fn ? `Hi ${fn}, w` : 'W'}e’re looking forward to seeing you.`, needLine],
               details: one
-                ? { big: `${dayOf(first.at)} · ${timeOf(first.at)}`, lines: [whatLine(svcOf(first), first.a.staffName || null, minsOf(first)), whereRem].filter(Boolean) as string[] }
-                : { big: dayOf(first.at), lines: b.items.map((i) => `${timeOf(i.at)} · ${whatLine(svcOf(i), i.a.staffName || null)}${group ? nameOf(i) : ''}`) },
+                ? { big: `${dayOf(first.at)} at ${timeOf(first.at)}`, lines: [whatLine(svcOf(first), first.a.staffName || null, minsOf(first)), whereRem].filter(Boolean) as string[] }
+                : { big: dayOf(first.at), lines: b.items.map((i) => `${timeOf(i.at)}, ${whatLine(svcOf(i), i.a.staffName || null)}${group ? nameOf(i) : ''}`) },
               cta,
               // Running late and changes act on one visit's link, so they're offered when the email is about one person.
               links: link && !group ? [{ label: 'Running late', url: `${link}?do=late` }, ...(cta && cta.label !== 'See or change your visit' ? [{ label: 'Change or cancel', url: link }] : [])] : null,
@@ -737,7 +737,7 @@ export async function GET(req: NextRequest) {
             bookingUrl: rp.bookingUrl, signer: rp.name, stopUrl: stopFor,
             send: async (to, text, subject, kind) => {
               if (to.phone && to.smsOk && smsConfigured() && (await sendNotification(db, { tenantId: tid, channel: 'sms', to: to.phone, text, kind: `renter_${kind}`, clientId: to.clientId, clientName: to.name, recipientType: 'client' } as any)).ok) return 'sms';
-              if (to.email && (await sendNotification(db, { tenantId: tid, channel: 'email', to: to.email, subject: `${subject} — ${rp.name}`, text, fromName: rp.name, kind: `renter_${kind}`, clientId: to.clientId, clientName: to.name, recipientType: 'client' } as any)).ok) return 'email';
+              if (to.email && (await sendNotification(db, { tenantId: tid, channel: 'email', to: to.email, subject, text, fromName: rp.name, kind: `renter_${kind}`, clientId: to.clientId, clientName: to.name, recipientType: 'client' } as any)).ok) return 'email';
               return false;
             },
           });

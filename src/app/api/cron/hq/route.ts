@@ -21,6 +21,7 @@ import { signals, ownersLastSignIn } from '@/lib/hq-signals';
 import { setupScore } from '@/lib/hq-health';
 import { linkOrigin } from '@/lib/app-origin';
 import { resolveFromAddress } from '@/lib/notify';
+import { platformEmail, PLATFORM_NAME } from '@/lib/email-template';
 import { platformAdminEmails } from '@/lib/platform-admin';
 import { computeMetrics } from '@/lib/hq-metrics';
 import { syncStripeMonth, monthKey } from '@/lib/hq-finance';
@@ -31,20 +32,22 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 const DAY = 86400000;
 
-const NUDGE: Record<string, (biz: string, base: string, id: string) => { subject: string; body: string }> = {
-  active: (biz, base) => ({ subject: `${biz} is one step from ready`, body: `Your ClarityFlow is set up — it just needs you to choose your tools and step inside.\n\nFinish here: ${base}/subscriptions` }),
-  services: (biz, base) => ({ subject: `Add your services to ${biz}`, body: `Your booking page needs something to book. Add your services (name, time, price) — it takes a few minutes.\n\nAdd services: ${base}/services` }),
-  stripe: (biz, base) => ({ subject: `Get paid through ${biz}`, body: `Connect payments so clients can pay deposits and you can check out in seconds. Money goes straight to your own Stripe account.\n\nConnect payments: ${base}/settings` }),
-  clients: (biz, base) => ({ subject: `Bring your clients into ${biz}`, body: `Add or import your clients so reminders, rebooking nudges and history all work from day one.\n\nAdd clients: ${base}/clients` }),
-  team: (biz, base) => ({ subject: `Invite your team to ${biz}`, body: `Add your team so they have their own schedule and bookings go to the right person.\n\nAdd your team: ${base}/staff` }),
-  booking: (biz, base, id) => ({ subject: `Share your booking page`, body: `Everything’s ready — now let clients book. Put this link in your Instagram bio, on your website, or send it to a regular:\n\n${base}/book/${id}` }),
+// Each nudge: the subject, the heading, what to do and why, and the button that does it.
+type Nudge = { subject: string; title: string; body: string; cta: { label: string; url: string } };
+const NUDGE: Record<string, (biz: string, base: string, id: string) => Nudge> = {
+  active: (biz, base) => ({ subject: `${biz} is one step from ready`, title: `${biz} is one step from ready`, body: `Your ${PLATFORM_NAME} is set up. It just needs you to choose your tools and step inside.`, cta: { label: 'Finish setting up', url: `${base}/subscriptions` } }),
+  services: (biz, base) => ({ subject: `Add your services to ${biz}`, title: 'Add your services', body: 'Your booking page needs something to book. Add your services, with a name, a length and a price. It takes a few minutes.', cta: { label: 'Add your services', url: `${base}/services` } }),
+  stripe: (biz, base) => ({ subject: `Get paid through ${biz}`, title: 'Connect payments', body: 'Connect payments so clients can pay deposits and you can check out in seconds. Money goes straight to your own Stripe account.', cta: { label: 'Connect payments', url: `${base}/settings` } }),
+  clients: (biz, base) => ({ subject: `Bring your clients into ${biz}`, title: 'Bring your clients in', body: 'Add or import your clients so reminders, rebooking nudges and history all work from day one.', cta: { label: 'Add your clients', url: `${base}/clients` } }),
+  team: (biz, base) => ({ subject: `Invite your team to ${biz}`, title: 'Invite your team', body: 'Add your team so they each have their own schedule, and bookings go to the right person.', cta: { label: 'Add your team', url: `${base}/staff` } }),
+  booking: (biz, base, id) => ({ subject: 'Share your booking page', title: 'Share your booking page', body: 'Everything’s ready, so now clients can book. Put this link in your Instagram bio or on your website, or send it to a regular.', cta: { label: 'Open your booking page', url: `${base}/book/${id}` } }),
 };
 
-async function email(to: string, subject: string, text: string, replyTo?: string) {
+async function email(to: string, subject: string, text: string, replyTo?: string, html?: string) {
   if (!process.env.RESEND_API_KEY) return false;
   try {
     const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: resolveFromAddress(), to, ...(replyTo ? { reply_to: replyTo } : {}), subject, text }) });
+      body: JSON.stringify({ from: resolveFromAddress(), to, ...(replyTo ? { reply_to: replyTo } : {}), subject, text, ...(html ? { html } : {}) }) });
     return r.ok;
   } catch { return false; }
 }
@@ -76,7 +79,8 @@ export async function GET(req: NextRequest) {
     if (since < 3) continue;
     const m = NUDGE[next.key](t.name || 'your business', base, t.id);
     const first = String(o.email).split('@')[0];
-    const ok = await email(o.email, m.subject, `Hi ${first},\n\n${m.body}\n\nStuck or have a question? Just reply — a real person reads every message.\n\n— ClarityFlow`, admin);
+    const mail = platformEmail({ eyebrow: 'Setup', title: m.title, lines: [`Hi ${first},`, m.body, 'Stuck, or have a question? Just reply. A real person reads every message.'], cta: m.cta, signoff: ['Kind regards,', PLATFORM_NAME] });
+    const ok = await email(o.email, m.subject, mail.text, admin, mail.html);
     if (ok) { await ref.set({ tenantId: t.id, step: next.key, count: (n.count || 0) + 1, lastAt: new Date().toISOString() }, { merge: true }); sent.push(`${t.name}: ${next.key}`); }
   }
 

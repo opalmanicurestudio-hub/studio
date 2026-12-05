@@ -15,7 +15,6 @@ import { resolveOffers, offerAllows } from './renter-offers';
 const T = (t: string) => `tenants/${t}`;
 const now = () => new Date().toISOString();
 const stripe = () => new Stripe(process.env.STRIPE_SECRET_KEY || '', { apiVersion: '2025-04-30.basil' as any });
-const esc = (s: any) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
 const money = (c: number) => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -137,17 +136,19 @@ async function sendBuyerReceipt(db: any, tenantId: string, t: any, o: any, card:
   const { linkOrigin } = await import('@/lib/app-origin'); const origin = linkOrigin(t, reqOrigin || ''); if (!origin) return;
   const { brandAccent } = await import('@/lib/brand-accent'); const A = brandAccent(t); const biz = o.ownerName ? `${o.ownerName}${t.name ? ` at ${t.name}` : ''}` : t.name || 'us';
   const manage = `${origin}${orderPath(tenantId, o.id)}`; const cardLink = `${origin}${giftPath(tenantId, card.id)}`;
-  const when = o.via === 'me' ? 'The gift card is yours to give. You can open it, print it or forward the link.' : sentNow ? `We have ${o.via === 'text' ? 'texted' : 'emailed'} it to ${esc(o.recipientName)}.`
-    : o.sendAt ? `It will be ${o.via === 'text' ? 'texted' : 'emailed'} to ${esc(o.recipientName)} on ${new Date(o.sendAt).toLocaleString('en-US', { timeZone: t.timezone || 'America/New_York', weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : 'We will send it shortly.';
-  const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#16171a;max-width:520px;margin:0 auto;padding:24px">
-<p style="font-size:13px;color:#6d7075;margin:0 0 6px">${esc(biz)}</p><h1 style="font-weight:400;font-size:28px;letter-spacing:-.02em;margin:0 0 16px">Thank you, ${esc(String(o.buyerName).split(' ')[0])}</h1>
-<div style="border-radius:18px;background:${A};color:#fff;padding:22px 24px;margin:0 0 18px"><div style="font-size:13px;font-weight:500;opacity:.85">Gift card${o.line ? ` · ${esc(o.line)}` : ''}</div><div style="font-size:40px;font-weight:300;letter-spacing:-.03em;margin:10px 0 6px">${money(o.amountCents)}</div><div style="font-size:14px;opacity:.9">For ${esc(o.recipientName)}</div></div>
-<p style="font-size:15px;line-height:1.55;margin:0 0 6px">Hi ${esc(String(o.buyerName).split(' ')[0])},</p><p style="font-size:15px;line-height:1.55;margin:0 0 18px">Thank you for purchasing a ${money(o.amountCents)} gift card for ${esc(o.recipientName)}. ${when}</p>
-<p style="margin:0 0 10px"><a href="${manage}" style="display:inline-block;background:#16171a;color:#fff;text-decoration:none;border-radius:999px;padding:12px 22px;font-weight:600;font-size:15px">See or change your gift</a></p>
-${o.via === 'me' ? `<p style="margin:0 0 18px"><a href="${cardLink}" style="color:#16171a;font-weight:600">Open the gift card</a></p>` : ''}
-<p style="font-size:13px;color:#6d7075;line-height:1.5;margin:18px 0 18px">Paid ${money(o.amountCents)} by card. Gift card code: ${esc(card.code)}. ${esc(shopSettings(t).rules)}</p><p style="font-size:15px;line-height:1.55;margin:0">Kind regards,<br>${esc(t.name || biz)}</p></div>`;
+  const when = o.via === 'me' ? 'The gift card is yours to give. You can open it, print it or forward the link.' : sentNow ? `We have ${o.via === 'text' ? 'texted' : 'emailed'} it to ${o.recipientName}.`
+    : o.sendAt ? `It will be ${o.via === 'text' ? 'texted' : 'emailed'} to ${o.recipientName} on ${new Date(o.sendAt).toLocaleString('en-US', { timeZone: t.timezone || 'America/New_York', weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : 'We will send it shortly.';
+  const first = String(o.buyerName).split(' ')[0];
+  const { brandedEmailHtml } = await import('@/lib/email-template');
+  const html = brandedEmailHtml({ studioName: String(t.name || biz), eyebrow: 'Gift card', title: `Thank you, ${first}`,
+    preheader: `Your ${money(o.amountCents)} gift card for ${o.recipientName}`,
+    bodyLines: [`Hi ${first},`, `Thank you for buying a ${money(o.amountCents)} gift card for ${o.recipientName}. ${when}`],
+    amounts: [{ label: `Gift card${o.line ? `, ${o.line}` : ''}`, value: money(o.amountCents) }, { label: 'Paid by card', value: money(o.amountCents), strong: true }],
+    cta: { label: 'See or change your gift', url: manage },
+    links: o.via === 'me' ? [{ label: 'Open the gift card', url: cardLink }] : [],
+    notes: { title: 'Good to know', lines: [`Gift card code: ${card.code}`, String(shopSettings(t).rules || '')] } });
   const { sendNotification } = await import('@/lib/notify');
-  await sendNotification(db, { tenantId, channel: 'email', to: o.buyerEmail, subject: `Your gift card for ${biz}`, text: `Hi ${String(o.buyerName).split(' ')[0]},\n\nThank you for purchasing a ${money(o.amountCents)} gift card for ${o.recipientName}. ${when.replace(/<[^>]+>/g, '')}\n\nTo view or change your gift, please visit ${manage}\n\nKind regards,\n${t.name || biz}`, html, kind: 'gift_card_receipt', recipientType: 'client', recipientName: o.buyerName } as any);
+  await sendNotification(db, { tenantId, channel: 'email', to: o.buyerEmail, subject: `Your gift card for ${biz}`, text: `Hi ${String(o.buyerName).split(' ')[0]},\n\nThank you for purchasing a ${money(o.amountCents)} gift card for ${o.recipientName}. ${when}\n\nTo view or change your gift, please visit ${manage}\n\nKind regards,\n${t.name || biz}`, html, kind: 'gift_card_receipt', recipientType: 'client', recipientName: o.buyerName } as any);
 }
 
 /** The buyer's private page: what they bought, whether it's been sent, and changes while it hasn't. */
@@ -206,7 +207,9 @@ export async function findMyCards(db: any, tenantId: string, contact: string, re
     const smsText = `As requested, ${facts('')}`;
     const text = `Hello,\n\nAs requested, ${facts(` at ${t.name || 'us'}`)}\n\nKind regards,\n${t.name || ''}`.trimEnd();
     const { sendNotification } = await import('@/lib/notify');
-    if (ck.startsWith('e:')) await sendNotification(db, { tenantId, channel: 'email', to: ck.slice(2), subject: `Your gift card${cards.length > 1 ? 's' : ''} at ${t.name || 'us'}`, text, html: `<p style="font-size:16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif">${esc(text).replace(/\n/g, '<br>').replace(esc(link), `<a href="${link}">${esc(link)}</a>`)}</p>`, kind: 'gift_card_find', recipientType: 'client' } as any).catch(() => {});
+    if (ck.startsWith('e:')) await sendNotification(db, { tenantId, channel: 'email', to: ck.slice(2), subject: `Your gift card${cards.length > 1 ? 's' : ''} at ${t.name || 'us'}`, text, html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(t.name || ''), eyebrow: 'Gift cards', title: `${money(total)} on your gift card${cards.length > 1 ? 's' : ''}`,
+      bodyLines: ['Hello,', `As you asked, here’s what’s on your gift card${cards.length > 1 ? 's' : ''} at ${t.name || 'us'}.`], amounts: [{ label: 'Available to use', value: money(total), strong: true }],
+      cta: link ? { label: `See your gift card${cards.length > 1 ? 's' : ''}`, url: link } : null }), kind: 'gift_card_find', recipientType: 'client' } as any).catch(() => {});
     else await sendNotification(db, { tenantId, channel: 'sms', to: ck.slice(2), text: smsText, kind: 'gift_card_find', recipientType: 'client' } as any).catch(() => {});
   }
   return { ok: true as const };   // the same answer whether or not anything was found

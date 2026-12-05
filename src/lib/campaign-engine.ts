@@ -150,7 +150,7 @@ async function sendOne(db: any, tenantId: string, campaignId: string, c: any, m:
         html: brandedEmailHtml({ studioName: who.name, title: subject, bodyLines: text.split(/\n+/).filter(Boolean),
           ...(imgHtml ? { bodyHtml: imgHtml } : {}), ...(offer?.code ? { bigCode: offer.code } : {}),
           cta: { label: 'Book now', url: bookUrl },
-          footerNote: `You're receiving this as a client of ${who.name}. Unsubscribe: ${unsub}` } as any),
+          footerNote: `You’re receiving this as a client of ${who.name}. Unsubscribe: ${unsub}` } as any),
         headers: unsubHeaders(unsub), kind, clientId: m.id, clientName: m.name, recipientType: 'client' } as any);
       ok = !!r.ok; if (!ok) err = String((r as any).error || (r as any).status || 'not sent');
     }

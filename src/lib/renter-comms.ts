@@ -69,7 +69,7 @@ export function membershipWelcomeLines(v: RenterVoice, m: { name: string; includ
   ].filter(Boolean) as string[];
   return [
     `Welcome to ${m.name}! Your membership is now active.`,
-    perks.length ? `Your membership includes: ${perks.join(' · ')}.` : '',
+    perks.length ? `Your membership includes ${perks.join(', ')}.` : '',
     `Your membership is $${(m.priceCents / 100).toFixed(2)} a month, billed to the card you used. You can cancel at any time${manageUrl ? ` here: ${manageUrl}` : ' by letting me know'}.`,
     v.bookingUrl ? `You can book your first member visit here: ${v.bookingUrl}` : '',
   ].filter(Boolean);

@@ -91,7 +91,7 @@ const post = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https
   console.log('a code');
   await fresh({ stage: 'completed', deliveredAt: iso(Date.now() - 40 * day) });
   r = await passRoute(post({ tenantId: 't1', orderId: 'o1', action: 'send', via: 'email' }));
-  const code = (String(mails[0]?.html || '').match(/\b(\d{6})\b/) || [])[1];
+  const code = (String(mails[0]?.html || '').match(/>\s*(\d{6})\s*</) || [])[1];
   check('a code goes to the email on the order (never one typed in)', r.status === 200 && mails.length === 1 && mails[0].to?.[0] === 'dana@example.com' && !!code && !!r.body.verificationId, { r: r.body, to: mails[0]?.to });
   let c: any = await passRoute(post({ tenantId: 't1', orderId: 'o1', action: 'confirm', verificationId: r.body.verificationId, code: code === '000000' ? '111111' : '000000' }));
   check('a wrong code: no pass', c.status === 400 && !c.body.pass);
@@ -101,7 +101,7 @@ const post = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https
   check('…good once', again.status === 400 && !again.body.pass);
   await db.doc(`${T}/retailOrders/o2`).set(order({ id: 'o2', qrToken: 'qr9' }));
   r = await passRoute(post({ tenantId: 't1', orderId: 'o1', action: 'send', via: 'email' }));
-  const code2 = (String(mails[mails.length - 1]?.html || '').match(/\b(\d{6})\b/) || [])[1];
+  const code2 = (String(mails[mails.length - 1]?.html || '').match(/>\s*(\d{6})\s*</) || [])[1];
   c = await passRoute(post({ tenantId: 't1', orderId: 'o2', action: 'confirm', verificationId: r.body.verificationId, code: code2 }));
   check('a code for one order doesn’t open another', c.status === 400 && !c.body.pass);
   r = await passRoute(post({ tenantId: 't1', orderId: 'o1', action: 'send', via: 'phone' }));

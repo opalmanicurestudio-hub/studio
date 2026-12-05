@@ -64,7 +64,7 @@ export async function textReportSweep(db: any, t: string, tenant: any, now = Dat
     else { const { sendNotification } = await import('@/lib/notify'); const { brandedEmailHtml } = await import('@/lib/email-template'); const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(tenant, '');
       const studio = String(tenant.name || 'Your business');
       emailed = !!(await sendNotification(db, { tenantId: t, channel: 'email', to, subject: `${studio}: today’s texts`, kind: 'text_report', recipientType: 'staff', text: lines.join('\n\n'),
-        html: brandedEmailHtml({ studioName: studio, title: 'Today’s texts', bodyLines: lines, cta: base ? { label: 'Open the message log', url: `${base}/message-log` } : null, footerNote: 'Sent each evening only when a text didn’t go through or someone opted out.' }) }).catch(() => null))?.ok; }
+        html: brandedEmailHtml({ studioName: studio, voice: 'owner', ownerOf: studio, eyebrow: studio, title: 'Today’s texts', bodyLines: lines, cta: base ? { label: 'Open the message log', url: `${base}/message-log` } : null, footerNote: 'Sent each evening only when a text didn’t go through or someone opted out.' }) }).catch(() => null))?.ok; }
   }
   return { ok: true, sent: true, emailed, report: r };
 }

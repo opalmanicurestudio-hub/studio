@@ -48,6 +48,7 @@ async function audit(db: any, by: string, tenantId: string | null, action: strin
   try { const r = db.collection('platformAudit').doc(); await r.set({ id: r.id, at: new Date().toISOString(), by, tenantId, action, summary, ...extra }); } catch { /* never block the action */ }
 }
 import { resolveFromAddress } from '@/lib/notify';
+import { platformEmail, PLATFORM_NAME } from '@/lib/email-template';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -180,16 +181,9 @@ export async function POST(req: NextRequest) {
       let emailed = false;
       if (b.send && process.env.RESEND_API_KEY) {
         const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from: resolveFromAddress(), to: email, reply_to: admin.email, subject: 'Reset your ClarityFlow password', text: `Hello,
-
-Please use the link below to set a new password for your ClarityFlow account:
-
-${link}
-
-If you did not request a password reset, you can safely ignore this email.
-
-Kind regards,
-ClarityFlow` }) }).catch(() => null);
+          body: JSON.stringify({ from: resolveFromAddress(), to: email, reply_to: admin.email, subject: `Reset your ${PLATFORM_NAME} password`, ...(() => { const m = platformEmail({
+            title: 'Reset your password', lines: [`Use the button below to choose a new password for your ${PLATFORM_NAME} account.`], cta: { label: 'Choose a new password', url: link },
+            why: 'Didn’t ask for this? You can ignore it, and your password stays the same.' }); return { text: m.text, html: m.html }; })() }) }).catch(() => null);
         emailed = !!r?.ok;
       }
       await audit(db, admin.email, tenantId, fix, `${emailed ? 'Emailed' : 'Created'} a password reset link for ${email}`);
@@ -288,8 +282,9 @@ ClarityFlow` }) }).catch(() => null);
       if (k.contactEmail && process.env.RESEND_API_KEY) {
         try {
           const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ from: resolveFromAddress(), to: k.contactEmail, reply_to: admin.email, subject: `Re: ${k.subject || 'Your help request'} — ClarityFlow`,
-              text: `${message}\n\nYou can also view this reply in ClarityFlow under Help.\n\nKind regards,\nClarityFlow Support` }) });
+            body: JSON.stringify({ from: resolveFromAddress(), to: k.contactEmail, reply_to: admin.email, subject: `Re: ${k.subject || 'Your help request'}`, ...(() => {
+              const m = platformEmail({ eyebrow: 'Help', title: 'A reply to your question', lines: [...message.split(/\n{2,}/), `You can also see this reply in ${PLATFORM_NAME}, under Help. Just reply to this email if there’s anything else.`], signoff: ['Kind regards,', `${PLATFORM_NAME} Support`] });
+              return { text: m.text, html: m.html }; })() }) });
           emailed = r.ok;
         } catch { /* saved either way */ }
       }

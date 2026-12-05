@@ -239,8 +239,8 @@ export async function emailNightReport(db: any, tenantId: string, tenant: any, r
   const { brandFromTenant, brandedEmail } = await import('@/lib/email-shell');
   const { sendNotification } = await import('@/lib/notify');
   const brand = brandFromTenant(tenant); const text = reportText(brand.shopName, rep); const place = (rep as any).place ? `, ${(rep as any).place}` : '';
-  const html = brandedEmail(brand, text.split('\n\n').map((p) => `<p style="font-size:14px;color:#334155;line-height:1.6;margin:0 0 12px">${esc(p).replace(/\n/g, '<br>')}</p>`).join(''),
-    { preheader: `Sales $${rep.sales.total.toFixed(2)}, comps $${rep.comps.total.toFixed(2)}, voids $${rep.voids.total.toFixed(2)}.`, title: `${weekdayOf(rep.day)} night${place}`, tag: rep.day });
+  const html = brandedEmail(brand, text.split('\n\n').map((p) => `<p class="cf-body" style="font-size:14.5px;color:#2c2d31;line-height:1.6;margin:0 0 12px">${esc(p).replace(/\n/g, '<br>')}</p>`).join(''),
+    { preheader: `Sales $${rep.sales.total.toFixed(2)}, comps $${rep.comps.total.toFixed(2)}, voids $${rep.voids.total.toFixed(2)}.`, title: `${weekdayOf(rep.day)} night${place}`, tag: rep.day, voice: 'team' });
   const sent: string[] = [];
   for (const addr of to) {
     const r: any = await sendNotification(db, { tenantId, channel: 'email', to: addr, subject: `${brand.shopName}${place}: ${weekdayOf(rep.day)} night, $${rep.sales.total.toFixed(2)}`, html, text, recipientType: 'staff', recipientName: addr } as any).catch(() => null);

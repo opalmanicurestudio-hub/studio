@@ -69,6 +69,8 @@ async function alsoText(db: any, opts: {
   }
 }
 
+/** "Thursday, December 10 at 4:45 PM; Friday, December 11 at 2:00 PM; or …": times read as a sentence, with no dots. */
+const orList = (xs: string[]) => (xs.length < 3 ? xs.join(' or ') : `${xs.slice(0, -1).join('; ')}; or ${xs[xs.length - 1]}`);
 const whenLabel = (iso: string): string => {
   try {
     const d = new Date(iso);
@@ -129,13 +131,13 @@ export async function POST(req: NextRequest) {
           `Hi ${firstNameOf(inv.firstName)},`,
           `Thank you for your interest. We would be glad to show you around${inv.spaceName ? ` ${inv.spaceName}` : ''}.`,
           slots.length
-            ? `The times we have available are: ${slots.map(whenLabel).join(' · ')}.`
+            ? `The times we have available are ${orList(slots.map(whenLabel))}.`
             : 'Please let us know when you are available, and we will arrange a time that suits you.',
           'Please choose the time that suits you best using the button below, or suggest other times that work better for you.',
           `Kind regards, ${studioName}`,
         ],
         cta: { label: 'Choose a time', url: link },
-        footerNote: `Sent by ${studioName}. You're receiving this because you inquired about a space with us.`,
+        footerNote: `Sent by ${studioName}. You’re receiving this because you asked about a space with us.`,
       });
 
       const result = await sendNotification(db, {
@@ -148,7 +150,7 @@ export async function POST(req: NextRequest) {
         tokens: {
           client_first: firstNameOf(inv.firstName),
           space: inv.spaceName || 'the space',
-          when: slots.map(whenLabel).join(' · '),
+          when: orList(slots.map(whenLabel)),
           link, studio: studioName,
         },
       });
@@ -199,7 +201,7 @@ export async function POST(req: NextRequest) {
           title: `${kindLabel}: ${app.name || 'Someone'}`,
           bodyLines: [
             `${app.name || 'Someone'} has contacted you through your booking page${app.boothName ? ` about ${app.boothName}` : ''}.`,
-            [app.phone, app.email].filter(Boolean).join(' · ') || 'No contact details were provided.',
+            [app.phone, app.email].filter(Boolean).join(', ') || 'No contact details were provided.',
             app.message ? `“${String(app.message).slice(0, 400)}”` : 'No message was included.',
           ],
           cta: { label: 'Open the pipeline', url: `${origin}/pipeline` },
@@ -229,7 +231,7 @@ export async function POST(req: NextRequest) {
             'If anything changes in the meantime, please reply to this email.',
             `Kind regards, ${studioName}`,
           ],
-          footerNote: `Sent by ${studioName}. You're receiving this because you contacted us about a space.`,
+          footerNote: `Sent by ${studioName}. You’re receiving this because you contacted us about a space.`,
         });
         const r = await sendNotification(db, {
           tenantId, channel: 'email', to: prospectEmail,
@@ -269,7 +271,7 @@ export async function POST(req: NextRequest) {
           accepted
             ? `Action needed: they have chosen ${whenLabel(inv.chosenSlot || '')}. Please confirm it in Pipeline to add it to the tour schedule.`
             : (theirs.length
-              ? `Action needed: none of the offered times worked for them. They are available ${theirs.map(whenLabel).join(' · ')}.`
+              ? `Action needed: none of the offered times worked for them. They are available ${orList(theirs.map(whenLabel))}.`
               : 'Action needed: none of the offered times worked, and they did not suggest any others. Please give them a call.'),
           inv.prospectNote ? `“${String(inv.prospectNote).slice(0, 400)}”` : '',
         ].filter(Boolean),
@@ -331,7 +333,7 @@ export async function POST(req: NextRequest) {
         ...(approved
           ? (tour.manageToken ? { cta: { label: 'Change or cancel my visit', url: `${origin}/tour-manage/${tenantId}/${tourId}/${tour.manageToken}` } } : {})
           : { cta: { label: 'Choose another time', url: `${origin}/tour/${tenantId}` } }),
-        footerNote: `Sent by ${studioName}. You're receiving this because you asked to visit us.`,
+        footerNote: `Sent by ${studioName}. You’re receiving this because you asked to visit us.`,
       });
       const r = await sendNotification(db, {
         tenantId, channel: 'email', to,
@@ -384,7 +386,7 @@ export async function POST(req: NextRequest) {
               `Kind regards, ${studioName}`,
             ],
             cta: { label: 'Choose another time', url: rebook },
-            footerNote: `Sent by ${studioName}. You're receiving this because you booked a visit with us.`,
+            footerNote: `Sent by ${studioName}. You’re receiving this because you booked a visit with us.`,
           }),
           kind: 'tour_cancelled',
           recipientType: 'contact', recipientId: tourId, recipientName: tour.name || null,
@@ -433,7 +435,7 @@ export async function POST(req: NextRequest) {
               'If the new time does not work for you, please reply to this email and we will find another.',
               `Kind regards, ${studioName}`,
             ],
-            footerNote: `Sent by ${studioName}. You're receiving this because you booked a visit with us.`,
+            footerNote: `Sent by ${studioName}. You’re receiving this because you booked a visit with us.`,
           }),
           kind: 'tour_rescheduled',
           recipientType: 'contact', recipientId: tourId, recipientName: tour.name || null,
@@ -487,7 +489,7 @@ export async function POST(req: NextRequest) {
               `You are hosting ${visitor}'s tour on ${whenText}.`,
               [tour.boothName ? `They asked about ${tour.boothName}.` : '', tour.message ? `Their message: “${String(tour.message).slice(0, 300)}”` : '']
                 .filter(Boolean).join(' ') || 'They did not leave any notes.',
-              [tour.phone, tour.email].filter(Boolean).join(' · ') || 'No contact details are on file.',
+              [tour.phone, tour.email].filter(Boolean).join(', ') || 'No contact details are on file.',
             ],
             cta: { label: 'Open the pipeline', url: `${origin}/pipeline` },
             footerNote: `Sent to you because you work at ${studioName}.`,
@@ -763,7 +765,7 @@ export async function POST(req: NextRequest) {
               `Kind regards, ${studioName}`,
             ],
             cta: { label: forLease ? 'Read and sign my lease' : 'Open my portal', url: link },
-            footerNote: `Sent by ${studioName}. You're receiving this because you rent with us.`,
+            footerNote: `Sent by ${studioName}. You’re receiving this because you rent with us.`,
           }),
           kind: 'renter_portal_invite', recipientType: 'renter', recipientId: renterId,
           recipientName: `${r.firstName || ''} ${r.lastName || ''}`.trim() || null,

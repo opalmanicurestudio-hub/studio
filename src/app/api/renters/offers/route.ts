@@ -198,7 +198,7 @@ async function amend(db: any, tenantId: string, b: any, by: string, uid: string 
     const open = (await db.collection(`${T}/renterDocuments`).where('renterId', '==', id).get()).docs.filter((d: any) => { const x: any = d.data() || {}; return x.kind === 'amendment' && x.status === 'sent' && x.meta?.amendOffers; });
     for (const d of open) await db.runTransaction(async (tx: any) => { const cur: any = ((await tx.get(d.ref)).data() as any) || {}; if (cur.status === 'sent') tx.set(d.ref, { status: 'withdrawn', withdrawnAt: at, withdrawnWhy: 'replaced' }, { merge: true }); });
     const name = `${r.firstName || ''} ${r.lastName || ''}`.trim() || 'the Renter';
-    const body = [`An amendment to your lease`, `${biz} and ${name}${lease.boothName ? ` · ${lease.boothName}` : ''}`, '',
+    const body = [`An amendment to your lease`, `${biz} and ${name}${lease.boothName ? `, for ${lease.boothName}` : ''}`, '',
       `This amends the lease between ${biz} (the Business) and ${name} (the Renter). From the day the Renter signs it, what comes with the space is as follows.`, '',
       offersForLease(offers, biz), '',
       'Everything else in the lease stays the same.', '',

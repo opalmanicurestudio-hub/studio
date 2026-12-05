@@ -356,14 +356,18 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
             bodyLines: (linkMatch ? text.replace(linkMatch[0], '') : text).split(/\n{2,}/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean),
             cta: linkMatch ? { label: 'Open', url: linkMatch[0] } : null,
           });
+        } else if (!/<html[\s>]|<!doctype/i.test(String(html))) {
+          // A sender that wrote only a few lines of markup gets the same frame around them, so nothing goes out bare.
+          html = brandedEmailHtml({ studioName: voice || String(biz?.name || biz?.businessName || '') || 'A note for you', title: input.subject || '', bodyHtml: String(html) });
         }
         const replyTo = await replyToFor(db, tenantId, input);
-        // The business's look goes on emails in its own name. "Reply to reach us" and its place line are for the people
-        // it serves, not its own team (staff and maintenance get the look, without either).
+        // The business's look goes on emails in its own name, with "reply to reach us" and its area for the people it
+        // serves. Its own team (staff and maintenance) gets the team's version: its logo and name in ink, no color line;
+        // the owner, mail from the app about their business, in the app's own mark (lib/email-template voices).
         const toOwner = input.recipientType === 'other' && /^owner$/i.test(String(input.recipientName || ''));
         const team = input.recipientType === 'staff' || input.recipientType === 'maintenance' || toOwner;
         if (!renterVoice) {
-          try { html = applyEmailBrand(html, emailLookOf(biz), { replies: !!replyTo && !team, place: !team }); } catch { /* cosmetic: the plain look */ }
+          try { html = applyEmailBrand(html, emailLookOf(biz), team ? { voice: toOwner ? 'owner' : 'team' } : { replies: !!replyTo, place: true }); } catch { /* cosmetic: the plain look */ }
         }
         // Discreet businesses (health privacy mode): no web font, so opening the email tells no one else.
         try { const { privacyOf } = await import('./health-privacy'); if (privacyOf(biz).discreet) html = String(html).replace(/<style>@import url\('https:\/\/fonts\.googleapis\.com[^<]*<\/style>/g, ''); } catch { /* the font stays */ }

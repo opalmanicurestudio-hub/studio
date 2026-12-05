@@ -1425,7 +1425,8 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
       const text = forWhom ? `Before ${forWhom}'s visit today, please complete their ${what} using this link: ${link}` : `Before your visit today, please complete your ${what} using this link: ${link}`;
       const channel: 'sms' | 'email' | null = toPhone && smsOk ? 'sms' : toEmail ? 'email' : null;
       if (channel) { const r: any = await sendNotification(db, { tenantId, channel, to: channel === 'sms' ? toPhone : toEmail, text,
-        ...(channel === 'email' ? { subject: forWhom ? `${forWhom}'s form for today` : 'Your form for today', html: `<p>${text.replace(`: ${link}`, ':')}</p><p><a href="${link}">${link}</a></p>` } : {}),
+        ...(channel === 'email' ? { subject: forWhom ? `${forWhom}’s form for today` : 'Your form for today', html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(tn.name || tn.businessName || ''), eyebrow: 'Before your visit', title: forWhom ? `${forWhom}’s form for today` : 'Your form for today',
+          bodyLines: [text.replace(`: ${link}`, '.').replace(/:\s*$/, '.')], cta: { label: 'Open the form', url: link } }) } : {}),
         kind: 'checkin_link', clientId: cid || null, clientName: c.name || a.clientName || null, appointmentId: a.id || null } as any).catch(() => null);
         formsSent = !!r && !['failed', 'skipped_no_provider', 'skipped_by_policy'].includes(String(r.status)); }
     }
