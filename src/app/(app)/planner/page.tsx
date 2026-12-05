@@ -393,7 +393,7 @@ function PlannerPageContent() {
   const [isTechnicianReviewOpen, setIsTechnicianReviewOpen] = useState(false);
   const [isAddAppointmentOpen, setIsAddAppointmentOpen] = useState(false);
   // "Book here" on a gap → the booking dialog opens on that provider and time.
-  const [bookPreset, setBookPreset] = useState<{ date: Date; time: string; staffId?: string; serviceId?: string } | null>(null);
+  const [bookPreset, setBookPreset] = useState<{ date: Date; time: string; staffId?: string; serviceId?: string; addOnIds?: string[] } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   // Tidy a day (Tidy my day lives here now, design boards L and M): from More, or /planner?tidy=<provider, or me>&date=
   // <yyyy-mm-dd> (Today's opening card, and the old Tidy my day page and its notes). A manager can pick any provider.
@@ -1529,7 +1529,7 @@ function PlannerPageContent() {
         </div>)}
       {findOpen && tenantId && <FindATime tenantId={tenantId} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} from={currentDate < new Date() ? new Date() : currentDate} isMobile={isMobile} onClose={() => setFindOpen(false)}
         onBookGroup={(x) => { setFindOpen(false); setCurrentDate(x.date); const [lead, ...rest] = x.people; setBookPreset({ date: x.date, time: x.time, staffId: lead.staffId, serviceId: lead.serviceId }); setBookGuests(rest); setBookMode('group'); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
-        onBook={(x) => { setFindOpen(false); setCurrentDate(x.date); setBookPreset({ date: x.date, time: x.time, staffId: x.staffId, serviceId: x.serviceId }); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }} />}
+        onBook={(x) => { setFindOpen(false); setCurrentDate(x.date); setBookPreset({ date: x.date, time: x.time, staffId: x.staffId, serviceId: x.serviceId, addOnIds: x.addOnIds || [] }); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }} />}
       {isMobile ? <>
         <PhoneHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} appointments={appointments || []} staff={phoneProviders} events={studioEventsRaw || []} onFindTime={() => setFindOpen(true)}
           visits={dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status)) && (agendaProvider === 'all' || a.staffId === agendaProvider)).length}
@@ -1713,7 +1713,7 @@ function PlannerPageContent() {
         prefill={{
           clientId: (appointmentToRebook as any)?.clientId || (clientForNewApt as any)?.id || null,
           serviceId: bookPreset?.serviceId || (appointmentToRebook as any)?.serviceId || null,
-          addOnIds: (appointmentToRebook as any)?.addOnIds || [],
+          addOnIds: bookPreset?.addOnIds?.length ? bookPreset.addOnIds : (appointmentToRebook as any)?.addOnIds || [],
           staffId: bookPreset?.staffId || (appointmentToRebook as any)?.staffId || null,
           date: bookPreset ? format(bookPreset.date, 'yyyy-MM-dd') : !appointmentToRebook && currentDate > new Date() ? format(currentDate, 'yyyy-MM-dd') : null,
           time: bookPreset?.time || null, mode: bookMode, guests: bookGuests || undefined,

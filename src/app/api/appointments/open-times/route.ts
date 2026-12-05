@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
 import { tenantTimeZone, wallToUtc } from '@/lib/tenant-time';
-import { computeAvailability } from '@/lib/availability';
+import { computeAvailability, minutesWith } from '@/lib/availability';
 import { loadBookingData, engineFrame, FALLBACK_HOURS } from '@/lib/booking-data';
 
 export const dynamic = 'force-dynamic';
@@ -77,6 +77,20 @@ export async function POST(req: NextRequest) {
           openings.push({ date: day, time: t, label, assignment: party.map((sid, k) => ({ serviceId: sid, staffId: who[k].id, staffName: who[k].name })) }); today++; } } }
     catch (e) { console.error('[open-times group]', e); return NextResponse.json({ ok: false, error: 'Couldn’t work out open times.' }, { status: 500 }); }
     return NextResponse.json({ ok: true, date, openings, searchedDays: days, party: party.length });
+  }
+  // FIND A TIME, SIX WEEKS: { spanDays } — every open time on each day from `date`, with everyone free at it and each
+  // one's own length for this visit (a provider can take longer or shorter than the service). The desk sorts and counts
+  // them itself (lib/find-a-time) as the caller narrows down who, when and done by, so a tap never asks again.
+  const spanDays = Math.max(0, Math.min(62, Math.round(Number(b.spanDays) || 0)));
+  if (spanDays > 0) {
+    const roster = raw(data.st); const base = services.find((s: any) => s.id === serviceId);
+    const length = (Number(base?.duration) || 60) + addOnIds.reduce((m, id) => m + (Number(services.find((s: any) => s.id === id)?.duration) || 0), 0);
+    const own = (id: string) => minutesWith(roster.find((m: any) => m.id === id), base, length);
+    const days: any[] = []; const [y, mo, d] = date.split('-').map(Number);
+    try { for (let i = 0; i < spanDays; i++) { const day = new Date(Date.UTC(y, mo - 1, d + i)).toISOString().slice(0, 10);
+        days.push({ date: day, times: openOn(day).map((t: any) => ({ ...t, staff: (t.staff || []).map((x: any) => ({ ...x, minutes: own(x.id) })) })) }); } }
+    catch (e) { console.error('[open-times span]', e); return NextResponse.json({ ok: false, error: 'Couldn’t work out open times.' }, { status: 500 }); }
+    return NextResponse.json({ ok: true, date, days, length });
   }
   // FIND A TIME: { scanDays } — walk forward from `date` and return the first openings (up to 8, at most 3 per day).
   const scanDays = Math.max(0, Math.min(90, Math.round(Number(b.scanDays) || 0)));
