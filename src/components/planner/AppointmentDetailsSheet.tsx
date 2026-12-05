@@ -1707,9 +1707,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false);
   // On a phone the visit is its own page (asPage): every action is a full row on a second screen, More, not a pop-up menu.
   const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => { setMoreOpen(false); }, [initialAppointment?.id]);
-  // The phone's own Back closes More, then the visit, instead of leaving the planner.
-  useBackLayers(asPage && open ? (moreOpen ? 2 : 1) : 0, () => { if (moreOpen) setMoreOpen(false); else onOpenChange(false); });
+  // Move on a phone: tap Move, then a time that fits (planner, PL-05). Part of the page, not a pop-up.
+  const [moveOpen, setMoveOpen] = useState(false);
+  useEffect(() => { setMoreOpen(false); setMoveOpen(false); }, [initialAppointment?.id]);
+  // The phone's own Back closes More or Move, then the visit, instead of leaving the planner.
+  useBackLayers(asPage && open ? (moreOpen || moveOpen ? 2 : 1) : 0, () => { if (moveOpen) setMoveOpen(false); else if (moreOpen) setMoreOpen(false); else onOpenChange(false); });
   // A new visit starts with a clean request composer: never the last client's link or ticks.
   useEffect(() => { setReqLink(null); setReqCopied(false); setIsRequestOpen(false); setRequestPhotos(false); setSelectedExtraFormIds([]); setCustomFileLabel(''); setRequestPhotoId(false); setPersistCustomFile(false); setRequestMarketingConsent(false); setRequestEmergencyContact(false); setRequestAcknowledgment(false); }, [initialAppointment?.id]);
   const [isCollectingDeposit, setIsCollectingDeposit] = useState(false);
@@ -3464,11 +3466,16 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   // No sliding panel and no pop-up menus: Back returns to the planner, the next step is a big button at the bottom, and
   // everything else is a full row on More.
   const firstName = String(client?.name || appointment?.clientName || 'them').split(' ')[0];
+  // Others booked in the same group, still to come and not started: a move can take just this person or everyone.
+  const groupOthers = (appointment as any)?.groupId ? (allAppointments || []).filter((x: any) => x.groupId === (appointment as any).groupId && x.id !== appointment.id
+    && !['cancelled', 'declined', 'completed', 'no_show', 'servicing', 'ready_for_checkout', 'checked_out', 'paid'].includes(String(x.status)) && !x.actualStartTime && x.checkInStatus !== 'arrived') : [];
+  const msOf = (v: any) => (v?.toDate ? v.toDate().getTime() : typeof v === 'object' && v && 'seconds' in v ? Number(v.seconds) * 1000 : Date.parse(String(v || '')));
+  const lengthLine = (() => { const m = Math.round((msOf(appointment?.endTime) - msOf(appointment?.startTime)) / 60000); if (!Number.isFinite(m) || m <= 0) return ''; const h = Math.floor(m / 60), r = m % 60; return `about ${h ? `${h} hour${h === 1 ? '' : 's'}` : ''}${h && r ? ' ' : ''}${r ? `${r} minutes` : ''}`; })();
   const isWalkInVisit = String(appointment?.id || '').startsWith('apt-walkin-');
   const copyVisitLink = async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); toast({ title: 'Link copied' }); } catch { window.prompt('Link to this visit', url); } };
   type PageRow = { key: string; label: string; sub?: string; tone?: 'amber' | 'red'; onClick?: () => void; href?: string };
   const pageRows: PageRow[] = [
-    ...(!isCancelled && !isCompleted ? [{ key: 'move', label: 'Move to another time', sub: 'A new day, time or provider', onClick: () => setIsRescheduleOpen(true) }] : []),
+    ...(!isCancelled && !isCompleted ? [{ key: 'move', label: 'Move to another time', sub: 'Only times that fit are shown', onClick: () => { setMoreOpen(false); setMoveOpen(true); } }] : []),
     ...(!isCancelled && onBookNewForClient ? [{ key: 'next', label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }] : []),
     ...(appointment.status === 'servicing' ? [{ key: 'addon', label: 'Add something', sub: `An add-on, with ${firstName}’s yes`, onClick: () => setAddOnOpen(true) },
       { key: 'handoff', label: 'Hand off to someone else', sub: 'Another provider finishes the visit', onClick: () => setIsHandoffOpen(true) }] : []),
@@ -3494,17 +3501,22 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const PhonePage = (
     <div className="flex min-h-0 flex-1 flex-col" style={{ background: 'var(--paper)', color: 'var(--ink)' }}>
       <div className="flex-shrink-0 border-b px-2 pb-3" style={{ borderColor: 'var(--line)', paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
-        <button type="button" onClick={() => (moreOpen ? setMoreOpen(false) : onOpenChange(false))} className="flex h-11 items-center gap-1 rounded-full px-3 text-[15px] font-semibold">
-          <ChevronLeft className="h-5 w-5" aria-hidden="true" />{moreOpen ? 'The visit' : 'Planner'}
+        <button type="button" onClick={() => (moveOpen ? setMoveOpen(false) : moreOpen ? setMoreOpen(false) : onOpenChange(false))} className="flex h-11 items-center gap-1 rounded-full px-3 text-[15px] font-semibold">
+          <ChevronLeft className="h-5 w-5" aria-hidden="true" />{moreOpen || moveOpen ? 'The visit' : 'Planner'}
         </button>
-        {moreOpen
+        {moveOpen
+          ? <div className="px-3 pt-1"><h1 className="truncate text-[22px] font-light leading-tight">Move {client.name}</h1><p className="truncate text-[13px]" style={{ color: 'var(--muted)' }}>{[service?.name || appointment.serviceName, lengthLine].filter(Boolean).join(', ')}</p></div>
+          : moreOpen
           ? <div className="px-3 pt-1"><h1 className="truncate text-[22px] font-light leading-tight">{client.name}</h1><p className="text-[13px]" style={{ color: 'var(--muted)' }}>Everything for this visit</p></div>
           : <div className="px-2 pt-1">
               {IdentityHeader}
               <nav className="mt-3 flex gap-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="h-11 shrink-0 rounded-full px-4 text-[14px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { background: 'var(--soft)' }}>{l}</button>)}</nav>
             </div>}
       </div>
-      {moreOpen
+      {moveOpen
+        ? <RescheduleAppointmentDialog inline open onOpenChange={(o: boolean) => { if (!o) setMoveOpen(false); }} appointment={appointment} client={client} tenant={selectedTenant} tenantId={tenantId}
+            actorName={currentUser?.displayName || 'Staff'} actorId={currentUser?.uid || 'system'} isMobile groupOthers={groupOthers} onRescheduled={() => onOpenChange(false)} />
+        : moreOpen
         ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
             <div className="overflow-hidden rounded-2xl border" style={{ borderColor: 'var(--line)', background: 'var(--card)' }}>
               {pageRows.map((r, i) => { const inner = <><span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold" style={{ color: rowTone(r.tone) }}>{r.label}</span>{r.sub && <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{r.sub}</span>}</span><ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--muted)' }} aria-hidden="true" /></>;
@@ -3514,7 +3526,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             </div>
           </div>
         : <>{OfferLine}{SheetBody}</>}
-      {!moreOpen && <div className="flex-shrink-0 border-t px-4 pt-3" style={{ borderColor: 'var(--line)', background: 'var(--paper)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+      {!moreOpen && !moveOpen && <div className="flex-shrink-0 border-t px-4 pt-3" style={{ borderColor: 'var(--line)', background: 'var(--paper)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
         {primary?.disabled && <p className="pb-2 text-[13px]" style={{ color: 'var(--warn-ink)' }}>{startWhy}</p>}
         <div className="flex gap-2">
           {primary && (primary.href
@@ -3564,7 +3576,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         existingConcurrentIds={appointment.checkoutState?.concurrentServiceIds}
       />
 
-      <RescheduleAppointmentDialog
+      {!asPage && <RescheduleAppointmentDialog
         open={isRescheduleOpen}
         onOpenChange={setIsRescheduleOpen}
         appointment={appointment}
@@ -3574,8 +3586,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         actorName={currentUser?.displayName || 'Staff'}
         actorId={currentUser?.uid || 'system'}
         isMobile={isMobile}
+        groupOthers={groupOthers}
         onRescheduled={() => onOpenChange(false)}
-      />
+      />}
 
       <SendToClient open={sendOpen} onClose={() => setSendOpen(false)} appointment={appointment} service={service} client={client} tenant={selectedTenant} forms={consentForms || []}
         onSendRequests={async (items) => { await handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); setSendOpen(false); }}

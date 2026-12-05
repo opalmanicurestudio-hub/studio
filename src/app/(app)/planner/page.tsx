@@ -42,7 +42,7 @@ import { ThisWeekSheet } from '@/components/planner/ThisWeekSheet';
 import { dayInfo } from '@/components/planner/PlannerHeader';
 import { UnconfirmedSheet } from '@/components/planner/UnconfirmedSheet';
 import { TidySheet } from '@/components/tidy/TidySheet';
-import { PhoneHeader, NeedsYouLine, PhoneBottomBar, BookSheet, MoreSheet } from '@/components/planner/PhonePlanner';
+import { PhoneHeader, NeedsYouLine, PhoneBottomBar, BookSheet, MoreSheet, PhoneBell } from '@/components/planner/PhonePlanner';
 import { DayTimeline } from '@/components/planner/DayTimeline';
 import { WeeklyKpiSheet } from '@/components/planner/WeeklyKpiSheet';
 import { BillsDueSheet } from '@/components/planner/BillsDueSheet';
@@ -1520,7 +1520,7 @@ function PlannerPageContent() {
   return (
     <div className="cf-settings cf-legacy flex h-[100dvh] w-full flex-col overflow-hidden" style={{ background: 'var(--paper)' }}>
       <SettingsStyle />
-      {!visitPage && <AppHeader title="Planner" />}
+      {isMobile !== true && <AppHeader title="Planner" />}
                     {groupMoveAsk && <div role="dialog" aria-label="Move the group?" className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.35)' }} onClick={() => setGroupMoveAsk(null)}>
         <div className="w-full max-w-sm space-y-3 rounded-3xl p-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
           <p className="text-[17px] font-semibold">Move just this person, or the whole group?</p>
@@ -1558,7 +1558,8 @@ function PlannerPageContent() {
           booked={can('money.view') && dayPulse ? dayPulse.booked : null}
           providers={phoneProviders} provider={phoneView === 'grid' && agendaProvider === 'all' && phoneProviders.some((st: any) => st.id === mobileSelectedColumnId) ? mobileSelectedColumnId : agendaProvider}
           onProvider={(id: string) => { setAgendaProvider(id); if (id !== 'all' && columns.some((c: any) => c.id === id)) setMobileSelectedColumnId(id); }}
-          dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
+          strip={phoneDayView} bell={<PhoneBell />}
+          dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
         <NeedsYouLine requests={awaitingUpcoming.length} others={needsYouOthers} onOpen={() => setPhoneMoreOpen(true)} />
       </div> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
         appointments={appointments || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []}

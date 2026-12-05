@@ -5,8 +5,14 @@
 // Decline right there) and everything that used to crowd the header: waiting list, scan, this week, bills, month,
 // view settings.
 import * as React from 'react';
-import { format, addDays, isToday, startOfDay } from 'date-fns';
-import { DatePicker } from '@/components/planner/PlannerHeader';
+import { format, addDays, isToday, isSameDay, startOfDay, startOfWeek } from 'date-fns';
+import { DatePicker, dayInfo } from '@/components/planner/PlannerHeader';
+import { SidebarTrigger } from '@/components/ui/sidebar';
+import { useWayHome } from '@/components/shared/WayHome';
+import Link from 'next/link';
+import { useNotifications } from '@/context/NotificationContext';
+import { useTenant } from '@/context/TenantContext';
+import { PushPrompt } from '@/components/shared/PushPrompt';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const muted = { color: 'var(--muted, #6d7075)' } as React.CSSProperties;
@@ -25,33 +31,87 @@ function Sheet({ label, onClose, children }: { label: string; onClose: () => voi
     </div>);
 }
 
-/** The header: the date (tap for any date, swipe for the next or last day), the day in one line, and who you're viewing. */
-export function PhoneHeader({ date, onDate, visits, booked, providers, provider, onProvider, appointments, staff, events, onFindTime, dayToggle }: {
+/** The planner's one header on a phone: the app's menu, the date (tap for any date), the day in one line, the week to
+ *  tap a day (the Day view), and a bar of people to tap whose day it is. Swiping still works, but nothing depends on
+ *  knowing about it (canvas PL-02). It stands in for the app's header, so it carries the menu button (useWayHome). */
+export function PhoneHeader({ date, onDate, visits, booked, providers, provider, onProvider, appointments, staff, events, onFindTime, dayToggle, strip = false, bell }: {
   date: Date; onDate: (d: Date) => void; visits: number; booked: number | null; providers: any[]; provider: string; onProvider: (id: string) => void;
-  appointments: any[]; staff: any[]; events?: any[]; onFindTime?: () => void; dayToggle?: React.ReactNode;
+  appointments: any[]; staff: any[]; events?: any[]; onFindTime?: () => void; dayToggle?: React.ReactNode; strip?: boolean; bell?: React.ReactNode;
 }) {
-  const [picker, setPicker] = React.useState(false); const [who, setWho] = React.useState(false); const x0 = React.useRef<number | null>(null);
-  const current = provider === 'all' ? null : providers.find((p) => p.id === provider);
+  const [picker, setPicker] = React.useState(false); const x0 = React.useRef<number | null>(null);
+  useWayHome(true);
   const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+  // The week around the day, each with how full it is for whoever is showing (closed days say so).
+  const mine = React.useMemo(() => (provider === 'all' ? appointments : appointments.filter((a: any) => a.staffId === provider)), [appointments, provider]);
+  const who = React.useMemo(() => (provider === 'all' ? staff : staff.filter((m: any) => m.id === provider)), [staff, provider]);
+  const week = React.useMemo(() => (strip ? Array.from({ length: 7 }, (_, i) => dayInfo(addDays(startOfWeek(date), i), mine, who)) : []), [strip, date, mine, who]);
+  const line = [isToday(date) ? 'Today' : null, `${visits} visit${visits === 1 ? '' : 's'}`, booked != null && booked > 0 ? `${money(booked)} booked` : null].filter(Boolean).join(', ');
+  const chip = (id: string, label: string, initial: string | null) => { const on = provider === id; return (
+    <button key={id} type="button" aria-pressed={on} onClick={() => onProvider(id)} className="flex h-11 shrink-0 items-center gap-2 rounded-full pl-1.5 pr-4 text-[14px] font-semibold"
+      style={on ? { background: 'var(--paper, #fff)', boxShadow: 'inset 0 0 0 1.5px var(--ink, #16171a)' } : { background: 'var(--soft, #f5f5f7)' }}>
+      {initial ? <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-full text-[13px]" style={{ background: on ? 'var(--ink, #16171a)' : 'var(--paper, #fff)', color: on ? 'var(--paper, #fff)' : 'var(--ink, #16171a)' }}>{initial}</span> : <span className="w-2" />}
+      {label}
+    </button>); };
   return (
     <header className="shrink-0 px-4 pb-2" style={{ background: 'var(--paper, #fff)', paddingTop: 'max(10px, env(safe-area-inset-top))' }}
       onTouchStart={(e) => { x0.current = e.touches[0].clientX; }} onTouchEnd={(e) => { if (x0.current == null) return; const dx = e.changedTouches[0].clientX - x0.current; x0.current = null; if (Math.abs(dx) > 70) onDate(addDays(date, dx < 0 ? 1 : -1)); }}>
       <div className="flex items-center gap-2">
-        <button type="button" onClick={() => setPicker(true)} aria-label={`${format(date, 'EEEE d MMMM yyyy')}, choose a date`} className="min-w-0 text-left">
-          <span className="block truncate text-[24px] font-light leading-tight">{format(date, 'EEEE d')}</span>
-          <span className="block truncate text-[13px]" style={muted}>{isToday(date) ? 'Today' : format(date, 'MMMM yyyy')} · {visits} visit{visits === 1 ? '' : 's'}{booked != null && booked > 0 ? ` · ${money(booked)} booked` : ''}</span>
+        <SidebarTrigger aria-label="Open the menu" className="-ml-2 h-11 w-11 shrink-0 rounded-full" />
+        <button type="button" onClick={() => setPicker(true)} aria-label={`${format(date, 'EEEE, MMMM d, yyyy')}, choose a date`} className="min-h-11 min-w-0 flex-1 text-left">
+          <span className="block text-[20px] font-light leading-tight [text-wrap:balance]">{format(date, 'EEEE, MMMM d')}</span>
+          <span className="block truncate text-[13px]" style={muted}>{line}</span>
         </button>
-        <span className="ml-auto" />
-        {!isToday(date) && <button type="button" onClick={() => onDate(startOfDay(new Date()))} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Today</button>}
-        {dayToggle}
-        {providers.length > 1 && <button type="button" onClick={() => setWho(true)} aria-label="Whose day to show" className="h-9 max-w-[42vw] truncate rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{current ? current.name : 'Everyone'} ▾</button>}
+        {!isToday(date) && <button type="button" onClick={() => onDate(startOfDay(new Date()))} className="h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Today</button>}
+        {providers.length > 1 ? null : dayToggle}
+        {bell}
       </div>
-      {who && <Sheet label="Whose day" onClose={() => setWho(false)}>
-        <p className="px-4 pb-2 text-[13px]" style={muted}>Show</p>
-        {[{ id: 'all', name: 'Everyone' }, ...providers].map((p: any) => <button key={p.id} type="button" aria-pressed={provider === p.id} onClick={() => { onProvider(p.id); setWho(false); }} className="flex w-full items-center justify-between rounded-2xl px-4 py-3.5 text-left text-[16px] hover:bg-black/5"><span>{p.name}</span>{provider === p.id && <span aria-hidden="true">✓</span>}</button>)}
-      </Sheet>}
+      {strip && <div className="mt-2 grid grid-cols-7 gap-1" role="group" aria-label="This week">
+        {week.map((d) => { const on = isSameDay(d.date, date); const dot = d.closed ? null : d.full >= 0.85 ? AMBER : d.visits > 0 ? 'var(--muted, #6d7075)' : null;
+          return (
+            <button key={d.date.toISOString()} type="button" aria-pressed={on} onClick={() => onDate(d.date)}
+              aria-label={`${format(d.date, 'EEEE, MMMM d')}${d.closed ? ', closed' : `, ${d.visits} visit${d.visits === 1 ? '' : 's'}${d.full >= 0.85 ? ', nearly full' : ''}`}`}
+              className="flex h-14 flex-col items-center justify-center rounded-2xl" style={on ? { background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : undefined}>
+              <span className="text-[12px]" style={on ? undefined : muted}>{format(d.date, 'EEE')}</span>
+              <span className="text-[16px] font-semibold leading-tight" style={!on && isToday(d.date) ? { textDecoration: 'underline', textUnderlineOffset: 3 } : undefined}>{format(d.date, 'd')}</span>
+              <span aria-hidden="true" className="mt-0.5 h-1.5 w-1.5 rounded-full" style={{ background: dot || 'transparent' }} />
+            </button>); })}
+      </div>}
+      {providers.length > 1 && <div className="mt-2 flex items-center gap-2">
+        <div className="-ml-4 flex min-w-0 flex-1 scroll-px-4 gap-2 overflow-x-auto pb-1 pl-4 pr-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Whose day">
+          {chip('all', 'Everyone', null)}
+          {providers.map((p: any) => chip(p.id, String(p.name || 'Team member').split(' ')[0], String(p.name || '?').charAt(0).toUpperCase()))}
+        </div>
+        {dayToggle && <span className="shrink-0 pb-1">{dayToggle}</span>}
+      </div>}
       {picker && <DatePicker date={date} onPick={onDate} onClose={() => setPicker(false)} appointments={appointments} staff={staff} events={events} isMobile onFindTime={onFindTime} />}
     </header>);
+}
+
+/** The app's notifications, in the planner's own header on a phone (it stands in for the app's header there): a bell
+ *  with a dot for anything unread, and the list in a sheet from the bottom, not a pop-up menu. */
+export function PhoneBell() {
+  const { notifications, unreadCount, markAsRead, markAllAsRead, clearReadNotifications } = useNotifications();
+  const { selectedTenant } = useTenant() as any;
+  const [open, setOpen] = React.useState(false);
+  return (<>
+    <button type="button" onClick={() => setOpen(true)} aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'} className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
+      {unreadCount > 0 && <span aria-hidden="true" className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full" style={{ background: AMBER, boxShadow: '0 0 0 2px var(--paper, #fff)' }} />}
+    </button>
+    {open && <Sheet label="Notifications" onClose={() => setOpen(false)}>
+      <div className="flex items-center gap-2 px-4 pb-2"><p className="min-w-0 flex-1 text-[22px] font-light">Notifications</p>
+        {unreadCount > 0 && <button type="button" onClick={markAllAsRead} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Mark all as read</button>}</div>
+      {selectedTenant?.id && <div className="px-4 pb-2"><PushPrompt tenantId={selectedTenant.id} /></div>}
+      {notifications.length ? notifications.map((n) => (
+        <div key={n.id} className="flex items-center gap-3 border-t px-4 py-2" style={{ borderColor: 'var(--line, #ececee)', opacity: n.read ? 0.55 : 1 }}>
+          <span className="shrink-0" aria-hidden="true">{n.icon}</span>
+          <Link href={n.link || '#'} onClick={() => { markAsRead(n.id); setOpen(false); }} className="min-h-11 min-w-0 flex-1 py-1.5 text-[15px] leading-snug">{n.message}</Link>
+          {!n.read && <button type="button" onClick={() => markAsRead(n.id)} className="h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={muted}>Mark read</button>}
+        </div>))
+        : <p className="px-4 pb-6 pt-2 text-[15px]" style={muted}>You’re all caught up. Nothing needs you right now.</p>}
+      {notifications.some((n) => n.read) && <div className="px-4 pt-3"><button type="button" onClick={clearReadNotifications} className="h-11 w-full rounded-full text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Clear the read ones</button></div>}
+    </Sheet>}
+  </>);
 }
 
 /** One line for everything waiting on you. Tap it to see them. */

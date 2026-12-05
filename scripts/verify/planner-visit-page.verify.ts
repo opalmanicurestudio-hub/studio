@@ -23,8 +23,8 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the visit takes an asPage choice and shows the page instead of the sliding panel', /asPage = false/.test(sheet) && /\{asPage \? PhonePage : <Sheet open=\{open\}/.test(sheet));
   check('…the planner asks for the page only on a phone', /const visitPage = !!isMobile && isDetailsOpen && !!liveSelectedAppointment/.test(page) && /\{visitPage && <DebugErrorBoundary>\{visitDetails\(true\)\}/.test(page) && /\{!isMobile && <DebugErrorBoundary>\{visitDetails\(false\)\}/.test(page));
   check('…the planner stays mounted underneath, hidden, so Back returns to the same spot', /display: visitPage \? 'none' : 'contents'/.test(page) && /display: visitPage \? 'none' : undefined/.test(page));
-  check('…one header: the app’s header and the bottom bar step aside while the visit shows', /\{!visitPage && <AppHeader title="Planner" \/>\}/.test(page) && /\{isMobile && !visitPage && <PhoneBottomBar/.test(page));
-  check('…Back returns to the planner, or from More to the visit', /moreOpen \? setMoreOpen\(false\) : onOpenChange\(false\)/.test(phone) && /\{moreOpen \? 'The visit' : 'Planner'\}/.test(phone));
+  check('…one header: no app header on a phone, and the bottom bar steps aside while the visit shows', /\{isMobile !== true && <AppHeader title="Planner" \/>\}/.test(page) && /\{isMobile && !visitPage && <PhoneBottomBar/.test(page));
+  check('…Back returns to the planner, or from More to the visit', /moreOpen \? setMoreOpen\(false\) : onOpenChange\(false\)/.test(phone) && /\{moreOpen \|\| moveOpen \? 'The visit' : 'Planner'\}/.test(phone));
   check('…a missing client or service still shows Back, never a blank screen', /return asPage \? \(/.test(sheet) && /no longer on file/.test(sheet));
 
   console.log('No pop-up menus on the phone');
@@ -41,7 +41,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
 
   console.log('Phone details');
   const hook = src('src/hooks/use-back-layers.ts');
-  check('the phone’s own Back closes More, then the visit, instead of leaving the planner', /useBackLayers\(asPage && open \? \(moreOpen \? 2 : 1\) : 0/.test(sheet) && /pushState\(/.test(hook) && /addEventListener\('popstate'/.test(hook));
+  check('the phone’s own Back closes More, then the visit, instead of leaving the planner', /useBackLayers\(asPage && open \? \(moreOpen \|\| moveOpen \? 2 : 1\) : 0/.test(sheet) && /pushState\(/.test(hook) && /addEventListener\('popstate'/.test(hook));
   check('…a layer closed by a button takes its entry back off, and a page opened from inside is left alone', /if \(ours\(\)\) \{ quiet\.current = true; try \{ window\.history\.go\(-n\)/.test(hook) && /pushed\.current > 0 && ours\(\)/.test(hook));
   check('…coming back from a page opened inside a visit steps over its old entries, so Back never does nothing', /useSkipStaleLayers\(\);/.test(page) && /st\.cfLayer && !live\.has\(st\.cfLayer\) && d > 0\) \{ skipping = true; window\.history\.go\(-d\)/.test(hook) && /live\.delete\(token\.current\)/.test(hook));
   check('…in development, where React runs effects twice, the visit doesn’t close itself', /setTimeout\(\(\) => \{\s*if \(live\.has\(t\)\) return;/.test(hook));
