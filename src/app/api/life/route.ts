@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
     : action === 'spend.add' ? await addSpend(db, spendInput(b), { uid, tenantId, actor: who.actor })
     : action === 'spend.update' ? await updateSpend(db, id(b.id), spendInput(b), { uid, tenantId, actor: who.actor })
     : action === 'spend.remove' ? await removeSpend(db, uid, id(b.id))
-    : action === 'budgets.save' ? await saveBudgets(db, uid, { ...(b.categories !== undefined ? { categories: b.categories } : {}), ...(b.alerts !== undefined ? { alerts: b.alerts } : {}) })
+    : action === 'budgets.save' ? await saveBudgets(db, uid, { ...(b.categories !== undefined ? { categories: b.categories } : {}), ...(b.alerts !== undefined ? { alerts: b.alerts } : {}) }, { tenantId, isOwner: who.actor.isOwner })
     : action === 'bill.pay' ? await payLifeBill(db, uid, id(b.id), { due: b.due, method: b.method })
     : action === 'devices.list' ? await listDevices(db, uid, b.token)
     : action === 'device.on' ? await deviceOn(db, uid, tenantId, { token: b.token, label: b.label })

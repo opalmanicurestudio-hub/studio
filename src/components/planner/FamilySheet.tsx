@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { pushState } from '@/lib/push-client';
 import { PushPrompt } from '@/components/shared/PushPrompt';
 import { SpendingMonth, SpendForm, BudgetEditor } from '@/components/planner/FamilySpending';
+import type { LifeBill } from '@/lib/life-bills';
 import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, readBudgets, type SpendEntry, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
 
 const KIND_NAMES: [LifeCalendarKind, string][] = [['team', 'Team or league'], ['school', 'School'], ['other', 'Something else']];
@@ -50,6 +51,8 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName, canBook
   const since = useMemo(() => { const d = new Date(); return format(new Date(d.getFullYear(), d.getMonth() - 1, 1), 'yyyy-MM-dd'); }, [open]);
   const { data: spendDocs } = useCollection<SpendEntry>(useMemoFirebase(() => (open && firestore && uid ? query(collection(firestore, `users/${uid}/lifeSpend`), where('date', '>=', since)) : null), [open, firestore, uid, since]));
   const spending = useMemo(() => (spendDocs || []) as SpendEntry[], [spendDocs]);
+  const { data: billDocs } = useCollection<any>(useMemoFirebase(() => (open && firestore && uid ? collection(firestore, `users/${uid}/lifeBills`) : null), [open, firestore, uid]));
+  const bills = useMemo(() => (billDocs || []).filter((b: any) => b?.name && Number(b.amount) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(b.dueDate || ''))) as LifeBill[], [billDocs]);
   const people = useMemo(() => [...(peopleDocs || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [peopleDocs]);
   const calendars = useMemo(() => [...(calDocs || [])].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))), [calDocs]);
   const [view, setView] = useState<View>({ at: 'home' });
@@ -73,7 +76,7 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName, canBook
           </div>}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-5 py-5 text-[var(--ink,#16171a)]">
-          {view.at === 'home' && tab === 'spending' && <SpendingMonth entries={spending} budgets={budgets} people={people} onAdd={() => setView({ at: 'spend' })} onEdit={(id) => setView({ at: 'spend', id })} onBudgets={() => setView({ at: 'budgets' })} />}
+          {view.at === 'home' && tab === 'spending' && <SpendingMonth entries={spending} budgets={budgets} people={people} bills={bills} tenantId={tenantId} toast={toast} onAdd={() => setView({ at: 'spend' })} onEdit={(id) => setView({ at: 'spend', id })} onBudgets={() => setView({ at: 'budgets' })} />}
           {view.at === 'spend' && <SpendForm key={view.id || 'new'} entry={editing} entries={spending} budgets={budgets} people={people} meName={meName} tenantId={tenantId} canBooks={canBooks} start={view.id ? undefined : start?.spend} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
           {view.at === 'budgets' && <BudgetEditor budgets={budgets} tenantId={tenantId} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
           {view.at === 'home' && tab === 'plans' && <Home people={people} calendars={calendars} meName={meName} settings={settings} notes={noteDocs || []} onPerson={(id) => setView({ at: 'person', id })} onAddPerson={() => setView({ at: 'person' })} onCalendar={(id) => setView({ at: 'calendar', id })} onAdd={() => setView({ at: 'add' })} tenantId={tenantId} toast={toast} />}

@@ -11,6 +11,8 @@ import {
   type Budgets, type SpendCategory, type SpendEntry,
 } from '@/lib/life';
 import { sendToPerson } from '@/lib/life-reminders';
+import { foundationKey } from '@/lib/bills-join';
+import { monthlyEquivalent } from '@/lib/bills-recurrence';
 import type { RequestActor } from '@/lib/request-actor';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
@@ -107,8 +109,9 @@ export async function removeSpend(db: any, uid: string, id: string): Promise<Out
 }
 
 /** Saves the categories and their monthly budgets (amounts in cents, or null for none) and whether budgets buzz. */
-export async function saveBudgets(db: any, uid: string, input: { categories?: unknown; alerts?: unknown }): Promise<Out<{ budgets: Budgets }>> {
+export async function saveBudgets(db: any, uid: string, input: { categories?: unknown; alerts?: unknown }, ctx: { tenantId?: string; isOwner?: boolean } = {}): Promise<Out<{ budgets: Budgets }>> {
   const cur = await budgetsOf(db, uid);
+  const linkOf = new Map(cur.categories.filter((c) => c.fromBill).map((c) => [c.id, { fromBill: c.fromBill as string, fromTenant: c.fromTenant as string }]));
   let categories = cur.categories;
   if (input.categories !== undefined) {
     if (!Array.isArray(input.categories) || !input.categories.length) return { ok: false, error: 'Keep at least one category.' };
@@ -123,13 +126,57 @@ export async function saveBudgets(db: any, uid: string, input: { categories?: un
       const m = (raw as any)?.monthlyCents;
       const monthlyCents = m === null || m === undefined || m === '' ? null : Number.isInteger(m) && m > 0 && m <= MAX_SPEND ? m : -1;
       if (monthlyCents === -1) return { ok: false, error: `Check the budget for ${label}.` };
-      out.push({ id, label, monthlyCents });
+      // (The screen doesn't send a budget's link to the owner's Pricing foundation item: it's kept by the category's id.)
+      out.push({ id, label, monthlyCents, ...(linkOf.get(id) || {}) });
     }
     categories = out;
   }
-  const budgets = readBudgets({ categories, alerts: input.alerts === undefined ? cur.alerts : input.alerts === true });
+  let budgets = readBudgets({ categories, alerts: input.alerts === undefined ? cur.alerts : input.alerts === true });
+  if (input.categories !== undefined && ctx.tenantId && (ctx.isOwner || await ownsBusiness(db, uid, ctx.tenantId))) budgets = await budgetsToFoundation(db, ctx.tenantId, cur, budgets);
   await db.doc(`${U(uid)}/lifeSettings/budgets`).set(budgets);
   return { ok: true, budgets };
+}
+
+/** The business's account owner (an older business may only have ownerId on record, as lib/bills-join reads it). */
+async function ownsBusiness(db: any, uid: string, tenantId: string): Promise<boolean> {
+  const t: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+  return !!uid && String(t.userId || t.ownerId || '') === uid;
+}
+
+/** One list, from Family's side: for the account owner, a budget changed here changes the personal side of this
+ *  business's Pricing foundation (what home needs follows, and so does the floor Pricing foundation shows; the saved floor
+ *  changes when the owner sets it there), one taken out stops counting there, and a new one is added there under "Family
+ *  budgets". A link to an item no longer there is let go. Budgets linked to another business are left alone. */
+async function budgetsToFoundation(db: any, tenantId: string, before: Budgets, after: Budgets): Promise<Budgets> {
+  const snap = await db.collection(`tenants/${tenantId}/lifestyleProfiles`).get();
+  const doc = snap.docs.find((d: any) => d.data()?.isActive);
+  if (!doc) return after;
+  const cats: any[] = JSON.parse(JSON.stringify(Array.isArray(doc.data().categories) ? doc.data().categories : []));
+  const find = (key: string) => { for (const c of cats) for (const it of Array.isArray(c?.bills) ? c.bills : []) if (foundationKey(c?.name, it) === key) return it; return null; };
+  let changed = false;
+  const out: SpendCategory[] = after.categories.map((c) => ({ ...c }));
+  for (const c of out) {
+    if (c.fromBill && c.fromTenant !== tenantId) continue;
+    if (c.fromBill) {
+      const it = find(c.fromBill);
+      if (!it) { delete c.fromBill; delete c.fromTenant; continue; }
+      const now = Math.round(monthlyEquivalent({ amount: Math.max(0, Number(it.amount) || 0), cadence: it.cadence }) * 100);
+      if (now !== (c.monthlyCents || 0)) { it.amount = (c.monthlyCents || 0) / 100; it.cadence = 'monthly'; it.kind = 'budget'; changed = true; }
+    } else if (c.monthlyCents) {
+      let group = cats.find((g) => g?.name === 'Family budgets');
+      if (!group) { group = { name: 'Family budgets', bills: [] }; cats.push(group); }
+      const id = db.collection('_').doc().id;
+      group.bills = [...(Array.isArray(group.bills) ? group.bills : []), { id, title: c.label, amount: c.monthlyCents / 100, cadence: 'monthly', dueDay: 1, kind: 'budget' }];
+      c.fromBill = id; c.fromTenant = tenantId; changed = true;
+    }
+  }
+  for (const c of before.categories) {
+    if (!c.fromBill || c.fromTenant !== tenantId || out.some((x) => x.fromBill === c.fromBill && x.fromTenant === tenantId)) continue;
+    const it = find(c.fromBill);
+    if (it && Number(it.amount) > 0) { it.amount = 0; changed = true; }
+  }
+  if (changed) await doc.ref.set({ categories: cats, updatedAt: new Date().toISOString() }, { merge: true });
+  return readBudgets({ categories: out, alerts: after.alerts });
 }
 
 /** A business cost paid personally, put in Books for the owner to check: never in the family's spending, and never with

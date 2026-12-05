@@ -203,7 +203,10 @@ export function readSettings(raw: any): ReminderSettings {
 
 // ── Family spending (canvas PL-11; lib/life-spend saves it) ───────────────────
 // Kept under the person's own account like their plans, apart from the business's books. Amounts are whole cents.
-export type SpendCategory = { id: string; label: string; /** A month's budget, or null for none. */ monthlyCents: number | null };
+export type SpendCategory = { id: string; label: string; /** A month's budget, or null for none. */ monthlyCents: number | null;
+  /** The account owner's Pricing foundation item this budget is (one list, kept equal both ways: lib/bills-join, lib/life-spend),
+   *  and the business whose foundation it's in (an owner of two businesses keeps each link with its own). */
+  fromBill?: string; fromTenant?: string };
 export const DEFAULT_CATEGORIES: SpendCategory[] = [
   { id: 'eating_out', label: 'Eating out', monthlyCents: null }, { id: 'groceries', label: 'Groceries', monthlyCents: null },
   { id: 'kids', label: 'Kids’ activities', monthlyCents: null }, { id: 'gas', label: 'Gas', monthlyCents: null },
@@ -228,7 +231,8 @@ export const MAX_CATEGORIES = 20;
 export function readBudgets(raw: any): Budgets {
   const cats: SpendCategory[] = Array.isArray(raw?.categories) && raw.categories.length
     ? raw.categories.filter((c: any) => c && /^[a-z0-9_]{1,40}$/.test(String(c.id || '')) && String(c.label || '').trim())
-        .slice(0, MAX_CATEGORIES).map((c: any) => ({ id: String(c.id), label: String(c.label).trim().slice(0, 30), monthlyCents: Number.isInteger(c.monthlyCents) && c.monthlyCents > 0 ? c.monthlyCents : null }))
+        .slice(0, MAX_CATEGORIES).map((c: any) => ({ id: String(c.id), label: String(c.label).trim().slice(0, 30), monthlyCents: Number.isInteger(c.monthlyCents) && c.monthlyCents > 0 ? c.monthlyCents : null,
+          ...(/^[A-Za-z0-9_-]{1,64}$/.test(String(c.fromBill || '')) && /^[A-Za-z0-9_-]{1,80}$/.test(String(c.fromTenant || '')) ? { fromBill: String(c.fromBill), fromTenant: String(c.fromTenant) } : {}) }))
     : DEFAULT_CATEGORIES;
   return { categories: cats.some((c) => c.id === 'other') ? cats : [...cats, { id: 'other', label: 'Other', monthlyCents: null }], alerts: raw?.alerts === false ? false : true };
 }

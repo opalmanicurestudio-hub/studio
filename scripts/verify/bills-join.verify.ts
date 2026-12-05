@@ -6,10 +6,11 @@
 // Run: npx tsx --tsconfig tsconfig.json scripts/verify/bills-join.verify.ts
 import { readFileSync } from 'fs';
 import { check, failures, makeDb } from './fake-db';
-import { foundationBills, matchBills, dayOf, joinBills, syncFoundationBills, payLifeBill } from '../../src/lib/bills-join';
+import { foundationBills, foundationBudgets, mergeFoundationBudgets, isBudgetItem, matchBills, dayOf, joinBills, syncFoundationBills, payLifeBill } from '../../src/lib/bills-join';
 import { lifeBillPairs, dueFrom, dueAfter } from '../../src/lib/life-bills';
 
 const src = (f: string) => readFileSync(f, 'utf8');
+const lifeRoute0 = () => src('src/app/api/life/route.ts');
 const Z = 'America/Chicago';
 const now = new Date('2026-12-05T17:00:00Z');
 let n = 0; const newId = () => `new${++n}`;
@@ -118,6 +119,59 @@ const rows = async (db: any, path: string) => (await db.collection(path).get()).
     pairs.definitions.length === 1 && pairs.definitions[0].id === 'life_p2' && pairs.definitions[0].context === 'Personal' && pairs.definitions[0].life === true && pairs.definitions[0].lifeId === 'p2'
     && pairs.instances.some((i: any) => i.id === 'life_p2' && i.status === 'unpaid' && i.dueDate.startsWith('2027-01-15')) && pairs.instances.some((i: any) => i.status === 'paid' && i.dueDate.startsWith('2026-12-15')), pairs);
 
+  console.log('Budgets aren’t bills, and Family keeps one list with the foundation');
+  check('groceries, eating out and gas for the car are budgets; gas for the house, the mortgage and savings are bills; a chosen kind wins',
+    isBudgetItem('Food & Essentials', 'Personal Care') && isBudgetItem('Transportation', 'Gas / Fuel') && isBudgetItem('Lifestyle', 'Entertainment / Hobbies') && !isBudgetItem('Utilities', 'Gas / Heat')
+    && !isBudgetItem('Housing', 'Rent / Mortgage') && !isBudgetItem('Debt & Goals', 'Savings Contribution') && isBudgetItem('Housing', 'Mortgage', 'budget') && !isBudgetItem('Food & Essentials', 'Meal kit', 'bill')
+    && isBudgetItem('Transportation', 'Gas') && !isBudgetItem('Utilities', 'Gas'));
+  const lp = { isActive: true, categories: [{ name: 'Food & Essentials', bills: [{ id: 'g1', title: 'Groceries', amount: 150, cadence: 'weekly' }, { id: 'd1', title: 'Dining Out', amount: 400 }, { id: 'pc', title: 'Personal Care', amount: 60 }] },
+    { name: 'Housing', bills: [{ id: 'm9', title: 'Mortgage', amount: 1850, dueDay: 18 }] }] };
+  check('the personal side’s bills leave the budgets out; the business side keeps every line', foundationBills(lp, { personal: true }).map((b) => b.key).join() === 'm9' && foundationBills(lp).length === 4);
+  const fbud = foundationBudgets(lp);
+  check('each budget as a month’s amount whatever its cadence ($150 a week is $650 a month)', fbud.find((b) => b.key === 'g1')?.monthlyCents === 65000 && fbud.find((b) => b.key === 'd1')?.monthlyCents === 40000 && fbud.length === 3, fbud);
+  const mb = mergeFoundationBudgets({ categories: [{ id: 'eating_out', label: 'Eating out', monthlyCents: 30000 }, { id: 'groceries', label: 'Groceries', monthlyCents: null }, { id: 'kids', label: 'Kids’ activities', monthlyCents: 30000 }, { id: 'other', label: 'Other', monthlyCents: null }], alerts: true }, fbud, 'tA');
+  const C = (id: string) => mb.budgets.categories.find((c) => c.id === id);
+  check('one list: groceries and eating out are Family’s own budgets with the foundation’s amounts; personal care joins before Other; a budget only in Family stays',
+    C('groceries')?.monthlyCents === 65000 && C('groceries')?.fromBill === 'g1' && C('groceries')?.fromTenant === 'tA' && C('eating_out')?.monthlyCents === 40000 && C('eating_out')?.fromBill === 'd1' && C('personal_care')?.monthlyCents === 6000
+    && mb.budgets.categories.findIndex((c) => c.id === 'personal_care') < mb.budgets.categories.findIndex((c) => c.id === 'other') && C('kids')?.monthlyCents === 30000 && !C('kids')?.fromBill && mb.changed, mb.budgets);
+  const mb2 = mergeFoundationBudgets(mb.budgets, fbud.filter((b) => b.key !== 'd1'), 'tA');
+  check('a budget taken out of the foundation keeps its category and spending here, with no amount', mb2.budgets.categories.find((c) => c.id === 'eating_out')?.monthlyCents === null && !mb2.budgets.categories.find((c) => c.id === 'eating_out')?.fromBill);
+  check('nothing changes when nothing’s different', mergeFoundationBudgets(mb.budgets, fbud, 'tA').changed === false);
+  const other = mergeFoundationBudgets(mb.budgets, [], 'tB');
+  check('an owner of two businesses: the other business’s foundation (with no budgets) leaves these alone', other.changed === false && other.budgets.categories.find((c) => c.id === 'groceries')?.monthlyCents === 65000);
+  const full = mergeFoundationBudgets({ categories: Array.from({ length: 19 }, (_, i) => ({ id: `c${i}`, label: `C${i}`, monthlyCents: null })).concat([{ id: 'other', label: 'Other', monthlyCents: null }] as any) }, [{ key: 'z1', name: 'Pet care', monthlyCents: 5000 }], 'tA');
+  check('with the list full, a foundation budget still counts, in Other', full.budgets.categories.find((c) => c.id === 'other')?.monthlyCents === 5000 && full.budgets.categories.find((c) => c.id === 'other')?.fromBill === 'z1');
+
+  const db4 = makeDb(); const T4 = 'tenants/t4';
+  await db4.doc(T4).set({ userId: 'own4', timezone: Z, billsJoinedAt: '2026-12-01T00:00:00.000Z' });
+  await db4.doc(`${T4}/lifestyleProfiles/lp`).set(lp);
+  await db4.doc('users/own4/lifeBills/g1').set({ id: 'g1', name: 'Groceries', amount: 150, cadence: 'weekly', dueDay: 1, dueDate: '2026-12-07', paid: [], tenantId: 't4', source: 'foundation' });
+  await syncFoundationBills(db4, 't4', { now, newId });
+  const life4 = await rows(db4, 'users/own4/lifeBills'); const bud4 = (await db4.doc('users/own4/lifeSettings/budgets').get()).data();
+  check('saving Pricing foundation: groceries isn’t a bill anymore (the earlier one goes), the mortgage is; Family’s budgets get the foundation’s amounts',
+    life4.map((b: any) => b.id).join() === 'm9' && bud4?.categories?.find((c: any) => c.id === 'groceries')?.monthlyCents === 65000, { life4, bud4 });
+
+  const S = await import('../../src/lib/life-spend');
+  const cats4 = bud4.categories.map((c: any) => ({ id: c.id, label: c.label, monthlyCents: c.monthlyCents }));
+  const set = (id: string, cents: number | null) => cats4.map((c: any) => (c.id === id ? { ...c, monthlyCents: cents } : c));
+  const r4 = await S.saveBudgets(db4, 'own4', { categories: [...set('groceries', 80000).filter((c: any) => c.id !== 'eating_out'), { id: 'kids_new', label: 'Swim lessons', monthlyCents: 12000 }] }, { tenantId: 't4', isOwner: true });
+  const prof4 = (await db4.doc(`${T4}/lifestyleProfiles/lp`).get()).data(); const item = (k: string) => prof4.categories.flatMap((c: any) => c.bills).find((b: any) => b.id === k);
+  const fam = prof4.categories.find((c: any) => c.name === 'Family budgets');
+  check('from Family, for the owner: a changed budget changes the foundation (as a month’s amount), one taken out stops counting there, a new one is added there, linked',
+    r4.ok && item('g1')?.amount === 800 && item('g1')?.cadence === 'monthly' && item('d1')?.amount === 0 && fam?.bills?.[0]?.title === 'Swim lessons' && fam?.bills?.[0]?.amount === 120
+    && (r4 as any).budgets.categories.find((c: any) => c.id === 'kids_new')?.fromBill === fam?.bills?.[0]?.id && (r4 as any).budgets.categories.find((c: any) => c.id === 'groceries')?.fromBill === 'g1', { prof4, r4 });
+  const before5 = JSON.stringify((await db4.doc(`${T4}/lifestyleProfiles/lp`).get()).data());
+  await S.saveBudgets(db4, 'staff9', { categories: [{ id: 'groceries', label: 'Groceries', monthlyCents: 90000 }] }, { tenantId: 't4', isOwner: false });
+  check('anyone else’s Family budgets never touch the business’s foundation', JSON.stringify((await db4.doc(`${T4}/lifestyleProfiles/lp`).get()).data()) === before5);
+  await db4.doc('tenants/t5').set({ ownerId: 'own4' });
+  await db4.doc('tenants/t5/lifestyleProfiles/lp5').set({ isActive: true, categories: [] });
+  const cur5 = (await db4.doc('users/own4/lifeSettings/budgets').get()).data();
+  const r5 = await S.saveBudgets(db4, 'own4', { categories: cur5.categories.map((c: any) => ({ id: c.id, label: c.label, monthlyCents: c.monthlyCents })) }, { tenantId: 't5', isOwner: false });
+  check('saving Family while in a second business (owned by ownerId on record) keeps the first business’s links, and adds nothing there',
+    r5.ok && (r5 as any).budgets.categories.find((c: any) => c.id === 'groceries')?.fromTenant === 't4' && ((await db4.doc('tenants/t5/lifestyleProfiles/lp5').get()).data().categories || []).length === 0, r5);
+  await syncFoundationBills(db4, 't5', { now, newId }).catch(() => null);
+  check('and the second business’s Pricing foundation, with no budgets, leaves them alone', (await db4.doc('users/own4/lifeSettings/budgets').get()).data().categories.find((c: any) => c.id === 'groceries')?.monthlyCents === 80000);
+
   console.log('Screens and rules');
   const inv = src('src/context/InventoryContext.tsx');
   check('the app reads the business’s bills where they are kept, and nothing made up', /collection\(firestore, 'tenants', tenantId, 'billDefinitions'\)/.test(inv) && !/'tenants', tenantId, 'bills'\)/.test(inv) && !/virtual-\$\{def\.id\}/.test(inv)
@@ -135,6 +189,14 @@ const rows = async (db: any, path: string) => (await db.collection(path).get()).
   check('Pricing foundation: saving brings the bills along (no Sync step); the personal side and the floor are the owner’s', !/Sync Bill Tracker|handleSyncBillTracker/.test(fin) && /'\/api\/bills'[\s\S]{0,200}action: 'sync'/.test(fin)
     && /tenantId && isAccountOwner \? collection\(firestore, `tenants\/\$\{tenantId\}\/lifestyleProfiles`\)/.test(fin) && /isAccountOwner \? \['lifestyleProfiles', 'businessProfiles'\] : \['businessProfiles'\]/.test(fin)
     && /disabled=\{!canSet\}/.test(fin) && /Only the owner can change the floor, since it includes their own pay\./.test(fin) && /\{isAccountOwner && <TabsTrigger value="lifestyle"/.test(fin));
+  const fs = src('src/components/planner/FamilySpending.tsx'); const sheet = src('src/components/planner/FamilySheet.tsx');
+  check('Family shows what home needs each month and the household bills, each marked paid for the day shown',
+    /What home needs each month/.test(fs) && /<Section title="Household bills"><HouseholdBills/.test(fs) && /action: 'bill\.pay', id: b\.id, due: b\.dueDate/.test(fs)
+    && /collection\(firestore, `users\/\$\{uid\}\/lifeBills`\)/.test(sheet) && /bills=\{bills\} tenantId=\{tenantId\} toast=\{toast\}/.test(sheet));
+  check('the life route tells budgets who the account owner is', /\{ tenantId, isOwner: who\.actor\.isOwner \}\)/.test(lifeRoute0()));
+  const finP = src('src/app/(app)/financials/page.tsx');
+  check('Pricing foundation: each personal item says bill or budget, and the choice is kept on the item', /role="radiogroup" aria-label="Bill or budget"/.test(finP) && /onBillChange\(bill\.id, 'kind', k\)/.test(finP)
+    && /<BillEditor personal categories=\{activeLifestyle/.test(finP) && /'Budget, counted in Family' : 'Bill, in Bills on its due day'/.test(finP));
   const rules = src('firestore.rules');
   check('rules: the personal budget is the account owner’s alone; personal bills are theirs to read and only the server writes them',
     /match \/tenants\/\{tenantId\}\/lifestyleProfiles\/\{pId\} \{\n[^\n]*\n      allow read, write: if isSignedIn\(\) && request\.auth\.uid == tenantDoc\(tenantId\)\.data\.userId;/.test(rules)

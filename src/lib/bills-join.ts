@@ -9,10 +9,10 @@
 //   - months marked paid on the earlier screens (billInstances named virtual-bill-…, which kept no link to their bill)
 //     go on the bill they were for, so a bill paid this month doesn't show as due again;
 //   - then the bills follow Pricing foundation as above.
-import { generateBillInstances, normalizeCadence } from '@/lib/bills-recurrence';
+import { generateBillInstances, normalizeCadence, monthlyEquivalent } from '@/lib/bills-recurrence';
+import { ymdIn, readBudgets, MAX_CATEGORIES, type Budgets, type SpendCategory } from '@/lib/life';
 import { tenantTimeZone } from '@/lib/tenant-time';
-import { ymdIn } from '@/lib/life';
-import { dueAfter, dueFrom, isYmd, ymdOf, PAID_KEPT, type LifeBill, type LifeBillPaid } from '@/lib/life-bills';
+import { dueAfter, dueFrom, isYmd, ymdOf, isBudgetItem, PAID_KEPT, type LifeBill, type LifeBillPaid } from '@/lib/life-bills';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
 const MAX_BILLS = 150;
@@ -26,8 +26,11 @@ const slugOf = (s: unknown) => String(s || '').replace(/[^a-z0-9]/gi, '-').toLow
 function hashOf(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 const activeOf = (docs: any[]) => docs.find((p) => p?.isActive) || null;
 
-/** The bills in a Pricing foundation profile that have an amount, checked. */
-export function foundationBills(profile: any): FoundationBill[] {
+export { isBudgetItem } from '@/lib/life-bills';
+
+/** The bills in a Pricing foundation profile that have an amount, checked. On the personal side (personal), the budgets
+ *  aren't bills: they go to Family's budgets instead (foundationBudgets). */
+export function foundationBills(profile: any, opts: { personal?: boolean } = {}): FoundationBill[] {
   const out: FoundationBill[] = []; const seen = new Set<string>();
   for (const cat of Array.isArray(profile?.categories) ? profile.categories : []) {
     for (const b of Array.isArray(cat?.bills) ? cat.bills : []) {
@@ -36,6 +39,7 @@ export function foundationBills(profile: any): FoundationBill[] {
       const name = String(b?.title || b?.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
       if (!name) continue;
       const category = String(cat?.name || '').trim().slice(0, 60) || 'Other';
+      if (opts.personal && isBudgetItem(category, name, b?.kind)) continue;
       const key = ID.test(String(b?.id || '')) ? String(b.id) : `f${hashOf(`${norm(category)}|${norm(name)}`)}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -47,6 +51,65 @@ export function foundationBills(profile: any): FoundationBill[] {
     }
   }
   return out;
+}
+
+export type FoundationBudget = { key: string; name: string; monthlyCents: number };
+/** A Pricing foundation item's key: its id, or one made from its group and name when it has none. */
+export const foundationKey = (categoryName: unknown, item: any) => {
+  const name = String(item?.title || item?.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const category = String(categoryName || '').trim().slice(0, 60) || 'Other';
+  return ID.test(String(item?.id || '')) ? String(item.id) : `f${hashOf(`${norm(category)}|${norm(name)}`)}`;
+};
+
+/** The personal side's budgets (isBudgetItem), each as a month's amount whatever its cadence. */
+export function foundationBudgets(profile: any): FoundationBudget[] {
+  const out: FoundationBudget[] = []; const seen = new Set<string>();
+  for (const cat of Array.isArray(profile?.categories) ? profile.categories : []) {
+    for (const b of Array.isArray(cat?.bills) ? cat.bills : []) {
+      const name = String(b?.title || b?.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+      const category = String(cat?.name || '').trim().slice(0, 60) || 'Other';
+      if (!name || !isBudgetItem(category, name, b?.kind)) continue;
+      const monthlyCents = Math.round(monthlyEquivalent({ amount: Math.max(0, Number(b?.amount) || 0), cadence: b?.cadence }) * 100);
+      if (!(monthlyCents > 0) || monthlyCents > 10_000_000) continue;
+      const key = ID.test(String(b?.id || '')) ? String(b.id) : `f${hashOf(`${norm(category)}|${norm(name)}`)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, name, monthlyCents });
+    }
+  }
+  return out;
+}
+
+const FAMILY_IDS: [RegExp, string][] = [[/groceries/i, 'groceries'], [/dining|eating out|restaurant|takeout/i, 'eating_out'], [/^gas$|gas \/ fuel|fuel|car gas/i, 'gas'],
+  [/entertainment|hobbies|^fun/i, 'fun'], [/household/i, 'household'], [/kids/i, 'kids']];
+
+/** One list: Family's budgets with the personal side of one business's Pricing foundation budgets in them. Each
+ *  foundation budget is a Family budget (the one linked to it, else the matching usual one, else the same name, else a
+ *  new one, else Other when the list is full) with its amount; a budget linked to this business whose item went keeps its
+ *  category and spending, with no amount. Budgets linked to another business are left alone. */
+export function mergeFoundationBudgets(raw: any, want: FoundationBudget[], tenantId: string): { budgets: Budgets; changed: boolean } {
+  const cur = readBudgets(raw);
+  const cats: SpendCategory[] = cur.categories.map((c) => ({ ...c }));
+  const keys = new Set(want.map((w) => w.key)); const claimed = new Set<string>();
+  const free = (x: SpendCategory) => !x.fromBill && !claimed.has(x.id);
+  for (const w of want) {
+    let c = cats.find((x) => x.fromBill === w.key && x.fromTenant === tenantId && !claimed.has(x.id));
+    if (!c) { const id = FAMILY_IDS.find(([re]) => re.test(w.name))?.[1]; if (id) c = cats.find((x) => x.id === id && free(x)); }
+    if (!c) c = cats.find((x) => free(x) && norm(x.label) === norm(w.name));
+    if (!c && cats.length < MAX_CATEGORIES) {
+      let id = w.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || `c${cats.length}`;
+      while (cats.some((x) => x.id === id)) id = `${id}_${cats.length}`.slice(0, 40);
+      c = { id, label: w.name.slice(0, 30), monthlyCents: null };
+      const other = cats.findIndex((x) => x.id === 'other');
+      cats.splice(other >= 0 ? other : cats.length, 0, c);
+    }
+    if (!c) c = cats.find((x) => x.id === 'other' && free(x));
+    if (!c) continue;
+    claimed.add(c.id); c.fromBill = w.key; c.fromTenant = tenantId; c.monthlyCents = w.monthlyCents;
+  }
+  for (const c of cats) if (c.fromBill && c.fromTenant === tenantId && !keys.has(c.fromBill)) { delete c.fromBill; delete c.fromTenant; c.monthlyCents = null; }
+  const budgets = readBudgets({ categories: cats, alerts: cur.alerts });
+  return { budgets, changed: JSON.stringify(budgets) !== JSON.stringify(readBudgets(raw)) || !raw };
 }
 
 /** Which kept bill each Pricing foundation bill is: by the bill it follows, else the same name in the same group (a
@@ -150,7 +213,17 @@ async function readAll(db: any, tenantId: string, uid: string) {
     db.collection(`${T}/lifestyleProfiles`).get().then(rows), db.collection(`${T}/businessProfiles`).get().then(rows),
     uid ? db.collection(`users/${uid}/lifeBills`).get().then(rows) : Promise.resolve([]),
   ]);
-  return { defs, insts, lifeProfile: activeOf(lifeP), bizProfile: activeOf(bizP), life: life as LifeBill[] };
+  const budgetsRaw = uid ? (await db.doc(`users/${uid}/lifeSettings/budgets`).get()).data() || null : null;
+  return { defs, insts, lifeProfile: activeOf(lifeP), bizProfile: activeOf(bizP), life: life as LifeBill[], budgetsRaw };
+}
+
+/** The owner's Family budgets with the foundation's budgets in them, when that changes anything. */
+function budgetsInto(plan: Plan, uid: string, tenantId: string, r: { lifeProfile: any; budgetsRaw: any }) {
+  if (!uid) return;
+  const want = foundationBudgets(r.lifeProfile);
+  if (!want.length && !readBudgets(r.budgetsRaw).categories.some((c) => c.fromBill && c.fromTenant === tenantId)) return;
+  const m = mergeFoundationBudgets(r.budgetsRaw, want, tenantId);
+  if (m.changed) plan.sets.push([`users/${uid}/lifeSettings/budgets`, m.budgets, false]);
 }
 
 export type BillsCtx = { now?: Date; newId?: () => string };
@@ -168,7 +241,8 @@ export async function syncFoundationBills(db: any, tenantId: string, c: BillsCtx
   const r = await readAll(db, tenantId, uid);
   const plan: Plan = { sets: [], deletes: [] };
   const biz = businessPlan(tenantId, foundationBills(r.bizProfile), r.defs, r.insts, nowIso, newId); merge(plan, biz.plan);
-  const per = uid ? personalPlan(uid, tenantId, foundationBills(r.lifeProfile), r.life, today, nowIso, newId) : null; if (per) merge(plan, per.plan);
+  const per = uid ? personalPlan(uid, tenantId, foundationBills(r.lifeProfile, { personal: true }), r.life, today, nowIso, newId) : null; if (per) merge(plan, per.plan);
+  budgetsInto(plan, uid, tenantId, r);
   await apply(db, plan);
   await generateBillInstances(db, tenantId);
   return { ok: true, business: biz.defs.length, personal: per ? per.bills.length : 0 };
@@ -218,7 +292,8 @@ export async function joinBills(db: any, tenantId: string, c: BillsCtx = {}): Pr
 
   // 2. The bills following Pricing foundation.
   const biz = businessPlan(tenantId, foundationBills(r.bizProfile), r.defs, insts, nowIso, newId); merge(plan, biz.plan);
-  const per = uid ? personalPlan(uid, tenantId, foundationBills(r.lifeProfile), lifeHave, today, nowIso, newId) : null; if (per) merge(plan, per.plan);
+  const per = uid ? personalPlan(uid, tenantId, foundationBills(r.lifeProfile, { personal: true }), lifeHave, today, nowIso, newId) : null; if (per) merge(plan, per.plan);
+  budgetsInto(plan, uid, tenantId, r);
 
   // 3. Months paid on the earlier screens, onto their bills. (Those notes are then gone; the books keep each payment.)
   for (const v of insts) {

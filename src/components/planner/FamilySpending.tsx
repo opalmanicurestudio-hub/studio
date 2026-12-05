@@ -1,7 +1,8 @@
 'use client';
 // src/components/planner/FamilySpending.tsx — FAMILY SPENDING (canvas PL-11), the Spending tab in Family.
-//   SpendingMonth   the month at a glance: each budget as a bar (green under, amber close or over) with where it's headed,
-//                   other spending, and what was added lately
+//   SpendingMonth   the month at a glance: what home needs each month, the household bills with the next one due (marked
+//                   paid here, lib/life-bills), each budget as a bar (green under, amber close or over) with where it's
+//                   headed, other spending, and what was added lately
 //   SpendForm       how much, what for, who for, a note and the day; "This was for the business" sends it to Books instead
 //   BudgetEditor    a monthly amount for each category that matters, and whether budgets buzz
 // Kept under the person's own account (lib/life-spend), never the business's: only they see it.
@@ -11,6 +12,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Initial, fieldCls, Label, Section, Card, Note, Switch, Chip, MainButton, QuietButton, callLife } from '@/components/planner/family-kit';
 import { monthSummary, money, centsOf, levelOf, monthOf, EVERYONE, ME, type Budgets, type SpendEntry, type LifePerson, type SpendCategory } from '@/lib/life';
+import { monthlyEquivalent } from '@/lib/bills-recurrence';
+import type { LifeBill } from '@/lib/life-bills';
 
 const localToday = () => format(new Date(), 'yyyy-MM-dd');
 const AMBER = 'text-[var(--warn,#b45309)]';
@@ -35,8 +38,47 @@ function Bar({ row }: { row: ReturnType<typeof monthSummary>['rows'][number] }) 
   );
 }
 
-export function SpendingMonth({ entries, budgets, people, onAdd, onEdit, onBudgets }: {
-  entries: SpendEntry[]; budgets: Budgets; people: LifePerson[]; onAdd: () => void; onEdit: (id: string) => void; onBudgets: () => void;
+/** When a bill is next due, said plainly: "Due today", "Due Friday", "Due Dec 28", or how late it is. */
+function dueWords(due: string, today: string): { text: string; warm: boolean } {
+  const days = Math.round((Date.parse(`${due}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400000);
+  if (days < 0) return { text: `${-days === 1 ? '1 day' : `${-days} days`} late`, warm: true };
+  if (days === 0) return { text: 'Due today', warm: true };
+  if (days === 1) return { text: 'Due tomorrow', warm: true };
+  return { text: days < 7 ? `Due ${format(parseISO(due), 'EEEE')}` : `Due ${format(parseISO(due), 'MMM d')}`, warm: false };
+}
+
+/** The household bills, next one due first, each marked paid with one tap (for the due day shown, once). */
+function HouseholdBills({ bills, tenantId, toast }: { bills: LifeBill[]; tenantId: string | null | undefined; toast: any }) {
+  const today = localToday();
+  const [busy, setBusy] = useState('');
+  const list = [...bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const pay = async (b: LifeBill) => {
+    setBusy(b.id);
+    const r = await callLife({ tenantId, action: 'bill.pay', id: b.id, due: b.dueDate });
+    setBusy('');
+    if (!r?.ok) { toast({ variant: 'destructive', title: 'The bill wasn’t marked paid', description: r?.error || 'Nothing changed. Try again.' }); return; }
+    toast(r.already ? { title: 'That bill is already paid' } : { title: `${b.name} marked paid`, description: r.next ? `Next due ${format(parseISO(r.next), 'MMMM d')}.` : undefined });
+  };
+  return (
+    <Card>
+      {list.map((b) => {
+        const d = dueWords(b.dueDate, today);
+        return (
+          <div key={b.id} className="flex min-h-[64px] items-center gap-3 py-2">
+            <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{b.name}</span>
+              <span className={cn('block truncate text-[13px]', d.warm ? AMBER : 'text-[var(--muted,#6d7075)]')}>{d.text}, {money(Math.round(Number(b.amount) * 100))}</span></span>
+            <button type="button" disabled={busy === b.id} onClick={() => pay(b)} className="inline-flex h-11 shrink-0 items-center rounded-full border border-[var(--line,#ececee)] px-4 text-[14px] font-semibold disabled:opacity-50">{busy === b.id ? 'Saving' : 'Mark paid'}</button>
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
+export function SpendingMonth({ entries, budgets, people, bills = [], tenantId, toast, onAdd, onEdit, onBudgets }: {
+  entries: SpendEntry[]; budgets: Budgets; people: LifePerson[];
+  /** The person's household bills (users/{uid}/lifeBills). */ bills?: LifeBill[]; tenantId?: string | null; toast?: any;
+  onAdd: () => void; onEdit: (id: string) => void; onBudgets: () => void;
 }) {
   const today = localToday();
   const sum = useMemo(() => monthSummary(entries, budgets, today), [entries, budgets, today]);
@@ -45,6 +87,10 @@ export function SpendingMonth({ entries, budgets, people, onAdd, onEdit, onBudge
   const recent = [...entries].sort((a, b) => (b.date === a.date ? b.createdAt.localeCompare(a.createdAt) : b.date.localeCompare(a.date))).slice(0, 8);
   const label = (id: string) => budgets.categories.find((c) => c.id === id)?.label || 'Other';
   const whoOf = (id: string) => (id === EVERYONE ? 'Everyone' : id === ME ? 'Me' : people.find((p) => p.id === id)?.name || '');
+  // What home needs each month: the household bills (each as a month's amount) and the budgets. The account owner's
+  // Pricing foundation counts the same (one list: lib/bills-join), so the hourly floor follows it.
+  const billsMonthly = Math.round(bills.reduce((n, b) => n + monthlyEquivalent({ amount: Number(b.amount) || 0, cadence: b.cadence }), 0) * 100);
+  const budgetsMonthly = budgets.categories.reduce((n, c) => n + (c.monthlyCents || 0), 0);
   return (
     <div className="space-y-6">
       <div className="flex items-end justify-between gap-3">
@@ -55,6 +101,14 @@ export function SpendingMonth({ entries, budgets, people, onAdd, onEdit, onBudge
         </div>
         <button type="button" onClick={onAdd} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--ink,#16171a)] px-4 text-[15px] font-semibold text-[var(--paper,#fff)]"><Plus className="h-4 w-4" aria-hidden="true" />Spent</button>
       </div>
+      {(billsMonthly > 0 || budgetsMonthly > 0) && (
+        <div className="rounded-2xl bg-[var(--soft,#f5f5f7)] px-4 py-3">
+          <p className="text-[13px] text-[var(--muted,#6d7075)]">What home needs each month</p>
+          <p className="text-[20px] font-semibold tabular-nums">{money(billsMonthly + budgetsMonthly)}</p>
+          <p className="text-[13px] text-[var(--muted,#6d7075)]">{[billsMonthly ? `bills ${money(billsMonthly)}` : '', budgetsMonthly ? `budgets ${money(budgetsMonthly)}` : ''].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}</p>
+        </div>
+      )}
+      {bills.length > 0 && <Section title="Household bills"><HouseholdBills bills={bills} tenantId={tenantId} toast={toast} /></Section>}
       {withBudget.length > 0 ? <Card>{withBudget.map((r) => <Bar key={r.category.id} row={r} />)}</Card>
         : <Note>Set a budget for what matters, like eating out or groceries, and each one gets a bar that shows where the month is headed.</Note>}
       {without.length > 0 && <Section title="Without a budget">

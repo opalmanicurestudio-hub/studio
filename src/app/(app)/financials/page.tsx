@@ -30,6 +30,7 @@ import {
 } from '@/firebase';
 import { collection, doc, writeBatch, query, where, setDoc } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
+import { isBudgetItem } from '@/lib/life-bills';
 import { nanoid } from 'nanoid';
 import { useTenant } from '@/context/TenantContext';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -85,9 +86,11 @@ const hasValidData = (list: any[]) =>
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-const BillItemRow = ({ bill, isEditing = false, onBillChange, onDelete }: {
-  bill: { id: string; title: string; amount: number; isCustom?: boolean; dueDay?: number; paymentUrl?: string; lateFee?: number; lateByDay?: number; cadence?: string };
+const BillItemRow = ({ bill, isEditing = false, onBillChange, onDelete, personal = false, categoryName = '' }: {
+  bill: { id: string; title: string; amount: number; isCustom?: boolean; dueDay?: number; paymentUrl?: string; lateFee?: number; lateByDay?: number; cadence?: string; kind?: string };
   isEditing?: boolean;
+  /** On the personal side, each item is a bill (paid on a day, in Bills) or a budget (spent through the month, in Family). */
+  personal?: boolean; categoryName?: string;
   onBillChange: (billId: string, field: string, value: any) => void;
   onDelete: (billId: string) => void;
 }) => (
@@ -99,6 +102,9 @@ const BillItemRow = ({ bill, isEditing = false, onBillChange, onDelete }: {
         ) : (
           <div className="flex flex-col text-left">
             <Label className="font-black uppercase tracking-tight text-[10px] sm:text-xs text-foreground truncate">{bill.title}</Label>
+            {personal && !isEditing && (bill.amount || 0) > 0 && (
+              <span className="mt-0.5 text-[12px] normal-case tracking-normal font-medium text-muted-foreground">{isBudgetItem(categoryName, bill.title, bill.kind) ? 'Budget, counted in Family' : 'Bill, in Bills on its due day'}</span>
+            )}
             {!isEditing && (
               <div className="flex items-center gap-2 text-muted-foreground mt-0.5 opacity-40 flex-wrap">
                 {bill.dueDay != null && normalizeCadence(bill.cadence) !== 'daily' && (
@@ -133,6 +139,22 @@ const BillItemRow = ({ bill, isEditing = false, onBillChange, onDelete }: {
         <AccordionItem value="details" className="border-none">
           <AccordionTrigger className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest justify-start gap-2 p-0 hover:no-underline text-primary/60">Configure Logic &amp; Alerts</AccordionTrigger>
           <AccordionContent className="pt-4 space-y-4">
+            {personal && (
+              <div className="space-y-1.5 text-left" role="radiogroup" aria-label="Bill or budget">
+                <p className="m-0 text-[13px] font-medium normal-case tracking-normal">Bill or budget</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {([['bill', 'Bill', 'Paid on a day'], ['budget', 'Budget', 'Spent through the month']] as const).map(([k, l, sub]) => {
+                    const on = (isBudgetItem(categoryName, bill.title, bill.kind) ? 'budget' : 'bill') === k;
+                    return (
+                      <button key={k} type="button" role="radio" aria-checked={on} onClick={() => onBillChange(bill.id, 'kind', k)}
+                        className={`min-h-[44px] rounded-xl border px-3 py-2 text-left normal-case tracking-normal ${on ? 'border-foreground bg-foreground text-background' : 'border-border'}`}>
+                        <span className="block text-[14px] font-semibold">{l}</span><span className={`block text-[12px] ${on ? 'opacity-80' : 'text-muted-foreground'}`}>{sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="space-y-1.5 text-left">
               <Label className="text-[8px] font-black uppercase text-muted-foreground ml-1">How Often</Label>
               <Select value={normalizeCadence(bill.cadence)} onValueChange={(v) => onBillChange(bill.id, 'cadence', v)}>
@@ -194,8 +216,9 @@ const BillItemRow = ({ bill, isEditing = false, onBillChange, onDelete }: {
   </div>
 );
 
-const BillEditor = ({ categories, isEditing, onBillChange, onAddBillItem, onDeleteBillItem }: {
+const BillEditor = ({ categories, isEditing, onBillChange, onAddBillItem, onDeleteBillItem, personal = false }: {
   categories: { name: string; bills: any[] }[];
+  /** The personal side: each item says whether it's a bill or a budget. */ personal?: boolean;
   isEditing: boolean;
   onBillChange: (cat: string, billId: string, field: string, value: any) => void;
   onAddBillItem: (cat: string) => void;
@@ -227,7 +250,7 @@ const BillEditor = ({ categories, isEditing, onBillChange, onAddBillItem, onDele
               </AccordionTrigger>
               <AccordionContent className="p-3 sm:p-4 space-y-2.5">
                 {(category.bills || []).map((bill, bi) => (
-                  <BillItemRow key={bill.id || `${index}-${bi}`} bill={bill} isEditing={isEditing} onBillChange={(id, field, val) => onBillChange(category.name, id, field, val)} onDelete={(id) => onDeleteBillItem(category.name, id)} />
+                  <BillItemRow key={bill.id || `${index}-${bi}`} bill={bill} isEditing={isEditing} personal={personal} categoryName={category.name} onBillChange={(id, field, val) => onBillChange(category.name, id, field, val)} onDelete={(id) => onDeleteBillItem(category.name, id)} />
                 ))}
                 {isEditing && (
                   <Button variant="outline" size="sm" className="w-full h-10 rounded-xl border-dashed border-2 font-black uppercase text-[8px] sm:text-[9px] tracking-widest bg-muted/5 hover:bg-muted/10 mt-1" onClick={() => onAddBillItem(category.name)}>
@@ -602,7 +625,7 @@ export default function FinancialFoundationPage() {
               </div>
               <div className="lg:col-span-2 xl:col-span-3">
                 <TabsContent value="lifestyle" className="m-0 animate-in fade-in duration-300">
-                  <BillEditor categories={activeLifestyle?.categories || []} isEditing={isEditing} onBillChange={(cat, bid, field, val) => handleBillChange('lifestyle', cat, bid, field, val)} onAddBillItem={(cat) => handleAddBillItem('lifestyle', cat)} onDeleteBillItem={(cat, bid) => handleDeleteBillItem('lifestyle', cat, bid)} />
+                  <BillEditor personal categories={activeLifestyle?.categories || []} isEditing={isEditing} onBillChange={(cat, bid, field, val) => handleBillChange('lifestyle', cat, bid, field, val)} onAddBillItem={(cat) => handleAddBillItem('lifestyle', cat)} onDeleteBillItem={(cat, bid) => handleDeleteBillItem('lifestyle', cat, bid)} />
                 </TabsContent>
                 <TabsContent value="business" className="m-0 animate-in fade-in duration-300">
                   <BillEditor categories={activeBusiness?.categories || []} isEditing={isEditing} onBillChange={(cat, bid, field, val) => handleBillChange('business', cat, bid, field, val)} onAddBillItem={(cat) => handleAddBillItem('business', cat)} onDeleteBillItem={(cat, bid) => handleDeleteBillItem('business', cat, bid)} />

@@ -65,3 +65,16 @@ export function lifeBillPairs(bills: Partial<LifeBill>[], tenantId?: string): { 
   }
   return { definitions, instances };
 }
+
+/** Spending through the month (groceries, eating out, gas for the car…) rather than a bill paid on a day: a budget in
+ *  Family, not a bill. Said outright on the item (kind: the "Bill or budget" choice in Pricing foundation) when it's been
+ *  chosen; otherwise read from its name and group. A bare "Gas" is a budget only under Transportation (under Utilities
+ *  it's the gas bill). */
+export function isBudgetItem(category: unknown, title: unknown, kind?: unknown): boolean {
+  if (kind === 'budget') return true;
+  if (kind === 'bill') return false;
+  const cat = String(category || ''); const t = String(title || '').trim();
+  if (/food|essentials/i.test(cat)) return true;
+  if (/^gas$/i.test(t)) return /transport|car|vehicle/i.test(cat);
+  return /^(groceries|dining out|eating out|restaurants?|takeout|personal care|gas \/ fuel|fuel|car gas|entertainment( \/ hobbies)?|hobbies|parking( \/ tolls)?|tolls|clothing|gifts|fun|fun money|household( supplies)?|kids'? activities|kids’ activities)$/i.test(t);
+}
