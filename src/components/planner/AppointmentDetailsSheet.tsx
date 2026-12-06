@@ -30,6 +30,8 @@ import { placeOf } from '@/lib/service-place';
 import { hasRealCard } from '@/lib/card-on-file';
 import { staffAuthHeader } from '@/lib/staff-fetch';
 import { RequestDecisionPanel } from '@/components/appointments/RequestDecisionPanel';
+import { HeldBooking } from '@/components/planner/HeldBooking';
+import { isManagerRole } from '@/lib/permissions';
 import { isAwaitingApproval } from '@/lib/booking-approval';
 import { PrivateImg, resolvePrivateUrl, openPrivateFile } from '@/components/shared/private-file';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
@@ -2605,6 +2607,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               ? <RequestDecisionPanel appointment={appointment} firestore={firestore} tenantId={String(selectedTenant?.id || appointment?.tenantId || '')}
                   actorUid={currentUser?.uid || null} actorName={String(currentUser?.displayName || currentUser?.email || selectedTenant?.name || 'The studio')} studioName={selectedTenant?.name || null} />
               : <div className="space-y-3">
+                  {appointment.status === 'pending_payment' && <HeldBooking tenantId={String(selectedTenant?.id || appointment?.tenantId || '')} tenant={selectedTenant} appointment={appointment} client={client}
+                    isManager={isManagerRole(selectedTenant, String(roleId || role || '').toLowerCase()) || String((selectedTenant as any)?.userId || '') === String(currentUser?.uid || '-')} />}
                   {appointment.status !== 'servicing' && appointment.status !== 'ready_for_checkout' && <ReadyCard appointment={appointment} service={service} client={client} tenant={selectedTenant} forms={consentForms || []} sending={reqSending}
                     onSendMissing={(items) => { void handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); }} onOpenSend={() => setSendOpen(true)} />}
                   <ReadinessBanner appointment={appointment} client={client} complianceInfo={complianceInfo} hasDeposit={hasLiveDeposit} isLoadingDeposit={isLoadingLiveDeposit} cardSecured={cardSecured} skipChecklist />

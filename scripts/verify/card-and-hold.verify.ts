@@ -69,7 +69,35 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the payment is recorded and flagged (re-confirm or refund), the visit let go, and the pay page doesn’t open for a taken time',
     (od.match(/const taken = twice \? false : await takenSince\(tx, db, tenantId, d\.appointmentId, ap\);/g) || []).length === 2 && (od.match(/const released = ap\.status === 'cancelled' \|\| ap\.status === 'canceled' \|\| taken;/g) || []).length === 2
     && (od.match(/\.\.\.\(taken \? \{ cancellationReason: 'payment_not_received', cancelledAt: now, releasedAt: now, cancelledBy: 'system' \} : \{\}\),/g) || []).length === 2
-    && /if \(holdRanOut\(ap, tz, Date\.now\(\)\)\) \{ const near = await nearbyQuery\(db, tenantId, ap\)\.get\(\)/.test(src('src/app/api/stripe/deposit/route.ts')));
+    && /if \(holdRanOut\(ap, tz, Date\.now\(\)\) && await timeTaken\(\(r: any\) => r\.get\(\), db, tenantId/.test(src('src/app/api/stripe/deposit/route.ts'))
+    && /if \(holdRanOut\(ap, tn, nowMs\)\) taken = await timeTaken\(\(r: any\) => tx\.get\(r\), db, tenantId/.test(src('src/lib/deposit-record.ts')));
+  // The last room or station counts too: another provider's booking can take it (RX-01 S3a, the gap closed).
+  const dbR = makeDb(); const TR = 'tenants/t2';
+  await dbR.doc(TR).set({ name: 'Juniper Nails' });
+  await dbR.doc(`${TR}/resources/spa`).set({ name: 'Pedicure chair', capacity: 1 });
+  await dbR.doc(`${TR}/resources/rooms`).set({ name: 'Facial room', capacity: 2 });
+  await dbR.doc(`${TR}/services/pedi`).set({ name: 'Pedicure', requiredResourceIds: ['spa'] });
+  await dbR.doc(`${TR}/services/facial`).set({ name: 'Facial', requiredResourceIds: ['rooms'] });
+  const hold = (id: string, staffId: string, serviceId: string, extra: any = {}) => ({ id, staffId, serviceId, status: 'pending_payment', createdAt: at2(-15), startTime: at2(240), endTime: at2(300), ...extra });
+  const booked = (id: string, staffId: string, serviceId: string, extra: any = {}) => ({ id, staffId, serviceId, status: 'confirmed', createdAt: at2(-3), startTime: at2(250), endTime: at2(310), ...extra });
+  for (const x of [booked('b1', 'vy', 'pedi'), booked('b2', 'linh', 'facial'), booked('b3', 'tam', 'facial', { requiredResourceIds: ['rooms'] }), booked('b4', 'mai', 'facial', { status: 'cancelled' })]) await dbR.doc(`${TR}/appointments/${x.id}`).set(x);
+  const get = (r: any) => r.get(); const nowR = Date.now();
+  const pedi = await R.timeTaken(get, dbR, 't2', hold('p1', 'kim', 'pedi'), {}, nowR);
+  const pediRecorded = await R.timeTaken(get, dbR, 't2', hold('p2', 'kim', 'other', { requiredResourceIds: ['spa'] }), {}, nowR);
+  const facial2 = await R.timeTaken(get, dbR, 't2', hold('f1', 'kim', 'facial'), {}, nowR);
+  await dbR.doc(`${TR}/appointments/b3`).set({ status: 'cancelled' }, { merge: true });
+  const facial1 = await R.timeTaken(get, dbR, 't2', hold('f2', 'kim', 'facial'), {}, nowR);
+  const noRoom = await R.timeTaken(get, dbR, 't2', hold('n1', 'kim', 'none'), {}, nowR);
+  const fresh = await R.timeTaken(get, dbR, 't2', hold('p3', 'kim', 'pedi', { createdAt: at2(-5) }), {}, nowR);
+  check('another provider’s booking that takes the last pedicure chair (from its service or recorded on the visit) takes the time; one of two facial rooms free doesn’t; neither does a hold still inside its time',
+    pedi && pediRecorded && facial2 && !facial1 && !noRoom && !fresh, { pedi, pediRecorded, facial2, facial1, noRoom, fresh });
+  // A deposit taken at the desk or on the reader for that taken time: the money is recorded, the visit let go and flagged.
+  await dbR.doc(`${TR}/appointments/p1`).set({ ...hold('p1', 'kim', 'pedi'), depositAmountCents: 2000, clientId: 'rae' });
+  const DR = await import('../../src/lib/deposit-record');
+  const rec: any = await DR.recordCardDeposit(dbR, 't2', 'p1', { cents: 2000, paymentIntentId: 'pi_r1', via: 'Card reader' });
+  const p1: any = (await dbR.doc(`${TR}/appointments/p1`).get()).data();
+  check('a deposit taken at the desk or on the reader for a taken time is recorded, the visit let go and flagged, never confirmed',
+    rec?.ok && rec.released === true && p1.status === 'cancelled' && p1.depositStatus === 'paid' && p1.needsAttention === 'deposit_paid_after_hold_released' && p1.cancellationReason === 'payment_not_received', { rec, p1 });
   const br = src('src/app/api/appointments/book/route.ts');
   check('the booking route says whether they’re new, and lets a returning client off the card once their visits show it, before anything asks for it',
     /isNewClient: !clientRecord \|\| clientNew \? true : clientRecord\.beenBefore === true \? false : null,/.test(br)

@@ -68,6 +68,12 @@ export async function recordCardDeposit(db: any, tenantId: string, appointmentId
     const as = await tx.get(aRef);
     if (!as?.exists) return { ok: false, error: 'That booking wasn’t found.' };
     const ap: any = as.data() || {};
+    // An online hold that ran out, whose time someone else has booked since (lib/deposit-release, RX-01 S3a): the money is
+    // recorded, the visit let go and flagged (re-confirm or refund), never confirmed onto the taken time.
+    let taken = false;
+    if (ap.depositStatus !== 'paid') { const { holdRanOut, timeTaken } = await import('@/lib/deposit-release');
+      const tn: any = ((await tx.get(db.doc(T)))?.data?.() || {}); const nowMs = Date.now();
+      if (holdRanOut(ap, tn, nowMs)) taken = await timeTaken((r: any) => tx.get(r), db, tenantId, { id: appointmentId, ...ap }, tn, nowMs); }
     // The split of a payment that may carry a balance, from the booking as it is now.
     const received = split ? c0(d.received) : 0;
     const owed = c0(ap.depositAmountCents);
@@ -83,7 +89,7 @@ export async function recordCardDeposit(db: any, tenantId: string, appointmentId
     const is = iRef ? await tx.get(iRef) : null;
     // A card payment recorded for another booking is never moved onto this one.
     if (cs?.exists && String((cs.data() || {}).sourceAppointmentId || '') !== appointmentId) return { ok: false, error: 'That card payment is already recorded for another booking.' };
-    const released = ap.status === 'cancelled';
+    const released = ap.status === 'cancelled' || taken;
     const waiting = ap.status === 'pending_payment' || ap.status === 'deposit_pending';
     const next = released ? 'cancelled' : d.status || (waiting ? 'confirmed' : String(ap.status || 'confirmed'));
     // Recorded already (a retry, a second tap): nothing more is added.
@@ -114,6 +120,7 @@ export async function recordCardDeposit(db: any, tenantId: string, appointmentId
       depositStripePaymentIntentId: pi, paymentDueAt: null, depositDeskHold: null, depositChargeLock: null,
       ...(ap.needsAttention === 'deposit_unpaid' && !released ? { needsAttention: null } : {}),
       ...(released ? { needsAttention: 'deposit_paid_after_hold_released', needsAttentionAt: now } : {}),
+      ...(taken ? { cancellationReason: 'payment_not_received', cancelledAt: now, releasedAt: now, cancelledBy: 'system' } : {}),
       ...(d.extra || {}),
     }, { merge: true });
     if (ap.checkInToken) tx.set(db.doc(`appointmentCheckIns/${ap.checkInToken}`), { status: next, depositStatus: 'paid' }, { merge: true });

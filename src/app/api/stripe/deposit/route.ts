@@ -104,9 +104,8 @@ export async function POST(req: NextRequest) {
       if (!ap) return NextResponse.json({ error: 'We couldn’t find that booking.', code: 'ended' }, { status: 404 });
       const no = notPayable(ap); if (no) return NextResponse.json(no, { status: 409 });
       // Its hold ran out and someone else has the time now: nothing to pay for (lib/deposit-release, RX-01 S3a).
-      { const { holdRanOut, nearbyQuery, takenBy } = await import('@/lib/deposit-release'); const tz: any = ((await db.doc(`tenants/${tenantId}`).get()).data() as any) || {};
-        if (holdRanOut(ap, tz, Date.now())) { const near = await nearbyQuery(db, tenantId, ap).get().catch(() => null);
-          if (near && takenBy({ id: appointmentId, ...ap }, near.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })), tz, Date.now())) return NextResponse.json({ error: 'This hold has ended. Please choose a time again.', code: 'ended' }, { status: 409 }); } }
+      { const { holdRanOut, timeTaken } = await import('@/lib/deposit-release'); const tz: any = ((await db.doc(`tenants/${tenantId}`).get()).data() as any) || {};
+        if (holdRanOut(ap, tz, Date.now()) && await timeTaken((r: any) => r.get(), db, tenantId, { id: appointmentId, ...ap }, tz, Date.now())) return NextResponse.json({ error: 'This hold has ended. Please choose a time again.', code: 'ended' }, { status: 409 }); }
       // A few payment forms per booking is plenty (each try opens one); more is someone hammering it.
       if ((Array.isArray(ap.depositSessions) ? ap.depositSessions.length : 0) >= 12) return NextResponse.json({ error: 'Too many tries for this booking. Please go back and choose your time again.' }, { status: 429 });
       const cents = Math.round(Number(ap.depositAmountCents) || 0);

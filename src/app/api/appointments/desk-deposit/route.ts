@@ -81,6 +81,12 @@ export async function POST(req: NextRequest) {
   // A deposit paid at the desk or on a sale ('settled') for a booking already paid another way is money that came in
   // twice: it's recorded and flagged below, never dropped.
   if (ap.depositStatus === 'paid' && !['link', 'reader', 'settled'].includes(action) && !(action === 'charge' && ap.depositStripePaymentIntentId)) return NextResponse.json({ ok: true, already: true, status: ap.status });
+  // An online hold that ran out and whose time someone else has booked since: nothing is sent, charged or confirmed onto
+  // it (lib/deposit-release, RX-01 S3a). Money already taken at the desk or on the reader is still recorded (below).
+  if (['link', 'charge', 'waive'].includes(action) && ap.depositStatus !== 'paid') {
+    const { holdRanOut, timeTaken } = await import('@/lib/deposit-release');
+    if (holdRanOut(ap, tenant, Date.now()) && await timeTaken((r: any) => r.get(), db, tenantId, ap, tenant, Date.now())) return bad('Someone else booked this time after the hold ran out. Book them another time.', 409);
+  }
   // Taken on the card reader already and not recorded yet (the screen lost its connection): recorded now. Nothing is
   // charged or asked for again; a payment the desk took anyway is recorded as a second one (settled, below).
   if (action !== 'reader' && ap.depositReaderPi?.id && ap.depositStatus !== 'paid') {

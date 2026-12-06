@@ -93,7 +93,7 @@ M._load = function (request: string, ...rest: any[]) {
   if (request === '@/lib/charge-records' || /\/src\/lib\/charge-records(\.ts)?$/.test(request)) return fake(request, { recordCharge: async (_db: any, _t: string, x: any) => { chargeRecords.push(x); return { id: `cr${chargeRecords.length}` }; } });
   if (request === '@/lib/message-policy' || /\/src\/lib\/message-policy(\.ts)?$/.test(request)) return fake(request, { internalHeaders: () => ({ 'x-cf-internal': 'sec' }), resolveMessagePolicy: () => ({ enabled: false }), renderMessage: (s: string) => s, MESSAGE_KINDS: [] });
   if (request === '@/lib/app-origin') return { linkOrigin: () => 'https://studio.test' };
-  if (request === '@/lib/deposit-policy') return { isPoorHistory: () => false };
+  if (request === '@/lib/deposit-policy') return { isPoorHistory: () => false, holdMinutesOf: () => 10, DEFAULT_HOLD_MINUTES: 10 };
   if (request === '@/lib/card-save' || /\/src\/lib\/card-save(\.ts)?$/.test(request)) return fake(request, { sendCardLink: async () => undefined });
   // Gift cards, as far as a balance payment uses them: a spend already on its record is never made again.
   if (request === '@/lib/gift-cards' || /\/src\/lib\/gift-cards(\.ts)?$/.test(request)) return fake(request, {

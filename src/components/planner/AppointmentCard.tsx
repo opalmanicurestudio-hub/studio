@@ -73,6 +73,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { computeServiceProfitability, classifyProfitability, type ProfitabilityTier } from '@/lib/service-cost';
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { useTenant } from '@/context/TenantContext';
+import { heldOf } from '@/lib/held-booking';
 const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 
 const safeDate = (val: any): Date => {
@@ -368,6 +369,8 @@ export function AppointmentCard({
     if (appointment.checkInStatus === 'running_late') return { text: estimatedArrival ? `Late, about ${estimatedArrival}` : 'Running late', color: RED };
     if (appointment.checkInStatus === 'on_my_way') return { text: estimatedArrival ? `On the way, about ${estimatedArrival}` : 'On the way', color: BLUE };
     if (appointment.status === 'ready_for_checkout') return { text: 'Ready to pay', color: BLUE };
+    // Held, not confirmed yet (lib/held-booking, RX-01 S3b): while they pay, the hold ran out, or the deposit is due.
+    if (appointment.status === 'pending_payment') { const h = heldOf(appointment, selectedTenant, client, Date.now()); if (h) return { text: h.cardText, color: AMBER }; }
     return { text: currentStatus?.text || '', color: MUTED };
   })();
   const headKeys = new Set(['live', 'behind', 'late', 'here', 'otw']);   // already said in the header

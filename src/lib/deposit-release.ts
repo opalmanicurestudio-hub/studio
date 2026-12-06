@@ -142,11 +142,43 @@ export function nearbyQuery(db: any, tenantId: string, a: any) {
   const s = ms(a.startTime); const e = ms(a.endTime) || s + H;
   return db.collection(`tenants/${tenantId}/appointments`).where('startTime', '>=', new Date(s - 12 * H).toISOString()).where('startTime', '<', new Date(e).toISOString());
 }
+/** Other live bookings over this time (any provider): not cancelled or let go, and not a hold that has run out itself. */
+export function liveOverlapping(a: any, others: any[], tenant: any, now: number): any[] {
+  const s = ms(a.startTime); const e = ms(a.endTime) || s + H; if (!s) return [];
+  return (others || []).filter((o: any) => o && o.id !== a.id && !DEAD.includes(String(o.status || ''))
+    && !holdRanOut(o, tenant, now) && !(o.status === 'pending_payment' && o.paymentDueAt && ms(o.paymentDueAt) < now)
+    && ms(o.startTime) < e && (ms(o.endTime) || ms(o.startTime) + H) > s);
+}
 /** Another live booking with the same provider over this time, if there is one. */
 export function takenBy(a: any, others: any[], tenant: any, now: number): any | null {
-  const s = ms(a.startTime); const e = ms(a.endTime) || s + H; if (!s || !a?.staffId) return null;
-  return (others || []).find((o: any) => o && o.id !== a.id && String(o.staffId || '') === String(a.staffId) && !DEAD.includes(String(o.status || ''))
-    && !holdRanOut(o, tenant, now) && !(o.status === 'pending_payment' && o.paymentDueAt && ms(o.paymentDueAt) < now)
-    && ms(o.startTime) < e && (ms(o.endTime) || ms(o.startTime) + H) > s) || null;
+  if (!a?.staffId) return null;
+  return liveOverlapping(a, others, tenant, now).find((o: any) => String(o.staffId || '') === String(a.staffId)) || null;
+}
+/** The rooms or stations a booking uses: as recorded on it, else its service's (lib/availability does the same). */
+const resourceIdsOf = (x: any, svc: any): string[] => (Array.isArray(x?.requiredResourceIds) && x.requiredResourceIds.length ? x.requiredResourceIds
+  : Array.isArray(svc?.requiredResourceIds) ? svc.requiredResourceIds : []).filter(Boolean).map(String);
+/** Is this hold's time someone else's now? Its hold ran out and, since, the same provider was booked over it, or every
+ *  unit of a room or station it needs is in use then (RX-01 S3a). `get` reads in a transaction (tx.get) or not. */
+export async function timeTaken(get: (ref: any) => Promise<any>, db: any, tenantId: string, a: any, tenant: any, now: number): Promise<boolean> {
+  if (!holdRanOut(a, tenant, now)) return false;
+  const T = `tenants/${tenantId}`;
+  const near = await get(nearbyQuery(db, tenantId, a)).catch(() => null);
+  const others = (near?.docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) }));
+  if (takenBy(a, others, tenant, now)) return true;
+  // Rooms and stations: shared by everyone, so another provider's booking can take the last one.
+  const svcs = new Map<string, any>();
+  const svcOf = async (id: any) => { const k = String(id || ''); if (!k || k.includes('/')) return null; if (!svcs.has(k)) svcs.set(k, ((await get(db.doc(`${T}/services/${k}`)).catch(() => null))?.data?.() || null)); return svcs.get(k); };
+  const mine = resourceIdsOf(a, Array.isArray(a?.requiredResourceIds) && a.requiredResourceIds.length ? null : await svcOf(a.serviceId));
+  if (!mine.length) return false;
+  const live = liveOverlapping(a, others, tenant, now);
+  for (const rid of mine.slice(0, 6)) {
+    if (rid.includes('/')) continue;
+    const res: any = (await get(db.doc(`${T}/resources/${rid}`)).catch(() => null))?.data?.(); if (!res) continue;   // a room that's gone isn't counted (as the calendar)
+    const capacity = Math.max(1, Math.floor(Number(res.capacity) || 1));
+    let using = 0;
+    for (const o of live) { const ids = resourceIdsOf(o, Array.isArray(o?.requiredResourceIds) && o.requiredResourceIds.length ? null : await svcOf(o.serviceId)); if (ids.includes(rid)) using++; }
+    if (using >= capacity) return true;
+  }
+  return false;
 }
 

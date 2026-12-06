@@ -45,7 +45,7 @@ M._load = function (request: string, ...rest: any[]) {
   if (request === '@/lib/email-template') return { brandedEmailHtml: () => '<p>' };
   if (request === '@/lib/policy-copy') return { bookingPolicyLines: () => [], holdLine: () => '' };
   if (request === '@/lib/app-origin') return { linkOrigin: () => 'https://studio.test' };
-  if (request === '@/lib/deposit-policy') return { graceHoursOf: () => 24, computeDepositCents: () => 0, isPoorHistory: () => false };
+  if (request === '@/lib/deposit-policy') return { graceHoursOf: () => 24, computeDepositCents: () => 0, isPoorHistory: () => false, holdMinutesOf: () => 10, DEFAULT_HOLD_MINUTES: 10 };
   if (request === '@/lib/message-policy') return { internalPost, internalOrigin: () => 'https://studio.test' };
   return load.call(this, request, ...rest);
 };

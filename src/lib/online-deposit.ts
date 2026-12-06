@@ -44,13 +44,13 @@ export type OnlineDepositResult =
   | { already: false; cents: number; balanceCents: number; twice: boolean; released: boolean; status: string; booking: any };
 
 /** Records a deposit paid online, once. null when the booking doesn't exist. */
-/** Its hold ran out before this payment, and the time is someone else's now (lib/deposit-release, RX-01 S3a). */
+/** Its hold ran out before this payment, and the time is someone else's now: the provider, or the last room or station
+ *  it needs (lib/deposit-release, RX-01 S3a). */
 async function takenSince(tx: any, db: any, tenantId: string, id: string, ap: any): Promise<boolean> {
-  const { holdRanOut, nearbyQuery, takenBy } = await import('@/lib/deposit-release');
+  const { holdRanOut, timeTaken } = await import('@/lib/deposit-release');
   const tenant: any = ((await tx.get(db.doc(`tenants/${tenantId}`)))?.data?.() || {}); const now = Date.now();
   if (!holdRanOut(ap, tenant, now)) return false;
-  const near = await tx.get(nearbyQuery(db, tenantId, ap));
-  return !!takenBy({ id, ...ap }, (near?.docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) })), tenant, now);
+  return timeTaken((r: any) => tx.get(r), db, tenantId, { id, ...ap }, tenant, now);
 }
 
 export async function recordOnlineDeposit(db: any, tenantId: string, d: OnlineDeposit): Promise<OnlineDepositResult | null> {
