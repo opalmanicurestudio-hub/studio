@@ -232,8 +232,8 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /\{turnsOn && !solo && staffId !== 'any' && /.test(src('src/components/pos/desk/StaffBookSheet.tsx')) && /standing\[String\(m\.id\)\]\?\.working === true/.test(src('src/components/pos/desk/StaffBookSheet.tsx')));
   const tp = src('src/components/turns/TurnPrint.tsx');
   check('printing: a tapped turn prints its ticket, the sheet prints the day; only the printout shows on paper; dollars only for who sees money',
-    /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /setPrintJob\(\{ kind: 'turn', row: cell\.row, cell: cell\.c \}\)/.test(src('src/app/(app)/turns/page.tsx'))
-    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <span className="n">Services/.test(tp) && /\{d\.money && <div className="n">\{usd\(r\.services\)\}/.test(tp) && /\.sheet \.done\{background:#eaf6ef\}/.test(tp) && /width:72mm/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
+    /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /onPrint=\{\(\) => printTicket\(cell\.c\)\}/.test(src('src/app/(app)/turns/page.tsx'))
+    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <span className="n">\{W\.services\}/.test(tp) && /\{d\.money && <div className="n">\{usd\(r\.services\)\}/.test(tp) && /\.sheet \.done\{background:#eaf6ef\}/.test(tp) && /width:72mm/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
   check('groups, the waitlist, a recovered request, follow-ups and rebooking say whether the client asked for that person',
     /askedFor: \(restDetails as any\)\.askedFor === true, startTime/.test(src('src/app/(booking)/book/[tenantId]/page.tsx')) && /askedFor: p\.askedFor === true/.test(src('src/app/api/appointments/book-group/route.ts'))
     && (src('src/lib/waitlist-server.ts').match(/askedFor: (i === 0 && )?askedOn\(/g) || []).length === 4
@@ -307,7 +307,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
     /void turnsPost\(tenantId, \{ action: 'given', staffId, nextId: nextByTurns\?\.id \|\| null/.test(engS) && /qualified = qualified\.filter\(\(s: any\) => !g\.skippedBy/.test(engS)
     && /!skipped\.includes\(String\(s\.id\)\)/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /turnsOn \? 'Can’t take' : 'Pass'/.test(portalS) && /action: 'skip', walkInId: walkIn\.id, reason/.test(portalS)
     && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/app/(app)/turns/page.tsx')) && /<ActivityList d=\{d\} \/>/.test(src('src/app/(app)/turns/page.tsx'))
-    && /className="log"><h2>Activity<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));
+    && /className="log"><h2>\{W\.activity\}<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));
 
   console.log('Roll call, the board, closing the day, statements, rules by day');
   check('a day goes by the rules it had: each save kept from its day', T.rulesOn({ method: 'each', history: [{ from: '2026-12-01', rules: { method: 'ticket' } }, { from: '2026-12-10', rules: { method: 'dollar' } }] }, '2026-12-05').method === 'ticket'
@@ -375,8 +375,65 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const pg = src('src/app/(app)/turns/page.tsx'); const bd = src('src/app/(app)/turns/board/page.tsx');
   check('screens: roll call, close and reopen the day, a statement for each person, the wall board in English and Vietnamese, and their own turns on the staff board',
     /Roll call/.test(pg) && /Close the day/.test(pg) && /Reopen the day/.test(pg) && /setPrintJob\(\{ kind: 'person', row/.test(pg) && /href="\/turns\/board"/.test(pg)
-    && /vi: \{ title: 'Lượt', next: 'Đến lượt'/.test(bd) && /action: 'board'/.test(bd) && /window\.localStorage\.setItem\(LANG_KEY, l\)/.test(bd) && !/\buppercase\b|font-black| · /.test(bd)
+    && /const W = staffWords\(lang\);/.test(bd) && /STAFF_LANGS\.map/.test(bd) && /action: 'board'/.test(bd) && /window\.localStorage\.setItem\(LANG_KEY, l\)/.test(bd) && !/\buppercase\b|font-black| · /.test(bd)
     && /Your turns today:/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx')) && /function Statement\(/.test(src('src/components/turns/TurnPrint.tsx')));
+
+  console.log('One ticket: the visit’s own ticket with whose turn it is, one barcode, five languages');
+  const SW: any = await import('../../src/lib/staff-words'); const AT: any = await import('../../src/lib/appointment-ticket');
+  const keysEn = Object.keys(SW.STAFF_WORDS.en).sort();
+  check('every language has every word, and each one works (English, Spanish, Vietnamese, Korean, Chinese)',
+    ['en', 'es', 'vi', 'ko', 'zh'].every((l) => JSON.stringify(Object.keys(SW.STAFF_WORDS[l]).sort()) === JSON.stringify(keysEn)
+      && Object.entries(SW.STAFF_WORDS[l]).every(([k, v]: any) => k === 'lang' || (typeof v === 'function' ? typeof v(2) === 'string' && v(2).length > 0 : typeof v === 'string' && v.length > 0)))
+    && SW.staffLangOf('fr') === 'en' && SW.staffLangOf('vi') === 'vi' && SW.STAFF_WORDS.vi.turns(1.5) === '1,5 lượt' && SW.STAFF_WORDS.en.turns(0.5) === 'Half a turn'
+    && !/\buppercase\b| · /.test(src('src/lib/staff-words.ts')));
+  const tkApt = { id: 'l2', clientName: 'Mai T.', startTime: at(10, 20), endTime: at(11, 20), status: 'completed', shortCode: 'jnl27', checkInToken: 'sampletokenjnl27abc', notes: 'Short and square' };
+  const tkCtx = { studioName: 'Juniper Nails', clientName: 'Mai T.', serviceName: 'Structured gel manicure', staffName: 'Linh', origin: 'https://juniper.example.com' };
+  const viStudio = AT.appointmentTicketHtml(tkApt, { ...tkCtx, size: 'studio', lang: 'vi', bare: true, turn: { person: 'Linh', n: 2, turns: 1.5, asked: false, givenBy: 'Ana', wasNext: 'Vy' } });
+  const enLetter = AT.appointmentTicketHtml(tkApt, { ...tkCtx, turn: { person: 'Linh', n: 3, turns: 0, asked: true } });
+  const tkPlain = AT.appointmentTicketHtml(tkApt, tkCtx);
+  const enLetterGiven = AT.appointmentTicketHtml(tkApt, { ...tkCtx, turn: { person: 'Linh', n: 2, turns: 1, asked: false, givenBy: 'Ana', wasNext: 'Vy' } });
+  const stubOnly = AT.appointmentTicketHtml(tkApt, { ...tkCtx, size: 'receipt', turn: { person: 'Linh', n: 2, turns: 1, asked: false } });
+  const oldVisit = AT.appointmentTicketHtml({ ...tkApt, shortCode: '' }, { ...tkCtx, size: 'studio' });
+  const P2: any = await import('../../src/lib/print-here');
+  const sl = P2.slipStyles('body{a:1}@media print{@page{margin:0.45in}}@page receipt{margin:3mm}@page studio{margin:3mm}body.studio .stub-wrap{display:none}', 'studio');
+  const sneaky = AT.appointmentTicketHtml(tkApt, { ...tkCtx, turn: { person: '<b>Linh</b>', n: 1, turns: 1, asked: false } });
+  check('the studio copy says whose turn it is, in the team’s language: which of theirs, what it counts as, given or asked for, who gave it and who was next; the barcode is the visit’s one code',
+    /class="team"/.test(viStudio) && /<div class="ticket" lang="vi">/.test(viStudio) && /Linh, lượt 2/.test(viStudio) && /1 giờ/.test(viStudio) && /1,5 lượt/.test(viStudio) && /Tính theo lượt/.test(viStudio)
+    && /Người giao: Ana/.test(viStudio) && /Vy là người kế tiếp/.test(viStudio) && /Quét để mở phiếu này/.test(viStudio) && /aria-label="Barcode JNL27"/.test(viStudio)
+    && !/class="toolbar"/.test(viStudio) && /class="toolbar"/.test(tkPlain) && /@page team \{ margin:3mm; \}/.test(viStudio)
+    && /class="turn asked"/.test(enLetter) && /Linh, turn 3/.test(enLetter) && /Asked for by name/.test(enLetter) && /No turn/.test(enLetter)
+    && !/class="turn/.test(tkPlain.replace(/\.turn[^{]*\{[^}]*\}/g, '')) && /&lt;b&gt;Linh&lt;\/b&gt;, turn 1/.test(sneaky));
+  check('the team copy printed alone carries no guest stub and no check-in link (an older visit with only a check-in token prints no code), and the guest stub alone carries no team copy; who gave the turn and who was next only on the team copy alone; on a phone the slip keeps its size',
+    !/check-in\/|class="stub-wrap"|<div class="stub">/.test(viStudio.replace(/<style>[\s\S]*?<\/style>/, '')) && !/<div class="ticket"/.test(stubOnly) && /check-in\/sampletokenjnl27abc/.test(stubOnly)
+    && !/sampletokenjnl27abc|aria-label="Barcode/.test(oldVisit) && !/Given by Ana|Vy was next/.test(enLetterGiven) && /Linh, turn 2/.test(enLetterGiven)
+    && sl.page === '@page{margin:0.45in}@page{margin:3mm}' && sl.own.includes('.cf-slip.studio .stub-wrap{display:none}') && !/@page/.test(sl.own)
+    && /<div class="cf-slip\$\{cls \? ` \$\{cls\}` : ''\}"/.test(src('src/lib/print-here.ts')) && !/size:80mm auto/.test(tkPlain));
+  check('the guest’s half stays in English, and the paper has no dots between words, no “min”, no dashes for pauses',
+    /Tear here for the guest’s copy/.test(enLetter) && /Scan the code to follow your visit/.test(AT.appointmentTicketHtml(tkApt, { ...tkCtx, lang: 'ko' }))
+    && /1 hour/.test(tkPlain) && ![viStudio, enLetter, tkPlain].some((h) => / · |\b\d+ min\b| — /.test(h.replace(/<style>[\s\S]*?<\/style>/, ''))));
+  await db.doc('tenants/t1/appointments/tk1').set({ staffId: 'vy', startTime: at(11, 5), status: 'completed', revenue: 45, isWalkIn: true, serviceName: 'Gel manicure', clientName: 'Mia', shortCode: 'jnq4' });
+  await S.recordGiven(db, 't1', { staffId: 'vy', nextId: 'kim', appointmentId: 'tk1', guest: 'Mia' }, deskV, NOW);
+  await db.doc('tenants/t1/staff/kim').set({ chatLanguage: 'vi' }, { merge: true }); await db.doc('tenants/t1/staff/vy').set({ chatLanguage: 'fr' }, { merge: true });
+  const vyV = { staffId: 'vy', name: 'Vy', role: 'staff', isManager: false, caps: [] };
+  const tkDesk: any = await S.ticketTurn(db, 't1', { appointmentId: 'tk1' }, deskV, NOW); const tkVy: any = await S.ticketTurn(db, 't1', { appointmentId: 'tk1' }, vyV, NOW);
+  const tkKim: any = await S.ticketTurn(db, 't1', { appointmentId: 'tk1' }, kimV, NOW); const tkBad: any = await S.ticketTurn(db, 't1', { appointmentId: '../x' }, deskV, NOW);
+  const dayL: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  const vyRow = dayL.rows.find((r: any) => r.staffId === 'vy'); const tkCell = vyRow?.cells.find((c: any) => c.id === 'tk1');
+  check('a visit’s turn for its ticket: whose and which, what it counts as, given by whom and who was next; for the desk, a manager or whose turn it is, nobody else',
+    tkDesk.ok && tkDesk.on && tkDesk.turn && tkDesk.turn.person === 'Vy' && tkDesk.turn.n === vyRow.cells.findIndex((c: any) => c.id === 'tk1') + 1 && tkDesk.turn.givenBy === 'Ana' && tkDesk.turn.wasNext === 'Kim'
+    && tkDesk.turn.asked === false && typeof tkDesk.turn.turns === 'number' && tkVy.ok && tkVy.turn && tkKim.ok && tkKim.turn === null && !tkBad.ok, { tkDesk, tkKim });
+  check('each visit on the sheet carries its ticket’s code (what its barcode carries), and each person’s statement language is the one they chose when paper prints in it',
+    tkCell && tkCell.code === 'JNQ4' && dayL.langs && dayL.langs.kim === 'vi' && !('vy' in dayL.langs), { code: tkCell?.code, langs: dayL.langs });
+  await db.doc('tenants/t1/appointments/tk1').delete();
+  const tpS = src('src/components/turns/TurnPrint.tsx'); const pgS = src('src/app/(app)/turns/page.tsx'); const vtS = src('src/components/visit/VisitTicket.tsx'); const vpS = src('src/lib/visit-ticket-print.ts');
+  check('screens: a turn prints its visit’s ticket (the team copy), scanning or typing a ticket’s code opens that visit, the desk picks the language it prints in, a statement prints in its person’s; the day sheet carries each visit’s code and barcode; the visit screen prints the same ticket; no slip of its own',
+    /printVisitTicket\(String\(tenantId\), visitId\(c\), \{ size: 'studio', lang \}\)/.test(pgS) && /useWedgeScanner\(\(v\) => \{ find\(v\); \}, !!d && d\.rules\.on && !rules && !sheet, \{ layer: 'background' \}\)/.test(pgS)
+    && /parseScan\(raw\)/.test(pgS) && /data-scan-field placeholder="Ticket code"/.test(pgS) && /setDeviceStaffLang\(l\)/.test(pgS) && /lang: dd\.langs\?\.\[row\.staffId\] \|\| lang/.test(pgS)
+    && /<VisitTicket tenantId=\{tenantId\} appointmentId=\{visit\.id\}/.test(pgS) && /setPrintJob\(\{ kind: 'day', lang \}\)/.test(pgS)
+    && !/kind: 'turn'|TurnSlip/.test(tpS) && /dangerouslySetInnerHTML=\{\{ __html: tileCode\(c\.code\) \}\}/.test(tpS) && /W=\{staffWords\(shot\.job\.lang\)\}/.test(tpS)
+    && /printVisitTicket\(tenantId, v\.id, \{ size, visit: v \}\)/.test(vtS) && !/printAppointmentTicket/.test(vtS) && /\['letter', 'studio', 'receipt'\]/.test(vtS)
+    && /const slot = printSlot\('Ticket'\);\n  const \[vr, tr\] = await Promise\.all/.test(vpS) && /action: 'ticket', appointmentId/.test(vpS)
+    && ![tpS, pgS, vpS, src('src/app/(app)/turns/board/page.tsx')].some((x) => /\buppercase\b|font-black| · |\{\/\*/.test(x)));
 
   console.log('Screens');
   const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');

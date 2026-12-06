@@ -94,7 +94,8 @@ export type TurnKind = 'done' | 'with' | 'held';
 export type TurnSource = 'walk-in' | 'online' | 'booked';
 export type TurnCell = { id: string; staffId: string; at: string; kind: TurnKind; source: TurnSource; asked: boolean;
   ticket: number; estimated: boolean; turns: number; service: string; client: string;
-  /** An add-on this person did on someone else's visit. */ addOn: boolean };
+  /** An add-on this person did on someone else's visit. */ addOn: boolean;
+  /** The visit's ticket code (its short code), the one its printed ticket's barcode carries. */ code?: string };
 
 const DONE = ['completed', 'ready_for_checkout', 'paid', 'checked_out'];
 const WITH = ['servicing', 'in_service', 'in-service', 'started', 'in_progress'];
@@ -147,8 +148,9 @@ export function cellsOf(a: any, prices: Record<string, number>, rules: TurnRules
   const base = { at, kind, source, estimated, client: String(a.clientName || '').slice(0, 80) };
   const asked = askedOf({ ...a, staffId: mainBy });
   const mainTicket = c2(Math.max(0, ticket - otherSum * scale));
+  const code = String(a.shortCode || '').trim().toUpperCase().slice(0, 24);
   const out: TurnCell[] = [{ ...base, id: String(a.id || ''), staffId: mainBy, asked, ticket: mainTicket, turns: turnsFor(mainTicket, rules, asked),
-    service: String(a.serviceName || '').slice(0, 80), addOn: false }];
+    service: String(a.serviceName || '').slice(0, 80), addOn: false, ...(code ? { code } : {}) }];
   for (const [by, o] of others) {
     const t = c2(o.amount * scale);
     // (Under one each, the visit is one turn: whoever did the service has it, a helper's add-on adds none.)

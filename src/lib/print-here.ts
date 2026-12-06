@@ -28,10 +28,13 @@ export function printInFrame(html: string, keepMs = 1500): boolean {
 }
 
 /** A slip's styles split for showing it inside the app: its page rules (a page size only works on the page itself,
- *  so they go on the screen's print styles) and the rest, kept to the slip (its `body` is the slip's own box). */
-export function slipStyles(css: string): { page: string; own: string } {
-  const page: string[] = [];
-  const rest = String(css || '').replace(/@page\s*\{[^{}]*\}/g, (m) => { page.push(m); return ''; });
+ *  so they go on the screen's print styles) and the rest, kept to the slip (its `body` is the slip's own box). `cls`:
+ *  the slip's own body classes, whose named page rules (`@page receipt`) are the ones that apply, after the rest. */
+export function slipStyles(css: string, cls = ''): { page: string; own: string } {
+  const page: string[] = []; const named: string[] = []; const names = String(cls || '').split(/\s+/).filter(Boolean);
+  const rest = String(css || '').replace(/@page\s*\{[^{}]*\}/g, (m) => { page.push(m); return ''; })
+    .replace(/@page\s+([\w-]+)\s*\{[^{}]*\}/g, (m, name: string) => { if (names.includes(name)) named.push(m.replace(/@page\s+[\w-]+/, '@page')); return ''; });
+  page.push(...named);
   const own = rest.replace(/(^|[{}\s,;])body(?=[\s{,.:#[>+~])/g, '$1.cf-slip').replace(/(^|[{}\s,;])html(?=[\s{,])/g, '$1:host');
   return { page: page.join(''), own };
 }
@@ -58,7 +61,9 @@ export function showPrintSheet(html: string, title = 'Print'): boolean {
     const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
     const css = Array.from(doc.querySelectorAll('style')).map((s) => s.textContent || '').join('\n');
     const fonts = Array.from(doc.querySelectorAll('link[rel="stylesheet"]')).map((l) => l.getAttribute('href') || '').filter((h) => /^https:\/\//.test(h));
-    const { page, own } = slipStyles(css);
+    // (The slip's body classes and language go on the slip's own box, so its sizes, e.g. a receipt's, still apply.)
+    const cls = String(doc.body?.className || '').replace(/[^\w\s-]/g, '').trim(); const lang = String(doc.documentElement?.getAttribute('lang') || '').replace(/[^\w-]/g, '');
+    const { page, own } = slipStyles(css, cls);
     const back = (document.activeElement as HTMLElement | null) || null;
     closePrintSheet();
     // (The slip's font, if it has one, on the page itself: a font only loads from there.)
@@ -84,7 +89,7 @@ export function showPrintSheet(html: string, title = 'Print'): boolean {
     const slipHost = document.createElement('div');
     // (In its own shadow root: the slip's styles reach the slip only, and the app's never reach the slip.)
     const root = slipHost.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>${own}</style><div class="cf-slip">${doc.body ? doc.body.innerHTML : ''}</div>`;
+    root.innerHTML = `<style>${own}</style><div class="cf-slip${cls ? ` ${cls}` : ''}"${lang ? ` lang="${lang}"` : ''}>${doc.body ? doc.body.innerHTML : ''}</div>`;
     wrap.appendChild(slipHost); host.append(bar, wrap);
     // (Escape closes the slip only, not a sheet the screen has open beneath it.)
     host.__back = back; host.__keys = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); closePrintSheet(); } };

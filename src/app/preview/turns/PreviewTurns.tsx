@@ -1,16 +1,21 @@
 'use client';
 // The sample for the turn sheet preview (page.tsx): Juniper Nails, Saturday, December 12, 2026, at 12:20 PM. Visits
 // that came in every way (walk-ins, online, booked by the team, one asked for by name), worked out by the same sums as
-// the server (lib/turns), on the real sheet (components/turns/TurnSheet). ?cell=1 opens a turn.
+// the server (lib/turns), on the real sheet (components/turns/TurnSheet). ?cell=1 opens a turn; ?print=day or person
+// prints; ?ticket=studio or letter shows a turn's visit ticket as it prints (lib/appointment-ticket); ?lang= sets the
+// paper's language (lib/staff-words).
 import * as React from 'react';
 import { SettingsStyle } from '@/components/settings/settings-style';
 import { TurnSheet, CellDetail, ActivityList, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
 import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
 import { DEFAULT_TURN_RULES, activityOf, cellOf, nextUp, sheetOf, type TurnEvent } from '@/lib/turns';
+import { appointmentTicketHtml } from '@/lib/appointment-ticket';
+import { printSlot } from '@/lib/print-here';
+import { staffLangOf, type StaffLang } from '@/lib/staff-words';
 
 const R = { ...DEFAULT_TURN_RULES, on: true };
 const at = (h: number, m = 0) => new Date(`2026-12-12T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00-06:00`).toISOString();
-const v = (id: string, staffId: string, h: number, m: number, x: any) => ({ id, staffId, startTime: at(h, m), serviceName: 'Gel manicure', clientName: 'Client', ...x });
+const v = (id: string, staffId: string, h: number, m: number, x: any) => ({ id, staffId, startTime: at(h, m), serviceName: 'Gel manicure', clientName: 'Client', shortCode: `JN${id.toUpperCase()}7`, ...x });
 const visits = [
   v('l1', 'linh', 9, 15, { status: 'completed', revenue: 45, source: 'walkin-kiosk', isWalkIn: true, serviceName: 'Gel polish' }),
   v('l2', 'linh', 10, 20, { status: 'completed', revenue: 105, isWalkIn: true, serviceName: 'Structured gel manicure', clientName: 'Mai T.' }),
@@ -42,22 +47,32 @@ const logs = [...working.map((w) => ({ staffId: w.id, type: 'clock_in', timestam
 const day: TurnDay = { day: '2026-12-12', today: '2026-12-12', zone: 'America/Chicago', rules: R, money: true, canManage: true, timeClock: true, rows, next: nextUp(rows, working), working: working.map((w) => w.id),
   activity: activityOf(rows, events, logs, names, at(12, 20)) };
 
+/** Linh's second turn, as its visit's ticket prints (the server's ticketTurn gives the turn in the app). */
+const sampleTicket = (size: 'studio' | 'letter', lang: StaffLang) => appointmentTicketHtml(
+  { id: 'l2', clientName: 'Mai T.', startTime: at(10, 20), endTime: at(11, 20), status: 'completed', shortCode: 'JNL27', checkInToken: 'sampletokenjnl27abc' },
+  { studioName: 'Juniper Nails', studioPhone: '(512) 555-0142', clientName: 'Mai T.', serviceName: 'Structured gel manicure', staffName: 'Linh', kind: 'walkin', size, lang, bare: true,
+    origin: 'https://juniper.example.com', turn: { person: 'Linh', n: 2, turns: 1.5, asked: false, givenBy: 'Ana', wasNext: null } });
+
 export function PreviewTurns() {
   const [cell, setCell] = React.useState<any>(null);
   const [job, setJob] = React.useState<TurnPrintJob | null>(null);
+  const [lang, setLang] = React.useState<StaffLang>('en'); const [ticket, setTicket] = React.useState<'' | 'studio' | 'letter'>('');
   React.useEffect(() => { const q = new URLSearchParams(window.location.search); document.documentElement.classList.toggle('dark', q.get('theme') === 'dark');
+    const l = staffLangOf(q.get('lang')); setLang(l);
     if (q.get('cell') === '1') setCell({ row: rows[0], c: rows[0].cells[1] });
-    if (q.get('print') === 'turn') setJob({ kind: 'turn', row: rows[0], cell: rows[0].cells[1] }); if (q.get('print') === 'day') setJob({ kind: 'day' }); }, []);
+    if (q.get('ticket') === 'studio' || q.get('ticket') === 'letter') setTicket(q.get('ticket') as 'studio' | 'letter');
+    if (q.get('print') === 'person') setJob({ kind: 'person', row: rows[0], skips: [], lang: l }); if (q.get('print') === 'day') setJob({ kind: 'day', lang: l }); }, []);
+  if (ticket) return <iframe title="Ticket" srcDoc={sampleTicket(ticket, lang)} style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', border: 0, background: '#fff' }} />;
   return (
     <div className="cf-settings cf-turns min-h-screen w-full" style={{ background: 'var(--paper)' }}>
       <SettingsStyle /><style>{TURNS_CSS}</style>
       <div className="mx-auto w-full max-w-[1400px] p-4 md:p-6">
-        <TurnSheet d={day} canManage onDay={() => {}} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={() => {}} onRules={() => {}} onPrint={() => setJob({ kind: 'day' })} />
+        <TurnSheet d={day} canManage onDay={() => {}} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={() => {}} onRules={() => {}} onPrint={() => setJob({ kind: 'day', lang })} />
       </div>
       <div className="mx-auto w-full max-w-[1400px] px-4 pb-6 md:px-6"><ActivityList d={day} /></div>
       <TurnPrint job={job} d={day} business="Juniper Nails" />
       {cell && <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" style={{ background: 'rgba(22,23,26,.38)' }} onClick={() => setCell(null)}>
         <div className="w-full max-w-md rounded-t-[28px] p-5 sm:rounded-[28px]" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
-          <p className="mb-3 text-[22px] font-semibold">Turn</p><CellDetail c={cell.c} rules={R} money name={cell.row.name} zone="America/Chicago" onPrint={() => setJob({ kind: 'turn', row: cell.row, cell: cell.c })} /></div></div>}
+          <p className="mb-3 text-[22px] font-semibold">Turn</p><CellDetail c={cell.c} rules={R} money name={cell.row.name} zone="America/Chicago" onPrint={() => { printSlot('Ticket').write(sampleTicket('studio', lang)); }} /></div></div>}
     </div>);
 }

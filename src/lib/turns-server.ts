@@ -12,6 +12,7 @@ import { moduleEnabled } from '@/lib/modules';
 import { onTeam } from '@/lib/team-member';
 import { punchState } from '@/lib/punch';
 import { findShift, hasApprovedDayOff, overnightTail, parseClock, resolveDayHours, rosterPublished } from '@/lib/availability';
+import { staffLangOf, type StaffLang } from '@/lib/staff-words';
 import { activityOf, cellsOf, cleanAdjustment, cleanBands, closeCheck, nextUp, ranksOf, rulesOf, rulesOn, rulesWords, sheetOf, standingOf, statementOf, SKIP_REASONS, type TurnRow, type TurnAdjustment, type TurnCell, type TurnEvent, type TurnRules, type TurnStanding } from '@/lib/turns';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
@@ -134,7 +135,10 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   const mark = dayData.closed && typeof dayData.closed === 'object' ? dayData.closed : null;
   const kept: any = mark ? (Array.isArray(mark.rows) ? mark : ((await closedDoc(db, tenantId, d).get().catch(() => null))?.data() || null)) : null;
   const closed = mark && kept && Array.isArray(kept.rows) ? { ...kept, at: mark.at, by: mark.by } : null;
-  return { d, today, zone, rules, rows, working, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity,
+  // (The language each person chose for team chat, when paper can print in it, for their statement: lib/staff-words.
+  //  Anyone else's prints in the language the desk chose.)
+  const langs: Record<string, StaffLang> = Object.fromEntries(team.filter((s: any) => staffLangOf(s.chatLanguage) === s.chatLanguage).map((s: any) => [s.id, staffLangOf(s.chatLanguage)]));
+  return { d, today, zone, rules, rows, working, langs, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity,
     events, breaks, rollTeam, closed: closed ? { at: String(closed.at || ''), by: String(closed.by || ''), rows: closed.rows as typeof rows, rules: rulesOf(closed.rules), activity: Array.isArray(closed.activity) ? closed.activity : activity } : null };
 }
 
@@ -162,6 +166,7 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
     // (Closed today, the line still goes on: who's next and roll call stay live; only the sheet is kept as it was.)
     timeClock: t.timeClock, rows: shown, next: t.next.map((n) => ({ ...n, name: t.rows.find((r) => r.staffId === n.staffId)?.name || t.rollTeam.find((p) => p.id === n.staffId)?.name || 'Team member' })), working: t.working.map((w) => w.id), activity: c ? c.activity : t.activity,
     closed: c ? { at: c.at, by: c.by } : null, check: !c && t.d <= t.today ? closeCheck(t.rows) : null, rollTeam: t.d === t.today ? t.rollTeam : [],
+    langs: Object.fromEntries(rows.filter((r) => t.langs[r.staffId]).map((r) => [r.staffId, t.langs[r.staffId]])),
     skips: t.events.filter((e) => e.type === 'skip' && (!c || String(e.at) <= String(c.at))).map((e) => ({ staffId: e.staffId || '', at: e.at, reason: e.reason || '' })) };
 }
 
@@ -378,4 +383,26 @@ export async function readMyTurns(db: any, tenantId: string, viewer: TurnViewer,
   const me = t.next.find((n) => n.staffId === viewer.staffId); const free = t.next.filter((n) => !n.busy);
   const place = me && !me.busy ? free.findIndex((n) => n.staffId === viewer.staffId) + 1 : 0;
   return { ok: true as const, on: true, zone: t.zone, row: row || null, statement: row ? statementOf(row, events) : null, place: place > 0 ? place : null };
+}
+
+/** A visit's turn, for the studio copy of its ticket (lib/appointment-ticket): whose turn and which of theirs that day,
+ *  what it counts as, asked for by name or given as a turn, who gave it and who was next. For the desk, a manager, or
+ *  the person whose turn it is; nothing for anyone else, and nothing when turns are off or the visit isn't a turn. */
+export async function ticketTurn(db: any, tenantId: string, input: any, viewer: TurnViewer, now = new Date()) {
+  if (!(await onOwnTeam(db, tenantId, viewer))) return { ok: false as const, error: 'Turns are for the business’s own team.' };
+  const id = String(input?.appointmentId || '').slice(0, 160); if (!id || id.includes('/')) return { ok: false as const, error: 'Which visit?' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false as const, error: 'That business isn’t here.' };
+  if (!moduleEnabled(tenant, 'kiosk') || !rulesOf(tenant.turns).on) return { ok: true as const, on: false, turn: null };
+  const a: any = (await db.doc(`tenants/${tenantId}/appointments/${id}`).get()).data(); if (!a) return { ok: true as const, on: true, turn: null };
+  const raw = a.startTime && typeof a.startTime.toDate === 'function' ? a.startTime.toDate() : new Date(String(a.startTime || ''));
+  const zone = tenantTimeZone(tenant); const day = isNaN(raw.getTime()) ? ymdIn(now, zone) : ymdIn(raw, zone);
+  const t = await computeTurnDay(db, tenantId, tenant, day, now); if (!t) return { ok: true as const, on: true, turn: null };
+  const rows = t.closed ? t.closed.rows : t.rows;
+  const row = rows.find((r) => r.cells.some((c) => c.id === id)); const cell = row?.cells.find((c) => c.id === id);
+  if (!row || !cell || (!seesTurns(viewer) && viewer.staffId !== row.staffId)) return { ok: true as const, on: true, turn: null };
+  const first = (s: string) => String(s || '').split(' ')[0];
+  const nameOf = (sid: string) => rows.find((r) => r.staffId === sid)?.name || t.rollTeam.find((p) => p.id === sid)?.name || '';
+  const given = [...t.events].reverse().find((e: any) => e.type === 'given' && e.appointmentId === id) as any;
+  return { ok: true as const, on: true, turn: { person: first(row.name), n: row.cells.findIndex((c) => c.id === id) + 1, turns: cell.turns, asked: cell.asked,
+    givenBy: given ? first(given.by) || null : null, wasNext: given?.nextId && given.nextId !== row.staffId ? first(nameOf(given.nextId)) || null : null } };
 }

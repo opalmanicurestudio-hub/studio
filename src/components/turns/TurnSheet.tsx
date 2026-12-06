@@ -103,7 +103,7 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, c
 }
 
 /** A turn, tapped: the ticket, why it counted what it did, how it came in. */
-export function CellDetail({ c, rules, money, name, zone, onPrint }: { c: TurnCell; rules: TurnRules; money: boolean; name: string; zone?: string; onPrint?: () => void }) {
+export function CellDetail({ c, rules, money, name, zone, onPrint, onOpen }: { c: TurnCell; rules: TurnRules; money: boolean; name: string; zone?: string; onPrint?: () => void; onOpen?: () => void }) {
   const row = (k: string, v: string) => <div className="flex min-h-[40px] items-center justify-between gap-3 text-[14.5px]" style={{ borderTop: '1px solid var(--line)' }}><span>{k}</span><span className="font-semibold">{v}</span></div>;
   return (
     <div className="flex flex-col gap-3">
@@ -120,7 +120,11 @@ export function CellDetail({ c, rules, money, name, zone, onPrint }: { c: TurnCe
           : rules.method === 'ticket' ? `${money ? `${usd(c.ticket)} is in the ${bandWords(c.ticket, rules)} band, ` : `By its ticket band, `}so ${turnWords(c.turns).toLowerCase()}.${c.estimated ? ' Worked out again from what’s paid once it’s done.' : ''}`
           : rules.method === 'each' ? 'One turn for each visit.' : money ? `${usd(c.ticket)} at $${rules.dollarPerTurn} a turn, to the nearest quarter: ${turnWords(c.turns).toLowerCase()}.` : `Counted by the dollar, to the nearest quarter: ${turnWords(c.turns).toLowerCase()}.`}
       </p>
-      {onPrint && <button type="button" onClick={onPrint} className="inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Print ticket</button>}
+      {(onPrint || onOpen) && <div className="flex flex-wrap gap-2">
+        {onPrint && <button type="button" onClick={onPrint} className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Print ticket</button>}
+        {onOpen && <button type="button" onClick={onOpen} className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Open the visit</button>}
+      </div>}
+      {onPrint && c.code && <p className="text-[12.5px]" style={muted}>The visit’s own ticket, with whose turn it is. Its barcode is {c.code}: scan it on this page or at the desk to open the visit.</p>}
     </div>);
 }
 

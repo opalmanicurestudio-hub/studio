@@ -42,6 +42,7 @@
 import { qrSvg, code128Svg } from '@/lib/scan-codes';
 import { openPrintable } from '@/lib/tour-printouts';
 import { PRINT_FONT_HREF, PRINT_FONT_STACK } from '@/lib/print-style';
+import { staffWords, type StaffLang } from '@/lib/staff-words';
 
 /* ── The shapes this file reads ──────────────────────────────────────────── */
 
@@ -66,6 +67,19 @@ export interface TicketAppointment {
   depositAmountCents?: number | null;
   depositStatus?: string | null;
   requiredResourceIds?: string[] | null;
+}
+
+/** A visit's turn (lib/turns-server ticketTurn), printed on the studio copy while turns are on. */
+export interface TicketTurn {
+  /** Whose turn, by first name, and which of theirs that day (as the day's sheet numbers it). */
+  person: string;
+  n: number;
+  /** What it counts as. */
+  turns: number;
+  /** The client asked for them by name (else it was given as a turn). */
+  asked: boolean;
+  givenBy?: string | null;
+  wasNext?: string | null;
 }
 
 /** One lounge order to list on the studio copy. Optional. */
@@ -115,8 +129,15 @@ export interface TicketContext {
   /** The business's brand color (Studio look accents) and logo. */
   accent?: string | null;
   logoUrl?: string | null;
-  /** 'letter' (default: studio copy + guest stub on one page) or 'receipt' (80 mm thermal: the guest stub alone). */
-  size?: 'letter' | 'receipt' | null;
+  /** 'letter' (default: studio copy + guest stub on one page), 'receipt' (80 mm thermal: the guest stub alone) or
+   *  'studio' (80 mm thermal, or any paper: the studio copy alone, the one that clips to the station). */
+  size?: 'letter' | 'receipt' | 'studio' | null;
+  /** The language of the studio copy's own words (lib/staff-words); the guest stub stays in English. */
+  lang?: StaffLang | string | null;
+  /** The visit's turn, while turns are on: the studio copy says whose turn it is. */
+  turn?: TicketTurn | null;
+  /** Printing straight from the app (lib/visit-ticket-print): no Print and Close buttons on the page. */
+  bare?: boolean;
   /** Hide the "Powered by ClarityFlow" line. */
   hideBranding?: boolean;
 
@@ -184,18 +205,18 @@ function toDate(value: any): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-const fmt = (d: Date | null, opts: Intl.DateTimeFormatOptions): string => {
+const fmt = (d: Date | null, opts: Intl.DateTimeFormatOptions, locale = 'en-US'): string => {
   if (!d) return '';
   try {
-    return d.toLocaleString('en-US', opts);
+    return d.toLocaleString(locale, opts);
   } catch {
     return '';
   }
 };
 
-const dayLabel = (d: Date | null) =>
-  fmt(d, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-const timeLabel = (d: Date | null) => fmt(d, { hour: 'numeric', minute: '2-digit' });
+const dayLabel = (d: Date | null, locale = 'en-US') =>
+  fmt(d, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }, locale);
+const timeLabel = (d: Date | null, locale = 'en-US') => fmt(d, { hour: 'numeric', minute: '2-digit' }, locale);
 
 const money = (cents?: number | null): string => {
   const n = Number(cents);
@@ -217,14 +238,6 @@ const minutesBetween = (a: Date | null, b: Date | null): number => {
   if (!a || !b) return 0;
   const mins = Math.round((b.getTime() - a.getTime()) / 60000);
   return mins > 0 ? mins : 0;
-};
-
-const durationLabel = (mins: number): string => {
-  if (mins <= 0) return '';
-  if (mins < 60) return `${mins} min`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m ? `${h} hr ${m} min` : `${h} hr`;
 };
 
 /* ── What gets scanned ───────────────────────────────────────────────────── */
@@ -281,7 +294,7 @@ function pills(items: (string | null | undefined)[]): string {
 function codeBlock(svg: string, human: string, caption: string, note: string): string {
   const art = svg
     ? `<div class="art">${svg}</div>`
-    : `<div class="art art-empty"><span class="mono-big">${esc(human || '—')}</span></div>`;
+    : `<div class="art art-empty"><span class="mono-big">${esc(human)}</span></div>`;
   return `
     <div class="code">
       ${art}
@@ -307,6 +320,9 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   const accent = /^#[0-9a-fA-F]{3,8}$|^(rgb|hsl)a?\([^)]*\)$/.test(String(ctx.accent || '').trim()) ? String(ctx.accent).trim() : '#1c1917';   // only a real color reaches the CSS
   const logo = /^https:\/\//.test(String(ctx.logoUrl || '')) ? String(ctx.logoUrl) : '';
   const receipt = ctx.size === 'receipt';
+  const studioOnly = ctx.size === 'studio';
+  // (The studio copy's own words in the team's language; what the business or client wrote prints as written.)
+  const W = staffWords(ctx.lang);
   const clientName =
     String(ctx.clientName ?? '').trim() || String(apt.clientName ?? '').trim() || 'Guest';
   const serviceName = String(ctx.serviceName ?? '').trim() || 'Appointment';
@@ -318,7 +334,11 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   const from = timeLabel(start);
   const to = timeLabel(end);
   const window_ = from ? (to ? `${from} – ${to}` : from) : '';
-  const duration = durationLabel(minutesBetween(start, end));
+  const durationW = W.duration(minutesBetween(start, end));
+  const dayW = dayLabel(start, W.locale);
+  const fromW = timeLabel(start, W.locale);
+  const toW = timeLabel(end, W.locale);
+  const windowW = fromW ? (toW ? `${fromW} – ${toW}` : fromW) : '';
 
   const { value: scanValue, isShortCode } = ticketScanValue(apt);
   // Short codes are matched case-insensitively at lookup, so printing them
@@ -333,14 +353,17 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   const qrPayload = checkInUrl || String(apt.checkInToken ?? '').trim() || codeForScanner;
 
   const qr = qrPayload ? qrSvg(qrPayload, 118) : '';
-  const barcode = codeForScanner ? code128Svg(codeForScanner, 46, 2) : '';
+  // (The studio copy alone carries a short code only: an older visit's check-in token is the guest's key to their
+  //  visit, so it never goes on paper that stays with the team, and it's too long to scan well from a narrow roll.)
+  const teamScan = !studioOnly || isShortCode;
+  const barcode = codeForScanner && teamScan ? code128Svg(codeForScanner, 46, 2) : '';
 
   const addOns = (ctx.addOnNames ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
   const stations = (ctx.resourceNames ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
   const price = money(ctx.priceCents);
   const deposit = money(apt.depositAmountCents);
   const depositLine = deposit
-    ? `${deposit}${apt.depositStatus ? ` · ${titleCase(apt.depositStatus)}` : ''}`
+    ? `${deposit}${apt.depositStatus ? `, ${titleCase(apt.depositStatus)}` : ''}`
     : '';
 
   const bookingNote = String(apt.notes ?? '').trim();
@@ -370,12 +393,24 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
     ? ''
     : String(ctx.queueNote ?? '').trim() ||
       (waitMins ? `About ${waitMins} minutes` : 'We will come get you shortly');
-  const eyebrowLabel = isWalkIn ? 'Walk-in ticket' : 'Appointment ticket';
-  const posLabel = queuePos ? `#${queuePos} in line` : 'In line';
+  const eyebrowLabel = isWalkIn ? W.walkInTicket : W.appointmentTicket;
+  const posLabel = queuePos ? `Number ${queuePos} in line` : 'In line';
+  const posLabelW = queuePos ? W.placeInLine(queuePos) : W.inLine;
 
   const statusLabel = isWalkIn
-    ? (queuePos ? `In line · #${queuePos}` : 'In line')
+    ? posLabelW
     : titleCase(apt.checkInStatus === 'arrived' ? 'checked in' : apt.status) || 'Confirmed';
+
+  // ── The turn (while turns are on) ────────────────────────────────────────
+  const tr = ctx.turn && String(ctx.turn.person || '').trim() ? ctx.turn : null;
+  const turnPanel = tr
+    ? `<div class="turn${tr.asked ? ' asked' : ''}">
+          <div class="k">${esc(W.turn)}</div>
+          <div class="tn">${esc(Number(tr.n) > 0 ? W.turnN(String(tr.person).trim(), Math.round(Number(tr.n))) : String(tr.person).trim())}</div>
+          <div class="tm">${pills([W.turns(Math.max(0, Number(tr.turns) || 0)), tr.asked ? W.askedForByName : W.givenAsTurn,
+            studioOnly && tr.givenBy ? W.givenBy(String(tr.givenBy)) : '', studioOnly && tr.wasNext ? W.wasNext(String(tr.wasNext)) : ''])}</div>
+        </div>`
+    : '';
 
   // Printed on the guest stub, which is the half that leaves the building: the
   // address is there so someone holding the stub knows where to come back to,
@@ -384,22 +419,26 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
     .map((s) => String(s ?? '').trim())
     .filter(Boolean)
     .map(esc)
-    .join(' · ');
+    .join('<br />');
 
+  // (The studio copy alone is all the team's: its footer is in their language too.)
   const footBits = [
     esc(studioName),
     ctx.footerNote ? esc(String(ctx.footerNote).trim()) : '',
-    `Printed ${esc(fmt(new Date(), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}`,
+    studioOnly
+      ? `${esc(W.printed)} ${esc(fmt(new Date(), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }, W.locale))}`
+      : `Printed ${esc(fmt(new Date(), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}`,
     ctx.hideBranding ? '' : 'Powered by ClarityFlow',
   ]
     .filter(Boolean)
-    .join(' · ');
+    .map((b) => `<span>${b}</span>`)
+    .join('');
 
   return `<!DOCTYPE html><html lang="en"><head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="stylesheet" href="${PRINT_FONT_HREF}" />
-<title>${esc(`Ticket · ${clientName}`)}</title>
+<title>${esc(`Ticket for ${clientName}`)}</title>
 <style>
   /* The app's print look (lib/print-style): Plus Jakarta Sans, light headings, sentence-case labels in grey, thin
      lines, soft rounded panels, tabular figures, and only a whisper of the business's own color in the top band.
@@ -463,11 +502,21 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   .stub .left { flex:1 1 auto; min-width:0; }
   .stub .right { flex:0 0 auto; text-align:center; }
   .stub h3 { font-size:22px; letter-spacing:-.02em; margin:2px 0; font-weight:300; }
-  .stub .meta { font-size:12.5px; color:var(--muted); font-weight:400; }
+  .stub .meta { font-size:12.5px; color:var(--muted); font-weight:400; display:flex; flex-wrap:wrap; gap:0 12px; }
   .stub .big-code { font-size:28px; font-weight:400; letter-spacing:.08em; margin:10px 0 2px; color:var(--ink); }
   .stub .url { font-size:11px; color:var(--muted); line-height:1.5; overflow-wrap:break-word; }
 
-  .foot { margin:14px 4px 0; font-size:11px; color:var(--soft); text-align:center; }
+  .foot { margin:14px 4px 0; font-size:11px; color:var(--soft); display:flex; flex-wrap:wrap; justify-content:center; gap:2px 14px; }
+
+  /* The turn, on the studio copy: whose turn and which of theirs; asked for by name gets an ink outline, as on the
+     day's sheet. */
+  .turn { border-radius:14px; padding:12px 16px; margin:12px 0 0; background:#eaf6ef; border:1px solid transparent; }
+  .turn .k { color:#1f7a4d; }
+  .turn .tn { font-size:20px; font-weight:500; letter-spacing:-.01em; margin:1px 0 6px; overflow-wrap:break-word; }
+  .turn .tm .pill { background:#fff; }
+  .turn.asked { background:#fff; border:1.5px solid var(--ink); }
+  .turn.asked .k { color:var(--ink); }
+  .turn.asked .tm .pill { background:var(--wash); }
 
   @media (max-width:560px) {
     .sheet { margin:14px 12px; } .body { padding:20px 18px 22px; } h1 { font-size:25px; } .fields { grid-template-columns:1fr; }
@@ -480,8 +529,17 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   body.receipt .stub-wrap { margin:0; }
   body.receipt .stub { flex-direction:column; align-items:center; text-align:center; border-radius:14px; padding:16px 14px; gap:10px; }
   body.receipt .stub .right { text-align:center; }
+  body.receipt .stub .meta { justify-content:center; }
   body.receipt .band-mini { display:flex !important; }
   body.receipt .stub .eyebrow { display:none; }   /* the business name is already at the top */
+  /* THE STUDIO COPY ALONE (80 mm, or any paper): the ticket that clips to the station, one narrow column, black ink,
+     outlines in place of tints. */
+  body.team .sheet { max-width:340px; margin:12px auto; }
+  body.team .stub-wrap, body.team .tear { display:none; }
+  body.team .ticket { box-shadow:none; }
+  body.team .fields { grid-template-columns:1fr; }
+  body.team .code { flex-direction:column; align-items:flex-start; }
+  body.team .art svg { max-width:100%; height:auto; }
 
   @media print {
     body { background:#fff; } .toolbar { display:none; }
@@ -496,20 +554,29 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
     body.receipt .sheet { max-width:none; width:72mm; margin:0 auto; }
     body.receipt .stub { border:0; border-radius:0; padding:2mm 0; }
     body.receipt .band-mini { background:none !important; }
+    body.team .sheet { max-width:none; width:72mm; margin:0 auto; --ink:#000; --body:#000; --muted:#000; --soft:#000; }
+    body.team .ticket { border:0; border-radius:0; }
+    body.team .band { background:none; padding:0 0 2mm; border-bottom:1px solid #000; }
+    body.team .body { padding:2mm 0 0; }
+    body.team .when, body.team .turn, body.team .note, body.team .pill, body.team .tag { background:none !important; border:1px solid #000; }
+    body.team .turn.asked { border-width:2px; }
   }
-  @page receipt { size:80mm auto; margin:3mm; }
+  @page team { margin:3mm; }
+  body.team { page:team; }
+  @page receipt { margin:3mm; }
   body.receipt { page:receipt; }
   .band-mini { display:none; flex-direction:column; align-items:center; gap:6px; margin-bottom:6px; font-size:14px; font-weight:600; }
   .band-mini img { max-height:34px; max-width:180px; object-fit:contain; }
 </style></head>
-<body class="${receipt ? 'receipt' : ''}">
-  <div class="toolbar">
+<body class="${receipt ? 'receipt' : studioOnly ? 'team' : ''}">
+  ${ctx.bare ? '' : `<div class="toolbar">
     <button onclick="window.print()">Print ticket</button>
     <button class="secondary" onclick="window.close()">Close</button>
-  </div>
+  </div>`}
 
   <div class="sheet">
-    <div class="ticket">
+    ${receipt ? '' : `
+    <div class="ticket" lang="${esc(W.lang)}">
       <div class="band">
         <div class="who">${logo ? `<img src="${esc(logo)}" alt="" />` : ''}<span>${esc(studioName)}</span></div>
         <div class="st">${esc(statusLabel)}</div>
@@ -520,75 +587,71 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
         <p class="svc">${esc(serviceName)}</p>
 
         <div class="when">
-          ${day ? `<div class="d">${esc(day)}</div>` : ''}
+          ${dayW ? `<div class="d">${esc(dayW)}</div>` : ''}
           ${
-            window_
-              ? `<div class="t">${esc(window_)}</div>`
+            windowW
+              ? `<div class="t">${esc(windowW)}</div>`
               : isWalkIn
-                ? `<div class="t">${esc(posLabel)}</div>`
-                : '<div class="t">Time to be confirmed</div>'
+                ? `<div class="t">${esc(posLabelW)}</div>`
+                : `<div class="t">${esc(W.timeTbc)}</div>`
           }
           ${
-            duration
-              ? `<div class="dur">${esc(duration)}</div>`
+            durationW
+              ? `<div class="dur">${esc(durationW)}</div>`
               : queueLine
                 ? `<div class="dur">${esc(queueLine)}</div>`
                 : ''
           }
         </div>
 
+        ${turnPanel}
+
         <div class="fields">
-          ${field('Provider', staffName)}
-          ${field(stations.length > 1 ? 'Stations' : 'Station', stations.join(' · '))}
-          ${field('Service total', price)}
-          ${field('Deposit', depositLine)}
-          ${field('Contact', ctx.clientPhone)}
-          ${field('Confirmation', codeForHumans)}
+          ${field(W.provider, staffName)}
+          ${field(stations.length > 1 ? W.stations : W.station, stations.join(', '))}
+          ${field(W.serviceTotal, price)}
+          ${field(W.deposit, depositLine)}
+          ${field(W.contact, ctx.clientPhone)}
+          ${field(W.confirmation, codeForHumans)}
         </div>
 
-        ${addOns.length ? `<h2>Add-ons</h2><div>${pills(addOns)}</div>` : ''}
-        ${bookingNote ? `<h2>Client request</h2><p class="note">${esc(bookingNote)}</p>` : ''}
-        ${serviceNote ? `<h2>Service note</h2><p class="note">${esc(serviceNote)}</p>` : ''}
-        ${amenities ? `<h2>Lounge orders</h2><ul class="amen">${amenities}</ul>` : ''}
+        ${addOns.length ? `<h2>${esc(W.addOns)}</h2><div>${pills(addOns)}</div>` : ''}
+        ${bookingNote ? `<h2>${esc(W.clientRequest)}</h2><p class="note">${esc(bookingNote)}</p>` : ''}
+        ${serviceNote ? `<h2>${esc(W.serviceNote)}</h2><p class="note">${esc(serviceNote)}</p>` : ''}
+        ${amenities ? `<h2>${esc(W.loungeOrders)}</h2><ul class="amen">${amenities}</ul>` : ''}
 
-        <h2>Scan to pull this ticket up</h2>
-        ${codeBlock(
-          barcode,
-          codeForHumans,
-          'Studio scanner',
-          'Scan with the desk scanner to open this appointment, or type the code into the planner search.'
-        )}
+        ${teamScan ? `<h2>${esc(W.scanTitle)}</h2>
+        ${codeBlock(barcode, codeForHumans, W.scanner, W.scanHint)}` : ''}
       </div>
-    </div>
+    </div>`}
 
+    ${studioOnly ? '' : `
     <div class="stub-wrap">
-      <div class="tear"><span class="ln"></span> Tear here · guest copy <span class="ln"></span></div>
+      <div class="tear"><span class="ln"></span> Tear here for the guest’s copy <span class="ln"></span></div>
       <div class="stub">
         <div class="band-mini">${logo ? `<img src="${esc(logo)}" alt="" />` : ''}<span>${esc(studioName)}</span></div>
         <div class="left">
           <p class="eyebrow">${esc(studioName)}</p>
           <h3>${esc(clientName)}</h3>
-          <div class="meta">${esc(
-            (isWalkIn
+          <div class="meta">${(isWalkIn
               ? [serviceName, posLabel, queueLine]
               : [serviceName, day, window_]
-            ).filter(Boolean).join(' · '),
-          )}</div>
+            ).filter(Boolean).map((m) => `<span>${esc(m)}</span>`).join('')}</div>
           ${codeForHumans ? `<div class="big-code">${esc(codeForHumans)}</div>` : ''}
           <div class="url">${
             checkInUrl
               ? `Scan the code to follow your visit, order from the lounge, and see what else we offer.<br />${esc(checkInUrl)}`
-              : 'Keep this stub — the front desk can look your visit up with this code.'
+              : 'Keep this stub. The front desk can look your visit up with this code.'
           }</div>
           ${contactBits ? `<div class="url" style="margin-top:6px;">${contactBits}</div>` : ''}
         </div>
         ${qr ? `<div class="right"><div class="art">${qr}</div></div>` : ''}
       </div>
-    </div>
+    </div>`}
 
     <div class="foot">${footBits}</div>
   </div>
-  <script>try{window.focus();}catch(e){}</script>
+  ${ctx.bare ? '' : '<script>try{window.focus();}catch(e){}</script>'}
 </body></html>`;
 }
 

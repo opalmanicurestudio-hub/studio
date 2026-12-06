@@ -10,6 +10,11 @@ import { useToast } from '@/hooks/use-toast';
 import { SettingsStyle } from '@/components/settings/settings-style';
 import { TurnSheet, CellDetail, ActivityList, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
 import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
+import { VisitTicket } from '@/components/visit/VisitTicket';
+import { printVisitTicket } from '@/lib/visit-ticket-print';
+import { useWedgeScanner } from '@/lib/use-wedge-scanner';
+import { parseScan } from '@/lib/scan-codes';
+import { STAFF_LANGS, deviceStaffLang, setDeviceStaffLang, staffLangOf, type StaffLang } from '@/lib/staff-words';
 import { DEFAULT_TURN_RULES, turnWords, type TurnBand, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
 const muted = { color: 'var(--muted)' } as React.CSSProperties;
@@ -145,6 +150,9 @@ export default function TurnsPage() {
   const [printJob, setPrintJob] = React.useState<TurnPrintJob | null>(null);
   const [rules, setRules] = React.useState(false); const [busy, setBusy] = React.useState(false);
   const [sheet, setSheet] = React.useState<'' | 'roll' | 'close' | 'reopen'>('');
+  // (The language this device prints tickets and the day in, kept on the device; a statement prints in its person's.)
+  const [lang, setLang] = React.useState<StaffLang>('en'); React.useEffect(() => { setLang(deviceStaffLang()); }, []);
+  const [visit, setVisit] = React.useState<{ id: string; row: TurnRow; c: TurnCell } | null>(null); const [code, setCode] = React.useState('');
   const call = React.useCallback(async (body: any) => {
     const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
     return fetch('/api/turns', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, ...body }) })
@@ -168,12 +176,29 @@ export default function TurnsPage() {
     if (!x?.ok) { toast({ variant: 'destructive', title: x?.error || 'That didn’t save. Try again.' }); return false; }
     toast({ title: done }); await load(); return true; };
   const dd: any = d;
+  const visitId = (c: TurnCell) => String(c.id).split(':')[0];
+  const printTicket = (c: TurnCell) => { void printVisitTicket(String(tenantId), visitId(c), { size: 'studio', lang }).then((e) => { if (e) toast({ variant: 'destructive', title: e }); }); };
+  // (A ticket's code, scanned or typed: that visit opens, with whose turn it was.)
+  const find = (raw: string) => {
+    if (!d) return false; const p = parseScan(raw); const v = p.kind === 'code' ? p.value.toUpperCase() : '';
+    const hit = v ? d.rows.flatMap((r) => r.cells.filter((c) => !c.addOn && c.code === v).map((c) => ({ row: r, c }))) [0] : null;
+    if (hit) { setCell(null); setRow(null); setVisit({ id: visitId(hit.c), row: hit.row, c: hit.c }); setCode(''); return true; }
+    toast({ variant: 'destructive', title: 'That ticket isn’t on this day’s turns', description: 'Pick its day above, or open it from the desk.' }); return false;
+  };
+  useWedgeScanner((v) => { find(v); }, !!d && d.rules.on && !rules && !sheet, { layer: 'background' });
   const deskTools = d && d.rules.on && (
     <div className="mb-3 flex flex-wrap items-center gap-2">
       {dd.closed ? <span className="mr-auto min-w-0 text-[14px]">Closed by {String(dd.closed.by).split(' ')[0]} at {new Date(dd.closed.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: d.zone })}. The sheet is kept as it was{d.day === d.today ? '. The line keeps going, and visits after that show once it’s reopened.' : '.'}</span>
         : <span className="mr-auto" />}
       {d.day === d.today && <button type="button" onClick={() => setSheet('roll')} className={btn} style={{ background: 'var(--soft)' }}>Roll call</button>}
       {d.day === d.today && <a href="/turns/board" target="_blank" rel="noreferrer" className={btn} style={{ background: 'var(--soft)', color: 'var(--ink)' }}>Wall board</a>}
+      <form onSubmit={(e) => { e.preventDefault(); if (code.trim()) find(code); }} className="flex items-center gap-1">
+        <input value={code} onChange={(e) => setCode(e.target.value.slice(0, 40))} data-scan-field placeholder="Ticket code" aria-label="Find a visit by its ticket code" className="min-h-[44px] w-[132px] rounded-full px-4 text-[14px]" style={{ border: '1px solid var(--line)', background: 'var(--card)', color: 'var(--ink)' }} />
+      </form>
+      <label className="flex items-center gap-2 text-[13px]" style={muted}>Prints in
+        <select value={lang} onChange={(e) => { const l = staffLangOf(e.target.value); setLang(l); setDeviceStaffLang(l); }} className="min-h-[44px] rounded-full px-3 text-[14px] font-semibold" style={{ border: '1px solid var(--line)', background: 'var(--card)', color: 'var(--ink)' }}>
+          {STAFF_LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select></label>
       {canManage && !dd.closed && d.day <= d.today && <button type="button" onClick={() => setSheet('close')} className={btn} style={{ background: 'var(--soft)' }}>Close the day</button>}
       {canManage && dd.closed && <button type="button" onClick={() => setSheet('reopen')} className={btn} style={{ background: 'var(--soft)' }}>Reopen</button>}
     </div>);
@@ -188,12 +213,20 @@ export default function TurnsPage() {
           {canManage && <button type="button" onClick={() => setRules(true)} className={btn} style={solid}>Set up turns</button>}
         </div>}
         {deskTools}
-        {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} onPrint={() => setPrintJob({ kind: 'day' })} />}
+        {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} onPrint={() => setPrintJob({ kind: 'day', lang })} />}
         {d && <div className="mt-4"><ActivityList d={d} /></div>}
       </div>
-      {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} onPrint={() => setPrintJob({ kind: 'turn', row: cell.row, cell: cell.c })} /></Sheet>}
+      {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} onPrint={() => printTicket(cell.c)} onOpen={() => { setVisit({ id: visitId(cell.c), row: cell.row, c: cell.c }); setCell(null); }} /></Sheet>}
+      {visit && d && tenantId && <Sheet label={visit.c.client || 'Visit'} onClose={() => setVisit(null)}>
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3" style={visit.c.asked ? { border: '1.5px solid var(--ink)' } : { background: 'var(--ok-bg)' }}>
+          <span className="mr-auto text-[15px] font-semibold">{visit.row.name.split(' ')[0]}, turn {visit.row.cells.findIndex((x) => x.id === visit.c.id) + 1}</span>
+          <span className="text-[14px]">{turnWords(visit.c.turns)}, {visit.c.asked ? 'asked for by name' : 'given as a turn'}</span>
+          <button type="button" onClick={() => printTicket(visit.c)} className={btn} style={{ background: 'var(--card)' }}>Print ticket</button>
+        </div>
+        <VisitTicket tenantId={tenantId} appointmentId={visit.id} onClose={() => setVisit(null)} />
+      </Sheet>}
       {row && d && <Sheet label={row.name} onClose={() => setRow(null)}><RowDetail row={row} canManage={canManage && d.day <= d.today} closed={!!dd.closed} busy={busy} onAdjust={(dl, rs) => void adjust(dl, rs)}
-        onStatement={() => setPrintJob({ kind: 'person', row, skips: (dd.skips || []).filter((s: any) => s.staffId === row.staffId) })} /></Sheet>}
+        onStatement={() => setPrintJob({ kind: 'person', row, skips: (dd.skips || []).filter((s: any) => s.staffId === row.staffId), lang: dd.langs?.[row.staffId] || lang })} /></Sheet>}
       <TurnPrint job={printJob} d={d} business={String(selectedTenant?.name || selectedTenant?.businessName || 'Turns')} />
       {sheet === 'roll' && d && <Sheet label="Roll call" onClose={() => setSheet('')}><RollCall team={dd.rollTeam || []} zone={d.zone} busy={busy} onMark={(id, here) => void act({ action: 'roll', staffId: id, here }, here ? 'Marked here' : 'Marked out today')} /></Sheet>}
       {sheet === 'close' && d && <Sheet label="Close the day" onClose={() => setSheet('')}><CloseDay d={dd} busy={busy} onClose={() => void act({ action: 'close', date: d.day }, 'The day is closed').then((ok) => ok && setSheet(''))} /></Sheet>}

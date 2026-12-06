@@ -9,10 +9,11 @@
 //   { tenantId, action: 'close', date } / 'reopen', date, reason   closing a day, reopening it (managers)
 //   { tenantId, action: 'board' }                         the board on the wall (front desk, managers)
 //   { tenantId, action: 'mine' }                          their own turns today and statement (the team)
+//   { tenantId, action: 'ticket', appointmentId }         a visit's turn, for its printed ticket (the desk, managers, whose turn it is)
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
-import { adjustTurns, closeDay, readMyTurns, readTurnBoard, readTurnDay, readTurnStanding, recordGiven, reopenDay, rollCall, saveTurnRules, skipTurn } from '@/lib/turns-server';
+import { adjustTurns, closeDay, readMyTurns, readTurnBoard, readTurnDay, readTurnStanding, recordGiven, reopenDay, rollCall, saveTurnRules, skipTurn, ticketTurn } from '@/lib/turns-server';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
     : action === 'reopen' ? await reopenDay(db, tenantId, b.date, b, v)
     : action === 'board' ? await readTurnBoard(db, tenantId, v)
     : action === 'mine' ? await readMyTurns(db, tenantId, v)
+    : action === 'ticket' ? await ticketTurn(db, tenantId, b, v)
     : { ok: false as const, error: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : (/manager|front desk|own team/.test((r as any).error || '') ? 403 : 400) });
 }
