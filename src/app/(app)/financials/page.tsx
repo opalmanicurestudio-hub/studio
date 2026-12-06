@@ -21,6 +21,7 @@ import { useInventory } from '@/context/InventoryContext';
 import { rateAddOns, stationMinutes } from '@/lib/product-cost';
 import { monthlyEquivalent, normalizeCadence, type BillCadence } from '@/lib/bills-recurrence';
 import { billableHours, BOOKED_WEEKS, floorOf, monthlyTotal, taxesMonthly } from '@/lib/hourly-floor';
+import { WhatIfArea } from '@/components/floor/WhatIfArea';
 
 const BUSINESS_TEMPLATE = [
   { name: 'Rent & Facility', bills: [{ title: 'Rent', amount: 0, dueDay: 1 }, { title: 'Business Insurance', amount: 0, dueDay: 20 }, { title: 'Parking / Building Fees', amount: 0, dueDay: 1 }] },
@@ -216,9 +217,9 @@ export default function FinancialFoundationPage() {
 
   const groups = (plan?.categories || []).filter((c: any) => (c.bills || []).length > 0);
   // Each service's time at the floor: the ones furthest under first.
-  const svcRows = (services || []).filter((x: any) => x?.type !== 'addon' && !x?.archived && Number(x?.price) > 0 && Number(x?.duration) > 0)
-    .map((x: any) => { const minutes = Math.round(stationMinutes(x)); return { id: String(x.id), name: String(x.name || 'A service'), price: Number(x.price), minutes, cost: (minutes / 60) * shown }; })
-    .sort((a: any, b: any) => (a.price - a.cost) - (b.price - b.cost)).slice(0, 6);
+  const svcAll = (services || []).filter((x: any) => x?.type !== 'addon' && !x?.archived && Number(x?.price) > 0 && Number(x?.duration) > 0)
+    .map((x: any) => ({ id: String(x.id), name: String(x.name || 'A service'), price: Number(x.price), minutes: Math.round(stationMinutes(x)) }));
+  const svcRows = svcAll.map((x) => ({ ...x, cost: (x.minutes / 60) * shown })).sort((a, b) => (a.price - a.cost) - (b.price - b.cost)).slice(0, 6);
   const muted = 'text-muted-foreground';
   return (
     <div className="flex min-h-screen w-full flex-col bg-background text-foreground">
@@ -359,6 +360,8 @@ export default function FinancialFoundationPage() {
             )}
           </div>
         </section>
+
+        {isAccountOwner && tenantId && <WhatIfArea tenantId={tenantId} services={svcAll} refreshKey={`${saved}|${plan?.id || ''}`} />}
 
         {plans.length > 0 && (
           <section aria-labelledby="plans-title" className="space-y-3 pb-8">
