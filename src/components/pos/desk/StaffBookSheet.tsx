@@ -29,7 +29,10 @@ import { NewTabs } from '@/components/planner/NewTabs';
 import { byRank, rulesOf } from '@/lib/turns';
 import { useTurnStanding } from '@/components/turns/useTurnStanding';
 import { moduleEnabled } from '@/lib/modules';
-import { checkOf, stageCheck, questionsFor, quoteFor, type Answers } from '@/lib/prep-questions';
+import { checkOf, stageCheck, questionsFor, quoteFor, keptFor, withKept, type Answers } from '@/lib/prep-questions';
+import { canSeeCareNoteContents } from '@/lib/privacy';
+import { logHealthOpen } from '@/lib/health-view-client';
+import { tenantTimeZone } from '@/lib/tenant-time';
 import { DeskQuestions } from '@/components/pos/desk/DeskQuestions';
 
 export type Mode = 'one' | 'repeat' | 'group' | 'steps';
@@ -88,6 +91,9 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const [lenAdj, setLenAdj] = React.useState(0); const [price, setPrice] = React.useState('');
   // The service's questions (RX-01 S2): their answers, and the service they were asked for (an answer can make it another).
   const [answers, setAnswers] = React.useState<Answers>({}); const [askedSvcId, setAskedSvcId] = React.useState<string | null>(null);
+  // Answers on file the client says have changed (RX-01 S2b), as "client|service|question", so a different client or
+  // service starts with what's on file.
+  const [keptChanged, setKeptChanged] = React.useState<string[]>([]);
   // How they're booking: a phone call or in person (saved with the booking and its answers).
   const [bookBy, setBookBy] = React.useState<'phone' | 'in_person' | ''>('');   // not chosen: “at the desk”
   // ── when ──
@@ -124,7 +130,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
-    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
+    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
     setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
   }, []);
@@ -152,7 +158,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       setStaffId(s.staffId || 'any'); if (s.date && s.date >= todayStr()) setDate(s.date); setTime(s.time || '');
       setMode(s.mode || 'one'); setEvery(s.every || '2'); setCount(s.count || '4'); setGuests(s.guests || []); setSteps(s.steps || []); setGroupName(s.groupName || '');
       setNotes(s.notes || ''); setPrivateNotes(s.privateNotes || ''); setPromo(s.promo || ''); setPlace(s.place || '');
-      if (s.answers && typeof s.answers === 'object') setAnswers(s.answers); if (s.askedSvcId) setAskedSvcId(String(s.askedSvcId)); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
+      if (s.answers && typeof s.answers === 'object') setAnswers(s.answers); if (s.askedSvcId) setAskedSvcId(String(s.askedSvcId)); if (Array.isArray(s.keptChanged)) setKeptChanged(s.keptChanged.map(String).slice(0, 40)); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
     } else {
       // The old quick-book form's snapshot — carry over what maps.
       if (resume.clientId) pickClientById(resume.clientId); else { setIsNew(true); setNName(resume.callerName && resume.callerName !== 'Unknown caller' ? resume.callerName : (s.newClientName || '')); setNPhone(resume.callerPhone || s.newClientPhone || ''); setNEmail(resume.callerEmail || s.newClientEmail || ''); }
@@ -175,19 +181,33 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // The questions: the service they were asked for (the one chosen, or the one before an answer switched it).
   const askedSvc: any = askedSvcId ? (services || []).find((s: any) => s.id === askedSvcId) || null : svc;
   const askCheck = askedSvc ? stageCheck(checkOf(askedSvc), 'booking') : null;
-  const asked = askCheck ? questionsFor(askCheck, 'booking', answers) : [];
-  const quote = askCheck ? quoteFor(askCheck, askedSvc, services || [], answers, { price: Number(askedSvc?.price) || 0, duration: Number(askedSvc?.duration) || 0 }) : null;
+  // Answers on file (RX-01 S2b): a kept question is asked as "anything changed?"; until they say it has, what's on file
+  // is their answer (it counts toward the length and add-ons like any answer). The answer itself is shown to the people
+  // who can see care notes; anyone else asks whether anything's changed without seeing it.
+  const kept = askCheck && askedSvc && client?.id && !isNew ? keptFor(askCheck, String(askedSvc.id), client.keptAnswers) : {};
+  const keptPrefix = `${client?.id || ''}|${askedSvc?.id || ''}|`;
+  const changedNow = keptChanged.filter((k) => k.startsWith(keptPrefix)).map((k) => k.slice(keptPrefix.length));
+  const setChanged = (qid: string, on: boolean) => { const k = keptPrefix + qid; setKeptChanged((x) => (on ? [...x.filter((y) => y !== k), k] : x.filter((y) => y !== k))); if (on) setAnswers((x) => { const o = { ...x }; delete o[qid]; return o; }); };
+  const eff = askCheck ? withKept(askCheck, 'booking', answers, kept, changedNow) : answers;
+  // Seeing answers on file is noted in the private-view log, once per client and service (as on their profile).
+  const seesKept = canSeeCareNoteContents(tenant, role); const keptCount = Object.keys(kept).length; const keptLogged = React.useRef<Set<string>>(new Set());
+  React.useEffect(() => { const key = `${client?.id || ''}|${askedSvc?.id || ''}`;
+    if (!keptCount || !seesKept || !client?.id || keptLogged.current.has(key)) return;
+    keptLogged.current.add(key); logHealthOpen(tenant, { clientId: String(client.id), what: `Answers on file (booking ${String(askedSvc?.name || 'a service').slice(0, 60)})` });
+  }, [client?.id, askedSvc?.id, keptCount, seesKept]); // eslint-disable-line react-hooks/exhaustive-deps
+  const asked = askCheck ? questionsFor(askCheck, 'booking', eff) : [];
+  const quote = askCheck ? quoteFor(askCheck, askedSvc, services || [], eff, { price: Number(askedSvc?.price) || 0, duration: Number(askedSvc?.duration) || 0 }) : null;
   // An answer that makes it another service: offered (Book a … instead), never done on its own.
   const switchTo: any = quote?.switched && quote.serviceId !== serviceId ? (services || []).find((s: any) => s.id === quote.serviceId) || null : null;
   // The minutes their answers add, kept in the length the sheet books and looks for times with.
   const answerMin = quote && !switchTo ? Math.max(0, Math.round(quote.addMinutes)) : 0;
   const fullLen = length + answerMin;
-  const answerMissing = asked.find((x) => x.kind !== 'photo' && x.kind !== 'number' && x.required !== false && (answers[x.id] === undefined || answers[x.id] === '' || (Array.isArray(answers[x.id]) && !(answers[x.id] as any[]).length))) || null;
+  const answerMissing = asked.find((x) => x.kind !== 'photo' && x.kind !== 'number' && x.required !== false && (eff[x.id] === undefined || eff[x.id] === '' || (Array.isArray(eff[x.id]) && !(eff[x.id] as any[]).length))) || null;
   // When their answers change the length, the time is chosen again (an answer that changes nothing keeps it).
   const answerMinWas = React.useRef(answerMin);
   React.useEffect(() => { if (answerMinWas.current !== answerMin) { answerMinWas.current = answerMin; setTime(''); } }, [answerMin]);
   // A number left at 0 is its answer (what the stepper shows).
-  const answersOut = (): Answers => { const o: Answers = { ...answers }; for (const x of asked) if (x.kind === 'number' && o[x.id] === undefined) o[x.id] = 0; return o; };
+  const answersOut = (): Answers => { const o: Answers = { ...eff }; for (const x of asked) if (x.kind === 'number' && o[x.id] === undefined) o[x.id] = 0; return o; };
   // THE CLIENT'S OWN TIME NEEDS: with a client and service chosen, reserve their usual length (and the extra-time charge, if
   // the business charges for it). Shown as a note, and one tap goes back to the standard length.
   const clientExtra = client?.id && serviceId ? extraMinutesFor(client, serviceId) : 0;
@@ -355,7 +375,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
   const saveCallback = async () => {
     setBusy(true); setError(null);
-    const snapshot = { clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place, answers, askedSvcId, bookBy };
+    const snapshot = { clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place, answers, askedSvcId, keptChanged, bookBy };
     const r: any = await staffJson('/api/callbacks', {
       tenantId, action: 'create', id: draftId || undefined, clientId: client?.id || null,
       callerName: client?.name || nName.trim(), callerPhone: client?.phone || nPhone.trim(), callerEmail: client?.email || nEmail.trim(),
@@ -493,7 +513,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
               {askCheck && asked.some((x) => x.kind !== 'photo') && <Card>
                 <H>Questions for {askedSvc?.name || 'this service'}</H>
-                <DeskQuestions asked={asked} answers={answers} setAnswer={(id, v) => setAnswers((x) => ({ ...x, [id]: v }))} quote={quote} catalog={services || []} missingId={error && answerMissing ? answerMissing.id : null}
+                <DeskQuestions asked={asked} answers={eff} setAnswer={(id, v) => setAnswers((x) => ({ ...x, [id]: v }))} quote={quote} catalog={services || []} missingId={error && answerMissing ? answerMissing.id : null}
+                  kept={kept} changed={changedNow} onChanged={setChanged} canSee={seesKept} tz={tenantTimeZone(tenant)}
                   first={first} switchTo={switchTo ? { id: switchTo.id, name: String(switchTo.name) } : null}
                   onSwitch={switchTo ? () => { setAskedSvcId(askedSvc.id); setServiceId(switchTo.id); setAddOnIds([]); setLenAdj(0); setTime(''); setPlace(''); } : undefined} />
               </Card>}

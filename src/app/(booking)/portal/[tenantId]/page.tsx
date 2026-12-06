@@ -884,6 +884,7 @@ export default function ClientPortalPage() {
           tenantId={tenantId}
                     partyOk={false}
                     prefillClient={client ? { clientName: client.name || '', clientEmail: client.email || '', clientPhone: (client as any).phone || '' } : null}
+                    keptAnswers={(client as any)?.keptAnswers || null}
                     onReleaseHold={() => releaseHeld(String(tenantId || ''), heldPortalPay)}
                     onSettled={() => { heldPortalPay.current = null; }}
                     open={isBookingSheetOpen}

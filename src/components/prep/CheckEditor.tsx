@@ -4,7 +4,8 @@
 // booking, so the answers change the visit before it's booked, or before the visit), whether it needs an answer, and
 // can follow an earlier answer ("only after: gel from another salon"). Each answer can add minutes, add an add-on with a
 // count, switch to another service, ask for a photo of how it looks now, ask the provider to look before the visit,
-// suggest a consultation, or be a safety answer. A number can add time and an add-on for each one ("two repairs").
+// suggest a consultation, or be a safety answer. A number can add time and an add-on for each one ("two repairs"). A
+// question can be kept on the client's profile (an allergy): asked once, then "anything changed?" (RX-01 S2b).
 // Beside it, "Good to know" as clients read it. Used by Settings › Before the visit, and by renters for their own
 // services in their portal.
 import * as React from 'react';
@@ -72,6 +73,11 @@ export function CheckEditor({ service, services, tenant, S, canEdit, onSave, add
                 <span className="ml-auto inline-flex items-center gap-2 text-[14px] cf-muted">Needs an answer<Toggle label={`Question ${i + 1} needs an answer`} disabled={!canEdit} checked={q.kind === 'choice' || q.kind === 'yesno' ? q.required !== false : q.required === true} onChange={(v) => pq(i, { required: v })} /></span>
               </div>
               <input value={q.help || ''} disabled={!canEdit} onChange={(e) => pq(i, { help: e.target.value })} placeholder="A short hint (optional)" aria-label={`Question ${i + 1} hint`} className={cfInput} style={cfInputStyle} />
+              {q.kind !== 'photo' && <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1"><p className="text-[14px] font-medium">Keep on their profile</p>
+                  <p className="text-[13px] cf-muted">Asked once; the next time, they’re asked whether anything’s changed. For things like allergies, not how things look today.</p></div>
+                <Toggle label={`Keep question ${i + 1} on their profile`} disabled={!canEdit} checked={q.keep === true} onChange={(v) => pq(i, { keep: v })} />
+              </div>}
               {q.kind === 'number' && <div className="flex flex-wrap items-center gap-2 rounded-xl p-3" style={{ background: 'var(--soft)' }}>
                 <input value={q.unit || ''} disabled={!canEdit} onChange={(e) => pq(i, { unit: e.target.value })} placeholder="What they count, like nails" aria-label="What they count" className={`${sel} w-44`} style={selStyle} />
                 <label className="inline-flex items-center gap-2 text-[14px]">Up to<input type="number" min={1} max={50} disabled={!canEdit} value={q.max || 10} onChange={(e) => pq(i, { max: Math.max(1, Number(e.target.value) || 1) })} aria-label="The most anyone can answer" className={`${small} w-16`} style={selStyle} /></label>

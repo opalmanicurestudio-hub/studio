@@ -12,6 +12,7 @@ import { format } from 'date-fns';
 import { formAsks, formsAskedFor, formRulesOf, formsDueAt, visitFormsRule, waivedOnVisit, isPrivateForm, toMs } from '@/lib/forms';
 import { wallDate, tenantTimeZone } from '@/lib/tenant-time';
 import { readinessRules } from '@/lib/readiness-rules';
+import { keptKey, keptDate, sameAnswer } from '@/lib/prep-questions';
 import { staffAuthHeader } from '@/lib/staff-fetch';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { PrivateImg, openPrivateFile, resolvePrivateUrl } from '@/components/shared/private-file';
@@ -185,8 +186,23 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
           return <p className="text-[13px]" style={{ color: MUTED }}>{said}{at ? `, ${at}` : ''}</p>; })()}
         {(ba.safety || ba.review || ba.consult) && <p className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#fff7ed', color: WARN }}>
           {ba.safety ? 'A safety answer: call them, and don’t start until you’ve spoken.' : ba.review ? 'Their answers need your look before the visit.' : 'They may need a consultation first.'}</p>}
-        {canSeeHealth ? ba.lines.slice(0, 10).map((l: any, i: number) => (
-          <div key={i} className="text-[14px] leading-snug"><span style={{ color: MUTED }}>{String(l.question || '')}</span><br /><span style={{ color: INK }}>{String(l.answer || '')}</span></div>))
+        {canSeeHealth ? (() => {
+          // Answers on file (RX-01 S2b): an answer that matches what's been on file says since when; one that differs from
+          // an older answer on file (an online booking doesn't replace it) says what's on file, to check at the visit.
+          const tz = tenantTimeZone(tenant); const baAt = Date.parse(String(ba.at || '')); const file: any = client?.keptAnswers || {};
+          const note: Record<string, { same: boolean; when: string; line: string; label: string }> = {};
+          for (const [qid, v] of Object.entries(ba.answers || {})) {
+            const k: any = file[keptKey(String(ba.serviceId || ''), qid)]; const kAt = Date.parse(String(k?.at || ''));
+            if (!k?.label || !Number.isFinite(kAt) || !Number.isFinite(baAt)) continue;
+            const same = sameAnswer(k.answer, v);
+            if (same ? kAt < baAt - 60000 : kAt < baAt) note[qid] = { same, when: keptDate(k.at, tz), line: String(k.line || ''), label: String(k.label) };
+          }
+          // By question (visits booked before lines carried their question's id: by its wording).
+          return ba.lines.slice(0, 10).map((l: any, i: number) => { const n = l.id ? note[String(l.id)] : Object.values(note).find((x) => x.label === String(l.question || '')); return (
+            <div key={i} className="text-[14px] leading-snug"><span style={{ color: MUTED }}>{String(l.question || '')}</span><br /><span style={{ color: INK }}>{String(l.answer || '')}</span>
+              {n && (n.same ? <span className="block text-[12.5px]" style={{ color: MUTED }}>On file since {n.when}, unchanged.</span>
+                : <span className="mt-1 block rounded-lg px-2 py-1 text-[12.5px]" style={{ background: '#fff7ed', color: WARN }}>On file from {n.when}: {n.line}. Check with them which is right.</span>)}</div>); });
+        })()
           : <p className="text-[13.5px]" style={{ color: MUTED }}>Their answers are shown to the people who can see care notes.</p>}
         {(Number(ba.addMinutes) > 0 || (Array.isArray(ba.addOns) && ba.addOns.length > 0)) && <p className="text-[13px]" style={{ color: MUTED }}>Added to the booking: {[Number(ba.addMinutes) > 0 ? `about ${ba.addMinutes} more minutes` : '', ...((ba.addOns || []) as any[]).map((x) => `${(services || []).find((y: any) => y?.id === x.id)?.name || 'an add-on'}${Number(x.qty) > 1 ? ` (${x.qty})` : ''}`)].filter(Boolean).join(', ')}.</p>}
       </div>}

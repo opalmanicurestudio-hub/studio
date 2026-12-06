@@ -250,6 +250,7 @@ export function StudioFlow({ c }: { c: any }) {
           </button>); })}</div>
       </section>}
       <BookingQuestions asked={c.askedNow || []} answers={c.answers || {}} setAnswer={c.setAnswer} quote={c.answerQuote || null} catalog={c.allServices || []}
+        kept={c.kept || {}} changed={c.keptChanged || []} onChanged={c.setKeptChanged} zone={c.zone}
         missingId={c.flowNote?.about === 'questions' ? c.answerMissing?.id || null : null} serviceName={service?.name || ''} switchedFrom={c.switchedFrom} baseMinutes={totalMin} price={priceText} />
       {(c.placeOpts || []).length > 1 && <section aria-label="Where">
         <p className="cf-lbl">How would you like to meet?</p>

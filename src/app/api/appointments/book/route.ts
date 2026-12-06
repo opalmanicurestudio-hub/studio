@@ -409,11 +409,13 @@ export async function POST(req: NextRequest) {
     // on the visit as bookingAnswers, apart from the before-the-visit questions. Not asked for a guest's part of a group
     // (asked on their own). Their own visit being moved: never asked again; what the answers added comes with it.
     let bookingAnswers: any = null; let answerMinutes = 0; let answerAddOns: { id: string; qty: number; priceEach: number }[] = []; let answersCarried = false;
+    // The answers to keep on the client's profile (lib/prep-questions, RX-01 S2b), saved once the visit is booked.
+    let keepPlan: { serviceId: string; entries: Record<string, { label: string; answer: any; line: string }>; channel: string; how: string; by: string | null } | null = null;
     const moved = movingOwn && movedFrom ? movedVisitOf(movedFrom) : null;   // (lib/prep-questions: the booking page is told the same)
     if (moved?.bookingAnswers) {
       bookingAnswers = moved.bookingAnswers; answersCarried = true; answerMinutes = moved.answerMinutes; answerAddOns = moved.answerAddOns;
     } else if (!movingOwn && !(groupSigned && body?.quiet === true)) {
-      const { checkOf, stageCheck, cleanAnswers, quoteFor, answerLines } = await import('@/lib/prep-questions');
+      const { checkOf, stageCheck, cleanAnswers, quoteFor, answerLines, keptNow } = await import('@/lib/prep-questions');
       // The booked service's own questions, unless the answers given for the one first chosen really do switch to it.
       let asked: any = svc; let check = stageCheck(checkOf(svc), 'booking');
       const askedId = typeof body?.answersFor === 'string' && body.answersFor ? String(body.answersFor).slice(0, 120) : String(svc.id);
@@ -433,8 +435,10 @@ export async function POST(req: NextRequest) {
           // client's own online booking or portal, a renter, or the system. Spoken answers say who wrote them down.
           const actor: any = (body as any).__staffActor || null; const ch = String(body?.channel || '');
           const channelOf = trust === 'staff' ? (ch === 'phone' ? 'phone' : ch === 'in_person' ? 'in_person' : 'desk') : trust === 'renter' ? 'renter' : trust === 'internal' ? 'system' : /portal/i.test(String(source || '')) ? 'portal' : 'online';
+          const howOf = (trust === 'staff' || trust === 'renter') && body?.answersHow !== 'typed' ? 'spoken' : 'typed';
+          keepPlan = { serviceId: String(asked.id), entries: keptNow(check, answers), channel: channelOf, how: howOf, by: trust === 'staff' && actor ? String(actor.name || '').slice(0, 60) || null : null };
           bookingAnswers = { answers, lines: answerLines(check, answers), serviceId: String(asked.id), version: check.version || 1, at: new Date().toISOString(), by: trust ? 'desk' : 'client',
-            channel: channelOf, how: (trust === 'staff' || trust === 'renter') && body?.answersHow !== 'typed' ? 'spoken' : 'typed',
+            channel: channelOf, how: howOf,
             collectedBy: trust === 'staff' && actor ? { id: String(actor.uid || '') || null, name: String(actor.name || '').slice(0, 60) || null } : null,
             addMinutes: answerMinutes, addOns: answerAddOns, ...(quote.safety ? { safety: true } : {}), ...(quote.review ? { review: true } : {}), ...(quote.consult ? { consult: true } : {}), ...(quote.photo ? { photo: true } : {}) };
         }
@@ -1138,6 +1142,24 @@ export async function POST(req: NextRequest) {
         await recordSignedForms(db, tenantId, { clientId: r.clientId, appointmentId: r.aptId, source: staffSet ? 'desk_booking' : 'online_booking', forms: keptForms });
         formsCtx.cDoc = ((await db.doc(`tenants/${tenantId}/clients/${r.clientId}`).get()).data() as any) || formsCtx.cDoc;
       } catch (e) { console.error('[book] forms on file', e); /* they're on the visit either way */ }
+    }
+    // Answers kept on the client's profile (lib/prep-questions, RX-01 S2b): from the desk, or for a client record this
+    // booking made (as signed forms are). An unchanged answer keeps the date it was first told and who took it; a changed
+    // one starts again. Another booking's different answer is shown to the team before the visit instead.
+    if (keepPlan && r.clientId && Object.keys(keepPlan.entries).length && (staffSet || (r as any).clientNew)) {
+      try {
+        const { keptKey, sameAnswer } = await import('@/lib/prep-questions');
+        const cRef = db.doc(`tenants/${tenantId}/clients/${r.clientId}`);
+        const cur: any = (((await cRef.get()).data() as any) || {}).keptAnswers || {};
+        const now = new Date().toISOString(); const patch: Record<string, any> = {};
+        for (const [qid, e] of Object.entries(keepPlan.entries)) {
+          const key = keptKey(keepPlan.serviceId, qid); const was = cur[key];
+          const same = !!was && sameAnswer(was.answer, e.answer) && !Number.isNaN(Date.parse(String(was.at || '')));
+          patch[key] = { serviceId: keepPlan.serviceId, questionId: qid, label: e.label, answer: e.answer, line: e.line, checkedAt: now, appointmentId: r.aptId,
+            ...(same ? { at: String(was.at), channel: was.channel || null, how: was.how || null, by: was.by || null } : { at: now, channel: keepPlan.channel, how: keepPlan.how, by: keepPlan.by }) };
+        }
+        await cRef.set({ keptAnswers: patch }, { merge: true });
+      } catch (e) { console.error('[book] kept answers', e); /* they're on the visit either way */ }
     }
     if (formsCtx && r.token && r.clientId && (String(body?.client?.email || formsCtx.cDoc.email || '').includes('@') || String(body?.client?.phone || formsCtx.cDoc.phone || '').trim())) {
       try {

@@ -20,7 +20,8 @@ export interface PrepQuestion { id: string; label: string; help?: string | null;
   when?: AskWhen; required?: boolean;
   /** A follow-up: shown only when this earlier question has one of these answers. */ showIf?: { questionId: string; optionIds: string[] } | null;
   /** A number's unit ("nails") and the most anyone can answer. */ unit?: string | null; max?: number | null;
-  /** For a number: the time and add-ons for each one. */ per?: { addMinutes?: number; addOns?: Array<{ id: string; qty: number }> } | null }
+  /** For a number: the time and add-ons for each one. */ per?: { addMinutes?: number; addOns?: Array<{ id: string; qty: number }> } | null;
+  /** Kept on the client's profile (RX-01 S2b): asked once, then "anything changed?" the next time. Never a photo. */ keep?: boolean }
 export interface PrepCheck { on: boolean; questions: PrepQuestion[]; version: number }
 
 const s = (v: any, n: number) => String(v ?? '').trim().slice(0, n);
@@ -53,7 +54,8 @@ export function cleanCheck(raw: any, prevVersion = 0): PrepCheck {
       // and a photo are optional unless the business says otherwise.
       required: kind === 'choice' || kind === 'yesno' ? q?.required !== false : q?.required === true,
       showIf: q?.showIf?.questionId ? { questionId: s(q.showIf.questionId, 40), optionIds: (Array.isArray(q.showIf.optionIds) ? q.showIf.optionIds : []).map((x: any) => s(x, 40)).filter(Boolean).slice(0, MAX_ANSWERS) } : null,
-      ...(kind === 'number' ? { unit: s(q?.unit, 20) || null, max: int(q?.max || 10, 1, 50), per: per && Object.keys(per).length ? per : null } : {}) };
+      ...(kind === 'number' ? { unit: s(q?.unit, 20) || null, max: int(q?.max || 10, 1, 50), per: per && Object.keys(per).length ? per : null } : {}),
+      ...(q?.keep === true && kind !== 'photo' ? { keep: true } : {}) };
   }).filter((q: PrepQuestion) => q.label && (!WITH_ANSWERS(q.kind) || q.options.length >= 2));
   // A follow-up only follows an earlier question with answers, and only answers it really has. It's asked at the same
   // time as the question it follows.
@@ -90,6 +92,17 @@ export const stageCheck = (check: PrepCheck | null, stage: 'booking' | 'before')
   return qs.length ? { ...check, questions: qs } : null;
 };
 
+/** One answer in its own shape, or undefined when it isn't one: one answer's id, several ids, a number within its
+ *  limit, a short answer, a photo's address. */
+export function oneAnswer(q: PrepQuestion, v: any): string | string[] | number | undefined {
+  if (q.kind === 'choice' || q.kind === 'yesno') return q.options.some((o) => o.id === String(v)) ? String(v) : undefined;
+  if (q.kind === 'multi') { const ids = (Array.isArray(v) ? v : []).map(String).filter((id: string) => q.options.some((o) => o.id === id)); return ids.length ? [...new Set(ids)] : undefined; }
+  if (q.kind === 'number') { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 0 && v !== '' && v !== null && v !== undefined && typeof v !== 'boolean' ? Math.min(n, Number(q.max) || 10) : undefined; }
+  if (q.kind === 'text') { const t = s(v, 500); return t || undefined; }
+  if (q.kind === 'photo') { const u = s(v, 1200); return /^https:\/\//.test(u) ? u : undefined; }
+  return undefined;
+}
+
 /** Answers as they may be saved: only the stage's questions that are shown, each in its own shape (one answer's id,
  *  several ids, a number within its limit, a short answer, a photo's address). `missing`: a required one not answered. */
 export function cleanAnswers(check: PrepCheck | null, raw: any, stage: 'booking' | 'before'): { answers: Answers; missing: PrepQuestion | null } {
@@ -97,12 +110,7 @@ export function cleanAnswers(check: PrepCheck | null, raw: any, stage: 'booking'
   // Follow-ups depend on earlier answers, so it's worked through in order.
   for (const q of check?.questions || []) {
     if (!questionsFor({ ...check!, questions: (check!.questions || []).slice(0, check!.questions.indexOf(q) + 1) }, stage, out).includes(q)) continue;
-    const v = r[q.id];
-    if (q.kind === 'choice' || q.kind === 'yesno') { if (q.options.some((o) => o.id === String(v))) out[q.id] = String(v); }
-    else if (q.kind === 'multi') { const ids = (Array.isArray(v) ? v : []).map(String).filter((id: string) => q.options.some((o) => o.id === id)); if (ids.length) out[q.id] = [...new Set(ids)]; }
-    else if (q.kind === 'number') { const n = Math.round(Number(v)); if (Number.isFinite(n) && n >= 0 && v !== '' && v !== null && v !== undefined) out[q.id] = Math.min(n, Number(q.max) || 10); }
-    else if (q.kind === 'text') { const t = s(v, 500); if (t) out[q.id] = t; }
-    else if (q.kind === 'photo') { const u = s(v, 1200); if (/^https:\/\//.test(u)) out[q.id] = u; }
+    const v = oneAnswer(q, r[q.id]); if (v !== undefined) out[q.id] = v;
   }
   const missing = questionsFor(check, stage, out).find((q) => q.required !== false && (out[q.id] === undefined || (Array.isArray(out[q.id]) && !(out[q.id] as any[]).length))) || null;
   return { answers: out, missing };
@@ -110,16 +118,73 @@ export function cleanAnswers(check: PrepCheck | null, raw: any, stage: 'booking'
 
 /** Each answer in plain words, for the provider, the ticket and the client's record: "What's on your nails now?
  *  Gel from another salon". */
-export function answerLines(check: PrepCheck | null, answers: Answers): { question: string; answer: string }[] {
-  const out: { question: string; answer: string }[] = [];
+export function answerLines(check: PrepCheck | null, answers: Answers): { id: string; question: string; answer: string }[] {
+  const out: { id: string; question: string; answer: string }[] = [];
   for (const q of check?.questions || []) {
     const v = answers?.[q.id]; if (v === undefined || v === null || v === '') continue;
-    const label = (id: string) => q.options.find((o) => o.id === id)?.label || '';
-    const answer = q.kind === 'multi' ? (Array.isArray(v) ? v.map((x) => label(String(x))).filter(Boolean).join(', ') : '')
-      : q.kind === 'number' ? `${v}${q.unit ? ` ${q.unit}` : ''}` : q.kind === 'photo' ? 'A photo' : q.kind === 'text' ? `“${String(v)}”` : label(String(v));
-    if (answer) out.push({ question: q.label, answer });
+    const answer = answerWords(q, v);
+    if (answer) out.push({ id: q.id, question: q.label, answer });
   }
   return out;
+}
+/** One answer in plain words: "Gel from another salon", "2 nails", "“Latex”". */
+export function answerWords(q: PrepQuestion, v: any): string {
+  if (v === undefined || v === null || v === '') return '';
+  const label = (id: string) => q.options.find((o) => o.id === id)?.label || '';
+  return q.kind === 'multi' ? (Array.isArray(v) ? v.map((x) => label(String(x))).filter(Boolean).join(', ') : '')
+    : q.kind === 'number' ? `${v}${q.unit ? ` ${q.unit}` : ''}` : q.kind === 'photo' ? 'A photo' : q.kind === 'text' ? `“${String(v)}”` : label(String(v));
+}
+
+// ── ANSWERS KEPT ON THE CLIENT'S PROFILE (RX-01 S2b) ──
+// A question the business marks "Keep on their profile" (an allergy, a sensitivity) is asked once. Its answer is kept on
+// the client's record, by service and question, with when, how and by whom; the next time they book that service they're
+// asked whether anything's changed instead of the question itself. Saved by the server only from the desk, or for a
+// client record the booking itself made (as signed forms are); an answer from an online booking that differs from what's
+// on file is shown to the team before the visit instead of replacing it.
+export interface KeptAnswer { serviceId: string; questionId: string; label: string; answer: string | string[] | number; line: string;
+  /** First told (an unchanged answer keeps its date), and last checked. */ at: string; checkedAt?: string | null;
+  channel?: string | null; how?: string | null; by?: string | null }
+export const keptKey = (serviceId: string, questionId: string) => `${String(serviceId || '').slice(0, 120)}__${String(questionId || '').slice(0, 40)}`;
+/** Two answers are the same answer (several choices in any order). */
+export const sameAnswer = (a: any, b: any) => { const n = (v: any) => JSON.stringify(Array.isArray(v) ? v.map(String).sort() : typeof v === 'number' ? v : String(v ?? '')); return n(a) === n(b); };
+/** The client's kept answers that still fit this service's questions, by question id. One whose question no longer keeps
+ *  answers, or whose answer it no longer offers, is left out (and asked again). */
+export function keptFor(check: PrepCheck | null, serviceId: string, kept: any): Record<string, KeptAnswer> {
+  const out: Record<string, KeptAnswer> = {};
+  if (!check || !serviceId || !kept || typeof kept !== 'object') return out;
+  for (const q of check.questions) {
+    if (!q.keep) continue; const k = kept[keptKey(serviceId, q.id)]; if (!k || typeof k !== 'object') continue;
+    const v = oneAnswer(q, k.answer); if (v === undefined || Number.isNaN(Date.parse(String(k.at || '')))) continue;
+    out[q.id] = { ...k, serviceId: String(serviceId), questionId: q.id, label: q.label, answer: v, line: answerWords(q, v) };
+  }
+  return out;
+}
+/** The answers as they stand: what's on file for each kept question they haven't said has changed, then what they
+ *  answered; only the questions shown at this stage, worked out in order (a follow-up follows the answer as it stands). */
+export function withKept(check: PrepCheck | null, stage: 'booking' | 'before', answers: Answers, kept: Record<string, KeptAnswer> = {}, changed: string[] = []): Answers {
+  const out: Answers = {};
+  for (const q of check?.questions || []) {
+    if (!questionsFor({ ...check!, questions: [q] }, stage, out).length) continue;
+    const k = kept[q.id]; const v = k && !changed.includes(q.id) ? k.answer : answers?.[q.id];
+    if (v !== undefined && v !== null && v !== '') out[q.id] = v;
+  }
+  return out;
+}
+/** What to keep from this booking's answers: each kept question answered, by question id. */
+export function keptNow(check: PrepCheck | null, answers: Answers): Record<string, { label: string; answer: string | string[] | number; line: string }> {
+  const out: Record<string, { label: string; answer: string | string[] | number; line: string }> = {};
+  for (const q of check?.questions || []) {
+    if (!q.keep) continue; const v = oneAnswer(q, answers?.[q.id]); if (v === undefined) continue;
+    out[q.id] = { label: q.label, answer: v, line: answerWords(q, v) };
+  }
+  return out;
+}
+/** "Dec 12", or "Dec 12, 2025" in another year, in the business's time zone. */
+export function keptDate(iso: any, tz?: string | null): string {
+  const t = Date.parse(String(iso || '')); if (!Number.isFinite(t)) return '';
+  const fmt = (o: Intl.DateTimeFormatOptions, d: Date) => { try { return new Intl.DateTimeFormat('en-US', { ...o, ...(tz ? { timeZone: tz } : {}) }).format(d); } catch { return new Intl.DateTimeFormat('en-US', o).format(d); } };
+  const d = new Date(t); const other = fmt({ year: 'numeric' }, d) !== fmt({ year: 'numeric' }, new Date());
+  return fmt({ month: 'short', day: 'numeric', ...(other ? { year: 'numeric' } : {}) }, d);
 }
 export const checkOf = (service: any): PrepCheck | null => { const c = service?.prepCheck; return c?.on && Array.isArray(c.questions) && c.questions.length ? c as PrepCheck : null; };
 

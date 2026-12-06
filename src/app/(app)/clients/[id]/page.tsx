@@ -10,6 +10,7 @@ import { ClientHeader, NextVisitCard, ClientRail, ClientQuickFacts, clientFacts 
 import { StopBookingCard } from '@/components/clients/StopBookingCard';
 import { ContactStatus, HealthViewLog } from '@/components/clients/ClientPrivacyParts';
 import { logHealthOpen } from '@/lib/health-view-client';
+import { KeptAnswers } from '@/components/clients/KeptAnswers';
 import { SignedFormRow } from '@/components/consents/SignedFormRecord';
 import { isPrivateForm } from '@/lib/forms';
 import { tenantTimeZone } from '@/lib/tenant-time';
@@ -681,6 +682,7 @@ export default function ClientDetailPage() {
                     <p className="rounded-[18px] px-4 py-6 text-center text-[14px] text-muted-foreground" style={{ boxShadow: '0 0 0 1px #ececee' }}>No forms signed yet.</p>
                   )}
                 </div>
+                {tenantId && <KeptAnswers tenantId={tenantId} tenant={selectedTenant} client={client} services={services || []} canSee={showCareContents} />}
 
                 <div className="space-y-4 pt-6 border-t border-dashed text-left">
                   <h3 className="text-sm font-black uppercase tracking-[0.2em] text-primary flex items-center gap-3 text-left px-1">
