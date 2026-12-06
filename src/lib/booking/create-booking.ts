@@ -393,7 +393,7 @@ export async function createBooking(
     autoCancelledNoShow: false,
     checkInStatus: 'pending',
     notes: input.notes?.trim() || undefined,
-    depositAmountCents: depositCents,
+    depositAmountCents: depositCents, depositBase: price,   // (the price this deposit was worked out on: lib/prep-checkout depositBaseOf)
     depositStatus: depositCents === 0 ? 'none' : depositCharged ? 'paid' : 'pending',
     depositPaymentIntentId: depositChargeIntentId,
     ...(depositUnconfirmed ? { depositChargeUnconfirmed: { key: depositUnconfirmed, at: nowISO, cents: depositCents } } : {}),

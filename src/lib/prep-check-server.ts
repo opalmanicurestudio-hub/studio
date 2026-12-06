@@ -8,6 +8,7 @@
 import { depositPaidCents } from '@/lib/prep-topup';
 import { createHmac } from 'crypto';
 import { checkOf, stageCheck, cleanAnswers, quoteFor, goodToKnow, prepSettingsOf, sendTimes, noAnswerSuggestion, type Answers } from '@/lib/prep-check';
+import { visitPriceOf, addOnsBookedOf, depositBaseOf } from '@/lib/prep-checkout';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { linkOrigin } from '@/lib/app-origin';
 import { tenantTimeZone } from '@/lib/tenant-time';
@@ -54,7 +55,10 @@ export async function prepInfo(db: any, tenantId: string, v: { id: string; a: an
   const ids = new Set<string>([a.serviceId]); for (const q of check?.questions || []) for (const o of q.options) { if (o.effect.switchServiceId) ids.add(o.effect.switchServiceId); for (const x of o.effect.addOns || []) ids.add(x.id); }
   if (service?.lateServiceId) ids.add(service.lateServiceId);
   const catalog = services.filter((x: any) => ids.has(x.id)).map((x: any) => ({ id: x.id, name: x.name, price: Number(x.price) || 0, duration: Number(x.duration) || 0, lateServiceId: x.lateServiceId || null, returnMinWeeks: x.returnMinWeeks, returnMaxWeeks: x.returnMaxWeeks, rebookWeeks: x.rebookWeeks }));
-  const booked = { price: Number.isFinite(Number(a.price)) ? Number(a.price) : null, duration: Number(a.duration) || null };
+  // The visit's price as it stands, with the add-ons already on it at the provider's tier price (so a change's "up to"
+  // covers the whole visit), and those add-ons named; and the deposit's own basis, so a top-up comes from the change alone.
+  const { providerTierOf } = await import('@/lib/prep-ctx'); const tierId = await providerTierOf(db, tenantId, a, ctx.renter);
+  const booked = { price: visitPriceOf(a, services, tierId), duration: Number(a.duration) || null, addOnNames: addOnsBookedOf(a, services, tierId).names, depositBase: depositBaseOf(a, services) };
   const brand = ctx.brand;
   let deposit: string | null = null; const dc = Number(a.depositAmountCents) || 0; if (dc && (a.depositPaid || a.depositStatus === 'paid' || a.paymentStatus === 'deposit_paid' || a.status !== 'pending_payment')) deposit = `$${(dc / 100).toFixed(dc % 100 ? 2 : 0)} paid`;
   return { ok: true as const, serviceId: String(a.serviceId || ''), brand, visit: { service: String(a.serviceName || service?.name || 'your visit'), when, provider, clientFirst: first(a.clientName) }, closed, locked,

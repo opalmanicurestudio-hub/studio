@@ -9,6 +9,12 @@
 //             choices as a provider callout), keeps it, or cancels it free. Freed time is offered to the waitlist.
 import { prepSettingsOf, type Quote } from '@/lib/prep-check';
 import { topUpDue } from '@/lib/prep-topup';
+import { depositBaseOf } from '@/lib/prep-checkout';
+
+/** The deposit top-up for an agreed change: the change alone, on the deposit's own basis (the listed service price and
+ *  any extra time they agreed to; lib/prep-checkout depositBaseOf). The quote covers the whole visit at the provider's
+ *  tier, but the deposit never did, so its add-ons and tier don't raise it. The before page uses the same basis. */
+export const topUpFor = (S: any, a: any, q: Quote, services: any[]) => { const b = depositBaseOf(a, services); return topUpDue(S.topUp, a, b, b + (q.newPrice - q.oldPrice)); };
 import { linkOrigin } from '@/lib/app-origin';
 import { tenantTimeZone } from '@/lib/tenant-time';
 
@@ -83,7 +89,7 @@ export async function applyPrep(db: any, tenantId: string, apptId: string, by: {
   const now = new Date().toISOString(); const fields = bookingFieldsFor(a, q);
   const S = ctx.S; const word = S.quote === 'about' ? 'about' : 'up to';
   // A bigger price can mean a bigger deposit — only if the business asks for it, and only on a visit that took one.
-  const due = topUpDue(S.topUp, a, q.oldPrice, q.newPrice);
+  const due = topUpFor(S, a, q, ctx.services);
   await ref.set({ ...fields, depositTopUp: due ? { cents: due, status: 'due', at: now } : null, prep: { ...p, status: 'approved', approvedAt: now, approvedBy: by.name, auto: !!by.auto } }, { merge: true });
   await mirror(db, tenantId, a, { serviceName: fields.serviceName || a.serviceName, endTime: fields.endTime });
   await releaseHold(db, tenantId, apptId);
@@ -176,8 +182,8 @@ export async function moveToProvider(db: any, tenantId: string, apptId: string, 
   const q: Quote | null = a.prep?.quote || null; if (!q?.changed) return { ok: false, error: 'There is no change that needs more time.' };
   const list: any = await otherProviders(db, tenantId, apptId); if (!list.ok) return list;
   const who = (list.providers || []).find((p: any) => p.staffId === staffId); if (!who) return { ok: false, error: 'This provider is no longer available for the whole visit. Please choose again.' };
-  const tenant: any = (await db.doc(T(tenantId)).get()).data() || {}; const S = prepSettingsOf(tenant); const word = S.quote === 'about' ? 'about' : 'up to';
-  const now = new Date().toISOString(); const fields = bookingFieldsFor(a, q); const due = topUpDue(S.topUp, a, q.oldPrice, q.newPrice);
+  const { prepCtx } = await import('@/lib/prep-ctx'); const ctx = await prepCtx(db, tenantId, a); const tenant: any = ctx.tenant; const S = ctx.S; const word = S.quote === 'about' ? 'about' : 'up to';
+  const now = new Date().toISOString(); const fields = bookingFieldsFor(a, q); const due = topUpFor(S, a, q, ctx.services);
   await ref.set({ ...fields, staffId: who.staffId, staffName: who.name, previousStaffId: a.staffId || null, previousStaffName: a.staffName || null, depositTopUp: due ? { cents: due, status: 'due', at: now } : null,
     prep: { ...(a.prep || {}), status: 'approved', approvedAt: now, approvedBy: by.name, movedProvider: { from: a.staffName || null, to: who.name, at: now } } }, { merge: true });
   await mirror(db, tenantId, a, { staffName: who.name, serviceName: fields.serviceName || a.serviceName, endTime: fields.endTime }); await releaseHold(db, tenantId, apptId);

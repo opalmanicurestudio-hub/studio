@@ -152,9 +152,9 @@ const MAX_FIELD = 300;
  */
 const IN_STUDIO_SOURCES = [
   'pos', 'pos_quick_book', 'quick_book', 'kiosk', 'walkin', 'walk_in',
-  'staff', 'staff_portal', 'admin', 'front_desk', 'add_appointment',
+  'staff', 'staff_portal', 'admin', 'front_desk', 'front-desk', 'planner', 'add_appointment',
   'renter_portal',
-];
+];   // (the desk's booking sheet says 'front-desk' and the planner 'planner': a call at 12:52 for 1 PM is the desk's to take)
 
 /**
  * The same fallback window `useSmartAvailability` uses when a studio has no
@@ -875,10 +875,12 @@ export async function POST(req: NextRequest) {
         'renter_portal', 'front_desk', 'planner', 'pos_add_appointment',   // the planner's "Add appointment" is the desk too
       ];
       const staffSide = !!trust && STAFF_SOURCES.includes(String(source || '').toLowerCase());
+      // Only staff may set a price; everyone else pays the service's price. Kept on the visit (depositBase), so a deposit
+      // top-up for a change before the visit works from the price this deposit was worked out on.
+      const depositBase = Number((trust ? body.price : undefined) ?? (Number(svc.price ?? 0) + clientExtraCents / 100));
       let plan = resolveBookingPlan({
         tenant, service: svcAsBooked,   // paid in full when they chose video / phone
-        // Only staff may set a price; everyone else pays the service's price.
-        price: Number((trust ? body.price : undefined) ?? (Number(svc.price ?? 0) + clientExtraCents / 100)),
+        price: depositBase,
         // From a campaign's Book button. The code is only stored if it names
         // a real, active discount; checkout applies it automatically.
         ...(typeof body.campaignId === 'string' && body.campaignId ? { campaignId: String(body.campaignId).slice(0, 64) } : {}),
@@ -952,7 +954,7 @@ export async function POST(req: NextRequest) {
         ...(typeof body.campaignId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(body.campaignId) ? { campaignId: body.campaignId } : {}),
         checkInToken: token, shortCode,
         checkInStatus: body.checkInStatus === 'arrived' ? 'arrived' : 'pending',
-        depositAmountCents: plan.depositCents,
+        depositAmountCents: plan.depositCents, ...(Number.isFinite(depositBase) ? { depositBase: Math.round(depositBase * 100) / 100 } : {}),
         // Staff may hold an unpaid booking for longer than the online hold (e.g.
         // "until the end of today" while the deposit goes on today's bill).
         ...(trust && plan.status === 'pending_payment' && typeof body.holdUntil === 'string' && Date.parse(body.holdUntil) > Date.now()

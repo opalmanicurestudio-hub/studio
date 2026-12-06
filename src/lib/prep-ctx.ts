@@ -26,6 +26,12 @@ export async function prepCtx(db: any, tenantId: string, a: any, tenantIn?: any)
   return renterCtx(db, tenantId, v.staffId, tenant, v.staff);
 }
 
+/** The visit's provider's pricing tier (checkout prices with it), or null: none, a renter's visit, or not readable. */
+export async function providerTierOf(db: any, tenantId: string, a: any, renter: boolean): Promise<string | null> {
+  if (renter || !a?.staffId) return null;
+  try { const sd: any = await db.doc(`${T(tenantId)}/staff/${a.staffId}`).get(); return String((sd?.exists ? sd.data() || {} : {}).pricingTierId || '') || null; } catch { return null; }
+}
+
 export async function renterCtx(db: any, tenantId: string, staffId: string, tenantIn?: any, staffIn?: any): Promise<PrepCtx> {
   const tenant: any = tenantIn || (await db.doc(T(tenantId)).get()).data() || {};
   const staff = staffIn || { id: staffId, ...((await db.doc(`${T(tenantId)}/staff/${staffId}`).get()).data() || {}) };

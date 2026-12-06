@@ -12,7 +12,7 @@
 import { prepSettingsOf, quoteFor, dayCheck, type DayInput, type Quote } from '@/lib/prep-check';
 export type { DayInput };
 import { fitsAfter, bookingFieldsFor, endOf } from '@/lib/prep-actions';
-import { addOnIdsOf, prepAddOnsOf } from '@/lib/prep-checkout';
+import { prepAddOnsOf, visitPriceOf } from '@/lib/prep-checkout';
 import { tenantTimeZone } from '@/lib/tenant-time';
 
 const T = (t: string) => `tenants/${t}`;
@@ -22,31 +22,30 @@ const first = (n: any) => String(n || '').trim().split(/\s+/)[0] || '';
 const money = (n: number) => `$${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
 
 /** The visit as it stands: price (the booking's, or the catalog's for the service and its add-ons) and minutes. */
-export function currentOf(a: any, services: any[]) {
+export function currentOf(a: any, services: any[], tierId?: string | null) {
   const svc = services.find((s: any) => s.id === a.serviceId) || null;
-  const listed = num(svc?.price) + addOnIdsOf(a).reduce((n, id) => n + num(services.find((s: any) => s.id === id)?.price), 0);
-  const price = a.price !== undefined && a.price !== null && Number.isFinite(Number(a.price)) ? Number(a.price) : listed;
+  const price = visitPriceOf(a, services, tierId);   // (lib/prep-checkout: add-ons already on the visit, at the provider's tier)
   const minutes = Math.max(0, Math.round((endOf(a) - ms(a.startTime)) / 60000));
   return { svc, price, minutes };
 }
 
-export function dayQuote(a: any, services: any[], input: DayInput): Quote {
-  const { svc, price, minutes } = currentOf(a, services);
+export function dayQuote(a: any, services: any[], input: DayInput, tierId?: string | null): Quote {
+  const { svc, price, minutes } = currentOf(a, services, tierId);
   return quoteFor(dayCheck(input), svc, services, { day: 'pick' }, { price, duration: minutes });
 }
 
 async function load(db: any, tenantId: string, apptId: string) {
   const ref = db.doc(`${T(tenantId)}/appointments/${apptId}`);
   const aSnap = await ref.get(); const a = aSnap.exists ? (aSnap.data() as any) : null;
-  if (!a) return { ref, a: null, tenant: {} as any, services: [] as any[], S: null as any, renter: false };
+  if (!a) return { ref, a: null, tenant: {} as any, services: [] as any[], S: null as any, renter: false, tierId: null as string | null };
   // A renter's visit: the renter's services and rules (lib/prep-ctx).
-  const { prepCtx } = await import('@/lib/prep-ctx'); const ctx = await prepCtx(db, tenantId, a);
-  return { ref, a, tenant: ctx.tenant, services: ctx.services, S: ctx.S, renter: ctx.renter };
+  const { prepCtx, providerTierOf } = await import('@/lib/prep-ctx'); const ctx = await prepCtx(db, tenantId, a);
+  return { ref, a, tenant: ctx.tenant, services: ctx.services, S: ctx.S, renter: ctx.renter, tierId: await providerTierOf(db, tenantId, a, ctx.renter) };
 }
 
 /** What the provider can pick from: add-ons for this service, other services they're certified for, and the free time after. */
 export async function dayOptions(db: any, tenantId: string, apptId: string) {
-  const { a, tenant, services, S, renter } = await load(db, tenantId, apptId); if (!a) return { ok: false, error: 'This visit is no longer available.' }; const { svc, price, minutes } = currentOf(a, services);
+  const { a, tenant, services, S, renter, tierId } = await load(db, tenantId, apptId); if (!a) return { ok: false, error: 'This visit is no longer available.' }; const { svc, price, minutes } = currentOf(a, services, tierId);
   const { isCertified } = await import('@/lib/availability');
   const live = services.filter((s: any) => s.isActive !== false && s.archived !== true && !s.ownerRenterId);
   const compatible: string[] = Array.isArray(svc?.compatibleAddOnIds) ? svc.compatibleAddOnIds : [];
@@ -72,11 +71,11 @@ async function textClient(db: any, tenantId: string, a: any, apptId: string, tex
 
 /** The client's answer, in person. `runOver`: the provider (or a manager) chose to go past the free time, on purpose. */
 export async function dayChange(db: any, tenantId: string, apptId: string, by: { name: string; staffId?: string | null; manager?: boolean }, input: DayInput & { answer: 'yes' | 'no'; fee?: boolean; runOver?: boolean }) {
-  const { ref, a, tenant, services, S, renter } = await load(db, tenantId, apptId); if (!a) return { ok: false, error: 'This visit is no longer available.' };
+  const { ref, a, tenant, services, S, renter, tierId } = await load(db, tenantId, apptId); if (!a) return { ok: false, error: 'This visit is no longer available.' };
   if (['cancelled', 'canceled', 'completed', 'no_show'].includes(String(a.status || ''))) return { ok: false, error: 'This visit is already closed.' };
-  const q = dayQuote(a, services, input); if (!q.changed) return { ok: false, error: 'Please choose what is needed first.' };
+  const q = dayQuote(a, services, input, tierId); if (!q.changed) return { ok: false, error: 'Please choose what is needed first.' };
   if (q.switched && a.staffId) { const { isCertified } = await import('@/lib/availability'); const t = services.find((s: any) => s.id === q.serviceId); if (!isCertified(t, String(a.staffId))) return { ok: false, error: `${first(a.staffName) || 'This provider'} is not certified for ${q.serviceName}.` }; }
-  const { minutes } = currentOf(a, services); const extra = Math.max(0, q.newMinutes - minutes);
+  const { minutes } = currentOf(a, services, tierId); const extra = Math.max(0, q.newMinutes - minutes);
   const fit = await fitsAfter(db, tenantId, apptId, a, extra);
   const now = new Date().toISOString(); const yes = input.answer === 'yes';
   const runOver = yes && !fit.fits && !!input.runOver && (S.onDay === 'provider' || !!by.manager);

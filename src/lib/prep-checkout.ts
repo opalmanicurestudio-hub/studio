@@ -41,6 +41,40 @@ export function addOnIdsOf(a: any): string[] {
   return out;
 }
 
+/** The visit's price as it stands, for working out a change to it: once a change has been agreed, the agreed "up to"
+ *  price (it already covers everything on the visit); otherwise the service plus every add-on on the visit, counted as
+ *  checkout counts them (their own, and what their answers added), at the provider's tier price. Without it, a change's
+ *  "up to" price left out the add-ons already booked. */
+export function visitPriceOf(a: any, services: any[], tierId?: string | null): number {
+  if (a?.priceIsCeiling === true && Number.isFinite(Number(a?.price))) return Number(a.price);
+  const base = a?.price !== undefined && a?.price !== null && Number.isFinite(Number(a.price)) ? Number(a.price) : priceIn((services || []).find((s: any) => s?.id === a?.serviceId), tierId);
+  return Math.round((base + addOnsBookedOf(a, services, tierId).total) * 100) / 100;
+}
+
+/** A service's price for the visit's provider: their pricing tier's price when the service has one (as checkout
+ *  prices it), else the listed price. */
+export function priceIn(s: any, tierId?: string | null): number {
+  const t = tierId && Array.isArray(s?.serviceTiers) ? s.serviceTiers.find((x: any) => x?.tierId === tierId) : null;
+  return num(t ? t.price : s?.price);
+}
+
+/** The add-ons already on the visit, as checkout counts them (their own, and what their answers or an agreed change
+ *  added, by count): their total, and their names for the client ("Nail art", "Repair (2)"). */
+export function addOnsBookedOf(a: any, services: any[], tierId?: string | null): { total: number; names: string[] } {
+  const ids = addOnIdsOf(a); const count = new Map<string, number>(); for (const id of ids) count.set(id, (count.get(id) || 0) + 1);
+  const find = (id: string) => (services || []).find((s: any) => s?.id === id);
+  const total = Math.round(ids.reduce((n, id) => n + priceIn(find(id), tierId), 0) * 100) / 100;
+  return { total, names: [...count.entries()].map(([id, n]) => `${String(find(id)?.name || 'An add-on')}${n > 1 ? ` (${n})` : ''}`) };
+}
+
+/** What the booking deposit was worked out on: the price saved with the visit when it was booked (the desk's own price,
+ *  a phone booking's tier price); for older visits, the service's listed price plus the extra time they agreed to pay
+ *  for, as the online booking does. A deposit top-up works from a change on this basis, never from the whole visit. */
+export function depositBaseOf(a: any, services: any[]): number {
+  if (a?.depositBase !== undefined && a?.depositBase !== null && Number.isFinite(Number(a.depositBase))) return Math.round(Number(a.depositBase) * 100) / 100;
+  return Math.round((num((services || []).find((s: any) => s?.id === a?.serviceId)?.price) + num(a?.extraTimeConsent?.cents) / 100) * 100) / 100;
+}
+
 /** The agreed "up to" price, or null when there isn't one. */
 export function ceilingOf(a: any): number | null {
   if (a?.priceIsCeiling !== true) return null; const p = Number(a?.price); return Number.isFinite(p) && p >= 0 ? p : null;

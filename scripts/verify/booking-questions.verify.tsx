@@ -120,15 +120,43 @@ const src = (p: string) => fs.readFileSync(p, 'utf8');
   const { bookingFieldsFor } = await import('../../src/lib/prep-actions');
   const bf: any = bookingFieldsFor({ startTime: '2026-12-10T15:00:00.000Z', addOnIds: ['rep'], addOnIdsBeforePrep: [], bookingAnswers: { addOns: [{ id: 'rep', qty: 2, priceEach: 5 }] } }, { ...quoteFor(null, gel, services, {}), addOns: [{ id: 'rep', name: 'Repair', qty: 1, priceEach: 5 }], newMinutes: 75, newPrice: 70 } as any);
   ok(bf.prepAddOns.length === 1 && bf.prepAddOns[0].qty === 3, 'a change approved before the visit adds to what their answers added when booking (two repairs and one more are three)');
+  const { visitPriceOf } = await import('../../src/lib/prep-checkout');
+  const booked = { serviceId: 'gel', price: 55, addOnIds: ['art', 'rep'], addOnIdsBeforePrep: ['art'], prepAddOns: [{ id: 'rep', qty: 2, priceEach: 5 }] };
+  ok(visitPriceOf(booked, services) === 55 + 25 + 10 && visitPriceOf({ ...booked, price: 120, priceIsCeiling: true }, services) === 120 && visitPriceOf({ serviceId: 'gel', addOnIds: ['rem'] }, services) === 65
+    && /const booked = \{ price: visitPriceOf\(a, services, tierId\)/.test(src('src/lib/prep-check-server.ts')) && /const price = visitPriceOf\(a, services, tierId\);/.test(src('src/lib/prep-day.ts')),
+    'a change before the visit or on the day starts from the whole visit: the service, nail art they chose and the two repairs their answers added ($90), or the price already agreed; so its “up to” covers everything checkout charges');
+  const bp = src('src/app/before/[tenantId]/[appointmentId]/page.tsx');
+  const { topUpFor } = await import('../../src/lib/prep-actions');
+  const paidVisit = { ...booked, depositStatus: 'paid', depositAmountCents: 2750 };
+  const pct = topUpFor({ topUp: { mode: 'percent', overCents: 0, pct: 50 } }, paidVisit, { oldPrice: 90, newPrice: 100 } as any, services);
+  const over = topUpFor({ topUp: { mode: 'over', overCents: 500, pct: 0 } }, paidVisit, { oldPrice: 90, newPrice: 100 } as any, services);
+  const { priceIn } = await import('../../src/lib/prep-checkout');
+  const tiered = [{ ...services[0], serviceTiers: [{ tierId: 'senior', price: 70 }] }, ...services.slice(1)];
+  const { depositBaseOf } = await import('../../src/lib/prep-checkout');
+  ok(depositBaseOf({ serviceId: 'gel', depositBase: 40 }, services) === 40 && depositBaseOf({ serviceId: 'gel', extraTimeConsent: { cents: 500 } }, services) === 60
+    && topUpFor({ topUp: { mode: 'percent', overCents: 0, pct: 50 } }, { serviceId: 'gel', depositBase: 40, depositStatus: 'paid', depositAmountCents: 2000 }, { oldPrice: 90, newPrice: 100 } as any, services) === 500
+    && /depositAmountCents: plan\.depositCents, \.\.\.\(Number\.isFinite\(depositBase\) \? \{ depositBase:/.test(br) && /depositAmountCents: depositCents, depositBase: price,/.test(src('src/lib/booking/create-booking.ts')),
+    'each deposit keeps the price it was worked out on (the desk’s own price, a phone booking’s tier price), so a $10 change on a $40 visit with a $20 deposit asks $5 more');
+  const pctTier = topUpFor({ topUp: { mode: 'percent', overCents: 0, pct: 50 } }, paidVisit, { oldPrice: 110, newPrice: 120 } as any, tiered);
+  ok(pct === 500 && over === 500 && pctTier === 500 && priceIn({ price: 55, serviceTiers: [{ tierId: 'senior', price: 65 }] }, 'senior') === 65 && priceIn({ price: 55 }, 'senior') === 55
+    && /const tierId = await providerTierOf\(db, tenantId, a, ctx\.renter\);/.test(src('src/lib/prep-check-server.ts')) && /depositBase: depositBaseOf\(a, services\)/.test(src('src/lib/prep-check-server.ts'))
+    && /already=\{info\.booked\?\.addOnNames\}/.test(bp) && /Already booked: \{already\.join/.test(bp)
+    && (bp.match(/\(Number\(info\.booked\?\.depositBase\) \|\| 0\), \(Number\(info\.booked\?\.depositBase\) \|\| 0\) \+ \(q\.newPrice - q\.oldPrice\)/g) || []).length === 2
+    && /const q = dayQuote\(a, services, input, tierId\);/.test(src('src/lib/prep-day.ts')),
+    'a deposit top-up comes from the change alone, on the deposit’s own basis (a $10 removal on a 50% deposit is $5 more, either way, and for a provider on a higher tier too), the before page uses the same basis, prices follow the provider’s tier before the visit and on the day, and the client sees what was already booked');
+  const tks = src('src/lib/visit-ticket-server.ts');
+  ok(/!addOn && a\.priceIsCeiling !== true && Number\.isFinite\(Number\(a\.price\)\)/.test(tks) && /\.\.\.addOnIdsOf\(a\)\.slice\(0, 19\)/.test(tks), 'the team ticket prices the service on its own once a change is agreed, and lists add-ons as checkout counts them');
 
   // ── the provider, the ticket and before the visit
-  const tk = src('src/lib/visit-ticket-server.ts'); const at = src('src/lib/appointment-ticket.ts'); const bv = src('src/components/planner/BeforeVisit.tsx'); const pcs = src('src/lib/prep-check-server.ts'); const bp = src('src/app/before/[tenantId]/[appointmentId]/page.tsx');
+  const tk = src('src/lib/visit-ticket-server.ts'); const at = src('src/lib/appointment-ticket.ts'); const bv = src('src/components/planner/BeforeVisit.tsx'); const pcs = src('src/lib/prep-check-server.ts');
   const ads = src('src/components/planner/AppointmentDetailsSheet.tsx');
   ok(/a\?\.bookingAnswers\?\.safety === true/.test(tk) && !/bookingAnswers\?\.lines/.test(tk) && !/theirAnswers/.test(at) && /Their answers when booking/.test(bv) && /\{canSeeHealth \? ba\.lines\.slice\(0, 10\)/.test(bv) && /Their answers are shown to the people who can see care notes\./.test(bv)
     && /a\.prep\?\.answers \|\| a\.bookingAnswers\?\.lines\?\.length \|\|/.test(ads) && !/#fdecec|#7a1d14|#f3c6c0/.test(bv)
     && /stageCheck\(checkOf\(service\), 'before'\)/.test(pcs) && /cleanAnswers\(check, raw, 'before'\)\.answers/.test(pcs) && /const before = \(x: any\) => !!stageCheck\(checkOf\(x\), 'before'\);/.test(pcs)
     && /questionsFor\(info\.check, 'before', answers\)/.test(bp) && /x\.kind === 'number' \?/.test(bp) && /x\.kind === 'multi' \?/.test(bp),
     'the provider sees the answers on the visit, only when they can see care notes, and opening it is recorded; paper only flags a safety answer; before the visit only its own questions are asked, every kind, follow-ups included, and the link goes out only for those');
+  ok(/'front_desk', 'front-desk', 'planner', 'add_appointment',/.test(br) && /const inStudio = !!trust && IN_STUDIO_SOURCES\.includes\(source\.toLowerCase\(\)\);/.test(br),
+    'a booking taken at the desk or in the planner is the team’s (a same-day call isn’t refused by the online notice), and only a signed-in team member counts');
   ok(/\.filter\(\(q\) => !q\.showIf\)\.length;/.test(pcs) && /!a\.prep && a\.bookingAnswers \? 'From their answers when booking'/.test(src('src/components/pos/CheckoutHub.tsx')),
     'the before-the-visit message counts only the questions that always show; checkout heads answer add-ons as from their answers when booking');
 

@@ -4,6 +4,7 @@
 // deposit paid; the station, the party; whether it's the client's first visit and what they had last time; the team's
 // handoff notes; and a flag when a safety answer came in before the visit (never the answer itself: paper stays on a
 // counter, so the answers are read in the app, where opening them is recorded). The client's private notes never print.
+import { addOnIdsOf } from '@/lib/prep-checkout';
 import { pageAccent } from '@/lib/studio-page';
 import { tenantTimeZone } from '@/lib/tenant-time';
 
@@ -47,12 +48,14 @@ export async function ticketDetails(db: any, tenantId: string, appointmentId: st
   // (Each line: the service first, then each add-on; who does it only when it isn't whoever has the visit.)
   const lineOf = (sid: string, addOn: boolean): TicketLine => {
     const s = svc.get(sid) || {}; const by = ov[sid] ? String(ov[sid]) : owner;
-    const price = !addOn && Number.isFinite(Number(a.price)) ? Number(a.price) : num(s.price);
+    // (Once a change is agreed, the visit's price is its "up to" for everything, so the service line uses its own price.)
+    const price = !addOn && a.priceIsCeiling !== true && Number.isFinite(Number(a.price)) ? Number(a.price) : num(s.price);
     return { name: String((!addOn && a.serviceName) || s.name || (addOn ? 'Add-on' : 'Service')).slice(0, 80), minutes: Math.max(0, Math.round(num(s.duration))),
       priceCents: Math.max(0, Math.round(price * 100)), by: by && by !== owner ? first(by) : null, addOn };
   };
   const lines: TicketLine[] = [...(a.serviceId ? [lineOf(String(a.serviceId), false)] : a.serviceName ? [{ name: String(a.serviceName).slice(0, 80), minutes: 0, priceCents: Math.round(num(a.price) * 100), by: null, addOn: false }] : []),
-    ...(Array.isArray(a.addOnIds) ? a.addOnIds : []).slice(0, 19).map((x: any) => lineOf(String(x), true))];
+    // (Add-ons as checkout counts them: two repairs are two lines.)
+    ...addOnIdsOf(a).slice(0, 19).map((x: any) => lineOf(String(x), true))];
   const start = iso(a.startTime); const end = iso(a.endTime);
   const booked = start && end ? Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000) : 0;
   const totalMinutes = booked > 0 ? booked : lines.reduce((n, l) => n + l.minutes, 0);
