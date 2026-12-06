@@ -1,7 +1,9 @@
 'use client';
 // src/components/consents/FormBuilder.tsx — A FORM, BUILT IN PLAIN PIECES (board FormsBuilder, 16E). Settings › Forms
-// and documents › a form. About it: its name, what kind it is (health questions are private and asked "anything
-// changed?" later; a consent or release; anything else), and whether a parent or guardian always signs. When it's asked
+// and documents › a form. About it: its name, what kind it is (RX-01 S1: an intake questionnaire, a consultation,
+// consent, a liability waiver, service questions, eligibility, a policy acknowledgment or custom, for any business),
+// whether its answers are private, whether it asks "anything changed?" once it's on file, and whether a parent or
+// guardian always signs. When it's asked
 // (board BQ-01): at every visit, a first visit only, the first time for one of its services, once, or again every so
 // many months; when it's due; what happens if it isn't done; and the services that ask for it (lib/forms scheduleOf).
 // Then what it says and asks, in order: headings, wording,
@@ -20,22 +22,21 @@ import { FormRunner, type Guardian } from '@/components/booking/FormRunner';
 import { FLOW_CSS } from '@/components/booking/flow-css';
 import { PUBLIC_CSS, moodStyle } from '@/components/public/kit';
 import { studioPage } from '@/lib/studio-page';
-import { formVersion, formMinutes, formRulesOf, scheduleOf, schedulePatch, formsRuleOf, FORM_MONTHS, type FormAskWhen, type FormSend, type FormIfLate } from '@/lib/forms';
+import { formVersion, formMinutes, formRulesOf, scheduleOf, schedulePatch, formsRuleOf, FORM_MONTHS, FORM_TYPES, formTypeOf, isPrivateForm, asksChanged, categoryForType, type FormType, type FormAskWhen, type FormSend, type FormIfLate } from '@/lib/forms';
 
-export type Kind = 'health' | 'consent' | 'other';
 export type Piece = { id: string; type: string; label: string; options?: string[]; required?: boolean };
 const QUESTION_KINDS = [{ value: 'short-text', label: 'A short answer' }, { value: 'long-text', label: 'A longer answer' }, { value: 'multiple-choice', label: 'One choice' }, { value: 'checkboxes', label: 'Several choices' }];
 const isQuestion = (t: string) => QUESTION_KINDS.some((q) => q.value === t);
 const rid = () => `f_${Math.random().toString(36).slice(2, 10)}`;
-export const kindOf = (category: any): Kind => (category === 'Intake' ? 'health' : category === 'Waiver' || category === 'Release' ? 'consent' : 'other');
-export const categoryFor = (kind: Kind, was?: any) => (kind === 'health' ? 'Intake' : kind === 'consent' ? (was === 'Release' ? 'Release' : 'Waiver') : (was && !['Intake', 'Waiver', 'Release'].includes(String(was)) ? String(was) : 'General'));
+/** A new form of these kinds starts with private answers (the owner can change it). */
+export const PRIVATE_BY_DEFAULT: FormType[] = ['intake', 'consultation', 'eligibility'];
 const PIECE_NAME: Record<string, string> = { heading: 'Heading', paragraph: 'Wording', 'image-upload': 'Photo', signature: 'Signature' };
 
 /** What a form saves as, from the builder's draft. Each field keeps everything it had, with what was changed on top;
  *  a new piece left empty, or a new blank choice, is dropped; anything the form already had stays as it was, so a
  *  re-save of the same words keeps its version (lib/forms formVersion). A legacy plain-text form keeps its wording;
  *  a legacy "requires a signature" stays while a signature is among the pieces. */
-export type Draft = { title: string; kind: Kind; every: boolean; guardian: boolean; pieces: Piece[]; impliedSig: boolean; content?: string | null; contentMoved?: boolean;
+export type Draft = { title: string; type: FormType; privateAnswers: boolean; askChanged: boolean; every: boolean; guardian: boolean; pieces: Piece[]; impliedSig: boolean; content?: string | null; contentMoved?: boolean;
   /** The form's own schedule, once it has one or someone sets it (otherwise the business's rules, and `every`). */
   schedule?: { ask: FormAskWhen; months?: number; send?: FormSend | null; ifLate?: FormIfLate | null } };
 /** A field as the form had it (an older field without an id is matched by its place, as the builder named it). */
@@ -52,7 +53,9 @@ export function formPatch(d: Draft, was?: any): Record<string, any> {
     return f;
   });
   return {
-    title: d.title.trim(), category: categoryFor(d.kind, was?.category), fields,
+    // Its kind, and the two choices that used to come only with “health questions”. The category older screens read
+    // follows the kind. None of these changes the wording's version, so no one signs again for them.
+    title: d.title.trim(), category: categoryForType(d.type, was?.category), formType: d.type, privateAnswers: d.privateAnswers, askChanged: d.askChanged, fields,
     // "Asks for a signature" stays as it was while a signature is among the pieces (so a re-save asks no one to sign
     // again); with no signature left, it's off.
     requiresEveryAppointment: d.schedule ? d.schedule.ask === 'every' : d.every, requiresGuardianSignature: d.guardian, requiresSignature: d.impliedSig || (!!was?.requiresSignature && fields.some((f: any) => f.type === 'signature')),
@@ -206,7 +209,9 @@ export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canE
   // Every piece has its own id (an older field without one gets one by its place, so each edits on its own).
   const startFields: Piece[] = Array.isArray(form?.fields) ? form.fields.filter(Boolean).map((f: any, i: number) => ({ ...f, id: f.id || `field_${i}` })) : [];
   const [title, setTitle] = React.useState<string>(form?.title || '');
-  const [kind, setKind] = React.useState<Kind>(form ? kindOf(form.category) : 'consent');
+  const [ftype, setFtype] = React.useState<FormType>(form ? formTypeOf(form) : 'consent');
+  const [priv, setPriv] = React.useState<boolean>(form ? isPrivateForm(form) : false);
+  const [askCh, setAskCh] = React.useState<boolean>(form ? asksChanged(form) : false);
   // Its schedule: its own, or the business's rules until someone sets one here (then it's the form's own).
   const fRules = formRulesOf(tenant);
   const sched0 = scheduleOf(form || {}, fRules);
@@ -215,10 +220,10 @@ export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canE
   const [send, setSend] = React.useState<FormSend | null>(sched0.send);
   const [ifLate, setIfLate] = React.useState<FormIfLate | null>(sched0.ifLate);
   const [schedOwn, setSchedOwn] = React.useState<boolean>(sched0.own);
-  // What it does now: its own, or (until it has one) the business's rules, where health questions may be asked at every
-  // visit. Setting any part starts from that, so changing only when it's due never changes how often it's asked.
-  const healthEvery = kind === 'health' && fRules.health === 'every';
-  const shownAsk: FormAskWhen = schedOwn ? askWhen : healthEvery ? 'every' : sched0.ask;
+  // What it does now: its own, or (until it has one) the business's rules, where forms on file may be asked in full at
+  // every visit. Setting any part starts from that, so changing only when it's due never changes how often it's asked.
+  const changedEvery = askCh && fRules.health === 'every';
+  const shownAsk: FormAskWhen = schedOwn ? askWhen : changedEvery ? 'every' : sched0.ask;
   const sched = <T,>(f: (v: T) => void) => (v: T) => { if (!schedOwn) setAskWhen(shownAsk); f(v); setSchedOwn(true); setSaid(null); };
   // Services turned on or off here (saved with the form), on top of the ones that ask for it now.
   const [linkEdits, setLinkEdits] = React.useState<Record<string, boolean>>({});
@@ -231,6 +236,8 @@ export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canE
   const [pieces, setPieces] = React.useState<Piece[]>(startFields.length || form ? startFields : [{ id: rid(), type: 'heading', label: '' }, { id: rid(), type: 'paragraph', label: '' }]);
   const [busy, setBusy] = React.useState(false);
   const [said, setSaid] = React.useState<{ text: string; ok?: boolean } | null>(null);
+  // A new form starts with the usual choices for its kind; a saved form keeps the owner's own.
+  const pickType = (t: FormType) => { setFtype(t); if (!form) { setPriv(PRIVATE_BY_DEFAULT.includes(t)); setAskCh(t === 'intake'); } setSaid(null); };
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [preview, setPreview] = React.useState(false);
   const [newOpt, setNewOpt] = React.useState<Record<string, string>>({});
@@ -239,7 +246,7 @@ export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canE
   // On a phone the preview opens over the page: focus goes into it, and back to Preview when it closes.
   const opened = React.useRef(false);
   React.useEffect(() => { if (preview) { opened.current = true; sheet.current?.focus(); } else if (opened.current) { opened.current = false; previewBtn.current?.focus(); } }, [preview]);
-  const draft: Draft = { title, kind, every, guardian, pieces, impliedSig, content, contentMoved, ...(schedOwn ? { schedule: { ask: askWhen, months, send, ifLate } } : {}) };
+  const draft: Draft = { title, type: ftype, privateAnswers: priv, askChanged: askCh, every, guardian, pieces, impliedSig, content, contentMoved, ...(schedOwn ? { schedule: { ask: askWhen, months, send, ifLate } } : {}) };
   const links: Links = { add: Object.keys(linkEdits).filter((id) => linkEdits[id] && !usedBy.some((s) => s.id === id)), remove: Object.keys(linkEdits).filter((id) => !linkEdits[id] && usedBy.some((s) => s.id === id)) };
   // What a service says about its forms, when the form leaves it to them (for "As each service says").
   const svcRules = services.filter((x) => linked(x.id)).map((x) => formsRuleOf(x));
@@ -292,24 +299,35 @@ export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canE
                 <span className="flex-1 text-[17px]">Name</span>
                 <input value={title} disabled={!canEdit} onChange={(e) => { setTitle(e.target.value); setSaid(null); }} maxLength={120} placeholder="Consent and release" className={`${field} h-11 max-w-[60%] sm:w-[280px]`} style={fieldStyle} />
               </label>
-              <div className="flex min-h-14 flex-wrap items-center gap-3 px-4 py-2.5" style={{ borderBottom: '1px solid var(--line)' }}>
-                <p className="flex-1 text-[17px]">What kind</p>
-                <select aria-label="What kind of form" disabled={!canEdit} value={kind} onChange={(e) => setKind(e.target.value as Kind)} className={`${field} h-11 w-auto sm:hidden`} style={fieldStyle}>
-                  <option value="health">Health questions</option><option value="consent">Consent or release</option><option value="other">Other</option></select>
-                <div role="radiogroup" aria-label="What kind" className="hidden rounded-full p-[3px] sm:inline-flex" style={{ background: 'color-mix(in srgb, var(--ink) 9%, transparent)' }}>
-                  {([['health', 'Health questions'], ['consent', 'Consent or release'], ['other', 'Other']] as const).map(([v, l]) => (
-                    <button key={v} type="button" role="radio" aria-checked={kind === v} tabIndex={kind === v ? 0 : -1} disabled={!canEdit} onClick={() => setKind(v)}
-                      onKeyDown={(e) => { const order: Kind[] = ['health', 'consent', 'other']; const d = /^Arrow(Right|Down)$/.test(e.key) ? 1 : /^Arrow(Left|Up)$/.test(e.key) ? -1 : 0; if (!d) return; e.preventDefault(); const nx = order[(order.indexOf(kind) + d + 3) % 3]; setKind(nx); ((e.currentTarget.parentElement?.querySelector(`[data-kind="${nx}"]`)) as HTMLElement | null)?.focus(); }}
-                      data-kind={v} className="min-h-11 whitespace-nowrap rounded-full px-3.5 text-[14px] font-semibold"
-                      style={kind === v ? { background: 'var(--card)', color: 'var(--ink)', boxShadow: '0 1px 3px rgba(0,0,0,.08)' } : { color: 'var(--muted)' }}>{l}</button>))}
+              <div className="px-4 py-3" style={{ borderBottom: '1px solid var(--line)' }}>
+                <p className="text-[17px]">What kind of form</p>
+                <div role="radiogroup" aria-label="What kind of form" className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4"
+                  onKeyDown={(e) => { const d = /^Arrow(Right|Down)$/.test(e.key) ? 1 : /^Arrow(Left|Up)$/.test(e.key) ? -1 : 0; if (!d || !canEdit) return; e.preventDefault();
+                    const i = FORM_TYPES.findIndex((t) => t.type === ftype); const nx = FORM_TYPES[(i + d + FORM_TYPES.length) % FORM_TYPES.length].type; pickType(nx);
+                    ((e.currentTarget.querySelector(`[data-type="${nx}"]`)) as HTMLElement | null)?.focus(); }}>
+                  {FORM_TYPES.map((t) => (
+                    <button key={t.type} type="button" role="radio" aria-checked={ftype === t.type} tabIndex={ftype === t.type ? 0 : -1} disabled={!canEdit} data-type={t.type} onClick={() => pickType(t.type)}
+                      className="flex min-h-[56px] flex-col items-start justify-center rounded-xl px-3 py-2 text-left disabled:opacity-100"
+                      style={{ background: 'var(--card)', border: ftype === t.type ? '1.5px solid var(--ink)' : '1px solid var(--line)' }}>
+                      <span className="text-[14.5px] font-semibold leading-snug">{t.label}</span>
+                      <span className="mt-0.5 text-[12.5px] leading-snug cf-muted">{t.help}</span>
+                    </button>))}
                 </div>
+              </div>
+              <div className="flex min-h-14 items-center gap-3 px-4 py-2.5" style={{ borderBottom: '1px solid var(--line)' }}>
+                <div className="min-w-0 flex-1"><p className="text-[17px]">Private answers</p><p className="mt-0.5 text-[13px] cf-muted">Seen only by people allowed to see private notes, and every opening is recorded</p></div>
+                <Toggle label="Private answers" disabled={!canEdit} checked={priv} onChange={(v) => { setPriv(v); setSaid(null); }} />
+              </div>
+              <div className="flex min-h-14 items-center gap-3 px-4 py-2.5" style={{ borderBottom: '1px solid var(--line)' }}>
+                <div className="min-w-0 flex-1"><p className="text-[17px]">On file, ask “anything changed?”</p><p className="mt-0.5 text-[13px] cf-muted">Instead of the whole form again, until it’s renewed</p></div>
+                <Toggle label="On file, ask “anything changed?”" disabled={!canEdit} checked={askCh} onChange={(v) => { setAskCh(v); setSaid(null); }} />
               </div>
               <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
                 <div className="min-w-0 flex-1"><p className="text-[17px]">A parent or guardian always signs</p><p className="mt-0.5 text-[13px] cf-muted">{formRulesOf(tenant).guardian ? 'Off: they’re asked only when someone signs for a person under 18' : 'Off: no one is asked about a guardian'}</p></div>
                 <Toggle label="A parent or guardian always signs" disabled={!canEdit} checked={guardian} onChange={setGuardian} />
               </div>
             </div>
-            <Foot>{kind === 'health' ? 'Health answers are seen only by people allowed to see health notes, and at later bookings clients are asked “anything changed?”' : 'A signed copy stays on the client’s record, with when and where they signed.'}</Foot>
+            <Foot>{priv ? 'Its answers are seen only by people allowed to see private notes, and the phone assistant never asks them out loud. A signed copy stays on the client’s record.' : 'A signed copy stays on the client’s record, with when and where they signed.'}{askCh ? ' Once it’s on file, later bookings ask “anything changed?”.' : ''}</Foot>
           </section>
 
           <section aria-label="When it’s asked">
@@ -327,7 +345,7 @@ export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canE
                 </button>))}
             </div>
             {shownAsk === 'months' && <div className="mt-3 px-1"><Choices label="Asked again after" value={months} disabled={!canEdit} options={FORM_MONTHS.map((m) => [m as number, `${m} months`] as [number, string])} onChange={sched(setMonths)} /></div>}
-            {!schedOwn && <Foot>{healthEvery ? 'Until you choose here, it’s asked at every visit, as your business asks health questions.' : 'Until you choose here, it follows your business’s rule for how long a signed form lasts.'}</Foot>}
+            {!schedOwn && <Foot>{changedEvery ? 'Until you choose here, it’s asked in full at every visit, as your business asks forms on file.' : 'Until you choose here, it follows your business’s rule for how long a signed form lasts.'}</Foot>}
           </section>
 
           <section aria-label="When it’s due">

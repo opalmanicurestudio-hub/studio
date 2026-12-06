@@ -2,7 +2,7 @@
 // src/components/settings/FormsSettings.tsx — SETTINGS › FORMS AND DOCUMENTS (board FormsOwner). What each service needs
 // from a client before the visit (its forms, documents and inspiration photos), when they're due and what happens if
 // they aren't done, with what the client reads; the business's forms (opened in the form builder); how long a signature
-// lasts and how health questions are asked; and whether each kind of document is kept on the client's profile. One
+// lasts and how forms on file are asked again; and whether each kind of document is kept on the client's profile. One
 // place for each: a service's needs are its own fields (requiredFormIds, requiredFileRequirements, inspirationPhotos,
 // formsRule, readiness.forms), the rest is tenant.formRules. Words and choices: lib/forms-settings.
 import * as React from 'react';
@@ -108,8 +108,8 @@ export function FormsSettings() {
             <Group label="Signatures and answers">
               <Line><p className="flex-1 text-[17px]">A signed form lasts</p>
                 <Select label="A signed form lasts" disabled={!maySettings} value={fr.lastsMonths} onChange={(v) => void saveRules({ lastsMonths: v })} options={LASTS_CHOICES.map((m) => ({ value: m as number, label: m === 0 ? 'Until its wording changes' : `Until its wording changes, or ${m} months` }))} /></Line>
-              <Line><p className="flex-1 text-[17px]">Health questions</p>
-                <Select label="Health questions" disabled={!maySettings} value={fr.health} onChange={(v) => void saveRules({ health: v })} options={[{ value: 'changed' as const, label: 'Ask “anything changed?” each booking' }, { value: 'every' as const, label: 'Ask them in full each booking' }]} /></Line>
+              <Line><div className="min-w-0 flex-1"><p className="text-[17px]">Forms on file</p><p className="mt-0.5 text-[13px] cf-muted">For forms set to ask “anything changed?” in the form builder</p></div>
+                <Select label="Forms on file" disabled={!maySettings} value={fr.health} onChange={(v) => void saveRules({ health: v })} options={[{ value: 'changed' as const, label: 'Ask “anything changed?” each booking' }, { value: 'every' as const, label: 'Ask them in full each booking' }]} /></Line>
               <Line last><div className="min-w-0 flex-1"><p className="text-[17px]">Signing for someone under 18</p><p className="mt-0.5 text-[13px] cf-muted">Asks for the guardian’s name and how they’re related</p></div>
                 <Toggle label="Signing for someone under 18" disabled={!maySettings} checked={fr.guardian} onChange={(v) => void saveRules({ guardian: v })} /></Line>
             </Group>

@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/select';
 import {
   AlertTriangle, Zap, Clock, FileSignature, CreditCard, Image,
-  Heart, Wallet, Info, Save, Loader,
+  ClipboardList, Wallet, Info, Save, Loader,
 } from 'lucide-react';
 import { useFirebase } from '@/firebase';
 import { useTenant } from '@/context/TenantContext';
@@ -64,7 +64,7 @@ const DEFAULT_AUTOMATIONS: AppointmentAutomations = {
   },
   healthFormMissing: {
     enabled: true, severity: 'require',
-    firstWindowHours: 48, secondWindowHours: 0, canDisable: true,   // only for services that ask for a health form
+    firstWindowHours: 48, secondWindowHours: 0, canDisable: true,   // only for services that ask for an intake form
   },
   outstandingBalance: {
     enabled: true, severity: 'require',
@@ -146,10 +146,10 @@ const TRIGGER_DEFS: {
   },
   {
     key: 'healthFormMissing',
-    icon: <Heart className="w-4 h-4" />,
-    label: 'Health form not filled in',
-    description: 'A health form the service asks for (an Intake form in Forms and documents) hasn’t been filled in yet.',
-    scheduleImpact: 'Only for services that ask for a health form. Without one, nothing is sent.',
+    icon: <ClipboardList className="w-4 h-4" />,
+    label: 'Intake form not filled in',
+    description: 'An intake form the service asks for (an intake questionnaire, or any form with private answers, in Forms and documents) hasn’t been filled in yet.',
+    scheduleImpact: 'Only for services that ask for an intake form. Without one, nothing is sent.',
     badgeColor: 'bg-amber-100 text-amber-700',
     hasSecondWindow: false,
   },
@@ -227,7 +227,7 @@ function TriggerCard({
               </Label>
               <div className="grid gap-2">
                 {SEVERITY_OPTIONS.filter(s =>
-                  // Health form can only be warn or require, not auto-cancel
+                  // An intake form can only be warn or require, not auto-cancel
                   def.key === 'healthFormMissing' ? s.value !== 'auto_cancel' : true
                 ).map(s => (
                   <button

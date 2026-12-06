@@ -1,11 +1,11 @@
 // src/app/api/forms/visit/route.ts — THE TEAM'S SIDE OF A VISIT'S FORMS (board FormsStaff). From the appointment's
 // "Before the visit": send the client a reminder now (the same one as the evening before, at most once every 4 hours,
 // counting the evening one), waive a form for this visit with a reason (it isn't on file, so the next visit asks as
-// usual) or undo that, note that someone opened the answers (health answers are private: who looked, and when, is
+// usual) or undo that, note that someone opened the answers (private answers: who looked, and when, is
 // kept), and mark inspiration photos as looked at. Signed-in team only; everything but noting an opening is for managers,
-// people who may manage any booking, and the visit's own provider. Only a manager waives a health form.
+// people who may manage any booking, and the visit's own provider. Only a manager waives a form with private answers.
 // The answers to a form kept beside the visit (a long visit record moves older answers there) are read here too, by the
-// same rule as the appointment: health answers only for people allowed to see health notes. And "Ask for different
+// same rule as the appointment: private answers only for people allowed to see private notes. And "Ask for different
 // photos": the client gets a text or email with the visit link, where they add new ones (with the team's note).
 //   POST { tenantId, apptId, action: 'remind' | 'waive' | 'unwaive' | 'opened' | 'answers' | 'photos_ok' | 'photos_again', formId?, reason?, note? }
 import { NextRequest, NextResponse } from 'next/server';
@@ -52,9 +52,9 @@ export async function POST(req: NextRequest) {
       const kept: any = await readMoved(db, answersPath(tenantId, apptId, formId), oldAnswersPath(tenantId, apptId, formId));
       if (!kept) return bad('Those answers aren’t here.', 404);
       const def: any = (await db.doc(`${T}/consentForms/${formId}`).get().catch(() => null))?.data?.() || null;
-      const { isHealthForm } = await import('@/lib/forms'); const { canSeeCareNoteContents } = await import('@/lib/privacy');
+      const { isPrivateForm } = await import('@/lib/forms'); const { canSeeCareNoteContents } = await import('@/lib/privacy');
       const tenantDoc: any = (await db.doc(T).get()).data() || {};
-      if ((!def || isHealthForm(def)) && !who.isTenantOwner && !canSeeCareNoteContents(tenantDoc, who.role)) return bad('Health answers are private.', 403);
+      if ((!def || isPrivateForm(def)) && !who.isTenantOwner && !canSeeCareNoteContents(tenantDoc, who.role)) return bad('These answers are private.', 403);
       record = { formId, formTitle: kept.formTitle || def?.title || null, formData: kept.formData && typeof kept.formData === 'object' ? kept.formData : {}, signedName: kept.signedName || null, acknowledged: kept.acknowledged === true, signedAt: kept.signedAt || null, via: kept.via || null, source: kept.source || null, guardian: kept.guardian || null, guardianName: kept.guardianName || null, guardianRelationship: kept.guardianRelationship || null };
     }
     await logAuditAdmin(db, tenantId, { action: 'forms.answers_opened', targetType: 'appointment', targetId: apptId, summary: `${who.name || 'Someone'} opened ${appt.clientName || 'a client'}’s answers to a form (${formId})`, actor }).catch(() => {});
@@ -131,8 +131,8 @@ export async function POST(req: NextRequest) {
       if (!ask) return bad('That form isn’t part of this visit.');
       if (ask.ask === 'done' && !ask.waived) return bad('That form is already done for this visit.', 409);
       const def = (state.defs || []).find((d: any) => d.id === formId);
-      const { isHealthForm } = await import('@/lib/forms');
-      if (isHealthForm(def) && !manager) return bad('Only a manager can waive a health form.', 403);
+      const { isPrivateForm } = await import('@/lib/forms');
+      if (isPrivateForm(def) && !manager) return bad('Only a manager can waive a form with private answers.', 403);
       const reason = String(b.reason || '').trim().slice(0, 200);
       if (!reason) return bad('Add a reason, so the team knows why.');
       await ref.set({ formsWaived: { [formId]: { by: who.name || 'Team', byUid: who.uid || null, reason, at: nowIso } } }, { merge: true });

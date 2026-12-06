@@ -1,7 +1,7 @@
 'use client';
 // src/components/planner/BeforeVisit.tsx — WHAT A CLIENT HAS SENT BEFORE THEIR VISIT, FOR THE TEAM (board FormsStaff).
-// On the appointment: "3 of 4 ready", then each form the visit asks for (done, with the answers one tap away; health
-// answers only for people who may see health notes, and who opened them is logged; not signed, with when it's due,
+// On the appointment: "3 of 4 ready", then each form the visit asks for (done, with the answers one tap away; private
+// answers only for people who may see private notes, and who opened them is logged; not signed, with when it's due,
 // "Send a reminder" and "Waive, with a reason"), the documents the service asks for (on file or sent, each to view),
 // and inspiration photos with their notes ("Looks good"). Each photo opens in the markup tool, where the team adds
 // their own marks and private notes and sends their marks to the client's visit link (TeamPhotoMarkup), with what the
@@ -9,7 +9,7 @@
 // releases anything: it says what happens if a form isn't done, as the business's Automations have it.
 import * as React from 'react';
 import { format } from 'date-fns';
-import { formAsks, formsAskedFor, formRulesOf, formsDueAt, visitFormsRule, waivedOnVisit, isHealthForm, toMs } from '@/lib/forms';
+import { formAsks, formsAskedFor, formRulesOf, formsDueAt, visitFormsRule, waivedOnVisit, isPrivateForm, toMs } from '@/lib/forms';
 import { wallDate, tenantTimeZone } from '@/lib/tenant-time';
 import { readinessRules } from '@/lib/readiness-rules';
 import { staffAuthHeader } from '@/lib/staff-fetch';
@@ -32,7 +32,7 @@ const Pill = ({ children, onClick, ink, disabled }: { children: React.ReactNode;
 
 export function BeforeVisit({ tenantId, tenant, appointment, client, services, forms, signedConsents, canSeeHealth = false, formsLoading, me, solo = false }: {
   tenantId: string; tenant: any; appointment: any; client: any; services: any[]; forms: any[]; signedConsents?: any[] | null;
-  /** May this person read health answers (Settings › privacy: care notes)? */
+  /** May this person read private answers (Settings › privacy: care notes)? */
   canSeeHealth?: boolean;
   /** The business's forms are still loading (without it, no forms at all is taken as still loading). */
   formsLoading?: boolean;
@@ -52,7 +52,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
   const [asking, setAsking] = React.useState(false); const [askNote, setAskNote] = React.useState(''); const [earlier, setEarlier] = React.useState(false); const [comparing, setComparing] = React.useState<'loading' | 'failed' | string[] | null>(null); const [marking, setMarking] = React.useState<string | null>(null);   // the photo being marked up (its key)
   // A different visit starts clean.
   const noted = React.useRef(new Set<string>());   // an opening is noted once per form while this visit is open
-  const logged = React.useRef(new Set<string>());  // and a health form's opening logged once
+  const logged = React.useRef(new Set<string>());  // and a private form's opening logged once
   const visitNow = React.useRef<string | null>(null); visitNow.current = appointment?.id ? String(appointment.id) : null;
   React.useEffect(() => { setOpen(null); setWaiving(null); setReason(''); setSaid(null); setMoved({}); setAsking(false); setAskNote(''); setEarlier(false); setComparing(null); setMarking(null); noted.current = new Set(); logged.current = new Set(); }, [appointment?.id]);
   const zone = tenantTimeZone(tenant);
@@ -157,12 +157,12 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
     const goals = ok.slice(1).filter(Boolean) as string[];
     setComparing(ok[0] && goals.length ? [ok[0], ...goals] : 'failed');
   };
-  // Who opened health answers goes in the health-view log; any opening is noted for the visit.
+  // Who opened private answers goes in the private-view log; any opening is noted for the visit.
   const see = (formId: string) => {
     const on = open === formId ? null : formId; setOpen(on); if (!on) return;
     const e = entryFor(formId);
     const def = forms.find((f) => f?.id === formId);
-    if (isHealthForm(def) && client?.id && !logged.current.has(formId)) { logged.current.add(formId); logHealthOpen(tenant, { clientId: String(client.id), what: `Visit: ${def?.title || 'health answers'}`, appointmentId: String(appointment.id) }); }
+    if (isPrivateForm(def) && client?.id && !logged.current.has(formId)) { logged.current.add(formId); logHealthOpen(tenant, { clientId: String(client.id), what: `Visit: ${def?.title || 'private answers'}`, appointmentId: String(appointment.id) }); }
     if (e?.answersMoved && !Object.keys(e.formData || {}).some((k) => !/^__/.test(k)) && (!moved[formId] || moved[formId]?.again)) readMoved(formId);
     if (noted.current.has(formId)) return;
     noted.current.add(formId);
@@ -189,14 +189,14 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
         {asks.map((a, i) => {
           const def = forms.find((f) => f?.id === a.formId); const entry = entryFor(a.formId); const isWaived = waived.has(a.formId) && a.ask === 'done' && !!a.waived;
           const todo = a.ask === 'sign' || a.ask === 'sign_again';
-          const locked = isHealthForm(def) && !canSeeHealth;
+          const locked = isPrivateForm(def) && !canSeeHealth;
           return (
             <div key={a.formId} className="px-4 py-3.5" style={i ? { borderTop: `1px solid ${LINE}` } : undefined}>
               <div className="flex items-center gap-3">
                 {todo ? <Ring /> : <Tick />}
                 <div className="min-w-0 flex-1">
                   <p className="text-[15.5px]" style={{ color: INK }}>{a.title}</p>
-                  <p className="text-[13px]" style={{ color: todo ? WARN : MUTED }}>{todo ? `${a.ask === 'sign_again' ? a.why : 'Not signed'}${dueWords ? `, due ${dueWords}` : ''}` : a.ask === 'confirm' ? `${a.why}, asked if anything changed` : `${a.why}${entry && locked ? ', health answers are private' : ''}`}</p>
+                  <p className="text-[13px]" style={{ color: todo ? WARN : MUTED }}>{todo ? `${a.ask === 'sign_again' ? a.why : 'Not signed'}${dueWords ? `, due ${dueWords}` : ''}` : a.ask === 'confirm' ? `${a.why}, asked if anything changed` : `${a.why}${entry && locked ? ', its answers are private' : ''}`}</p>
                 </div>
                 {!todo && !isWaived && entry && def && !locked && <button type="button" onClick={() => see(a.formId)} aria-expanded={open === a.formId} className="min-h-11 min-w-11 px-1 text-[14px] font-semibold" style={{ color: INK }}>{open === a.formId ? 'Hide answers' : 'See answers'}</button>}
                 {isWaived && <button type="button" disabled={busy === `u${a.formId}`} onClick={() => void act(`u${a.formId}`, { action: 'unwaive', formId: a.formId }, 'It’s asked for again.')} className="min-h-11 min-w-11 px-1 text-[14px] font-semibold disabled:opacity-50" style={{ color: INK }}>Undo</button>}

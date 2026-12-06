@@ -3,7 +3,7 @@
 //   ContactStatus   — a pill beside the phone: Confirmed (the client entered a code sent to it), Not confirmed, or
 //                     Reported wrong number (someone who got their messages said "Not you?"). "Confirm number" opens a
 //                     small sheet: send a code, the client reads it back, done. Managers mark a wrong number as fixed.
-//   HealthViewLog   — managers only: who opened this client's health or consent answers, and when (last 50).
+//   HealthViewLog   — managers only: who opened this client's private or consent answers, and when (last 50).
 import * as React from 'react';
 import { format } from 'date-fns';
 import { staffAuthHeader } from '@/lib/staff-fetch';
@@ -85,8 +85,8 @@ export function HealthViewLog({ tenantId, clientId }: { tenantId: string; client
     return () => { off = true; }; }, [tenantId, clientId]);
   return (
     <section className="space-y-2 rounded-[2rem] border-2 bg-card p-5 text-left">
-      <h3 className="text-[15px] font-semibold">Who viewed health information</h3>
-      <p className="text-[12px]" style={muted}>Each time someone opens this client’s health or consent answers, it’s recorded here. Only managers can see this list.</p>
+      <h3 className="text-[15px] font-semibold">Who viewed private information</h3>
+      <p className="text-[12px]" style={muted}>Each time someone opens this client’s private notes or form answers, it’s recorded here. Only managers can see this list.</p>
       {err ? <p className="text-[13px]" style={muted}>{err}</p> : rows === null ? <p className="text-[13px]" style={muted}>Loading…</p>
         : rows.length === 0 ? <p className="text-[13px]" style={muted}>No views recorded yet.</p>
         : <ul className="divide-y text-[13px]">{rows.map((r) => <li key={r.id} className="flex flex-wrap justify-between gap-2 py-2"><span><b>{r.name}</b> · {r.what}</span><span style={muted}>{r.at ? format(new Date(r.at), 'MMM d, yyyy · h:mm a') : ''}</span></li>)}</ul>}

@@ -11,7 +11,7 @@ import { StopBookingCard } from '@/components/clients/StopBookingCard';
 import { ContactStatus, HealthViewLog } from '@/components/clients/ClientPrivacyParts';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { SignedFormRow } from '@/components/consents/SignedFormRecord';
-import { isHealthForm } from '@/lib/forms';
+import { isPrivateForm } from '@/lib/forms';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { privacyOf } from '@/lib/health-privacy';
 import { SettingsStyle } from '@/components/settings/settings-style';
@@ -673,8 +673,8 @@ export default function ClientDetailPage() {
                     <div className="overflow-hidden rounded-[18px] bg-card" style={{ boxShadow: '0 0 0 1px #ececee' }}>
                       {signedConsents.map((sc: any, i: number) => (
                         <SignedFormRow key={sc.formId || i} sc={sc} form={(consentFormDefs || []).find((f: any) => f.id === sc.formId) || null} first={i === 0} zone={tenantTimeZone(selectedTenant)}
-                          locked={!showCareContents && (() => { const d = (consentFormDefs || []).find((f: any) => f.id === sc.formId); return !d || isHealthForm(d); })()}
-                          onOpen={() => { const d = (consentFormDefs || []).find((f: any) => f.id === sc.formId); if (!d || isHealthForm(d)) logHealthOpen(selectedTenant, { clientId: String(client.id), what: `Signed form: ${sc.formTitle || 'health questions'}` }); }} />
+                          locked={!showCareContents && (() => { const d = (consentFormDefs || []).find((f: any) => f.id === sc.formId); return !d || isPrivateForm(d); })()}
+                          onOpen={() => { const d = (consentFormDefs || []).find((f: any) => f.id === sc.formId); if (!d || isPrivateForm(d)) logHealthOpen(selectedTenant, { clientId: String(client.id), what: `Signed form: ${sc.formTitle || 'private answers'}` }); }} />
                       ))}
                     </div>
                   ) : (

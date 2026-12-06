@@ -1,6 +1,6 @@
 'use client';
 
-import { hasSignature } from '@/lib/forms';
+import { hasSignature, formTypeLabel } from '@/lib/forms';
 import React, { useState, useEffect } from 'react';
 import {
   Dialog,
@@ -115,7 +115,7 @@ export const BrowseConsentFormsDialog: React.FC<BrowseConsentFormsDialogProps> =
                                   )}
                                 </div>
                                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest opacity-60">
-                                    {form.category}
+                                    {formTypeLabel(form)}
                                 </p>
                             </div>
                         </div>

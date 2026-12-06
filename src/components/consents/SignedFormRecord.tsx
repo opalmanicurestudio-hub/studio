@@ -70,7 +70,7 @@ export function SignedFormRecord({ record, form, compact, zone }: { record: any;
 }
 
 /** A signed form in a list (the client's profile): its title, when and where it was signed, any guardian, and its
- *  answers one tap away (onOpen: say who looked, for health answers). */
+ *  answers one tap away (onOpen: say who looked, for private answers). */
 export function SignedFormRow({ sc, form, first, onOpen, locked, zone }: { sc: any; form?: any | null; first?: boolean; onOpen?: () => void; locked?: boolean; zone?: string | null }) {
   const [open, setOpen] = React.useState(false);
   const at = toMs(sc?.signedAt);
@@ -81,7 +81,7 @@ export function SignedFormRow({ sc, form, first, onOpen, locked, zone }: { sc: a
           <p className="text-[15.5px]">{sc?.formTitle || form?.title || 'Form'}</p>
           <p className="text-[13px]" style={{ color: MUTED }}>{at ? `Signed ${when(at, zone, 'MMM d, yyyy')}` : 'Signed'}{where(sc) ? ` · ${where(sc)}` : ''}{sc?.guardianName ? ` · by ${sc.guardianName}, ${sc.guardianRelationship || 'parent or guardian'}` : ''}</p>
         </div>
-        {locked ? <span className="text-[13px]" style={{ color: MUTED }}>Health answers are private</span>
+        {locked ? <span className="text-[13px]" style={{ color: MUTED }}>These answers are private</span>
           : <button type="button" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); if (next) onOpen?.(); }} className="min-h-11 min-w-11 px-1 text-[14px] font-semibold">{open ? 'Hide answers' : 'See answers'}</button>}
       </div>
       {open && !locked && <div className="mt-3 rounded-2xl p-4" style={{ background: '#f5f5f7' }}><SignedFormRecord record={sc} form={form || null} zone={zone} compact /></div>}

@@ -100,7 +100,7 @@ function PrivacySection({ n, t }: { n: number; t: any }) {
   return (
     <Section n={n} q="Privacy" id="privacy">
       <p className="mb-3 text-sm text-muted-foreground">For businesses that keep health information, such as med spas, clinics and wellness practices. Any business can turn these on.</p>
-      <Row label="Health information mode" note="Staff screens sign out when left idle, every time someone opens a client’s health or consent answers it’s recorded, and AI features stay off for client information until you confirm a signed agreement below.">
+      <Row label="Health information mode" note="Staff screens sign out when left idle, every time someone opens a client’s private notes or form answers it’s recorded, and AI features stay off for client information until you confirm a signed agreement below.">
         <Choice field="privacy.healthMode" value={pv.healthMode} label="Health information mode" options={[[true, 'On'], [false, 'Off']]} />
         {pv.detected && typeof raw.healthMode !== 'boolean' && <span className="w-full text-xs text-muted-foreground">We think your business handles health information, so this is on.</span>}
       </Row>

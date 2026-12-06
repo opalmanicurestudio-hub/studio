@@ -1,7 +1,7 @@
 'use client';
 // src/components/visit/VisitForms.tsx — WHAT'S LEFT, ON THE VISIT LINK (board FormsAfter). A ring for how much is done,
 // "One thing left" and when it's due, then each form the visit asks for: done (signed for this visit, or still current
-// on file), to sign (with how long it takes), or "anything changed?" for health answers already on file. A form opens
+// on file), to sign (with how long it takes), or "anything changed?" for a form on file that asks it. A form opens
 // one at a time in the same form screen as the booking sheet (FormRunner), and each one is saved when they tap Done
 // (api/checkin/actions "form"), so the list ticks off as they go; closing a form without Done saves nothing and keeps
 // their answers while this list is open. Shown three ways: inside the visit's request screen (VisitGates), as a

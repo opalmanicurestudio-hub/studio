@@ -22,7 +22,7 @@ import { collection, doc, query, where } from 'firebase/firestore';
 import { useTenant } from '@/context/TenantContext';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { SignedFormRecord } from '@/components/consents/SignedFormRecord';
-import { isHealthForm } from '@/lib/forms';
+import { isPrivateForm } from '@/lib/forms';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { canSeeCareNoteContents } from '@/lib/privacy';
 import { useInventoryOptional } from '@/context/InventoryContext';
@@ -89,7 +89,7 @@ const ClientReportPage = () => {
     const { id: clientId } = params;
     const { firestore, isUserLoading } = useFirebase();
     const { selectedTenant, role, roleId, isLoading: isTenantLoading, can } = useTenant() as any;
-    const showCare = canSeeCareNoteContents(selectedTenant, roleId || role);   // health answers only for people who may see health notes
+    const showCare = canSeeCareNoteContents(selectedTenant, roleId || role);   // private answers only for people who may see private notes
     const formDefs = useInventoryOptional()?.consentForms;   // to read each answer under its question
     const tenantId = selectedTenant?.id;
     
@@ -368,7 +368,7 @@ const ClientReportPage = () => {
                                             </CardHeader>
                                             <CardContent>
                                                 {(() => { const d = (formDefs || []).find((f: any) => f.id === consent.formId) || null;
-                                                  return !showCare && (!d || isHealthForm(d)) ? <p className="text-[14px] text-muted-foreground">Health answers are private.</p>
+                                                  return !showCare && (!d || isPrivateForm(d)) ? <p className="text-[14px] text-muted-foreground">These answers are private.</p>
                                                     : <SignedFormRecord record={consent} form={d} zone={tenantTimeZone(selectedTenant)} compact />; })()}
                                             </CardContent>
                                         </Card>

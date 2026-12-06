@@ -2,7 +2,7 @@
 // the screen so they can be checked: what each service needs in one line, when its forms are due, what happens if they
 // aren't done (and the fields that choice writes), the kinds of documents the business asks for, and what a client
 // reads before booking. One rule for what's due and what's released: lib/forms (formsRuleOf) and lib/forms-release.
-import { formsRuleOf, formMinutes, hasSignature, wordingOnly, isHealthForm, asksInspirationPhotos, fieldsOf, type FormsDue } from './forms';
+import { formsRuleOf, formMinutes, hasSignature, wordingOnly, formTypeOf, formTypeLabel, asksInspirationPhotos, fieldsOf, type FormsDue } from './forms';
 import { readinessRules } from './readiness-rules';
 
 export type IfNotDone = 'checkin' | 'remind' | 'release';
@@ -45,7 +45,8 @@ export function formKind(form: any): string {
   const questions = fs.some((f: any) => !['heading', 'paragraph', 'signature', 'image-upload'].includes(String(f?.type)));
   if (!questions) return sig && photo ? 'Wording, a photo and a signature' : sig ? 'Wording and a signature' : photo ? 'Wording and a photo' : 'Wording to read';
   const m = formMinutes(form);
-  return `${isHealthForm(form) ? 'Health questions' : 'Questions'}${sig ? ' and a signature' : ''} · about ${m} minute${m === 1 ? '' : 's'}`;
+  // Its kind of form, as the builder names it (a custom form is just “questions”).
+  return `${formTypeOf(form) === 'custom' ? 'Questions' : formTypeLabel(form)}${sig ? ' and a signature' : ''}, about ${m} minute${m === 1 ? '' : 's'}`;
 }
 
 /** What happens now if a service's forms aren't done: its own rule, or (before it has one) what Automations and "Before a

@@ -777,7 +777,7 @@ function SettingsPageImpl() {
                           <option value="block">Must be done to start</option><option value="remind">Reminder only</option><option value="off">Off</option>
                         </select></div>))}</div>); })()}
                 </Row>
-                <Row label="Signed forms" help="How long a signed form lasts, health questions, and what each service needs are in Forms and documents." inline>
+                <Row label="Signed forms" help="How long a signed form lasts, forms on file, and what each service needs are in Forms and documents." inline>
                   <a href="/settings/forms" className="inline-flex min-h-11 items-center text-[14px] font-medium">Open →</a>
                 </Row>
                 <Row label="Your state, and tips" help="Some states let tips make up part of minimum wage (a “tip credit”): the business pays at least a lower cash wage and tips cover the rest. Alaska, California, Minnesota, Montana, Nevada, Oregon and Washington don’t allow it. Off unless you switch it on; check your state’s current cash wage.">

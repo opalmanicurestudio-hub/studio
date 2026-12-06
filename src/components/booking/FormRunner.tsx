@@ -7,11 +7,11 @@
 // with only wording asks "I've read this". The sheet holds the answers while it's open, so stepping out of a form and
 // back keeps them. What's still missing stops the Next button, and it says how many things are left (lib/forms
 // formLeft, the same rule the server checks). Photos asked for on a form go through the server (api/booking/photo),
-// never the browser's own storage. A health form says the answers are kept private to the business.
+// never the browser's own storage. A form with private answers says they're kept private to the business.
 import * as React from 'react';
 import SignatureCanvas from 'react-signature-canvas';
 import { ChevronLeft, Lock, X } from 'lucide-react';
-import { isHealthForm, fieldsOf, hasSignature, wordingOnly, formMinutes, guardianSigns, formLeft, TYPED, type Guardian } from '@/lib/forms';
+import { isPrivateForm, fieldsOf, hasSignature, wordingOnly, formMinutes, guardianSigns, formLeft, TYPED, type Guardian } from '@/lib/forms';
 
 export { fieldsOf, hasSignature, wordingOnly, formMinutes, guardianSigns, formLeft, TYPED };
 export type { Guardian };
@@ -208,7 +208,7 @@ export function FormRunner({ forms, index, setIndex, answers, setAnswer, guardia
         {wordingOnly(form) && <label className="cf-grp cf-row cf-tap cursor-pointer">
           <input type="checkbox" className="sr-only" checked={a.__read === true} onChange={() => setAnswer(form.id, '__read', a.__read !== true)} />
           <Tick on={a.__read === true} /><span className="flex-1 text-[15.5px]">I’ve read this</span></label>}
-        {isHealthForm(form) && <p className="flex items-start gap-2 px-1 text-[13px] leading-snug" style={{ color: 'var(--muted)' }}><Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />Your answers are kept private to {businessName || 'the business'}.</p>}
+        {isPrivateForm(form) && <p className="flex items-start gap-2 px-1 text-[13px] leading-snug" style={{ color: 'var(--muted)' }}><Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />Your answers are kept private to {businessName || 'the business'}.</p>}
       </div>
       <div className="cf-foot">
         <p className="sr-only" aria-live="polite">{left > 0 ? `${left} ${left === 1 ? 'thing' : 'things'} left on this form` : 'This form is done'}</p>

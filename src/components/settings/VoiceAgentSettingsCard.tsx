@@ -16,7 +16,8 @@
  *     number gets attached to.
  *   NAMES — suggestions now span female, male, and unisex.
  *   CONSULTATION SCRIPT — resolves itself: an explicit choice wins; else
- *     the first Intake form with questions is auto-selected (one builder,
+ *     the first intake, consultation, service or eligibility form with
+ *     questions is auto-selected, never one with private answers (one builder,
  *     two channels — sign it digitally or conduct it by voice); else the
  *     niche's expert question pack auto-loads. The card shows the
  *     RESOLVED script as a compact numbered preview with a single
@@ -42,6 +43,9 @@ import {
   FileSignature, Plus, Trash2, Pencil, Mic, Check,
 } from 'lucide-react';
 import { VOICE_NICHES, nicheById, inferNicheFromServices } from '@/lib/voice/niches';
+import { formTypeOf, formTypeLabel, isPrivateForm, type FormType } from '@/lib/forms';
+/** Forms the phone assistant can ask from: about the visit, never private answers. */
+const VOICE_FIT: FormType[] = ['intake', 'consultation', 'service', 'eligibility'];
 
 const NAME_SUGGESTIONS = ['Chloe', 'Pearl', 'Maya', 'Nova', 'Theo', 'Miles', 'Jordan', 'Quinn'];
 
@@ -165,11 +169,12 @@ export function VoiceAgentSettingsCard({
         snap.forEach((d: any) => {
           const data = { id: d.id, ...(d.data() as any) };
           const questionCount = (data.fields || []).filter((f: any) => QUESTION_TYPES.includes(f.type)).length;
-          if (questionCount > 0) list.push({ ...data, questionCount });
+          // A form with private answers is never asked by voice: those questions go to the client's own link.
+          if (questionCount > 0 && !isPrivateForm(data)) list.push({ ...data, questionCount });
         });
         list.sort((a, b) => {
-          const aI = a.category === 'Intake' ? 0 : 1;
-          const bI = b.category === 'Intake' ? 0 : 1;
+          const aI = VOICE_FIT.includes(formTypeOf(a)) ? 0 : 1;
+          const bI = VOICE_FIT.includes(formTypeOf(b)) ? 0 : 1;
           if (aI !== bI) return aI - bI;
           return (a.title || '').localeCompare(b.title || '');
         });
@@ -190,17 +195,20 @@ export function VoiceAgentSettingsCard({
   const selectedNiche = nicheById(nicheId);
 
   // ── Resolve the effective consultation script (zero-config defaults) ──
-  const bestIntakeForm = forms[0] || null; // Intake-category sorted first
+  const bestIntakeForm = forms[0] || null; // intake, consultation and service questions sorted first
+  // A saved form that's now private (or gone) isn't used: its own questions are, so what's shown is what's saved and asked.
+  const savedFormOk = !!consultationFormId && forms.some((f) => f.id === consultationFormId);
+  const savedFormGone = consultationSource === 'form' && !!consultationFormId && !savedFormOk;
   const effectiveSource: 'form' | 'custom' =
-    consultationSource === 'form' && consultationFormId
+    consultationSource === 'form' && savedFormOk
       ? 'form'
-      : consultationSource === 'custom'
+      : consultationSource === 'custom' || savedFormGone
         ? 'custom'
-        : bestIntakeForm && bestIntakeForm.category === 'Intake'
+        : bestIntakeForm && VOICE_FIT.includes(formTypeOf(bestIntakeForm))
           ? 'form'
           : 'custom';
   const effectiveFormId =
-    effectiveSource === 'form' ? (consultationFormId || bestIntakeForm?.id || '') : '';
+    effectiveSource === 'form' ? (savedFormOk ? consultationFormId : bestIntakeForm?.id || '') : '';
   const effectiveForm = forms.find((f) => f.id === effectiveFormId) || null;
   const effectiveQuestions: string[] =
     effectiveSource === 'form' && effectiveForm
@@ -459,7 +467,7 @@ export function VoiceAgentSettingsCard({
                   <option value="">Choose a form…</option>
                   {forms.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {f.title} · {f.category} · {f.questionCount} question{f.questionCount !== 1 ? 's' : ''}
+                      {f.title}, {formTypeLabel(f)}, {f.questionCount} question{f.questionCount !== 1 ? 's' : ''}
                     </option>
                   ))}
                 </select>

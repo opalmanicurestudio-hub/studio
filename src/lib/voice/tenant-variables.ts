@@ -73,7 +73,7 @@ export async function buildTenantVariables(
     (va.businessNiche || '').trim() || niche?.spoken || '';
 
   // Consultation guide, three sources in priority order:
-  //   1. a consent/intake form from the form builder (consultationFormId) —
+  //   1. a form from the form builder (consultationFormId), never one with private answers —
   //      question-type fields become the script, options offered verbally
   //   2. the structured question list (consultationQuestions: string[])
   //   3. the legacy freeform consultationGuide text
@@ -83,7 +83,9 @@ export async function buildTenantVariables(
       const formSnap = await db
         .doc(`tenants/${tenantId}/consentForms/${va.consultationFormId}`)
         .get();
-      if (formSnap.exists) {
+      // A form with private answers is never read out by the phone assistant: those questions go to the caller's own link.
+      const { isPrivateForm } = await import('@/lib/forms');
+      if (formSnap.exists && !isPrivateForm(formSnap.data())) {
         const form = formSnap.data() as any;
         const questionTypes = ['short-text', 'long-text', 'multiple-choice', 'checkboxes'];
         const lines = (form.fields || [])
@@ -106,6 +108,9 @@ export async function buildTenantVariables(
       .join('\n');
   }
   if (!consultationGuide) consultationGuide = (va.consultationGuide || '').trim();
+  // Last, the niche's question pack the settings card shows when nothing else is set (a saved form that's now private
+  // never leaves the call with no questions).
+  if (!consultationGuide && niche) consultationGuide = (niche.consultQuestions || []).map((q: string, i: number) => `${i + 1}. ${q}`).join('\n');
 
   return {
     tenant_id: tenantId,

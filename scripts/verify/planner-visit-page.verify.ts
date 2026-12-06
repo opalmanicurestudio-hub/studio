@@ -30,7 +30,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   console.log('No pop-up menus on the phone');
   check('the phone page has no pop-up menu, tooltip or sliding panel', start > 0 && !/DropdownMenu|Tooltip|SheetContent|<Sheet\b/.test(phone));
   check('the next step is a big button', ["'Start'", "'Finished'", "'Take payment'", "'Rebook'", "'Book the next visit'"].every((l) => sheet.includes(`label: ${l}`)) && /className=\{cn\(pill/.test(phone));
-  check('…a blocked start says why in words', /\{primary\?\.disabled && <p/.test(phone) && /The deposit is needed before starting\./.test(sheet) && /The health form is needed before starting\./.test(sheet));
+  check('…a blocked start says why in words', /\{primary\?\.disabled && <p/.test(phone) && /The deposit is needed before starting\./.test(sheet) && /The intake form is needed before starting\./.test(sheet));
   check('everything else is a full row with an icon, at least 58 pixels tall', /min-h-\[58px\] w-full/.test(phone) && /<Icon k=\{ROW_ICON\[r\.key\] \|\| 'list'\} \/>/.test(phone) && /pageRows\.map/.test(phone));
   const rows = sheet.slice(sheet.indexOf('const pageRows: PageRow[] = ['), sheet.indexOf('const startWhy'));
   const want = ["'move'", "'next'", "'addon'", "'handoff'", "'send'", "'email'", "'text'", "'profile'", "'print'", "'link'", "'issue'", "'cancel'"];

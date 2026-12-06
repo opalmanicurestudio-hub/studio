@@ -52,10 +52,10 @@ M._load = function (request: string, ...rest: any[]) {
 
   // ── the health form reminder
   const ca = src('src/app/api/cron/check-automations/route.ts');
-  ok(!/healthDisclosedAt/.test(ca) && /healthMissing = need\.some\(\(id\) => isHealthForm\(fc\.get\(id\)\)\)/.test(ca), 'only a health form the service asks for and still needs (never “every visit”, as before)');
+  ok(!/healthDisclosedAt/.test(ca) && /healthMissing = need\.some\(\(id\) => isIntakeLike\(fc\.get\(id\)\)\)/.test(ca) && /title: 'Intake form not filled in'/.test(ca), 'only an intake form (an intake questionnaire, or any form with private answers) the service asks for and still needs (never “every visit”, as before)');
   ok(/const missing = healthMissing && t\?\.enabled !== false;/.test(ca) && /readinessFlags\.healthGateActive = missing;/.test(ca), 'and only while it’s switched on');
   const au = src('src/app/(app)/settings/automations/page.tsx');
-  ok(!/Always on/.test(au) && !/isLocked/.test(au) && /canDisable: true,\s+\/\/ only for services that ask for a health form/.test(au) && /Only for services that ask for a health form/.test(au) && !/cannot be disabled/.test(au), 'Settings: it can be turned off, and says when it runs');
+  ok(!/Always on/.test(au) && !/isLocked/.test(au) && /canDisable: true,\s+\/\/ only for services that ask for an intake form/.test(au) && /Only for services that ask for an intake form/.test(au) && /label: 'Intake form not filled in'/.test(au) && !/cannot be disabled/.test(au), 'Settings: it can be turned off, and says when it runs');
 
   // ── one morning text for one person
   const rm = src('src/app/api/cron/reminders/route.ts');

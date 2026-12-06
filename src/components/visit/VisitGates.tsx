@@ -12,7 +12,7 @@ import { EmbeddedCheckoutProvider, EmbeddedCheckout } from '@stripe/react-stripe
 import { type Client, type Tenant } from '@/lib/data';
 import { FormsLeft, type VisitFormsView } from '@/components/visit/VisitForms';
 import { visitDevice } from '@/components/visit/VerifyCard';
-import { formMinutes, isHealthForm, formRulesOf } from '@/lib/forms';
+import { formMinutes, isPrivateForm, formRulesOf } from '@/lib/forms';
 import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitLabel, VisitChoice, VisitSelect, VisitInput, VisitCheckRow, VisitSaid, VisitCheck, type VisitBrand } from '@/components/booking/VisitShell';
 import { safeDate } from '@/components/visit/VisitStages';
 import { wallDate } from '@/lib/tenant-time';
@@ -260,7 +260,7 @@ export const CompletionGateView = ({
     // The forms are filled in one at a time above (FormsLeft) and each is saved as it's finished. Without the list from
     // the server (a slow moment), the forms this request asks for are shown as still to do.
     const fileReqsAll: any[] = completion?.fileRequirements || [];
-    const shownVisit: VisitFormsView = visit || { asks: forms.map((f: any) => ({ formId: f.id, title: String(f.title || 'Form'), ask: 'sign' as const, why: '', minutes: formMinutes(f), health: isHealthForm(f), since: null })),
+    const shownVisit: VisitFormsView = visit || { asks: forms.map((f: any) => ({ formId: f.id, title: String(f.title || 'Form'), ask: 'sign' as const, why: '', minutes: formMinutes(f), health: isPrivateForm(f), since: null })),
         files: fileReqsAll.map((fr: any) => ({ id: String(fr.id), label: String((fr.file || fr).prompt || fr.label || 'A document'), done: false, onFile: false })), left: forms.length + fileReqsAll.length, dueAt: null };
     // Saved on this screen just now count as done, even before the list comes back from the server.
     const [savedHere, setSavedHere] = useState<Record<string, true>>({});

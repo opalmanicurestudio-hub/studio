@@ -69,7 +69,7 @@ import { type Appointment, type Client, type Service, type Staff, type Appointme
 import Link from 'next/link';
 import { useInventory } from '@/context/InventoryContext';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
-import { formRulesOf, formStateOf, onFileEntry, waivedOnVisit, formOnFileEnough, firstVisitOf } from '@/lib/forms';
+import { formRulesOf, formStateOf, onFileEntry, waivedOnVisit, formOnFileEnough, firstVisitOf, isIntakeLike } from '@/lib/forms';
 import { BeforeVisit } from '@/components/planner/BeforeVisit';
 import { canSeeCareNoteContents } from '@/lib/privacy';
 import { useTenant } from '@/context/TenantContext';
@@ -320,7 +320,7 @@ const buildTimelineEvents = (opts: {
   if (auto.cardReminderSentAt) push(auto.cardReminderSentAt, Bell, 'Card-on-file reminder sent');
   if (auto.photoReminderSentAt) push(auto.photoReminderSentAt, Bell, 'Reference photo reminder sent');
   if (auto.balanceNotifiedAt) push(auto.balanceNotifiedAt, Bell, 'Outstanding balance notice sent');
-  if (appointment.healthDisclosedAt) push(appointment.healthDisclosedAt, HeartPulse, 'Health disclosure completed');
+  if (appointment.healthDisclosedAt) push(appointment.healthDisclosedAt, HeartPulse, 'Intake completed');
 
   // v4 — the client's own self-service journey through the check-in link:
   // when they first opened it, and when they submitted whatever was
@@ -1313,10 +1313,10 @@ export const ReadinessBanner = ({ appointment, client, complianceInfo, hasDeposi
     hasBan && { level: 'banned', msg: `Not to be booked. A manager can restore bookings on the client’s Overview.${client?.banMessage ? ` Note on file: ${String(client.banMessage).slice(0, 200)}` : ''}` },
     !hasBan && client?.offboard?.level === 'desk_only' && { level: 'warn', msg: 'Front desk bookings only. A deposit is required for every booking.' },
     hasDispute && { level: 'dispute', msg: `Open chargeback dispute on file — verify before service` },
-    healthFormsPending && { level: 'danger', msg: `Health disclosure required: ${complianceInfo.healthPendingForms.map(f => f.title).join(', ')}` },
+    healthFormsPending && { level: 'danger', msg: `Intake form needed: ${complianceInfo.healthPendingForms.map(f => f.title).join(', ')}` },
     hasAllergy && { level: 'allergy', msg: [client.allergyNotes ? `Allergy: ${client.allergyNotes}` : '', client.medicalNotes ? `Medical: ${client.medicalNotes}` : ''].filter(Boolean).join(' · ') },
     noShowCount > 1 && { level: 'warn', msg: `${noShowCount} previous no-shows — collect deposit or card before starting` },
-    otherFormsPending && { level: 'warn', msg: `${complianceInfo.otherPendingForms.length} consent form${complianceInfo.otherPendingForms.length !== 1 ? 's' : ''} not yet signed` },
+    otherFormsPending && { level: 'warn', msg: `${complianceInfo.otherPendingForms.length} form${complianceInfo.otherPendingForms.length !== 1 ? 's' : ''} not yet signed` },
     depositRequiredButMissing && { level: 'danger', msg: `Deposit not received — collect below before starting` },
     cardActuallyMissing && { level: 'warn', msg: `No card on file — collect at check-in` },
     outstandingBalance > 0 && { level: 'warn', msg: `Outstanding $${outstandingBalance.toFixed(2)} — settle at checkout` },
@@ -1651,13 +1651,13 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   useNow(open && initialAppointment?.status === 'servicing' ? 1000 : 60000);   // the header's live timer
   const [visitTab, setVisitTab] = useState<'now' | 'client' | 'service' | 'money' | 'history'>('now');
   useEffect(() => { setVisitTab('now'); }, [initialAppointment?.id]);
-  // Health information mode: the visit shows allergy and medical notes, intake files and form status, so opening it is
+  // Health information mode (private information): the visit shows allergy and medical notes, intake files and form status, so opening it is
   // recorded (who, when, which client). Only when there is something of that kind to see.
   useEffect(() => {
     const a: any = initialAppointment; const c: any = client;
     if (!open || !a?.id || !c?.id) return;
     if (c.allergyNotes || c.medicalNotes || a.prep?.answers || a.bookingAnswers?.lines?.length || (a.requirementFiles || []).length || (a.signedForms || []).length || a.healthDisclosedAt)
-      logHealthOpen(selectedTenant, { clientId: String(c.id), what: 'Visit: health notes and intake', appointmentId: String(a.id) });
+      logHealthOpen(selectedTenant, { clientId: String(c.id), what: 'Visit: private notes and intake', appointmentId: String(a.id) });
   }, [open, initialAppointment?.id, client?.id, selectedTenant]);   // eslint-disable-line react-hooks/exhaustive-deps
   // This visit's formula lives on checkoutState.formula — the hand-off review opens with it and saves it.
   const writeFormula = (items: any[] | null) => { if (!firestore || !tenantId || !initialAppointment?.id) return; updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/appointments`, initialAppointment.id), { 'checkoutState.formula': items === null ? deleteField() : items } as any); };
@@ -1951,8 +1951,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       return formOnFileEnough(formStateOf((consentForms || []).find((f: any) => f.id === formId) || null, entry, rules, new Date(), { firstVisit: firstVisitOf(appointment, client) }));
     };
     const pendingForms = requiredForms.filter(rf => !isFormSatisfied(rf.id));
-    const healthPendingForms = pendingForms.filter(f => f.category === 'Intake');
-    const otherPendingForms = pendingForms.filter(f => f.category !== 'Intake');
+    const healthPendingForms = pendingForms.filter(f => isIntakeLike(f));   // an intake questionnaire, or any form with private answers
+    const otherPendingForms = pendingForms.filter(f => !isIntakeLike(f));
     // v2 — every form in the tenant's library, tagged with whether it's
     // already satisfied for THIS appointment. Feeds the new "request
     // additional forms" picker so staff can request something beyond the
@@ -3400,7 +3400,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             {startDisabled && (
               <TooltipContent>
                 <p className="text-xs">
-                  {complianceInfo.healthPendingForms.length > 0 ? 'Health disclosure required' : depositActuallyMissing ? 'Deposit required' : 'Forms pending'}
+                  {complianceInfo.healthPendingForms.length > 0 ? 'Intake form needed' : depositActuallyMissing ? 'Deposit required' : 'Forms pending'}
                 </p>
               </TooltipContent>
             )}
@@ -3516,7 +3516,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     ...(onReportIssue && !isCancelled && !isCompleted ? [{ key: 'issue', label: 'Report a problem', sub: 'A manager hears about it', tone: 'amber' as const, onClick: () => onReportIssue(appointment) }] : []),
     ...(!isCancelled && onCancel ? [{ key: 'cancel', label: 'Cancel the visit', sub: 'Asks first, with any fee shown', tone: 'red' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
   ];
-  const startWhy = complianceInfo.healthPendingForms.length > 0 ? 'The health form is needed before starting.' : depositActuallyMissing ? 'The deposit is needed before starting.' : 'Forms are still to be signed before starting.';
+  const startWhy = complianceInfo.healthPendingForms.length > 0 ? 'The intake form is needed before starting.' : depositActuallyMissing ? 'The deposit is needed before starting.' : 'Forms are still to be signed before starting.';
   const primary: { label: string; onClick?: () => void; href?: string; disabled?: boolean } | null =
     canStart ? { label: 'Start', onClick: () => onStartService(appointment.id), disabled: startDisabled }
     : canFinish ? { label: 'Finished', onClick: () => onFinishService(appointment) }

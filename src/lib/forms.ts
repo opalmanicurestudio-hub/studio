@@ -5,8 +5,10 @@
 //
 // The rule: a form a client signed stays on file until its WORDING changes (each wording has its own version, below)
 // or the business's time limit passes (Settings: "A signed form lasts", 12 months unless the business chooses), unless
-// the form must be signed at every visit. Health questions on file get one question at the next booking instead of the
-// whole form again: "Anything changed?" (Settings: Health questions). Works in the browser and on the server.
+// the form must be signed at every visit. A form that asks "anything changed?" (its own choice; older Intake forms do)
+// gets that one question at the next booking instead of the whole form again (Settings: Forms on file). Each form says
+// what kind it is (RX-01 S1: intake, consultation, consent, waiver, service questions, eligibility, policy, custom) and
+// whether its answers are private, for any kind of business. Works in the browser and on the server.
 //
 // Each form can also keep its own schedule (the form's page, board BQ-01): asked at every visit, at a client's first
 // visit only, the first time they book one of its services, once (until its wording changes), or again every so many
@@ -16,7 +18,7 @@
 export type FormRules = {
   /** How long a signed form lasts, in months; 0 = until its wording changes. */
   lastsMonths: number;
-  /** Health questions on file: ask "anything changed?" at each booking, or the whole form each time. */
+  /** Forms on file that ask "anything changed?": ask that at each booking, or the whole form each time. */
   health: 'changed' | 'every';
   /** Signing for someone under 18 asks for the guardian's name and how they're related. */
   guardian: boolean;
@@ -81,8 +83,37 @@ export function formVersion(form: any): string {
   return `v${h.toString(36)}`;
 }
 
-/** A health form (the builder's "Intake" category): on file, it gets "anything changed?" instead of the whole form. */
-export const isHealthForm = (form: any) => String(form?.category || '') === 'Intake';
+/** What kind of form it is, for any business (RX-01 S1). Older forms say it with their category (Intake, Waiver, Release). */
+export type FormType = 'intake' | 'consultation' | 'consent' | 'waiver' | 'service' | 'eligibility' | 'policy' | 'custom';
+export const FORM_TYPES: { type: FormType; label: string; help: string }[] = [
+  { type: 'intake', label: 'Intake questionnaire', help: 'About them, asked once and kept' },
+  { type: 'consultation', label: 'Consultation', help: 'Before a first or complex service' },
+  { type: 'consent', label: 'Consent', help: 'Agreeing to a service' },
+  { type: 'waiver', label: 'Liability waiver', help: 'Signed, with a copy kept' },
+  { type: 'service', label: 'Service questions', help: 'What the provider needs to know' },
+  { type: 'eligibility', label: 'Eligibility', help: 'Whether a service can go ahead' },
+  { type: 'policy', label: 'Policy acknowledgment', help: 'Read and agreed' },
+  { type: 'custom', label: 'Custom', help: 'Anything else' },
+];
+const LEGACY_INTAKE = (form: any) => String(form?.category || '') === 'Intake';
+export function formTypeOf(form: any): FormType {
+  const t = form?.formType; if (FORM_TYPES.some((x) => x.type === t)) return t as FormType;
+  const c = String(form?.category || ''); return c === 'Intake' ? 'intake' : c === 'Waiver' ? 'waiver' : c === 'Release' ? 'consent' : 'custom';
+}
+export const formTypeLabel = (form: any) => FORM_TYPES.find((x) => x.type === formTypeOf(form))!.label;
+/** Private answers: seen only by people allowed to see private notes, and every opening is recorded. A form's own
+ *  choice; an older Intake form is private. */
+export const isPrivateForm = (form: any) => (typeof form?.privateAnswers === 'boolean' ? form.privateAnswers : LEGACY_INTAKE(form));
+/** On file, it asks "anything changed?" instead of the whole form, until it's renewed. A form's own choice; an older
+ *  Intake form does. */
+export const asksChanged = (form: any) => (typeof form?.askChanged === 'boolean' ? form.askChanged : LEGACY_INTAKE(form));
+/** Counts as the visit's intake (reminders, starting a visit): an intake questionnaire, or any form with private answers. */
+export const isIntakeLike = (form: any) => formTypeOf(form) === 'intake' || isPrivateForm(form);
+/** The category older screens and records read, kept in step with the type (a custom form keeps its own name). */
+export function categoryForType(type: FormType, was?: any): string {
+  if (type === 'intake') return 'Intake'; if (type === 'waiver') return 'Waiver'; if (type === 'consent') return 'Release';
+  return was && !['Intake', 'Waiver', 'Release'].includes(String(was)) ? String(was) : 'General';
+}
 
 // ── Is a form finished? (the booking sheet's form screen, and the server checking what it was sent) ──────────────
 /** Who completes a form for someone under 18: their name, how they're related, and their tick that they agree. */
@@ -236,8 +267,9 @@ export function formStateOf(form: any | null, entry: OnFile | null, rules: FormR
   if (!entry) return 'none';
   // Signed at every visit: the form as it is now decides (a flag stored when they signed only counts without it).
   if (sch ? sch.ask === 'every' : !!entry.everyVisit) return 'every';
-  // Health questions the business asks in full at every booking (unless the form has a schedule of its own).
-  if (form && isHealthForm(form) && rules.health === 'every' && !sch?.own) return 'every';
+  // A form that asks "anything changed?", which the business asks in full at every booking instead (unless the form has
+  // a schedule of its own).
+  if (form && asksChanged(form) && rules.health === 'every' && !sch?.own) return 'every';
   const versioned = !!entry.version;
   // Signed the first time they booked one of its services (or at their first visit): kept as it is, wording and all.
   if (sch && (sch.ask === 'first_service' || sch.ask === 'first_visit')) return form?.requiresGuardianSignature && versioned && !entry.guardian ? 'none' : 'current';
@@ -291,7 +323,8 @@ export function formsStillNeeded(o: { apt?: any; services?: any[]; ids?: string[
 
 export type FormAsk = { formId: string; title: string; ask: 'sign' | 'sign_again' | 'confirm' | 'done'; why: string; waived?: true; atCheckin?: true };
 /** What a client is asked for each form, in plain words: sign it, sign it again (its wording changed, or it's been a
- *  while), confirm nothing's changed (a health form on file), or nothing (on file, or signed for this visit). */
+ *  while), confirm nothing's changed (a form on file that asks "anything changed?"), or nothing (on file, or signed for
+ *  this visit). */
 export function formAsks(o: { apt?: any; services?: any[]; ids?: string[]; client?: any; forms: any[]; rules?: FormRules; now?: Date; firstVisit?: boolean }): FormAsk[] {
   const asked = o.ids || formsAskedFor(o.apt, o.services || []);
   const here = signedOnVisit(o.apt); const rules = o.rules || FORM_RULES_DEFAULT;
@@ -311,12 +344,12 @@ export function formAsks(o: { apt?: any; services?: any[]; ids?: string[]; clien
     // A form asked at check-in: still shown (it can be done early), and never holding anything up before the visit.
     const cin = form && scheduleOf(form, rules).send === 'checkin' ? { atCheckin: true as const } : {};
     if (st === 'none') return { formId: id, title, ask: 'sign', why: form?.requiresSignature || (form?.fields || []).some((f: any) => f?.type === 'signature') ? 'Read and sign' : 'A few questions', ...cin };
-    if (st === 'every') return { formId: id, title, ask: 'sign', why: isHealthForm(form) && rules.health === 'every' && !form?.requiresEveryAppointment ? 'Asked at every visit' : 'Signed at every visit', ...cin };
+    if (st === 'every') return { formId: id, title, ask: 'sign', why: asksChanged(form) && rules.health === 'every' && !form?.requiresEveryAppointment ? 'Asked at every visit' : 'Signed at every visit', ...cin };
     if (st === 'changed') return { formId: id, title, ask: 'sign_again', why: 'The wording has changed since you signed', ...cin };
     if (st === 'expired') return { formId: id, title, ask: 'sign_again', why: 'It’s been a while since you signed', ...cin };
     const day = toMs(entry?.signedAt) ? new Date(toMs(entry?.signedAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
-    if (isHealthForm(form) && !confirmedHere.has(id)) return { formId: id, title, ask: 'confirm', why: day ? `On file since ${day}` : 'On file' };
-    return { formId: id, title, ask: 'done', why: day ? `Signed ${day} · still current` : 'On file' };
+    if (asksChanged(form) && !confirmedHere.has(id)) return { formId: id, title, ask: 'confirm', why: day ? `On file since ${day}` : 'On file' };
+    return { formId: id, title, ask: 'done', why: day ? `Signed ${day}, still current` : 'On file' };
   });
 }
 

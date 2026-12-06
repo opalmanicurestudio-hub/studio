@@ -1,13 +1,14 @@
 // src/lib/forms-visit.ts — A VISIT'S FORMS AND DOCUMENTS, AS THE CLIENT SEES THEM (board FormsAfter). The visit link
 // opens on this while anything is left: each form the visit asks for, done or not (signed for this visit, still
-// current on file, the wording changed, or "anything changed?" for health answers on file), the documents the
+// current on file, the wording changed, or "anything changed?" for a form on file that asks it), the documents the
 // business asked for, and when it's all due. The visit link saves one form at a time here (saveVisitForm), so the
 // list ticks off as they go, and once nothing is left the visit's request is closed and, if they were reminded, they
 // get a thank-you. A read that fails is never taken as "nothing there": the caller is told to try again. Server side only.
-import { formsAskedFor, formAsks, formRulesOf, formMinutes, isHealthForm, formsDueAt, visitFormsRule, scheduleOf, firstVisitOf, sentFormDone, fitOnVisit, toMs, fieldsOf, signedOnVisit, requestAsksMore, onFileEntry, CLIENT_WAIVED, type FormAsk } from './forms';
+import { formsAskedFor, formAsks, formRulesOf, formMinutes, isPrivateForm, formsDueAt, visitFormsRule, scheduleOf, firstVisitOf, sentFormDone, fitOnVisit, toMs, fieldsOf, signedOnVisit, requestAsksMore, onFileEntry, CLIENT_WAIVED, type FormAsk } from './forms';
 import { tenantTimeZone } from './tenant-time';
 import { answersPath } from './private-records';
 
+/** `health`: its answers are private (kept under its old name, so saved visits read the same). */
 export type VisitAsk = FormAsk & { minutes: number; health: boolean; since?: string | null };
 export type VisitFile = { id: string; label: string; done: boolean; onFile: boolean; optional?: boolean };
 export type VisitForms = {
@@ -60,7 +61,7 @@ export async function visitForms(db: any, tenantId: string, appt: any, o: { tena
     const entry = onFileEntry(client, a.formId); const at = toMs(entry?.signedAt);
     // A form the team waived reads as not needed this time: the team's reason stays with the team.
     const why = a.waived ? CLIENT_WAIVED : !at || here.has(a.formId) ? a.why : a.ask === 'done' ? `Signed ${dayOf(at)} · still current` : a.ask === 'confirm' ? `On file since ${dayOf(at)}` : a.why;
-    return { ...a, why, minutes: formMinutes(def), health: isHealthForm(def), since: at ? new Date(at).toISOString() : null };
+    return { ...a, why, minutes: formMinutes(def), health: isPrivateForm(def), since: at ? new Date(at).toISOString() : null };
   });
   // Documents: the ones the request asked for (they're added on the visit link). Done once sent for this visit, or on
   // the client's profile for one that's kept there. One the business marked optional never holds anything up.
@@ -194,7 +195,7 @@ async function finishAfter(db: any, tenantId: string, appt: any, apptId: string,
   } catch (e) { console.error('[forms-visit] finish', e); return TRY_AGAIN; }
 }
 
-/** "Nothing's changed": a health form on file stays as it is, confirmed for this visit. */
+/** "Nothing's changed": a form on file that asks "anything changed?" stays as it is, confirmed for this visit. */
 export async function confirmHealthSame(db: any, tenantId: string, appt: any, apptId: string, token: string, formId: string): Promise<Result> {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(formId)) return { ok: false, error: 'That form isn’t part of this visit.', status: 400 };
   if (ENDED_VISIT.includes(String(appt?.status || ''))) return { ok: false, error: 'This visit isn’t going ahead, so there’s nothing more to send here.', status: 410 };
