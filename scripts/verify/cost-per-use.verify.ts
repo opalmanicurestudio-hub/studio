@@ -143,7 +143,7 @@ import { makeDb, check, failures, strictTransactions } from './fake-db';
   const rate2 = pc.rateAddOns([{ id: 'o', type: 'overhead', name: 'Foils', costPerUnit: 20, costingMethod: 'uses', estimatedUses: 200 }], [{ type: 'used', productId: 'o', change: -400 }, { type: 'used', productId: 'o', change: 100 }, { type: 'used', productId: 'o', change: -200, refKind: 'appointment' }], 100);
   check('running costs beside the rate: net use (a put-back counts back), and uses that belong to a visit left out (already in its service’s cost)', rate2.runningPerMonth === 30, rate2);
   const finSrc = fs.readFileSync('src/app/(app)/financials/page.tsx', 'utf8');
-  check('the rate’s checkboxes take the saved choices once the business loads, and no $0 rate is saved without hours', /setIncRunning\(selectedTenant\?\.rateIncludes\?\.runningCosts === true\)/.test(finSrc) && /if \(!\(totalHours > 0\)\)/.test(finSrc));
+  check('the rate’s checkboxes take the saved choices once the business loads, and no $0 rate is saved without hours', /setIncRunning\(\(selectedTenant as any\)\?\.rateIncludes\?\.runningCosts === true\)/.test(finSrc) && /if \(!\(totalHours > 0\)\)/.test(finSrc));
   const tr = fs.readFileSync('src/components/planner/TechnicianReviewDialog.tsx', 'utf8');
   check('the hand-off review compares the formula with the recipe’s products only (disposables out of both sides)', /const standardCost = recipeCost\(service\.products/.test(tr));
   const sheetSrc = fs.readFileSync('src/components/products/UseTestSheet.tsx', 'utf8');

@@ -186,17 +186,17 @@ const rows = async (db: any, path: string) => (await db.collection(path).get()).
   const planner = src('src/app/(app)/planner/page.tsx');
   check('Bills due in the planner opens the Bills screen, where bills are marked paid (the old sheet’s button did nothing)', !/BillsDueSheet|LogPaymentDialog/.test(planner) && /router\.push\('\/money\?tab=bills'\)/.test(planner) && (planner.match(/openBills\b/g) || []).length >= 5);
   const fin = src('src/app/(app)/financials/page.tsx');
-  check('Pricing foundation: saving brings the bills along (no Sync step); the personal side and the floor are the owner’s', !/Sync Bill Tracker|handleSyncBillTracker/.test(fin) && /'\/api\/bills'[\s\S]{0,200}action: 'sync'/.test(fin)
-    && /tenantId && isAccountOwner \? collection\(firestore, `tenants\/\$\{tenantId\}\/lifestyleProfiles`\)/.test(fin) && /isAccountOwner \? \['lifestyleProfiles', 'businessProfiles'\] : \['businessProfiles'\]/.test(fin)
-    && /disabled=\{!canSet\}/.test(fin) && /Only the owner can change the floor, since it includes their own pay\./.test(fin) && /\{isAccountOwner && <TabsTrigger value="lifestyle"/.test(fin));
+  check('Pricing foundation: saving brings the bills along (no Sync step); home’s part and how the floor is made are the owner’s', !/Sync Bill Tracker|handleSyncBillTracker/.test(fin) && /'\/api\/bills'[\s\S]{0,200}action: 'sync'/.test(fin)
+    && /tenantId && isAccountOwner \? collection\(firestore, `tenants\/\$\{tenantId\}\/lifestyleProfiles`\)/.test(fin) && /const homeMonthly = isAccountOwner \? monthlyTotal\(home\) : 0;/.test(fin)
+    && /It includes the owner’s own pay, so only the owner sees how it’s made\./.test(fin) && /const shown = isAccountOwner \? live : saved;/.test(fin));
   const fs = src('src/components/planner/FamilySpending.tsx'); const sheet = src('src/components/planner/FamilySheet.tsx');
   check('Family shows what home needs each month and the household bills, each marked paid for the day shown',
     /What home needs each month/.test(fs) && /<Section title="Household bills"><HouseholdBills/.test(fs) && /action: 'bill\.pay', id: b\.id, due: b\.dueDate/.test(fs)
     && /collection\(firestore, `users\/\$\{uid\}\/lifeBills`\)/.test(sheet) && /bills=\{bills\} tenantId=\{tenantId\} toast=\{toast\}/.test(sheet));
   check('the life route tells budgets who the account owner is', /\{ tenantId, isOwner: who\.actor\.isOwner \}\)/.test(lifeRoute0()));
   const finP = src('src/app/(app)/financials/page.tsx');
-  check('Pricing foundation: each personal item says bill or budget, and the choice is kept on the item', /role="radiogroup" aria-label="Bill or budget"/.test(finP) && /onBillChange\(bill\.id, 'kind', k\)/.test(finP)
-    && /<BillEditor personal categories=\{activeLifestyle/.test(finP) && /'Budget, counted in Family' : 'Bill, in Bills on its due day'/.test(finP));
+  check('Pricing foundation: home’s part is one total, changed in Family (household bills and budgets), never its details on the page', /Home needs \{usd\(homeMonthly\)\} a month/.test(finP)
+    && /href="\/planner\?family=spending"/.test(finP) && !/BillEditor personal|lifestyleProfiles\/\$\{/.test(finP));
   const rules = src('firestore.rules');
   check('rules: the personal budget is the account owner’s alone; personal bills are theirs to read and only the server writes them',
     /match \/tenants\/\{tenantId\}\/lifestyleProfiles\/\{pId\} \{\n[^\n]*\n      allow read, write: if isSignedIn\(\) && request\.auth\.uid == tenantDoc\(tenantId\)\.data\.userId;/.test(rules)

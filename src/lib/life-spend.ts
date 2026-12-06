@@ -13,6 +13,7 @@ import {
 import { sendToPerson } from '@/lib/life-reminders';
 import { foundationKey } from '@/lib/bills-join';
 import { monthlyEquivalent } from '@/lib/bills-recurrence';
+import { recomputeFloor } from '@/lib/hourly-floor-server';
 import type { RequestActor } from '@/lib/request-actor';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
@@ -132,8 +133,11 @@ export async function saveBudgets(db: any, uid: string, input: { categories?: un
     categories = out;
   }
   let budgets = readBudgets({ categories, alerts: input.alerts === undefined ? cur.alerts : input.alerts === true });
-  if (input.categories !== undefined && ctx.tenantId && (ctx.isOwner || await ownsBusiness(db, uid, ctx.tenantId))) budgets = await budgetsToFoundation(db, ctx.tenantId, cur, budgets);
+  const linked = input.categories !== undefined && !!ctx.tenantId && (ctx.isOwner || await ownsBusiness(db, uid, ctx.tenantId as string));
+  if (linked) budgets = await budgetsToFoundation(db, ctx.tenantId as string, cur, budgets);
   await db.doc(`${U(uid)}/lifeSettings/budgets`).set(budgets);
+  // (What home needs changed, so the hourly floor follows it: lib/hourly-floor-server.)
+  if (linked) await recomputeFloor(db, ctx.tenantId as string).catch(() => null);
   return { ok: true, budgets };
 }
 
@@ -145,7 +149,7 @@ async function ownsBusiness(db: any, uid: string, tenantId: string): Promise<boo
 
 /** One list, from Family's side: for the account owner, a budget changed here changes the personal side of this
  *  business's Pricing foundation (what home needs follows, and so does the floor Pricing foundation shows; the saved floor
- *  changes when the owner sets it there), one taken out stops counting there, and a new one is added there under "Family
+ *  follows on its own), one taken out stops counting there, and a new one is added there under "Family
  *  budgets". A link to an item no longer there is let go. Budgets linked to another business are left alone. */
 async function budgetsToFoundation(db: any, tenantId: string, before: Budgets, after: Budgets): Promise<Budgets> {
   const snap = await db.collection(`tenants/${tenantId}/lifestyleProfiles`).get();

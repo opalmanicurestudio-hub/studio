@@ -11,6 +11,7 @@
 //   { tenantId, action: 'spend.add', amount, category, personId, note?, date?, planId?, business? }  |  'spend.update', id, …  |  'spend.remove', id
 //   { tenantId, action: 'budgets.save', categories?, alerts? }
 //   { tenantId, action: 'bill.pay', id, due, method? }           one of your personal bills (lib/life-bills), for the due day you saw
+//   { tenantId, action: 'household.save', bills }                your household bills, changed (lib/household-bills; the owner's own)
 // The staff portal's shared sign-in can't keep family plans: they're kept under the person's own account.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb, getAdminAuth } from '@/lib/firebase-admin';
@@ -18,6 +19,7 @@ import { requestActor } from '@/lib/request-actor';
 import { limitByKey } from '@/lib/rate-limit';
 import { addSpend, updateSpend, removeSpend, saveBudgets } from '@/lib/life-spend';
 import { payLifeBill } from '@/lib/bills-join';
+import { saveHouseholdBills } from '@/lib/household-bills';
 import { previewCalendar, addCalendar, updateCalendar, removeCalendar, refreshCalendar, refreshMine, savePerson, removePerson, saveReminders, deviceOn, deviceOff, listDevices } from '@/lib/life-server';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -51,6 +53,7 @@ export async function POST(req: NextRequest) {
     : action === 'spend.remove' ? await removeSpend(db, uid, id(b.id))
     : action === 'budgets.save' ? await saveBudgets(db, uid, { ...(b.categories !== undefined ? { categories: b.categories } : {}), ...(b.alerts !== undefined ? { alerts: b.alerts } : {}) }, { tenantId, isOwner: who.actor.isOwner })
     : action === 'bill.pay' ? await payLifeBill(db, uid, id(b.id), { due: b.due, method: b.method })
+    : action === 'household.save' ? await saveHouseholdBills(db, uid, tenantId, b.bills)
     : action === 'devices.list' ? await listDevices(db, uid, b.token)
     : action === 'device.on' ? await deviceOn(db, uid, tenantId, { token: b.token, label: b.label })
     : action === 'device.off' ? await deviceOff(db, uid, String(b.id || '').slice(0, 64))

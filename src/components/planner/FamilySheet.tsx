@@ -17,7 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { pushState } from '@/lib/push-client';
 import { PushPrompt } from '@/components/shared/PushPrompt';
-import { SpendingMonth, SpendForm, BudgetEditor } from '@/components/planner/FamilySpending';
+import { SpendingMonth, SpendForm, BudgetEditor, HouseholdEditor } from '@/components/planner/FamilySpending';
 import type { LifeBill } from '@/lib/life-bills';
 import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, readBudgets, type SpendEntry, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
 
@@ -32,12 +32,13 @@ function calendarLine(c: LifeCalendar): string {
   return `${when}, ${holds}`;
 }
 
-type View = { at: 'home' } | { at: 'person'; id?: string } | { at: 'add' } | { at: 'calendar'; id: string } | { at: 'spend'; id?: string } | { at: 'budgets' };
+type View = { at: 'home' } | { at: 'person'; id?: string } | { at: 'add' } | { at: 'calendar'; id: string } | { at: 'spend'; id?: string } | { at: 'budgets' } | { at: 'household' };
 /** How Family opens: on a tab, or straight on "Spent" (from a family plan: Spent at the game). */
 export type FamilyStart = { tab?: 'plans' | 'spending'; spend?: { planId?: string; personId?: string; category?: string } };
 
-export function FamilySheet({ open, onOpenChange, tenantId, uid, myName, canBooks = false, start }: { open: boolean; onOpenChange: (v: boolean) => void; tenantId: string | null | undefined; uid: string | null | undefined; myName?: string;
-  /** Can send a cost to the business's books ("This was for the business"). */ canBooks?: boolean; start?: FamilyStart | null }) {
+export function FamilySheet({ open, onOpenChange, tenantId, uid, myName, canBooks = false, ownsBusiness = false, start }: { open: boolean; onOpenChange: (v: boolean) => void; tenantId: string | null | undefined; uid: string | null | undefined; myName?: string;
+  /** Can send a cost to the business's books ("This was for the business"). */ canBooks?: boolean;
+  /** The account owner: their household bills are the personal side of this business's Pricing foundation, changed here. */ ownsBusiness?: boolean; start?: FamilyStart | null }) {
   const isMobile = useIsMobile();
   const { firestore } = useFirebase();
   const { toast } = useToast();
@@ -62,22 +63,23 @@ export function FamilySheet({ open, onOpenChange, tenantId, uid, myName, canBook
   const meName = myName?.trim() || 'Me';
 
   const editing = view.at === 'spend' && view.id ? spending.find((e) => e.id === view.id) : undefined;
-  const title = view.at === 'home' ? 'Family' : view.at === 'add' ? 'Link a calendar' : view.at === 'person' ? (view.id ? 'Change this person' : 'Add someone') : view.at === 'spend' ? (editing ? 'Change this' : 'Spent') : view.at === 'budgets' ? 'Budgets' : 'This calendar';
+  const title = view.at === 'home' ? 'Family' : view.at === 'add' ? 'Link a calendar' : view.at === 'person' ? (view.id ? 'Change this person' : 'Add someone') : view.at === 'spend' ? (editing ? 'Change this' : 'Spent') : view.at === 'budgets' ? 'Budgets' : view.at === 'household' ? 'Household bills' : 'This calendar';
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side={isMobile ? 'bottom' : 'right'} className={cn(isMobile ? 'h-[92vh] rounded-t-[22px]' : 'sm:max-w-md', 'cf-settings cf-legacy flex flex-col gap-0 border-none bg-background p-0')}>
         <SheetHeader className="flex-shrink-0 space-y-1 border-b border-[var(--line,#ececee)] px-5 pb-4 pt-5 text-left">
           {view.at !== 'home' && <button type="button" onClick={home} className="-ml-2 mb-1 inline-flex h-11 items-center gap-1 self-start rounded-full px-2 text-[14px] font-medium text-[var(--muted,#6d7075)]"><ChevronLeft className="h-4 w-4" aria-hidden="true" />Family</button>}
           <SheetTitle className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--ink,#16171a)]">{title}</SheetTitle>
-          <SheetDescription className="text-[14px] text-[var(--muted,#6d7075)]">{view.at === 'home' ? (tab === 'spending' ? 'What the family spends, and the budgets for it. Only you see this.' : 'Your family’s plans on your planner. Only you see what they are.') : view.at === 'add' ? 'Paste the calendar link from the team, league or school app once.' : view.at === 'budgets' ? format(new Date(), 'MMMM') : ' '}</SheetDescription>
+          <SheetDescription className="text-[14px] text-[var(--muted,#6d7075)]">{view.at === 'home' ? (tab === 'spending' ? 'What the family spends, and the budgets for it. Only you see this.' : 'Your family’s plans on your planner. Only you see what they are.') : view.at === 'add' ? 'Paste the calendar link from the team, league or school app once.' : view.at === 'budgets' ? format(new Date(), 'MMMM') : view.at === 'household' ? 'What home pays, and when. Only you see these.' : ' '}</SheetDescription>
           {view.at === 'home' && <div role="tablist" aria-label="Family" className="!mt-3 grid grid-cols-2 gap-1 rounded-full bg-[var(--soft,#f5f5f7)] p-1">
             {(['plans', 'spending'] as const).map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
               className={cn('h-11 rounded-full text-[14.5px] font-semibold', tab === t ? 'bg-[var(--surface,#fff)] text-[var(--ink,#16171a)]' : 'text-[var(--muted,#6d7075)]')}>{t === 'plans' ? 'Plans' : 'Spending'}</button>)}
           </div>}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-5 py-5 text-[var(--ink,#16171a)]">
-          {view.at === 'home' && tab === 'spending' && <SpendingMonth entries={spending} budgets={budgets} people={people} bills={bills} tenantId={tenantId} toast={toast} onAdd={() => setView({ at: 'spend' })} onEdit={(id) => setView({ at: 'spend', id })} onBudgets={() => setView({ at: 'budgets' })} />}
+          {view.at === 'home' && tab === 'spending' && <SpendingMonth entries={spending} budgets={budgets} people={people} bills={bills} tenantId={tenantId} toast={toast} onAdd={() => setView({ at: 'spend' })} onEdit={(id) => setView({ at: 'spend', id })} onBudgets={() => setView({ at: 'budgets' })} onHousehold={ownsBusiness ? () => setView({ at: 'household' }) : undefined} />}
           {view.at === 'spend' && <SpendForm key={view.id || 'new'} entry={editing} entries={spending} budgets={budgets} people={people} meName={meName} tenantId={tenantId} canBooks={canBooks} start={view.id ? undefined : start?.spend} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
+          {view.at === 'household' && <HouseholdEditor bills={bills} tenantId={tenantId} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
           {view.at === 'budgets' && <BudgetEditor budgets={budgets} tenantId={tenantId} onDone={() => { setTab('spending'); home(); }} toast={toast} />}
           {view.at === 'home' && tab === 'plans' && <Home people={people} calendars={calendars} meName={meName} settings={settings} notes={noteDocs || []} onPerson={(id) => setView({ at: 'person', id })} onAddPerson={() => setView({ at: 'person' })} onCalendar={(id) => setView({ at: 'calendar', id })} onAdd={() => setView({ at: 'add' })} tenantId={tenantId} toast={toast} />}
           {view.at === 'person' && <PersonForm key={view.id || 'new'} person={people.find((p) => p.id === view.id)} calendars={calendars} tenantId={tenantId} onDone={() => setView({ at: 'home' })} toast={toast} />}

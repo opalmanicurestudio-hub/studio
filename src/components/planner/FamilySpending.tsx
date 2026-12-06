@@ -5,6 +5,8 @@
 //                   headed, other spending, and what was added lately
 //   SpendForm       how much, what for, who for, a note and the day; "This was for the business" sends it to Books instead
 //   BudgetEditor    a monthly amount for each category that matters, and whether budgets buzz
+//   HouseholdEditor the household bills themselves (the account owner's): name, amount, how often, the day due. One list
+//                   with Pricing foundation, so the hourly floor follows (lib/household-bills)
 // Kept under the person's own account (lib/life-spend), never the business's: only they see it.
 import React, { useMemo, useState } from 'react';
 import { format, parseISO } from 'date-fns';
@@ -12,7 +14,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Initial, fieldCls, Label, Section, Card, Note, Switch, Chip, MainButton, QuietButton, callLife } from '@/components/planner/family-kit';
 import { monthSummary, money, centsOf, levelOf, monthOf, EVERYONE, ME, type Budgets, type SpendEntry, type LifePerson, type SpendCategory } from '@/lib/life';
-import { monthlyEquivalent } from '@/lib/bills-recurrence';
+import { monthlyEquivalent, normalizeCadence, type BillCadence } from '@/lib/bills-recurrence';
 import type { LifeBill } from '@/lib/life-bills';
 
 const localToday = () => format(new Date(), 'yyyy-MM-dd');
@@ -75,10 +77,11 @@ function HouseholdBills({ bills, tenantId, toast }: { bills: LifeBill[]; tenantI
   );
 }
 
-export function SpendingMonth({ entries, budgets, people, bills = [], tenantId, toast, onAdd, onEdit, onBudgets }: {
+export function SpendingMonth({ entries, budgets, people, bills = [], tenantId, toast, onAdd, onEdit, onBudgets, onHousehold }: {
   entries: SpendEntry[]; budgets: Budgets; people: LifePerson[];
   /** The person's household bills (users/{uid}/lifeBills). */ bills?: LifeBill[]; tenantId?: string | null; toast?: any;
   onAdd: () => void; onEdit: (id: string) => void; onBudgets: () => void;
+  /** For the account owner: change the household bills themselves. */ onHousehold?: () => void;
 }) {
   const today = localToday();
   const sum = useMemo(() => monthSummary(entries, budgets, today), [entries, budgets, today]);
@@ -109,6 +112,7 @@ export function SpendingMonth({ entries, budgets, people, bills = [], tenantId, 
         </div>
       )}
       {bills.length > 0 && <Section title="Household bills"><HouseholdBills bills={bills} tenantId={tenantId} toast={toast} /></Section>}
+      {onHousehold && <button type="button" onClick={onHousehold} className="inline-flex min-h-11 items-center rounded-full bg-[var(--soft,#f5f5f7)] px-4 text-[14.5px] font-semibold">{bills.length ? 'Change household bills' : 'Add household bills'}</button>}
       {withBudget.length > 0 ? <Card>{withBudget.map((r) => <Bar key={r.category.id} row={r} />)}</Card>
         : <Note>Set a budget for what matters, like eating out or groceries, and each one gets a bar that shows where the month is headed.</Note>}
       {without.length > 0 && <Section title="Without a budget">
@@ -248,6 +252,71 @@ export function BudgetEditor({ budgets, tenantId, onDone, toast }: { budgets: Bu
       </div>
       <p className="text-[13px] text-[var(--muted,#6d7075)]">Leave a budget empty for none. Each month starts fresh on the 1st.</p>
       <MainButton disabled={!!bad} busy={busy} onClick={save}>Save budgets</MainButton>
+    </div>
+  );
+}
+
+// ── Household bills, changed here ────────────────────────────────────────────────────────────────────────────────────
+const OFTEN: { value: BillCadence; label: string }[] = [
+  { value: 'weekly', label: 'Every week' }, { value: 'bi-weekly', label: 'Every 2 weeks' }, { value: 'monthly', label: 'Every month' },
+  { value: 'quarterly', label: 'Every 3 months' }, { value: 'annual', label: 'Every year' },
+];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const nth = (d: number) => `${d}${d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th'}`;
+type HRow = { key: string; fromBill: string | null; name: string; amount: string; cadence: BillCadence; dueDay: number };
+
+export function HouseholdEditor({ bills, tenantId, onDone, toast }: { bills: LifeBill[]; tenantId: string | null | undefined; onDone: () => void; toast: any }) {
+  // (This business's household bills; any from another business you own stay with that one.)
+  const mine = bills.filter((b) => !b.tenantId || b.tenantId === tenantId);
+  const others = bills.length - mine.length;
+  const [rows, setRows] = useState<HRow[]>(() => [...mine].sort((a, b) => a.name.localeCompare(b.name)).map((b) => ({ key: b.id, fromBill: b.fromBill || null, name: b.name,
+    amount: String(Number(b.amount) || ''), cadence: normalizeCadence(b.cadence), dueDay: Number.isFinite(Number(b.dueDay)) ? Number(b.dueDay) : 1 })));
+  const [busy, setBusy] = useState(false);
+  const set = (i: number, patch: Partial<HRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const bad = rows.find((r) => !r.name.trim() || centsOf(r.amount) == null);
+  const monthly = rows.reduce((n, r) => n + monthlyEquivalent({ amount: (centsOf(r.amount) || 0) / 100, cadence: r.cadence }), 0);
+  const save = async () => {
+    setBusy(true);
+    const r = await callLife({ tenantId, action: 'household.save', bills: rows.map((x) => ({ fromBill: x.fromBill, name: x.name.trim(), amount: (centsOf(x.amount) || 0) / 100, cadence: x.cadence, dueDay: x.dueDay })) });
+    setBusy(false);
+    if (!r?.ok) { toast({ variant: 'destructive', title: 'Not saved', description: r?.error || 'Nothing changed. Try again.' }); return; }
+    toast({ title: 'Household bills saved', description: r.tmhr ? `Your hourly floor is now $${Number(r.tmhr).toFixed(2)}.` : undefined }); onDone();
+  };
+  return (
+    <div className="space-y-6">
+      {rows.length === 0 && <Note>Add the bills home pays, like the mortgage or rent, utilities, phone and insurance. They count toward what home needs each month, and your hourly floor follows.</Note>}
+      {rows.map((r, i) => {
+        const weekly = r.cadence === 'weekly' || r.cadence === 'bi-weekly';
+        return (
+          <Card key={r.key}>
+            <div className="space-y-3 py-3">
+              <div className="flex items-center gap-2">
+                <input value={r.name} onChange={(e) => set(i, { name: e.target.value.slice(0, 80) })} placeholder="What it is, like Electric" aria-label="What the bill is" className={fieldCls} />
+                <button type="button" aria-label={`Remove ${r.name || 'this bill'}`} onClick={() => setRows(rows.filter((_, j) => j !== i))} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--muted,#6d7075)]"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+              </div>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[15px] text-[var(--muted,#6d7075)]">$</span>
+                <input inputMode="decimal" value={r.amount} onChange={(e) => set(i, { amount: e.target.value.replace(/[^\d.]/g, '').slice(0, 10) })} placeholder="0.00" aria-label={`How much ${r.name || 'it'} is`} className={cn(fieldCls, 'pl-7')} />
+              </div>
+              <div role="radiogroup" aria-label="How often" className="flex flex-wrap gap-2">
+                {OFTEN.map((o) => <Chip key={o.value} on={r.cadence === o.value} onClick={() => set(i, { cadence: o.value, dueDay: (o.value === 'weekly' || o.value === 'bi-weekly') === weekly ? r.dueDay : 1 })}>{o.label}</Chip>)}
+                {!OFTEN.some((o) => o.value === r.cadence) && <Chip on onClick={() => {}}>Every day</Chip>}
+              </div>
+              {r.cadence !== 'daily' && <label className="flex items-center justify-between gap-3 text-[14.5px]"><span className="text-[var(--muted,#6d7075)]">Due on</span>
+                <select value={r.dueDay} onChange={(e) => set(i, { dueDay: Number(e.target.value) })} className={cn(fieldCls, 'w-auto min-w-[150px]')}>
+                  {weekly ? WEEKDAYS.map((d, k) => <option key={d} value={k}>{d}</option>) : Array.from({ length: 31 }, (_, k) => k + 1).map((d) => <option key={d} value={d}>The {nth(d)}</option>)}
+                </select></label>}
+            </div>
+          </Card>
+        );
+      })}
+      <button type="button" onClick={() => setRows([...rows, { key: `new-${rows.length}-${Date.now()}`, fromBill: null, name: '', amount: '', cadence: 'monthly', dueDay: 1 }])}
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--soft,#f5f5f7)] px-4 text-[14.5px] font-semibold"><Plus className="h-4 w-4" aria-hidden="true" />Add a bill</button>
+      {rows.length > 0 && <p className="text-[14px] text-[var(--muted,#6d7075)]">{money(Math.round(monthly * 100))} a month, with each bill at its monthly amount.</p>}
+      {others > 0 && <p className="text-[13px] text-[var(--muted,#6d7075)]">{others === 1 ? 'One bill comes' : `${others} bills come`} from another business you own. Change {others === 1 ? 'it' : 'them'} there.</p>}
+      {bad && <p className={cn('text-[13px]', AMBER)}>{!bad.name.trim() ? 'Give each bill a name.' : `Check how much ${bad.name} is.`}</p>}
+      <p className="text-[13px] text-[var(--muted,#6d7075)]">One list with Pricing foundation: what home needs, and your hourly floor, follow it. Only you see these.</p>
+      <MainButton disabled={!!bad} busy={busy} onClick={save}>Save household bills</MainButton>
     </div>
   );
 }
