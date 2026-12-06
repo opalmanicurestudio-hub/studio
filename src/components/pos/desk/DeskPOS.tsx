@@ -82,6 +82,7 @@ import { opsStatus, paymentOutstanding } from '@/lib/appointment-ops';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
+import { byRank } from '@/lib/turns';
 
 type Stage = 'arriving' | 'waiting' | 'service' | 'ready' | 'done';
 type View = 'day' | 'timeline' | 'lanes' | 'stations' | 'mix';
@@ -503,10 +504,13 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
 
 
   // ── The Day view ───────────────────────────────────────────────────────
-  // Walk-in turns, the same rule the engine's "assign next" uses: the business's
-  // order (ordered list) or whoever has gone longest without a walk-in (fair play).
+  // Walk-in turns, the same rule the engine's "assign next" uses: with turns on (lib/turns), whoever's next by the
+  // day's turns; else the business's order (ordered list) or whoever has gone longest without a walk-in (fair play).
   const lastServed = (s: any) => toDate(s.lastWalkInCompletedAt || s.lastServedTimestamp)?.getTime() || 0;
-  const rotation = staffList.filter((s) => s.acceptingWalkIns !== false).sort((a, b) => (e.assignmentMode === 'fair_play' ? lastServed(a) - lastServed(b) : (a.turnOrder || 999) - (b.turnOrder || 999)));
+  // (By turns, only people working now are in line: someone off today never comes up as next.)
+  const rotation = staffList.filter((s) => s.acceptingWalkIns !== false && (!e.turnStanding || e.turnStanding[String(s.id)]?.working === true)).sort((a, b) => (e.turnStanding
+    ? byRank(e.turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''))
+    : e.assignmentMode === 'fair_play' ? lastServed(a) - lastServed(b) : (a.turnOrder || 999) - (b.turnOrder || 999)));
   const turnOf = (sid: string) => rotation.findIndex((s) => s.id === sid) + 1;
   const busyNow = (sid: string) => active.some((g) => g.staffId === sid && g.stage === 'service');
   const walkQueue = active.filter((g) => g.kind === 'walkin' && g.stage === 'waiting');
@@ -628,7 +632,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
             {sug ? (sug.when ? `Next free: ${first(sug.staff.name)}, about ${format(sug.when, 'h:mm')}` : `Next in turn: ${first(sug.staff.name)}, free now`) : 'No one on the floor is taking walk-ins'}</p>
           {sug && <Btn big className="w-full" onClick={() => assign(g, sug.staff.id)}>Assign to {first(sug.staff.name)}</Btn>}
           <div className="flex flex-wrap gap-1.5">{staffList.filter((s) => !sug || s.id !== sug.staff.id).map((s) => (
-            <Btn key={s.id} quiet onClick={() => assign(g, s.id)}>{first(s.name)}{turnOf(s.id) ? ` · turn ${turnOf(s.id)}` : ''}{busyNow(s.id) ? ' · busy' : ''}</Btn>))}</div>
+            <Btn key={s.id} quiet onClick={() => assign(g, s.id)}>{first(s.name)}{turnOf(s.id) ? `, ${turnOf(s.id) === 1 ? 'first in line' : `number ${turnOf(s.id)} in line`}` : ''}{busyNow(s.id) ? ', busy' : ''}</Btn>))}</div>
         </section>}
         {act && <Btn big className="w-full" onClick={act.run}><Icon name={act.icon} size={18} />{act.label}</Btn>}
         {g.appt?.id && <button type="button" onClick={() => open(g)} className="d-row flex w-full items-center justify-between rounded-2xl px-4 py-3 text-[14px] font-medium" style={{ border: '1px solid var(--line)' }}>Open the full visit ticket<Icon name="chevron" size={16} /></button>}

@@ -9,6 +9,7 @@ import { useTenant } from '@/context/TenantContext';
 import { useToast } from '@/hooks/use-toast';
 import { SettingsStyle } from '@/components/settings/settings-style';
 import { TurnSheet, CellDetail, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
+import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
 import { DEFAULT_TURN_RULES, turnWords, type TurnBand, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
 const muted = { color: 'var(--muted)' } as React.CSSProperties;
@@ -40,7 +41,7 @@ function RulesForm({ start, busy, onSave }: { start: TurnRules; busy: boolean; o
   return (
     <div className="flex flex-col gap-4">
       <label className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl px-4" style={{ border: '1px solid var(--line)' }}>
-        <span><span className="block text-[15px] font-semibold">Keep turns</span><span className="block text-[13px]" style={muted}>The day’s sheet and who’s next, from every visit</span></span>
+        <span><span className="block text-[15px] font-semibold">Keep turns</span><span className="block text-[13px]" style={muted}>The day’s sheet from every visit, and anyone available goes to whoever’s next: online, walk-ins and the desk</span></span>
         <input type="checkbox" checked={r.on} onChange={(e) => setR({ ...r, on: e.target.checked })} className="h-6 w-6" />
       </label>
       <div className="flex flex-col gap-2"><p className="text-[13px] font-semibold" style={muted}>How turns are counted</p>
@@ -95,6 +96,7 @@ export default function TurnsPage() {
   const [day, setDay] = React.useState('');
   const [d, setD] = React.useState<TurnDay | null>(null); const [err, setErr] = React.useState('');
   const [cell, setCell] = React.useState<{ row: TurnRow; c: TurnCell } | null>(null); const [row, setRow] = React.useState<TurnRow | null>(null);
+  const [printJob, setPrintJob] = React.useState<TurnPrintJob | null>(null);
   const [rules, setRules] = React.useState(false); const [busy, setBusy] = React.useState(false);
   const call = React.useCallback(async (body: any) => {
     const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
@@ -122,13 +124,14 @@ export default function TurnsPage() {
         {err && !d && <p role="alert" className="rounded-2xl px-4 py-4 text-[14px]" style={{ background: 'var(--warn-bg)', color: 'var(--warn)' }}>{err}</p>}
         {!d && !err && <p className="text-[14px]" style={muted}>Opening the turn sheet…</p>}
         {d && !d.rules.on && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3" style={soft}>
-          <span className="min-w-0 flex-1 text-[14px]">Turns are off. Turn them on to keep the day’s sheet and see who’s next, from every visit however it was booked.</span>
+          <span className="min-w-0 flex-1 text-[14px]">Turns are off. Turn them on to keep the day’s sheet from every visit, and to send each client who didn’t ask for anyone to whoever’s next: booked online, walking in or at the desk.</span>
           {canManage && <button type="button" onClick={() => setRules(true)} className={btn} style={solid}>Set up turns</button>}
         </div>}
-        {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} />}
+        {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} onPrint={() => setPrintJob({ kind: 'day' })} />}
       </div>
-      {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} /></Sheet>}
+      {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} onPrint={() => setPrintJob({ kind: 'turn', row: cell.row, cell: cell.c })} /></Sheet>}
       {row && d && <Sheet label={row.name} onClose={() => setRow(null)}><RowDetail row={row} canManage={canManage && d.day <= d.today} busy={busy} onAdjust={(dl, rs) => void adjust(dl, rs)} /></Sheet>}
+      <TurnPrint job={printJob} d={d} business={String(selectedTenant?.name || selectedTenant?.businessName || 'Turns')} />
       {rules && d && <Sheet label="Turn rules" onClose={() => setRules(false)}><RulesForm start={d.rules.on ? d.rules : { ...(d.rules || DEFAULT_TURN_RULES), on: true }} busy={busy} onSave={(r) => void saveRules(r)} /></Sheet>}
     </div>);
 }

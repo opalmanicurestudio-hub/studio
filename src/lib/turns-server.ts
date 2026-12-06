@@ -12,7 +12,7 @@ import { moduleEnabled } from '@/lib/modules';
 import { onTeam } from '@/lib/team-member';
 import { punchState } from '@/lib/punch';
 import { findShift, hasApprovedDayOff, overnightTail, parseClock, resolveDayHours, rosterPublished } from '@/lib/availability';
-import { cellsOf, cleanAdjustment, cleanBands, nextUp, rulesOf, sheetOf, type TurnAdjustment, type TurnCell, type TurnRules } from '@/lib/turns';
+import { cellsOf, cleanAdjustment, cleanBands, nextUp, ranksOf, rulesOf, sheetOf, standingOf, type TurnAdjustment, type TurnCell, type TurnRules, type TurnStanding } from '@/lib/turns';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
 export type TurnViewer = { staffId: string; name: string; role: string; isManager: boolean; caps?: string[] };
@@ -64,14 +64,11 @@ export function workingOn(team: any[], logs: any[], tenant: any, day: string, to
   });
 }
 
-/** The day's sheet: each person's turns, who's next, and the rules it went by. */
-export async function readTurnDay(db: any, tenantId: string, day: unknown, viewer: TurnViewer, now = new Date()) {
-  if (!seesTurns(viewer)) return { ok: false as const, error: 'The turn sheet is for managers and the front desk.' };
-  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false as const, error: 'That business isn’t here.' };
-  if (!moduleEnabled(tenant, 'kiosk')) return { ok: false as const, error: OFF };
+/** The day as turns, for any caller on the server (no viewer, nothing hidden): the sheet, who's working and who's next. */
+export async function computeTurnDay(db: any, tenantId: string, tenant: any, day: string, now = new Date()) {
   const zone = tenantTimeZone(tenant); const today = ymdIn(now, zone);
   const d = DAY.test(String(day || '')) ? String(day) : today;
-  const range = dayRange(d, zone); if (!range) return { ok: false as const, error: 'Which day?' };
+  const range = dayRange(d, zone); if (!range) return null;
   const rules = rulesOf(tenant.turns);
   const safe = (p: Promise<any>) => p.catch(() => ({ docs: [] }));
   const [staffSnap, aptSnap, svcSnap, logSnap, adjSnap, shiftSnap, offSnap, profSnap, walkSnap] = await Promise.all([
@@ -105,11 +102,42 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
   const onSheet = team.filter((s: any) => working.some((w) => w.id === s.id) || cells.some((c) => c.staffId === s.id));
   const adjustments: TurnAdjustment[] = (Array.isArray(adjSnap.data()?.adjustments) ? adjSnap.data().adjustments : []).filter((x: any) => x && x.staffId);
   const rows = sheetOf(onSheet.map((s: any) => ({ id: s.id, name: String(s.name || 'Team member') })), cells, adjustments, now.toISOString());
+  return { d, today, zone, rules, rows, working, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in') };
+}
+
+/** Where each person stands in turns on a day, so a booking for anyone goes to whoever's next (lib/turns byTurns).
+ *  Null when turns are off, Front desk & walk-ins is off, or it can't be worked out (the booking then goes by the
+ *  usual rotation rather than failing). */
+export async function turnStanding(db: any, tenantId: string, tenant: any, day: string, now = new Date()): Promise<TurnStanding | null> {
+  if (!tenant || !rulesOf(tenant.turns).on || !moduleEnabled(tenant, 'kiosk')) return null;
+  try { const t = await computeTurnDay(db, tenantId, tenant, day, now); return t ? standingOf(t.rows, t.working) : null; }
+  catch { return null; }
+}
+
+/** The day's sheet: each person's turns, who's next, and the rules it went by. */
+export async function readTurnDay(db: any, tenantId: string, day: unknown, viewer: TurnViewer, now = new Date()) {
+  if (!seesTurns(viewer)) return { ok: false as const, error: 'The turn sheet is for managers and the front desk.' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false as const, error: 'That business isn’t here.' };
+  if (!moduleEnabled(tenant, 'kiosk')) return { ok: false as const, error: OFF };
+  const t = await computeTurnDay(db, tenantId, tenant, String(day || ''), now); if (!t) return { ok: false as const, error: 'Which day?' };
   const money = seesMoney(viewer);
   // (Without money: the turns, never the tickets, nor the dollar amounts the rules count by.)
-  const shown = money ? rows : rows.map((r) => ({ ...r, services: 0, askedFor: 0, cells: r.cells.map((c) => ({ ...c, ticket: 0 })) }));
-  return { ok: true as const, day: d, today, zone, rules: money ? rules : { ...rules, bands: [], dollarPerTurn: 0 }, money, canManage: viewer.isManager,
-    timeClock: logs.some((l: any) => l.type === 'clock_in'), rows: shown, next: d === today ? nextUp(rows, working) : [], working: working.map((w) => w.id) };
+  const shown = money ? t.rows : t.rows.map((r) => ({ ...r, services: 0, askedFor: 0, cells: r.cells.map((c) => ({ ...c, ticket: 0 })) }));
+  return { ok: true as const, day: t.d, today: t.today, zone: t.zone, rules: money ? t.rules : { ...t.rules, bands: [], dollarPerTurn: 0 }, money, canManage: viewer.isManager,
+    timeClock: t.timeClock, rows: shown, next: t.next, working: t.working.map((w) => w.id) };
+}
+
+/** Today's line for the desk and the staff board (suggestions and assign-next go by it while turns are on): each
+ *  person's place, turns and whether they're working; no tickets, no times. The team only, never a renter; off, it
+ *  says so and the screen keeps its own order. */
+export async function readTurnStanding(db: any, tenantId: string, viewer: TurnViewer, now = new Date()) {
+  const me: any = viewer.staffId ? (await db.doc(`tenants/${tenantId}/staff/${viewer.staffId}`).get()).data() : null;
+  if (String(viewer.role || '').toLowerCase() === 'renter' || me?.isRenter === true || me?.role === 'renter' || me?.employmentType === 'renter') return { ok: false as const, error: 'Turns are for the business’s own team.' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false as const, error: 'That business isn’t here.' };
+  if (!rulesOf(tenant.turns).on || !moduleEnabled(tenant, 'kiosk')) return { ok: true as const, on: false, ranks: {} };
+  const t = await computeTurnDay(db, tenantId, tenant, ymdIn(now, tenantTimeZone(tenant)), now).catch(() => null);
+  if (!t) return { ok: true as const, on: false, ranks: {} };
+  return { ok: true as const, on: true, ranks: ranksOf(standingOf(t.rows, t.working), t.working.map((w) => w.id)) };
 }
 
 /** The rules, saved (managers): turned on or off, how turns are counted, and how a client who asked for someone counts. */

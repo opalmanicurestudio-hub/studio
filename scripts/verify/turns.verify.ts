@@ -178,6 +178,74 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && after.rows.find((r: any) => r.staffId === 'kim').adjustments.length === 1 && (await db.collection('tenants/t1/auditLogs').get()).docs.some((d: any) => d.data().action === 'turns.adjust'), after.rows.find((r: any) => r.staffId === 'kim'));
   check('the change is server only: never a document a screen can write', /match \/private\/\{docId\}/.test(src('firestore.rules')));
 
+  console.log('Every booking goes to whoever’s next');
+  const st = T.standingOf([{ staffId: 'a', turns: 2, lastAt: at(10) } as any, { staffId: 'b', turns: 1, lastAt: at(11) } as any, { staffId: 'c', turns: 1, lastAt: null } as any],
+    [{ id: 'a', since: at(9) }, { id: 'b', since: at(9, 30) }, { id: 'c', since: null }, { id: 'd', since: at(9, 45) }]);
+  const order = ['a', 'b', 'c', 'd', 'e'].sort((x, y) => T.byTurns(st, x, y));
+  check('the order every booking uses: fewest turns, then never given one or given one longest ago, then clocked in first; someone not on the sheet has none yet',
+    order.join() === 'd,e,c,b,a' && T.byTurns(null, 'a', 'b') === 0 && st.d.turns === 0, order);
+  const A = await import('../../src/lib/availability');
+  const week = Object.fromEntries(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].map((x) => [x, { enabled: true, start: '09:00 AM', end: '07:00 PM' }]));
+  const pool = [{ id: 'kim', name: 'Kim', role: 'staff', availability: { week } }, { id: 'linh', name: 'Linh', role: 'staff', availability: { week }, lastBookingAssignedAt: '2026-12-01T10:00:00.000Z' }];
+  const eng = { services: [{ id: 'gel', name: 'Gel', duration: 60, price: 65 }], staff: pool, appointments: [], scheduleProfiles: [], tenant: {}, now: new Date(2026, 11, 1, 8, 0), ignoreHeuristics: true, includeUnavailable: false, staffId: 'any', date: '2026-12-10', serviceId: 'gel', time: '11:00' } as any;
+  const rot = A.verifyBookable(eng) as any; const byT = A.verifyBookable({ ...eng, turns: { kim: { turns: 2, lastAt: at(10), since: null }, linh: { turns: 0.5, lastAt: at(9), since: null } } }) as any;
+  check('anyone available: with turns on, whoever’s next among those free (Linh, fewer turns); without, the usual rotation (Kim, never assigned)', rot.ok && rot.staffId === 'kim' && byT.ok && byT.staffId === 'linh', { rot, byT });
+  await db.doc('tenants/t1').set({ turns: { on: true } }, { merge: true });
+  const tn: any = await db.doc('tenants/t1').get().then((x: any) => x.data());
+  const stand = await S.turnStanding(db, 't1', tn, '2026-12-12', new Date(at(12, 20)));
+  const off1 = await S.turnStanding(db, 't1', { ...tn, turns: { on: false } }, '2026-12-12', new Date(at(12, 20)));
+  const off2 = await S.turnStanding(db, 't1', { ...tn, modules: { kiosk: false } }, '2026-12-12', new Date(at(12, 20)));
+  check('the day’s standing for any booking: each person’s turns; none while turns or Front desk & walk-ins are off', !!stand && stand.linh.turns > 0 && stand.kim.turns > 0 && 'vy' in stand && off1 === null && off2 === null, stand);
+  who = { ok: true, actor: { staffId: 'vy', name: 'Vy', role: 'staff', isManager: false, caps: [] } };
+  const deskStand = await call({ action: 'standing' });
+  who = { ok: true, actor: { staffId: 'own', name: 'Rae Morgan', role: 'owner', isManager: true, isOwner: true, portal: false } };
+  await db.doc('tenants/t1/staff/ren2').set({ name: 'Renter Rae', role: 'staff', isRenter: true });
+  who = { ok: true, actor: { staffId: 'ren2', name: 'Renter Rae', role: 'staff', isManager: false, caps: [] } };
+  const renterStand = await call({ action: 'standing' });
+  who = { ok: true, actor: { staffId: 'own', name: 'Rae Morgan', role: 'owner', isManager: true, isOwner: true, portal: false } };
+  const onDay: any = await S.readTurnStanding(db, 't1', { staffId: 'vy', name: 'Vy', role: 'staff', isManager: false, caps: [] }, new Date(at(12, 20)));
+  const body = JSON.stringify(onDay);
+  check('the desk and the staff board get today’s line: each person’s place, turns and whether they’re working; never a ticket or a time, never for a renter',
+    deskStand.status === 200 && deskStand.body.ok && deskStand.body.on === true && onDay.ok && typeof onDay.ranks?.linh?.rank === 'number' && typeof onDay.ranks?.linh?.working === 'boolean'
+    && !/ticket|services|lastAt|since|20\d\d-/.test(body) && !renterStand.body.ok, { body, renter: renterStand.body });
+  const rk = T.ranksOf(st, ['a', 'b', 'd']);
+  check('a place in line from the standing; anyone not in it goes after everyone who is', rk.d.rank === 0 && rk.a.rank === 3 && rk.d.working && !rk.c.working
+    && ['zz', 'a', 'd'].sort((x, y) => T.byRank(rk, x, y)).join() === 'd,a,zz' && T.byRank(null, 'a', 'b') === 0, rk);
+  const sheet0 = src('src/components/turns/TurnSheet.tsx');
+  const bookR = src('src/app/api/appointments/book/route.ts'); const pub = src('src/app/api/booking/public-data/route.ts'); const walkR = src('src/app/api/walkins/route.ts');
+  check('online, the client portal, groups and the team’s sheet: anyone available is picked by turns on the server; the booking page’s pick too',
+    /const dayTurns = requestedStaffId === 'any' \? await turnStanding\(db, tenantId, tenant, dateStr\) : null;/.test(bookR) && /turns: dayTurns,/.test(bookR)
+    && bookR.indexOf('const dayTurns') < bookR.indexOf('db.runTransaction(') && /const tn = byTurns\(input\.turns, String\(a\.staff\.id\), String\(b\.staff\.id\)\);/.test(src('src/lib/availability.ts'))
+    && /staffId: 'any', turns: provider \? null : await pickTurns\(db, tenantId, t, date\)/.test(pub) && /Date\.now\(\) - c\.at < 20000/.test(pub));
+  check('walk-ins: the kiosk and the desk’s line hand guests to whoever’s next by turns', /byTurns\(standing, String\(a\.id\), String\(b\.id\)\) \|\| turnKey\(a\) - turnKey\(b\)/.test(walkR)
+    && (walkR.match(/rotate\(providers, rows, busyIds, await todayStanding\(db, tenantId, tenant\)\)/g) || []).length === 2);
+  const eng2 = src('src/components/pos/usePosEngine.tsx');
+  check('the desk: assign-next, its suggestions and the team list go by turns while they’re on; the staff board’s line too',
+    (eng2.match(/if \(turnStanding\) return byRank\(turnStanding, String\(a\.id\), String\(b\.id\)\)/g) || []).length === 2 && /noteTurnGiven\(staffId\);/.test(eng2)
+    && /e\.turnStanding\[String\(s\.id\)\]\?\.working === true/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /e\.turnStanding\s+\? byRank\(e\.turnStanding/.test(src('src/components/pos/desk/DeskPOS.tsx'))
+    && /turnStanding \? byRank\(turnStanding/.test(src('src/components/pos/TeamStatus.tsx'))
+    && /const tn = byRank\(standing, String\(a\.id\), String\(b\.id\)\); if \(tn\) return tn;/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx'))
+    && /visibilityState === 'hidden'\) return;/.test(src('src/components/turns/useTurnStanding.ts'))
+    && /turnStanding=\{__engine\.turnStanding\}/.test(src('src/app/(app)/pos/page.tsx')));
+  check('the team’s sheet: "Next in turns", who that is right now, and asked-for or given in every booking mode',
+    /turnsOn \? 'Next in turns' : 'Anyone available'/.test(src('src/components/pos/desk/StaffBookSheet.tsx')) && /Right now that’s/.test(src('src/components/pos/desk/StaffBookSheet.tsx'))
+    && /\{turnsOn && !solo && staffId !== 'any' && /.test(src('src/components/pos/desk/StaffBookSheet.tsx')) && /standing\[String\(m\.id\)\]\?\.working === true/.test(src('src/components/pos/desk/StaffBookSheet.tsx')));
+  const tp = src('src/components/turns/TurnPrint.tsx');
+  check('printing: a tapped turn prints its ticket, the sheet prints the day; only the printout shows on paper; dollars only for who sees money',
+    /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /setPrintJob\(\{ kind: 'turn', row: cell\.row, cell: cell\.c \}\)/.test(src('src/app/(app)/turns/page.tsx'))
+    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <th/.test(tp) && /width:72mm/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
+  check('groups, the waitlist, a recovered request, follow-ups and rebooking say whether the client asked for that person',
+    /askedFor: \(restDetails as any\)\.askedFor === true, startTime/.test(src('src/app/(booking)/book/[tenantId]/page.tsx')) && /askedFor: p\.askedFor === true/.test(src('src/app/api/appointments/book-group/route.ts'))
+    && (src('src/lib/waitlist-server.ts').match(/askedFor: (i === 0 && )?askedOn\(/g) || []).length === 4
+    && /askedFor: !!br\.askedForStaffId/.test(src('src/app/api/appointments/recover-request/route.ts'))
+    && /askedFor: !!staffId && staffId !== 'any' && String\(staffId\) === String\(visit\.staffId/.test(src('src/components/pos/desk/DeskFollowUp.tsx'))
+    && /askedFor: staffId !== 'any' && !!rb\.staffId && staffId === String\(rb\.staffId\)/.test(src('src/lib/rebook-actions.ts')));
+  check('calls: a caller who names no one is offered whoever’s next; a named provider, or one asked for on a reschedule, is kept as asked',
+    /const standing = provider \? null : await turnStanding\(db, tenantId, ctx\.tenant, date\);/.test(src('src/lib/voice/server-availability.ts')) && /askedFor: !!provider,/.test(src('src/lib/voice/server-availability.ts'))
+    && /askedForStaffId: input\.askedFor === true \? staffMember\.id : null/.test(src('src/app/api/voice/create-booking/route.ts'))
+    && /String\(body\.providerId\) === String\(staffMember\.id\) \? \{ askedForStaffId/.test(src('src/app/api/voice/execute-reschedule/route.ts'))
+    && /String\(body\.requestedProviderId\) === String\(staffMember\.id\) \? \{ askedForStaffId/.test(src('src/app/api/voice/log-call-intent/route.ts')));
+
   console.log('Screens');
   const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
   check('Turns go with Front desk and walk-ins, for a business that takes bookings: opened from the desk’s Tools and found by the search', /kiosk: \{ label: 'Front desk & walk-ins', pages: \['\/walk-in', '\/lobby', '\/turns'\]/.test(src('src/lib/modules.ts'))

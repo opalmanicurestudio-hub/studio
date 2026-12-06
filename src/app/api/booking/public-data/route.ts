@@ -35,6 +35,17 @@ import { limitPublic, visitorIp } from '@/lib/rate-limit';
 import { publicEvent, listedEvent, listedTicketPrice, eventCapacity, eventToday } from '@/lib/studio-page';
 import { heldPlaces } from '@/lib/event-tickets';
 import { resolveOffers, offerAllows } from '@/lib/renter-offers';
+import { turnStanding } from '@/lib/turns-server';
+
+// Turns for the page's "anyone" pick (lib/turns), kept 20 seconds per business and day: a client tapping through
+// times doesn't make the server work out the whole day on every tap. The booking itself works it out fresh.
+const PICK_TURNS = new Map<string, { at: number; v: any }>();
+async function pickTurns(db: any, tenantId: string, t: any, date: string) {
+  const k = `${tenantId}|${date}`; const c = PICK_TURNS.get(k); if (c && Date.now() - c.at < 20000) return c.v;
+  const v = await turnStanding(db, tenantId, t, date); PICK_TURNS.set(k, { at: Date.now(), v });
+  if (PICK_TURNS.size > 500) { const first = PICK_TURNS.keys().next().value; if (first !== undefined) PICK_TURNS.delete(first); }
+  return v;
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -234,7 +245,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, days: out }, { headers: { 'Cache-Control': 'no-store' } });
       }
       if (b.action === 'pick') {
-        const pick: any = pickStaffForSlot({ ...input, time: String(b.time || ''), staffId: 'any' });
+        // Turns (lib/turns): with them on, whoever's next that day among those free takes it.
+        const pick: any = pickStaffForSlot({ ...input, time: String(b.time || ''), staffId: 'any', turns: provider ? null : await pickTurns(db, tenantId, t, date) });
         return NextResponse.json(pick?.ok ? { ok: true, staffId: pick.staffId || pick.staff?.id || null } : { ok: false, error: pick?.error || 'No professionals are available for this time. Please pick another.' }, { headers: { 'Cache-Control': 'no-store' } });
       }
       const r = computeAvailability(input);

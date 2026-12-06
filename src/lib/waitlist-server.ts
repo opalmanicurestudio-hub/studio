@@ -40,6 +40,9 @@ async function deps(d: Deps = {}) {
   const openTimes = d.openTimes || (await import('@/lib/rebook')).openTimesOn as any;
   return { send, book, engine, openTimes };
 }
+/** Turns (lib/turns): the client asked for this person by name only when their waitlist entry named them (a move-up
+ *  keeps the visit it moves, and what it was). */
+const askedOn = (entry: any, staffId: any) => entry?.kind !== 'sooner' && !!entry?.staffId && entry.staffId !== 'any' && String(entry.staffId) === String(staffId || '');
 async function zoneOf(tenant: any) { const { tenantTimeZone } = await import('@/lib/tenant-time'); return tenantTimeZone(tenant); }
 async function wall(startMs: number, tz: string) { const { wallParts } = await import('@/lib/tenant-time'); const p = wallParts(new Date(startMs), tz);
   const date = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; return { date, hour: p.hour, weekday: new Date(`${date}T12:00:00Z`).getUTCDay() }; }
@@ -313,7 +316,7 @@ async function partyTake(db: any, t: string, op0: any, token: string, guests: st
   const groupId = `grp_${now.toString(36)}${randomBytes(3).toString('hex')}`;
   for (let i = 0; i < opsAll.length; i++) { const o = opsAll[i]; const g = String(guests[i - 1] || '').trim().slice(0, 80);
     const client = i === 0 ? (entry.clientId ? { id: entry.clientId } : { name: entry.name || P.name, phone: entry.phone || P.phone, email: entry.email || '' }) : { name: g || `Guest ${i} of ${first(entry.name || P.name)}` };
-    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: P.serviceId, staffId: o.staffId, startTime: o.start, notes: i === 0 ? `From the waitlist: a party of ${P.size}` : `Guest of ${entry.name || P.name} (waitlist party)`, holdUntil: payBy, client, quiet: i > 0 });
+    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: P.serviceId, staffId: o.staffId, askedFor: i === 0 && askedOn(entry, o.staffId), startTime: o.start, notes: i === 0 ? `From the waitlist: a party of ${P.size}` : `Guest of ${entry.name || P.name} (waitlist party)`, holdUntil: payBy, client, quiet: i > 0 });
     if (!r?.ok) return back(r?.error || 'not bookable');
     made.push({ appointmentId: r.appointmentId, checkInToken: r.checkInToken, status: r.status, depositCents: Number(r.depositCents) || 0 }); }
   // The organizer pays the whole party's deposit up front, on the first booking.
@@ -363,7 +366,7 @@ async function askStill(db: any, t: string, e: any, tenant: any, now: number, d:
 async function autoBook(db: any, t: string, op: any, c: any, now: number, d: Deps, m: any) {
   const D = await deps(d); const e: any = c.e; const ref = db.doc(`${T(t)}/openings/${op.id}`);
   const payBy = iso(now + payWindowMin(ms(op.start), now) * 60000);
-  const r: any = await D.book(m.tenant, { tenantId: t, source: 'waitlist', serviceId: serviceOf(e), staffId: op.staffId, startTime: op.start, notes: 'From the waitlist. Booked automatically at the client’s request.', holdUntil: payBy,
+  const r: any = await D.book(m.tenant, { tenantId: t, source: 'waitlist', serviceId: serviceOf(e), staffId: op.staffId, askedFor: askedOn(e, op.staffId), startTime: op.start, notes: 'From the waitlist. Booked automatically at the client’s request.', holdUntil: payBy,
     client: e.clientId ? { id: e.clientId } : { name: e.name || e.clientName, phone: e.phone, email: e.email || '' } });
   if (!r?.ok) return false;
   let payUrl: string | null = null;
@@ -449,7 +452,7 @@ export async function takeOffer(db: any, t: string, token: string, now = Date.no
   } else {
     const entry = (await db.doc(`${T(t)}/waitlist/${offer.entryId}`).get()).data() || {};
     payBy = iso(now + payWindowMin(ms(op.start), now) * 60000);
-    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: offer.serviceId, staffId: op.staffId, startTime: op.start, notes: 'From the waitlist', holdUntil: payBy,
+    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: offer.serviceId, staffId: op.staffId, askedFor: askedOn(entry, op.staffId), startTime: op.start, notes: 'From the waitlist', holdUntil: payBy,
       client: entry.clientId ? { id: entry.clientId } : { name: entry.name || entry.clientName || offer.name, phone: entry.phone || offer.phone, email: entry.email || '' } });
     if (!r?.ok) { await release(r?.error || 'not bookable'); return { ok: false, taken: true, error: 'We’re sorry, this time has just been booked. You are still on our waitlist.' }; }
     appointmentId = r.appointmentId;
@@ -525,7 +528,7 @@ export async function bookAlternative(db: any, t: string, token: string, startIs
     return { ok: true, when: pick.when, staffName: pick.staffName, sooner: true };
   }
   const payBy = iso(now + payWindowMin(ms(pick.startIso), now) * 60000);
-  const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: offer.serviceId || serviceOf(en), staffId: pick.staffId, startTime: pick.startIso, notes: 'From the waitlist (another time that fit)', holdUntil: payBy,
+  const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: offer.serviceId || serviceOf(en), staffId: pick.staffId, askedFor: askedOn(en, pick.staffId), startTime: pick.startIso, notes: 'From the waitlist (another time that fit)', holdUntil: payBy,
     client: en.clientId ? { id: en.clientId } : { name: en.name || offer.name, phone: en.phone || offer.phone, email: en.email || '' } });
   if (!r?.ok) return { ok: false, error: 'We’re sorry, that time has just been booked. Please choose another time.' };
   let payUrl: string | null = null;

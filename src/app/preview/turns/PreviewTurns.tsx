@@ -5,6 +5,7 @@
 import * as React from 'react';
 import { SettingsStyle } from '@/components/settings/settings-style';
 import { TurnSheet, CellDetail, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
+import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
 import { DEFAULT_TURN_RULES, cellOf, nextUp, sheetOf } from '@/lib/turns';
 
 const R = { ...DEFAULT_TURN_RULES, on: true };
@@ -34,16 +35,19 @@ const day: TurnDay = { day: '2026-12-12', today: '2026-12-12', zone: 'America/Ch
 
 export function PreviewTurns() {
   const [cell, setCell] = React.useState<any>(null);
+  const [job, setJob] = React.useState<TurnPrintJob | null>(null);
   React.useEffect(() => { const q = new URLSearchParams(window.location.search); document.documentElement.classList.toggle('dark', q.get('theme') === 'dark');
-    if (q.get('cell') === '1') setCell({ row: rows[0], c: rows[0].cells[1] }); }, []);
+    if (q.get('cell') === '1') setCell({ row: rows[0], c: rows[0].cells[1] });
+    if (q.get('print') === 'turn') setJob({ kind: 'turn', row: rows[0], cell: rows[0].cells[1] }); if (q.get('print') === 'day') setJob({ kind: 'day' }); }, []);
   return (
     <div className="cf-settings cf-turns min-h-screen w-full" style={{ background: 'var(--paper)' }}>
       <SettingsStyle /><style>{TURNS_CSS}</style>
       <div className="mx-auto w-full max-w-[1400px] p-4 md:p-6">
-        <TurnSheet d={day} canManage onDay={() => {}} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={() => {}} onRules={() => {}} />
+        <TurnSheet d={day} canManage onDay={() => {}} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={() => {}} onRules={() => {}} onPrint={() => setJob({ kind: 'day' })} />
       </div>
+      <TurnPrint job={job} d={day} business="Juniper Nails" />
       {cell && <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" style={{ background: 'rgba(22,23,26,.38)' }} onClick={() => setCell(null)}>
         <div className="w-full max-w-md rounded-t-[28px] p-5 sm:rounded-[28px]" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
-          <p className="mb-3 text-[22px] font-semibold">Turn</p><CellDetail c={cell.c} rules={R} money name={cell.row.name} zone="America/Chicago" /></div></div>}
+          <p className="mb-3 text-[22px] font-semibold">Turn</p><CellDetail c={cell.c} rules={R} money name={cell.row.name} zone="America/Chicago" onPrint={() => setJob({ kind: 'turn', row: cell.row, cell: cell.c })} /></div></div>}
     </div>);
 }

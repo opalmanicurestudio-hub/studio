@@ -70,7 +70,8 @@ export async function rebookBook(db: any, ctx: RebookCtx, rb: any, pick: { start
   if (!allowed.includes(choice)) return { ok: false, error: 'Choose how to settle the deposit.', status: 400 };
   const staffId = String(pick.staffId || rb.staffId || 'any');
   const note = rb.via === 'visit_link' ? 'Booked from their visit link' : rb.via === 'task' ? 'Booked from a follow-up task' : 'Booked on the client screen';
-  const body: any = { tenantId: ctx.tenantId, source: 'front_desk', serviceId: rb.serviceId, addOnIds: rb.addOnIds || [], staffId, startTime: new Date(when).toISOString(), client: { id: ctx.clientId }, notes: note,
+  // Turns (lib/turns): booking again with the provider they saw is asking for them; "anyone" or someone new isn't.
+  const body: any = { tenantId: ctx.tenantId, source: 'front_desk', serviceId: rb.serviceId, addOnIds: rb.addOnIds || [], staffId, askedFor: staffId !== 'any' && !!rb.staffId && staffId === String(rb.staffId), startTime: new Date(when).toISOString(), client: { id: ctx.clientId }, notes: note,
     ...(dep > 0 ? { holdOnly: true } : { depositCovered: true, depositCoveredBy: 'rebook_rule' }),
     ...(choice === 'card_hold' ? { depositScheduledAt: new Date(Math.max(Date.now() + 3600000, when - 48 * 3600000)).toISOString() } : {}) };
   const booked: any = await internal('/api/appointments/book', body);

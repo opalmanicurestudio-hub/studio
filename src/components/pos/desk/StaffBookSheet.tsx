@@ -25,7 +25,8 @@ import { pageAccent } from '@/lib/studio-page';
 import { onTeam } from '@/lib/team-member';
 import { soloBusiness } from '@/lib/solo-business';
 import { NewTabs } from '@/components/planner/NewTabs';
-import { rulesOf } from '@/lib/turns';
+import { byRank, rulesOf } from '@/lib/turns';
+import { useTurnStanding } from '@/components/turns/useTurnStanding';
 import { moduleEnabled } from '@/lib/modules';
 
 export type Mode = 'one' | 'repeat' | 'group' | 'steps';
@@ -177,6 +178,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // THE SOLO PLAN (or a team of one): no provider choices anywhere, and a group is booked one after another.
   const solo = soloBusiness(tenant, staff || []);
   const turnsOn = rulesOf(tenant?.turns).on && moduleEnabled(tenant, 'kiosk');
+  // (With turns on, "anyone" is whoever's next that's free then: the server picks it when booking; today, the sheet names who's next now.)
+  const standing = useTurnStanding(tenantId, turnsOn && open);
   const after = solo || groupAfter;
   // Finding the client: searched on the server (hooks/use-clients), plus any list the screen already had.
   const qSettled = useDebounced(q.trim().length >= 2 ? q : '', 200);
@@ -460,12 +463,14 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                 <H>When</H>
                 <div className={solo ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
                   {!solo && <select value={staffId} onChange={(e) => { setStaffId(e.target.value); setTime(''); setClash(null); }} className={inp} style={inpS}>
-                    <option value="any">Anyone available</option>
+                    <option value="any">{turnsOn ? 'Next in turns' : 'Anyone available'}</option>
                     {qualified.map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}
                   </select>}
                   <input type="date" value={date} min={todayStr()} onChange={(e) => { setDate(e.target.value); setTime(''); setClash(null); }} className={inp} style={inpS} />
                 </div>
-                {turnsOn && mode === 'one' && !solo && staffId !== 'any' && (() => { const first = String((staff || []).find((m: any) => m.id === staffId)?.name || '').split(' ')[0] || 'them';
+                {turnsOn && !solo && staffId === 'any' && (() => { const nx = date === todayStr() && standing ? qualified.filter((m: any) => standing[String(m.id)]?.working === true).sort((a: any, b: any) => byRank(standing, String(a.id), String(b.id)))[0] : null;
+                  return <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Goes to whoever’s next in turns and free at that time{nx ? `. Right now that’s ${String(nx.name || '').split(' ')[0]}.` : '.'}</p>; })()}
+                {turnsOn && !solo && staffId !== 'any' && (() => { const first = String((staff || []).find((m: any) => m.id === staffId)?.name || '').split(' ')[0] || 'them';
                   return <div role="radiogroup" aria-label={`Did the client ask for ${first} by name?`} className="flex flex-wrap gap-1.5">
                     {([[true, `Asked for ${first} by name`], [false, 'Given as a turn']] as const).map(([v, l]) => (
                       <button key={String(v)} type="button" role="radio" aria-checked={askedFor === v} onClick={() => setAskedFor(v)} className="min-h-[44px] rounded-full px-4 text-[13.5px] font-medium"
@@ -513,7 +518,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                     <div className="grid grid-cols-2 gap-1.5"><input value={g.name} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} placeholder="Name" className="h-11 rounded-xl px-3 text-[14px] outline-none" style={inpS} />
                       <input value={g.phone} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, phone: e.target.value } : y)))} placeholder="Phone (optional)" className="h-11 rounded-xl px-3 text-[14px] outline-none" style={inpS} /></div>
                     <div className={solo ? 'grid grid-cols-1 gap-1.5' : 'grid grid-cols-2 gap-1.5'}><select value={g.serviceId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, serviceId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="">Service</option>{bookable.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-                      {!solo && <select value={g.staffId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, staffId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="any">Anyone available</option>{(staff || []).filter((m: any) => m.isActive !== false).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</div>
+                      {!solo && <select value={g.staffId} onChange={(e) => setGuests((x) => x.map((y, j) => (j === i ? { ...y, staffId: e.target.value } : y)))} className="h-11 rounded-xl px-2 text-[14px]" style={inpS}><option value="any">{turnsOn ? 'Next in turns' : 'Anyone available'}</option>{(staff || []).filter((m: any) => m.isActive !== false).map((m: any) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</div>
                     <button type="button" className="min-h-11 text-[13px] underline" onClick={() => { const left = guests.filter((_, j) => j !== i); if (left.length) setGuests(left); else backToOne(); }}>Remove {g.name.trim() || 'this person'}</button>
                   </div>)}
                   <Btn quiet onClick={() => setGuests((x) => [...x, { name: '', phone: '', serviceId: serviceId, staffId: 'any' }])}>Add someone</Btn>

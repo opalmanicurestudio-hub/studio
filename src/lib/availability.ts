@@ -103,6 +103,7 @@ import { kitsNeeded, kitKey } from '@/lib/kits';
 import { readOffered, dayOffered, timeRange, fitsTimes, rangeWords, timesWords } from '@/lib/service-window';
 import { linensNeeded, linenKey } from '@/lib/linens';
 import { onTeam, goneForToday } from '@/lib/team-member';
+import { byTurns, type TurnStanding } from '@/lib/turns';
 import {
   addMinutes,
   areIntervalsOverlapping,
@@ -172,6 +173,10 @@ export type AvailabilityInput = {
   tickets?: any[];
   /** tenants/{t}/maintenancePlans — a plan whose nextRunAt is this date takes a resource down. */
   maintenancePlans?: any[];
+
+  /** Turns (lib/turns): where each person stands that day. With it, "anyone" goes to whoever's next among those
+   *  free (fewest turns first); without it, the rotation. Passed only while the business has turns on. */
+  turns?: TurnStanding | null;
 
   /** Injectable clock. Defaults to new Date(). */
   now?: Date;
@@ -1627,6 +1632,8 @@ export function pickStaffForSlot(input: AvailabilityInput & { time: string }): S
   }
 
   candidates.sort((a, b) => {
+    const tn = byTurns(input.turns, String(a.staff.id), String(b.staff.id));
+    if (tn) return tn;
     const ta = rotationStamp(a.staff);
     const tb = rotationStamp(b.staff);
     if (ta !== tb) return ta - tb;

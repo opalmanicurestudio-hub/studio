@@ -163,6 +163,8 @@ export async function POST(req: NextRequest) {
       startTime: newStart.toISOString(),
       endTime: newEnd.toISOString(),
       staffId: staffMember.id,
+      // Turns (lib/turns): a provider the caller asked for by name on the call.
+      ...(body.providerId && String(body.providerId) === String(staffMember.id) ? { askedForStaffId: staffMember.id } : {}),
       reminderSent: false, // moved appointment gets a fresh reminder
       updatedAt: nowISO,
     };

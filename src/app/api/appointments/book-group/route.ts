@@ -1,5 +1,5 @@
 // src/app/api/appointments/book-group/route.ts — ONLINE GROUPS AND "ANOTHER SERVICE", THROUGH THE ENGINE.
-// POST { tenantId, organizer: { name, email, phone, smsConsent? }, parts: [{ serviceId, staffId?, startTime, addOnIds?,
+// POST { tenantId, organizer: { name, email, phone, smsConsent? }, parts: [{ serviceId, staffId?, askedFor?, startTime, addOnIds?,
 //        guest?: { name, email?, phone? } }], groupName?, notes?, signedForms?, channel? }
 // Every part is booked by the shared booking engine (/api/appointments/book) AS A PUBLIC BOOKING — notice, horizon,
 // prices and availability all apply — and as a REQUEST (groupRequest): each part holds its slot until the studio
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
       ...(b.nowPhoto && typeof b.nowPhoto === 'object' ? { nowPhoto: { url: s(b.nowPhoto.url, 1000), note: s(b.nowPhoto.note, 400), ...(typeof b.nowPhoto.original === 'string' ? { original: s(b.nowPhoto.original, 1000) } : {}), ...(typeof b.nowPhoto.markup === 'string' ? { markup: s(b.nowPhoto.markup, 16000) } : {}) } } : {}) } : {};
     let r: any = null;
     try { const res = await fetch(`${origin}/api/appointments/book`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(groupSig(p) ? { 'x-cf-group-sig': groupSig(p) } : {}) },   // NO staff or internal credentials: a public booking
-        body: JSON.stringify({ tenantId, source: 'booking-page', channel: s(b.channel, 24) || undefined, serviceId: s(p.serviceId, 120), addOnIds: Array.isArray(p.addOnIds) ? p.addOnIds.slice(0, 8) : [], staffId: s(p.staffId, 120) || 'any', startTime: s(p.startTime, 40),
+        body: JSON.stringify({ tenantId, source: 'booking-page', channel: s(b.channel, 24) || undefined, serviceId: s(p.serviceId, 120), addOnIds: Array.isArray(p.addOnIds) ? p.addOnIds.slice(0, 8) : [], staffId: s(p.staffId, 120) || 'any', askedFor: p.askedFor === true, startTime: s(p.startTime, 40),
           client, ...own, notes: i === 0 ? s(b.notes, 1000) : (g ? `Guest of ${organizer.name}` : `Part of ${organizer.name}’s visit`), signedForms: i === 0 && Array.isArray(b.signedForms) ? b.signedForms : [], groupRequest: true, quiet: i > 0 }) });
       r = { status: res.status, data: await res.json().catch(() => ({})) }; } catch { r = { status: 0, data: { error: 'Couldn’t reach the booking system.' } }; }
     if (!r.data?.ok) { await undo(); const who = g ? g.name : i === 0 ? 'you' : `the ${i === 1 ? 'second' : 'next'} service`; const why = s(r.data?.error || 'that time isn’t free', 200).replace(/[.!]+$/, '');

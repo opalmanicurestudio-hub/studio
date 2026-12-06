@@ -583,7 +583,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
           if (went === 'kept') return { requiresPayment: true, error: KEPT_HOLD };
           if (went === 'paid') { bookedHeld(h, true); setStep('confirmation'); return { requiresPayment: false }; } }
         const durOf = (id: string) => Number((services || []).find((x: any) => x.id === id)?.duration) || 60;
-        const parts: any[] = [{ serviceId: restDetails.serviceId, staffId: restDetails.staffId || 'any', startTime: restDetails.startTime, addOnIds: restDetails.addOnIds || [] }];
+        const parts: any[] = [{ serviceId: restDetails.serviceId, staffId: restDetails.staffId || 'any', askedFor: (restDetails as any).askedFor === true, startTime: restDetails.startTime, addOnIds: restDetails.addOnIds || [] }];
         let after = new Date(restDetails.endTime || new Date(Date.parse(restDetails.startTime) + durOf(restDetails.serviceId) * 60000).toISOString()).getTime();
         for (const x of party.extras || []) { if (!x.serviceId) continue; if (x.when === 'after') { parts.push({ serviceId: x.serviceId, staffId: 'any', startTime: new Date(after).toISOString() }); after += durOf(x.serviceId) * 60000; } else parts.push({ serviceId: x.serviceId, staffId: 'any', startTime: restDetails.startTime }); }
         for (const g of party.guests || []) { if (!g.serviceId) continue; parts.push({ serviceId: g.serviceId, staffId: 'any', startTime: restDetails.startTime, guest: { name: g.name, email: g.email || '', phone: g.phone || '' } }); }

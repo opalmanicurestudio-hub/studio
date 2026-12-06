@@ -36,8 +36,8 @@ function Cell({ c, money, zone, onOpen }: { c: TurnCell; money: boolean; zone: s
     </button>);
 }
 
-export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, canManage }: {
-  d: TurnDay; onDay: (day: string) => void; onOpenCell: (row: TurnRow, c: TurnCell) => void; onOpenRow: (row: TurnRow) => void; onRules?: () => void; canManage: boolean;
+export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, canManage }: {
+  d: TurnDay; onDay: (day: string) => void; onOpenCell: (row: TurnRow, c: TurnCell) => void; onOpenRow: (row: TurnRow) => void; onRules?: () => void; onPrint?: () => void; canManage: boolean;
 }) {
   const shift = (n: number) => { const x = new Date(`${d.day}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); onDay(x.toISOString().slice(0, 10)); };
   const label = new Date(`${d.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
@@ -51,6 +51,7 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, canManage 
         <button type="button" aria-label="The day before" onClick={() => shift(-1)} className={`${btn} min-w-[44px]`} style={{ background: 'var(--soft)' }}>‹</button>
         {d.day !== d.today && <button type="button" onClick={() => onDay(d.today)} className={btn} style={{ background: 'var(--soft)' }}>Today</button>}
         <button type="button" aria-label="The day after" onClick={() => shift(1)} disabled={d.day >= d.today} className={`${btn} min-w-[44px] disabled:opacity-40`} style={{ background: 'var(--soft)' }}>›</button>
+        {onPrint && d.rows.length > 0 && <button type="button" onClick={onPrint} className={btn} style={{ background: 'var(--soft)' }}>Print the day</button>}
         {onRules && <button type="button" onClick={onRules} className={btn} style={{ background: 'var(--soft)' }}>Turn rules</button>}
       </div>
 
@@ -102,7 +103,7 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, canManage 
 }
 
 /** A turn, tapped: the ticket, why it counted what it did, how it came in. */
-export function CellDetail({ c, rules, money, name, zone }: { c: TurnCell; rules: TurnRules; money: boolean; name: string; zone?: string }) {
+export function CellDetail({ c, rules, money, name, zone, onPrint }: { c: TurnCell; rules: TurnRules; money: boolean; name: string; zone?: string; onPrint?: () => void }) {
   const row = (k: string, v: string) => <div className="flex min-h-[40px] items-center justify-between gap-3 text-[14.5px]" style={{ borderTop: '1px solid var(--line)' }}><span>{k}</span><span className="font-semibold">{v}</span></div>;
   return (
     <div className="flex flex-col gap-3">
@@ -119,5 +120,6 @@ export function CellDetail({ c, rules, money, name, zone }: { c: TurnCell; rules
           : rules.method === 'ticket' ? `${money ? `${usd(c.ticket)} is in the ${bandWords(c.ticket, rules)} band, ` : `By its ticket band, `}so ${turnWords(c.turns).toLowerCase()}.${c.estimated ? ' Worked out again from what’s paid once it’s done.' : ''}`
           : rules.method === 'each' ? 'One turn for each visit.' : money ? `${usd(c.ticket)} at $${rules.dollarPerTurn} a turn, to the nearest quarter: ${turnWords(c.turns).toLowerCase()}.` : `Counted by the dollar, to the nearest quarter: ${turnWords(c.turns).toLowerCase()}.`}
       </p>
+      {onPrint && <button type="button" onClick={onPrint} className="inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Print ticket</button>}
     </div>);
 }

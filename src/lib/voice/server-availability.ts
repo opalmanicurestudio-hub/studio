@@ -47,6 +47,8 @@ import {
   speakTime,
   speakList,
 } from './voice-utils';
+import { byTurns } from '@/lib/turns';
+import { turnStanding } from '@/lib/turns-server';
 
 const FALLBACK_START_HOUR = 8;
 const FALLBACK_END_HOUR = 20;
@@ -67,6 +69,8 @@ export type VoiceSlot = {
   providerId: string;
   providerName: string;
   gapMinutesAfter: number;
+  /** Turns (lib/turns): the caller named this provider (true), or it's whoever's next (false). */
+  askedFor?: boolean;
 };
 
 export type TenantContext = {
@@ -380,6 +384,8 @@ async function computeDaySlots(
   },
 ): Promise<VoiceSlot[]> {
   const { date, service, provider, minStartUtc, timeOfDay } = opts;
+  // Turns (lib/turns): with them on, a caller who didn't name anyone gets whoever's next that day.
+  const standing = provider ? null : await turnStanding(db, tenantId, ctx.tenant, date);
   const tz = ctx.timezone;
   const intervalMinutes =
     Number(ctx.scheduleProfile?.bookingSlotInterval) || DEFAULT_SLOT_INTERVAL;
@@ -479,7 +485,7 @@ async function computeDaySlots(
         .map((e) => e.provider)
         .filter((s: any) => s.acceptingWalkIns !== false);
       const finalPool = pool.length > 0 ? pool : entries.map((e) => e.provider);
-      const fairest = [...finalPool].sort((a, b) => lastAssignedMs(a) - lastAssignedMs(b))[0];
+      const fairest = [...finalPool].sort((a, b) => byTurns(standing, String(a.id), String(b.id)) || lastAssignedMs(a) - lastAssignedMs(b))[0];
       if (fairest) chosen = entries.find((e) => e.provider.id === fairest.id) || entries[0];
     }
     const start = new Date(chosen.slot.startISO);
@@ -487,6 +493,7 @@ async function computeDaySlots(
     result.push({
       ...chosen.slot,
       providerName: chosen.provider.name || chosen.provider.id,
+      askedFor: !!provider,
       spoken: `${speakDateTime(start, tz)} with ${firstName}`,
       spokenTime: speakTime(start, tz),
     });

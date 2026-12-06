@@ -132,6 +132,7 @@ async function callerTrust(req: NextRequest, tenantId: string, body: any): Promi
   return null;
 }
 import { verifyBookable, providerMinutes } from '@/lib/availability';
+import { turnStanding } from '@/lib/turns-server';
 import { graceHoursOf, resolveBookingPlan, shouldAutoApprove } from '@/lib/deposit-policy';
 import { searchFields } from '@/lib/client-search';
 
@@ -467,6 +468,9 @@ export async function POST(req: NextRequest) {
     const localStartIso = new Date(start.getTime() + shiftMs).toISOString();
     const dateStr = localStartIso.slice(0, 10);
     const nowLocal = new Date(Date.now() + shiftMs);
+    // Turns (lib/turns): with them on, "anyone" goes to whoever's next that day among those free. Worked out once,
+    // outside the transaction (it reads the whole day).
+    const dayTurns = requestedStaffId === 'any' ? await turnStanding(db, tenantId, tenant, dateStr) : null;
 
     // ── Every other blocking source, loaded ONCE outside the transaction.
     //    Each read carries its own catch. If `resources` cannot be read, station
@@ -690,6 +694,7 @@ export async function POST(req: NextRequest) {
           ? 3650
           : (trust && Number.isFinite(Number(body.maxHorizonDays)) ? Number(body.maxHorizonDays) : undefined), // public → the business's horizon
         requireAcceptingWalkIns: body.requireAcceptingWalkIns === true,
+        turns: dayTurns,
       };
 
       let staffId: string | null = null;

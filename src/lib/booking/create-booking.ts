@@ -92,6 +92,8 @@ export type CreateBookingInput = {
     email?: string;
   };
   notes?: string;
+  /** Turns (lib/turns): the caller named this provider (the slot from check_availability says so). */
+  askedFor?: boolean;
   source: string; // 'ai_receptionist' | future: 'online' | 'manual'
   mode: 'instant' | 'approval';
   retellCallId?: string | null;
@@ -375,6 +377,7 @@ export async function createBooking(
     clientName,
     serviceId: service.id,
     staffId: staffMember.id,
+    askedForStaffId: input.askedFor === true ? staffMember.id : null,
     checkInToken,
     shortCode,
     status,

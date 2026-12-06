@@ -160,10 +160,12 @@ import { PortalSplash, shouldShowSplash } from '@/components/staff-portal/Portal
 import { PortalBoot, rememberBrand } from '@/components/staff-portal/PortalBoot';
 import { isStaleCopy, reloadOnce, reportCrash } from '@/lib/client-crash';
 import { FloorLinks } from '@/components/portal/FloorLinks';
-import { curbsideOn } from '@/lib/modules';
+import { curbsideOn, moduleEnabled } from '@/lib/modules';
 import { HereForYou } from '@/components/visit/HereForYou';
 import { isFoodBusiness } from '@/lib/food-setup';
 import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
+import { byRank, rulesOf } from '@/lib/turns';
+import { useTurnStanding } from '@/components/turns/useTurnStanding';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
 // sign-in may read (the renter view of the business, not the team's record). That includes someone made a renter from
@@ -2095,8 +2097,10 @@ const isWorkingWalkIn = (status: any): boolean => WALKIN_WORKING.includes(String
 
 function WalkInLeaderboard({
   allWalkIns, allStaff, allShifts, services,
-  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen,
+  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn,
 }: any) {
+  // Turns (lib/turns): while the business has them on, the line goes by the day's turns, as the desk and kiosk do.
+  const standing = useTurnStanding(tenantId, turnsOn === true);
   const { toast } = useToast();
   const [view, setView]             = useState<'floor' | 'queue'>('queue');
   const [processing, setProcessing] = useState<string | null>(null);
@@ -2131,7 +2135,7 @@ function WalkInLeaderboard({
     return durations.length ? durations.reduce((a: number, b: number) => a + b, 0) / durations.length : 30;
   }, [allWalkIns, services]);
 
-  // Turn order: techs accepting walk-ins, sorted by lastWalkInCompletedAt asc
+  // Turn order: techs accepting walk-ins, by the day's turns when they're on, else by lastWalkInCompletedAt asc
   const turnOrder = useMemo(() => {
     const onShift = (allShifts || [])
       .filter((s: any) => s.date === todayStr && s.status !== 'cancelled' && s.status !== 'draft')
@@ -2139,11 +2143,12 @@ function WalkInLeaderboard({
     return (allStaff || [])
       .filter((t: any) => onShift.includes(t.id) && t.acceptingWalkIns !== false)
       .sort((a: any, b: any) => {
+        const tn = byRank(standing, String(a.id), String(b.id)); if (tn) return tn;
         const aLast = a.lastWalkInCompletedAt ? safeDate(a.lastWalkInCompletedAt).getTime() : 0;
         const bLast = b.lastWalkInCompletedAt ? safeDate(b.lastWalkInCompletedAt).getTime() : 0;
         return aLast - bLast;
       });
-  }, [allStaff, allShifts, todayStr]);
+  }, [allStaff, allShifts, todayStr, standing]);
 
   // ── Actions ──────────────────────────────────────────────────
   const startService = async (walkIn: any) => {
@@ -3834,6 +3839,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   const isRenterUser = isRenterSignIn(staffMember);
   // The business's settings: the full record, live, for the team; the renter view from the server for a renter.
   const portalTenant = usePortalBusiness(firestore, tenantId, isRenterUser);
+  const turnsOn = !isRenterUser && rulesOf((portalTenant as any)?.turns).on && moduleEnabled(portalTenant, 'kiosk');
   // Every "today", "now" and time on these screens is the business's clock, not the phone's (lib/biz-clock). Set during
   // render so the screens below read it on this same pass; once it's known, the chosen day starts on the business's today.
   const bizTz = portalTenant && hasTimeZone(portalTenant) ? tenantTimeZone(portalTenant) : '';
@@ -4403,7 +4409,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <button onClick={() => setViewingWalkIns(false)} className="text-[14px] font-semibold text-[#6d7075]">‹ Today</button>
               <h2 className="text-[22px] font-extrabold">Walk-ins</h2>
               {floorPicker}
-              <WalkInLeaderboard allWalkIns={todaysWalkIns} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} />
+              <WalkInLeaderboard allWalkIns={todaysWalkIns} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} />
             </div>
           )}
           {activeTab==='today' && !viewingWalkIns && (
@@ -4500,6 +4506,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   firestore={firestore}
                   currentStaffId={staffMember?.id}
                   activityLogs={activityLogs || []}
+                  turnsOn={turnsOn}
                 />}
                 {todayView !== 'now' && <p className="px-1 pt-1 text-[13px] font-bold tracking-wide text-[#6d7075]">{todayView === 'floor' ? 'The floor today' : 'Rest of today'}</p>}
                 {todayView !== 'now' && <DayTimeline

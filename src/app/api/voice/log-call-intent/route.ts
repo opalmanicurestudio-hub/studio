@@ -579,6 +579,8 @@ export async function POST(req: NextRequest) {
                 startTime: t.toISOString(),
                 endTime: newEnd.toISOString(),
                 staffId: staffMember.id,
+                // Turns (lib/turns): a provider the caller asked for by name on the call.
+                ...(body.requestedProviderId && String(body.requestedProviderId) === String(staffMember.id) ? { askedForStaffId: staffMember.id } : {}),
                 reminderSent: false,
                 updatedAt: rescheduleNowISO,
               };

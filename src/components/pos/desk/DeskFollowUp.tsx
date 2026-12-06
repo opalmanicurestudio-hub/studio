@@ -72,6 +72,8 @@ export function DeskFollowUp({ e, visit, accent, onClose }: { e: any; visit: any
     try {
       const start = new Date(`${pick.date}T${pick.time}:00`);
       const d = await staffPost('/api/appointments/book', { tenantId: e.tenantId, source: 'front_desk', serviceId: visit.serviceId, addOnIds: visit.addOnIds || [], staffId: staffId || 'any',
+        // Turns (lib/turns): booking again with the provider they just saw is asking for them.
+        askedFor: !!staffId && staffId !== 'any' && String(staffId) === String(visit.staffId || ''),
         startTime: start.toISOString(), client: visit.clientId ? { id: visit.clientId } : { name: visit.clientName, email: visit.clientEmail, phone: visit.clientPhone }, notes: `Follow-up booked at the front desk after ${format(base, 'MMM d')}`,
         // If a deposit is due, hold it until the end of today (not the short online hold) while it's sorted below.
         holdUntil: (() => { const x = new Date(); x.setHours(23, 59, 0, 0); return x.toISOString(); })() });

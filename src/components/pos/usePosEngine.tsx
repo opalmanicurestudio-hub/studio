@@ -57,6 +57,9 @@ import { posTaxAmount, posTaxLabel } from '@/lib/pos-tax';
 import { useWaitlist } from '@/hooks/useWaitlist';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { useOpenTill } from '@/hooks/use-till';
+import { noteTurnGiven, useTurnStanding } from '@/components/turns/useTurnStanding';
+import { byRank, rulesOf } from '@/lib/turns';
+import { moduleEnabled } from '@/lib/modules';
 
 // Opens the ticket in a fresh, chrome-free browser window and auto-prints.
 // This sidesteps the core mobile print problem: window.print() from inside
@@ -293,6 +296,8 @@ export function usePosEngine() {
   const [appointmentToReview, setAppointmentToReview] = useState<Appointment | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [assignmentMode, setAssignmentMode] = useState<'fair_play' | 'ordered_list'>('ordered_list');
+  // Turns (lib/turns): while the business has them on, assign-next and the desk's suggestions go to whoever's next.
+  const turnStanding = useTurnStanding(tenantId, rulesOf((selectedTenant as any)?.turns).on && moduleEnabled(selectedTenant, 'kiosk'));
   const [pendingCheckInItem, setPendingCheckInItem] = useState<any | null>(null);
   const [ticketToPrint, setTicketToPrint] = useState<any | null>(null);
   const [isPrintDialogOpen, setIsPrintDialogOpen] = useState(false);
@@ -881,6 +886,8 @@ export function usePosEngine() {
 
   const handleAssignStaff = useCallback((walkIn: WalkIn, staffId: string) => {
     if (!firestore || !tenantId || !services) return;
+    // Turns (lib/turns): they go to the back of the line on every screen here at once, before the next assign.
+    noteTurnGiven(staffId);
     const personServices = (walkIn.serviceIds || []).map(id => (services || []).find(s => s.id === id)).filter(Boolean) as Service[];
     const estimatedDuration = personServices.reduce((acc, s) => acc + (s.duration || 0) + (s.padBefore || 0) + (s.padAfter || 0), 0);
     const now = new Date(); const walkInEndsAt = addMinutes(now, estimatedDuration);
@@ -1057,6 +1064,7 @@ export function usePosEngine() {
       if (qualified.length === 0) continue;
 
       const selected = [...qualified].sort((a: any, b: any) => {
+        if (turnStanding) return byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''));
         if (assignmentMode === 'ordered_list') return (a.turnOrder || 999) - (b.turnOrder || 999);
         const aTime = a.lastWalkInCompletedAt ? safeDate(a.lastWalkInCompletedAt).getTime() : a.lastServedTimestamp ? safeDate(a.lastServedTimestamp).getTime() : 0;
         const bTime = b.lastWalkInCompletedAt ? safeDate(b.lastWalkInCompletedAt).getTime() : b.lastServedTimestamp ? safeDate(b.lastServedTimestamp).getTime() : 0;
@@ -1110,6 +1118,7 @@ export function usePosEngine() {
             const mPool = mHoldingOut ? mQualified.filter((s: any) => String(s.id) === String(m.preferredStaffId)) : mQualified;
             if (mPool.length === 0) continue;
             const mSelected = [...mPool].sort((a: any, b: any) => {
+              if (turnStanding) return byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''));
               if (assignmentMode === 'ordered_list') return (a.turnOrder || 999) - (b.turnOrder || 999);
               const aT = a.lastWalkInCompletedAt ? safeDate(a.lastWalkInCompletedAt).getTime() : 0;
               const bT = b.lastWalkInCompletedAt ? safeDate(b.lastWalkInCompletedAt).getTime() : 0;
@@ -1125,7 +1134,7 @@ export function usePosEngine() {
     }
 
     toast({ title: 'Nobody can be seated yet', description: 'Everyone waiting either needs a skill nobody free has, or is holding out for a provider who is still busy.' });
-  }, [firestore, tenantId, walkIns, staff, services, assignmentMode, appointmentsFromInventory, handleAssignStaff, toast]);
+  }, [firestore, tenantId, walkIns, staff, services, assignmentMode, turnStanding, appointmentsFromInventory, handleAssignStaff, toast]);
 
   const handleUpdateStatus = (id: string, isWalkIn: boolean, status: string, lateMinutes?: number) => {
     if (!firestore || !tenantId || !selectedTenant) return;
@@ -1831,7 +1840,7 @@ export function usePosEngine() {
     amountTendered, setAmountTendered, isAddClientOpen, setIsAddClientOpen, isDetailsOpen, setIsDetailsOpen, isCancelDialogOpen, setIsCancelDialogOpen,
     isOverrideOpen, setIsOverrideOpen, isCartSheetOpen, setIsCartSheetOpen, isTechnicianReviewOpen, setIsTechnicianReviewOpen, isCartCollapsed, setIsCartCollapsed,
     isTillManagementOpen, setIsTillManagementOpen, selectedAppointment, setSelectedAppointment, liveSelectedAppointment, appointmentToReview, setAppointmentToReview, isSubmitting,
-    setIsSubmitting, assignmentMode, setAssignmentMode, pendingCheckInItem, setPendingCheckInItem, ticketToPrint, setTicketToPrint, isPrintDialogOpen,
+    setIsSubmitting, assignmentMode, setAssignmentMode, turnStanding, pendingCheckInItem, setPendingCheckInItem, ticketToPrint, setTicketToPrint, isPrintDialogOpen,
     setIsPrintDialogOpen, appliedDiscountCodes, setAppliedDiscountCodes, appliedAdjustments, setAppliedAdjustments, redeemedOffer, setRedeemedOffer, waivedAppointmentFees,
     setWaivedAppointmentFees, isRecoveryOverrideOpen, setIsRecoveryOverrideOpen, pendingIdentityMatch, setPendingIdentityMatch, voidTransactionId, setVoidTransactionId, isVoidDialogOpen,
     setIsVoidDialogOpen, isQuickBookOpen, setIsQuickBookOpen, activeFloorTab, setActiveFloorTab, isScanLookupOpen, setIsScanLookupOpen, isCameraScanOpen,

@@ -13,6 +13,7 @@ import { format, differenceInMinutes, parseISO, isSameDay, startOfDay } from 'da
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/select';
 import { useTenant } from '@/context/TenantContext';
+import { byRank, type TurnRanks } from '@/lib/turns';
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../ui/tooltip';
 
 const safeDate = (val: any): Date => {
@@ -157,9 +158,11 @@ interface TeamStatusProps {
     onAssignmentModeChange: (mode: 'fair_play' | 'ordered_list') => void;
     onForceIdle: (id: string) => void;
     services: Service[] | null;
+    /** Turns (lib/turns): today's standing while the business has turns on; next up is whoever's next by turns. */
+    turnStanding?: TurnRanks | null;
 }
 
-export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, resources, onReorder, assignmentMode, onAssignmentModeChange, onForceIdle, services }) => {
+export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, resources, onReorder, assignmentMode, onAssignmentModeChange, onForceIdle, services, turnStanding }) => {
     const { role, can } = useTenant();
     const canManage = can('time.approve');
 
@@ -261,11 +264,11 @@ export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, res
     const nextUpStaffId = useMemo(() => {
         const candidates = activeStaff.filter(s => !s.onBreak && s.status !== 'busy');
         if (candidates.length === 0) return null;
-        const sorted = [...candidates].sort((a, b) => assignmentMode === 'fair_play' 
+        const sorted = [...candidates].sort((a, b) => turnStanding ? byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || '')) : assignmentMode === 'fair_play' 
             ? (a.lastServedTimestamp ? parseISO(a.lastServedTimestamp).getTime() : 0) - (b.lastServedTimestamp ? parseISO(b.lastServedTimestamp).getTime() : 0)
             : (a.turnOrder || 0) - (b.turnOrder || 0));
         return sorted[0].id;
-    }, [activeStaff, assignmentMode]);
+    }, [activeStaff, assignmentMode, turnStanding]);
 
     return (
         <div className="space-y-8">

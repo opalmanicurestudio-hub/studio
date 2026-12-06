@@ -100,6 +100,10 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { searchFields } from '@/lib/client-search';
 import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
+import { byTurns, type TurnStanding } from '@/lib/turns';
+import { turnStanding } from '@/lib/turns-server';
+import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
+import { ymdIn } from '@/lib/life';
 
 export const dynamic = 'force-dynamic';
 
@@ -1610,7 +1614,7 @@ async function handleOptions(db: any, tenantId: string, body: any, tenant: any) 
   const { staff, rows, providers, queue, working, nowMs } = await readFloor(db, tenantId, service);
 
   const busyIds = busySet(rows, nowMs);
-  const nextFree = rotate(providers, rows, busyIds)[0] || null;
+  const nextFree = rotate(providers, rows, busyIds, await todayStanding(db, tenantId, tenant))[0] || null;
 
   const found = (phone || email) ? await findClient(db, tenantId, phone, email) : null;
   const reqs = await readRequirements(db, tenantId, service, found?.id || '', found?.data || null);
@@ -1718,7 +1722,7 @@ function busySet(rows: any[], nowMs: number): Set<string> {
  * people actually ask for. The complete action skips the stamp for the same
  * reason.
  */
-function rotate(providers: any[], rows: any[], busyIds: Set<string>): any[] {
+function rotate(providers: any[], rows: any[], busyIds: Set<string>, standing: TurnStanding | null = null): any[] {
   const lastServed = new Map<string, number>();
   for (const r of rows) {
     if (r?.isRequested === true) continue;
@@ -1731,8 +1735,12 @@ function rotate(providers: any[], rows: any[], busyIds: Set<string>): any[] {
 
   return providers
     .filter((p: any) => !busyIds.has(String(p.id)))
-    .sort((a: any, b: any) => turnKey(a) - turnKey(b) || String(a.id).localeCompare(String(b.id)));
+    // With turns on (lib/turns), whoever's next by the day's turns; the rotation only breaks a tie.
+    .sort((a: any, b: any) => byTurns(standing, String(a.id), String(b.id)) || turnKey(a) - turnKey(b) || String(a.id).localeCompare(String(b.id)));
 }
+
+/** Today's turn standing where the business is, or null when turns are off (lib/turns-server). */
+const todayStanding = (db: any, tenantId: string, tenant: any) => turnStanding(db, tenantId, tenant, ymdIn(new Date(), zoneOf(tenant)));
 
 // ── Capacity helpers ─────────────────────────────────────────────────────────
 function closingMs(tenant: any, nowMs: number): number | null {
@@ -2031,7 +2039,7 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
 
   // ── Who takes them ───────────────────────────────────────────────────────
   const busyIds = busySet(rows, nowMs);
-  const free = rotate(providers, rows, busyIds);
+  const free = rotate(providers, rows, busyIds, await todayStanding(db, tenantId, tenant));
 
   // A requested provider who has since gone off shift, switched their own
   // accepting toggle off, or turned out not to be certified for this service

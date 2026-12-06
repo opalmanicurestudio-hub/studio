@@ -192,6 +192,48 @@ export function nextUp(rows: TurnRow[], working: { id: string; since: string | n
     ...busy.map((r) => ({ staffId: r.staffId, turns: r.turns, busy: true, why: 'With a client' }))];
 }
 
+// ── Where each person stands, for any booking to go to whoever's next ───────────────────────────────────────────────
+/** One person's place in turns on a day: their turns, when they were last given one (null: not yet), when they clocked
+ *  in (null: not clocked in). Someone missing from a standing has no turns yet that day. */
+export type TurnStand = { turns: number; lastAt: string | null; since: string | null };
+export type TurnStanding = Record<string, TurnStand>;
+
+/** The standing from a day's sheet (lib/turns-server works out who's working). */
+export function standingOf(rows: TurnRow[], working: { id: string; since: string | null }[]): TurnStanding {
+  const since = new Map(working.map((w) => [w.id, w.since]));
+  const out: TurnStanding = {};
+  for (const r of rows) out[r.staffId] = { turns: r.turns, lastAt: r.lastAt, since: since.get(r.staffId) ?? null };
+  for (const w of working) if (!out[w.id]) out[w.id] = { turns: 0, lastAt: null, since: w.since };
+  return out;
+}
+
+/** Who goes first by turns, the same order as who's next: fewer turns, then given one longest ago (never given one
+ *  first), then clocked in first. 0 when turns can't tell them apart (the caller's own order decides). */
+export function byTurns(standing: TurnStanding | null | undefined, a: string, b: string): number {
+  if (!standing) return 0;
+  const x = standing[a] || { turns: 0, lastAt: null, since: null }; const y = standing[b] || { turns: 0, lastAt: null, since: null };
+  return (q(x.turns) - q(y.turns))
+    || ((x.lastAt ? 1 : 0) - (y.lastAt ? 1 : 0)) || String(x.lastAt || '').localeCompare(String(y.lastAt || ''))
+    || ((x.since ? 0 : 1) - (y.since ? 0 : 1)) || String(x.since || '').localeCompare(String(y.since || ''));
+}
+
+/** Where each person is in line, for screens: their place (0 is next), their turns, and whether they're working now.
+ *  No times: a screen only needs the order. */
+export type TurnRanks = Record<string, { rank: number; turns: number; working: boolean }>;
+
+export function ranksOf(standing: TurnStanding, working: string[]): TurnRanks {
+  const on = new Set(working);
+  const ids = Object.keys(standing).sort((a, b) => byTurns(standing, a, b) || a.localeCompare(b));
+  return Object.fromEntries(ids.map((id, i) => [id, { rank: i, turns: standing[id].turns, working: on.has(id) }]));
+}
+
+/** Screens' order by place in line: anyone not in it goes after everyone who is. 0 when it can't tell. */
+export function byRank(ranks: TurnRanks | null | undefined, a: string, b: string): number {
+  if (!ranks) return 0;
+  const x = ranks[a]?.rank ?? Number.MAX_SAFE_INTEGER; const y = ranks[b]?.rank ?? Number.MAX_SAFE_INTEGER;
+  return x - y;
+}
+
 /** A change by hand, checked: someone on the team, a quarter-turn step up to 2 either way, and a reason. */
 export function cleanAdjustment(x: any, staffIds: string[]): { ok: true; staffId: string; delta: number; reason: string } | { ok: false; error: string } {
   const staffId = String(x?.staffId || '');
