@@ -227,7 +227,8 @@ const hourOf = (iso: string, zone: string) => { const x = new Date(iso); if (isN
  *  skips, changes by hand, clocking in and roll call, newest first and grouped by the hour; anything new since the last
  *  refresh slides in and glows for a moment. Pointing at a line marks that person (or that turn) on the chart, and a
  *  line about a visit opens its turn. Filter by kind or person. */
-export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = '' }: { d: TurnDay; updatedAt?: Date | null; onOpenCell?: (cellId: string) => void; onPoint?: (key: string | null) => void; className?: string }) {
+export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = '', bare = false }: { d: TurnDay; updatedAt?: Date | null; onOpenCell?: (cellId: string) => void; onPoint?: (key: string | null) => void; className?: string;
+  /** Inside something that already says it's live (the desk's turns rail): no card around it, no live label of its own. */ bare?: boolean }) {
   const [f, setF] = React.useState('all'); const [who, setWho] = React.useState(''); const [all, setAll] = React.useState(false);
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(t); }, []);
@@ -249,10 +250,10 @@ export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = ''
   const cellIds = new Set(d.rows.flatMap((r) => r.cells.map((c) => c.id)));
   let lastHour = '';
   return (
-    <section aria-label="Activity" className={`flex min-w-0 flex-col gap-3 rounded-2xl p-4 ${className}`} style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
+    <section aria-label="Activity" className={`flex min-w-0 flex-col gap-3 ${bare ? 'px-4 pb-6 pt-4' : 'rounded-2xl p-4'} ${className}`} style={bare ? { borderTop: '1px solid var(--line)' } : { border: '1px solid var(--line)', background: 'var(--card)' }}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-[18px] font-semibold tracking-[-0.01em]">Activity</h2>
-        {live ? <span className="inline-flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--ok)' }}><span aria-hidden="true" className="cf-live-dot h-2 w-2 rounded-full" style={{ background: 'var(--ok)' }} />Live{updatedAt ? <span className="font-normal" style={muted}>Updated {updatedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span> : null}</span>
+        <h2 className={`mr-auto ${bare ? 'text-[15px]' : 'text-[18px]'} font-semibold tracking-[-0.01em]`}>Activity</h2>
+        {bare ? null : live ? <span className="inline-flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--ok)' }}><span aria-hidden="true" className="cf-live-dot h-2 w-2 rounded-full" style={{ background: 'var(--ok)' }} />Live{updatedAt ? <span className="font-normal" style={muted}>Updated {updatedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span> : null}</span>
           : <span className="text-[12.5px]" style={muted}>{(d as any).closed ? 'Closed' : 'Kept for this day'}</span>}
       </div>
       <p role="status" className="sr-only">{said}</p>
@@ -264,7 +265,7 @@ export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = ''
         </select>
       </div>
       {lines.length === 0 ? <p className="rounded-2xl px-4 py-5 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{(d.activity || []).length ? (d.day === d.today ? 'Nothing like that yet today.' : 'Nothing like that on this day.') : d.day === d.today ? 'Nothing yet. As the day goes, each client given out, each turn taken, skips, changes and clocking in show here as they happen, with who did them.' : 'Nothing was kept for this day.'}</p>
-        : <ol className="flex flex-col xl:max-h-[calc(100vh-260px)] xl:overflow-y-auto">
+        : <ol className={`flex flex-col ${bare ? '' : 'xl:max-h-[calc(100vh-260px)] xl:overflow-y-auto'}`}>
           {shown.map((l) => {
             const h = hourOf(l.at, d.zone); const head = h !== lastHour; lastHour = h;
             const tone = TONE[l.kind]; const compact = l.kind === 'clock'; const opens = !!(l.cellId && cellIds.has(l.cellId) && onOpenCell);

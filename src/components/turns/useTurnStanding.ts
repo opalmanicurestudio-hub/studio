@@ -12,6 +12,8 @@ import { getAuth } from 'firebase/auth';
 import type { TurnRanks } from '@/lib/turns';
 
 const EVENT = 'cf-turn-given';
+/** The event a screen sends when it gives someone a walk-in (noteTurnGiven), for anything else that shows the line. */
+export const TURN_GIVEN = EVENT;
 
 /** A signed-in call to api/turns (the desk's record of who it gave a walk-in to, a skip). */
 export async function turnsPost(tenantId: string, body: any): Promise<any> {

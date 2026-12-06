@@ -291,7 +291,8 @@ export function Panel({ title, count, children, className = '' }: { title: strin
 }
 
 /** Side drawer (checkout, selling). Slides in over the desk; the desk stays where it was. */
-export function Drawer({ open, onClose, title, children, wide, accent }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean; accent?: string | null }) {
+export function Drawer({ open, onClose, title, children, wide, accent, inset = 0 }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean; accent?: string | null;
+  /** Stop this far from the right edge, so something beside it stays in view and usable (the desk's turns rail). */ inset?: number }) {
   useEffect(() => { if (!open) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [open, onClose]);
   const { resolved } = useDeskTheme();
   if (typeof document === 'undefined') return null;
@@ -299,7 +300,7 @@ export function Drawer({ open, onClose, title, children, wide, accent }: { open:
   const still = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches;
   return createPortal(
     <AnimatePresence>{open && (
-      <div className="desk fixed inset-0 z-[80]" data-desk-theme={resolved} style={{ background: 'transparent', ...deskAccent(accent) }}>
+      <div className={`desk fixed inset-y-0 left-0 z-[80] ${inset && !still ? 'overflow-hidden' : ''}`} data-desk-theme={resolved} style={{ background: 'transparent', right: still ? 0 : inset, ...deskAccent(accent) }}>
         <style>{DESK_CSS}</style>
         <motion.div className="absolute inset-0 bg-black/30" initial={still ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={still ? undefined : { opacity: 0 }} onClick={onClose} aria-hidden />
         <motion.aside role="dialog" aria-label={title} initial={still ? false : { x: '100%' }} animate={{ x: 0 }} exit={still ? undefined : { x: '100%' }} transition={{ type: 'spring', stiffness: 380, damping: 40 }}
