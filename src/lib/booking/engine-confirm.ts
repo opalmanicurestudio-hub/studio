@@ -22,7 +22,8 @@ export type EngineOutcome = { status: string; notice: string; depositCents: numb
 export type HeldPay = { key: string; appointmentId: string; k?: string | null; left?: string[] };   // left: what the visit link still asks for
 
 /** Everything that makes a booking what it is: paying again for a held booking only happens when nothing has changed
- *  (the visit, who and when, their details and consent, notes and photos, form answers, who recommended them); any
+ *  (the visit, who and when, their details and consent, notes and photos, form answers, who recommended them, their
+ *  answers to the service's questions); any
  *  change books it fresh after the held one is let go. */
 export function holdKeyOf(d: any, client: { name?: any; email?: any; phone?: any } = {}, signedForms: any[] = []): string {
   return JSON.stringify([d?.serviceId || '', d?.staffId || 'any', d?.startTime || '', [...(Array.isArray(d?.addOnIds) ? d.addOnIds : [])].map(String).sort(), d?.place || '',
@@ -30,7 +31,8 @@ export function holdKeyOf(d: any, client: { name?: any; email?: any; phone?: any
     d?.smsConsent === true, d?.smsMarketing === true, Number(d?.acceptExtraCents) || 0, String(d?.notes || ''),
     (Array.isArray(d?.inspirationPhotos) ? d.inspirationPhotos : []).map((x: any) => `${x?.url || ''}#${x?.note || ''}`), `${d?.nowPhoto?.url || ''}#${d?.nowPhoto?.note || ''}#${d?.nowPhoto?.original || ''}`,
     d?.referralTypedCode || '', d?.referredBy?.firstName || '', d?.referredBy?.phone || '',
-    (Array.isArray(signedForms) ? signedForms : []).map((f: any) => [f?.formId || '', f?.formData || {}, f?.signedName || '', f?.guardian || null])]);
+    (Array.isArray(signedForms) ? signedForms : []).map((f: any) => [f?.formId || '', f?.formData || {}, f?.signedName || '', f?.guardian || null]),
+    d?.answers && typeof d.answers === 'object' ? d.answers : {}, d?.answersFor || '']);
 }
 
 /** Opens payment for a booking already holding its time. Says when there's nothing left to pay (paid already, or no
@@ -115,6 +117,8 @@ export async function bookThroughEngine(o: {
         inspirationPhotos: Array.isArray(d.inspirationPhotos) ? d.inspirationPhotos : undefined,
         nowPhoto: d.nowPhoto || undefined,
         signedForms: Array.isArray(o.signedForms) ? o.signedForms : [],
+        // The service's questions, as answered (checked again by the engine against the service they were asked for).
+        ...(d.answers && typeof d.answers === 'object' ? { answers: d.answers, answersFor: d.answersFor || d.serviceId } : {}),
         ...(o.extra || {}),
       }) });
     } catch { return { requiresPayment: true, error: 'We couldn’t reach the booking system — check your connection and try again.' }; }

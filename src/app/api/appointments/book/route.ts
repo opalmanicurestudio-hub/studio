@@ -135,6 +135,8 @@ import { verifyBookable, providerMinutes } from '@/lib/availability';
 import { turnStanding } from '@/lib/turns-server';
 import { graceHoursOf, resolveBookingPlan, shouldAutoApprove } from '@/lib/deposit-policy';
 import { searchFields } from '@/lib/client-search';
+import { tenantTimeZone } from '@/lib/tenant-time';
+import { movedVisitOf } from '@/lib/prep-questions';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -277,6 +279,7 @@ export async function POST(req: NextRequest) {
     // inherits the original time + count, so deadlines can't be pushed back.
     let replacedChain: { originalStartTime: string | null; rescheduleCount: number } | null = null;
     let movingOwn = false;   // moving their own visit of the same service (its forms were asked for when it was booked)
+    let movedFrom: any = null;   // that visit: its add-ons and what its answers added come with the move
     const replacesId = typeof body.replacesAppointmentId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(body.replacesAppointmentId) ? body.replacesAppointmentId : null;
     if (replacesId) {
       const oldSnap = await db.doc(`tenants/${tenantId}/appointments/${replacesId}`).get();
@@ -301,6 +304,7 @@ export async function POST(req: NextRequest) {
         const em = String(body?.client?.email || '').trim().toLowerCase(), ph = String(body?.client?.phone || '').replace(/\D/g, '').slice(-10);
         movingOwn = String(old.serviceId || '') === String(serviceId || '') && !['cancelled', 'canceled'].includes(String(old.status || ''))
           && ((!!em && String(old.clientEmail || '').trim().toLowerCase() === em) || (ph.length === 10 && String(old.clientPhone || '').replace(/\D/g, '').slice(-10) === ph));
+        if (movingOwn) movedFrom = old;
       }
     }
 
@@ -398,7 +402,41 @@ export async function POST(req: NextRequest) {
     }
     if (!svc) return NextResponse.json({ ok: false, error: 'Service not found.' }, { status: 404 });
 
-    const addOnIds: string[] = Array.isArray(body.addOnIds) ? body.addOnIds.slice(0, 10).map(String) : [];
+    // ── Questions asked while booking (lib/prep-questions, boards BQ-02 and RX-00 R1) ──
+    // Checked against the service they were asked for (the one first chosen, when an answer switched it to this one). Their
+    // effects are worked out here, never taken from the page: a switch has to land on the service it names, an answer's
+    // add-ons go on the visit with their counts (prepAddOns, as checkout charges them), and its minutes are reserved. Kept
+    // on the visit as bookingAnswers, apart from the before-the-visit questions. Not asked for a guest's part of a group
+    // (asked on their own). Their own visit being moved: never asked again; what the answers added comes with it.
+    let bookingAnswers: any = null; let answerMinutes = 0; let answerAddOns: { id: string; qty: number; priceEach: number }[] = []; let answersCarried = false;
+    const moved = movingOwn && movedFrom ? movedVisitOf(movedFrom) : null;   // (lib/prep-questions: the booking page is told the same)
+    if (moved?.bookingAnswers) {
+      bookingAnswers = moved.bookingAnswers; answersCarried = true; answerMinutes = moved.answerMinutes; answerAddOns = moved.answerAddOns;
+    } else if (!movingOwn && !(groupSigned && body?.quiet === true)) {
+      const { checkOf, stageCheck, cleanAnswers, quoteFor, answerLines } = await import('@/lib/prep-questions');
+      // The booked service's own questions, unless the answers given for the one first chosen really do switch to it.
+      let asked: any = svc; let check = stageCheck(checkOf(svc), 'booking');
+      const askedId = typeof body?.answersFor === 'string' && body.answersFor ? String(body.answersFor).slice(0, 120) : String(svc.id);
+      if (askedId !== String(svc.id)) {
+        const first: any = services.find((x: any) => String(x.id) === askedId) || null; const fc = first ? stageCheck(checkOf(first), 'booking') : null;
+        if (fc && String(quoteFor(fc, first, services, cleanAnswers(fc, body?.answers, 'booking').answers).serviceId) === String(svc.id)) { asked = first; check = fc; }
+      }
+      if (check) {
+        const { answers, missing } = cleanAnswers(check, body?.answers, 'booking');
+        if (missing && trust === null) return NextResponse.json({ ok: false, code: 'answers_needed', error: `Please answer “${missing.label}” to book.` }, { status: 400 });
+        const quote = quoteFor(check, asked, services, answers, { price: Number(asked.price) || 0, duration: Number(asked.duration) || 0 });
+        if (String(quote.serviceId) !== String(svc.id)) return NextResponse.json({ ok: false, code: 'answers_changed', error: 'Your answers point to a different service. Please check your choices and try again.' }, { status: 400 });
+        if (Object.keys(answers).length) {
+          answerMinutes = Math.max(0, Math.round(quote.addMinutes));
+          answerAddOns = quote.addOns.map((a) => ({ id: a.id, qty: a.qty, priceEach: a.priceEach }));
+          bookingAnswers = { answers, lines: answerLines(check, answers), serviceId: String(asked.id), version: check.version || 1, at: new Date().toISOString(), by: trust ? 'desk' : 'client',
+            addMinutes: answerMinutes, addOns: answerAddOns, ...(quote.safety ? { safety: true } : {}), ...(quote.review ? { review: true } : {}), ...(quote.consult ? { consult: true } : {}), ...(quote.photo ? { photo: true } : {}) };
+        }
+      }
+    }
+
+    // (Moving their own visit, which asks for no add-ons: the ones they'd chosen come with it.)
+    const addOnIds: string[] = Array.isArray(body.addOnIds) && body.addOnIds.length ? body.addOnIds.slice(0, 10).map(String) : (moved?.addOnIds || []);
     let addOnMinutes = 0;
     for (const id of addOnIds) {
       const a = services.find((s: any) => s.id === id);
@@ -420,7 +458,7 @@ export async function POST(req: NextRequest) {
         if (hit) { clientExtra = Math.max(0, extraMinutesFor(hit, String(svc.id || body.serviceId || ''))); if (clientExtra > 0) clientExtraCents = extraChargeCents(tenant, svc, hit, String(svc.id || body.serviceId || '')); }
       } catch { /* best-effort: never blocks a booking */ }
     }
-    const duration = customLen ?? ((Number(svc.duration) || 60) + addOnMinutes + clientExtra);
+    const duration = customLen ?? ((Number(svc.duration) || 60) + addOnMinutes + clientExtra + answerMinutes);
     // Group requests: the time is reserved, but no one is there to agree a charge per guest — the desk can add it.
     if (body?.groupRequest === true) clientExtraCents = 0;
     // A charge for that extra time is never added silently: unless they've agreed to THIS amount, ask first.
@@ -881,6 +919,8 @@ export async function POST(req: NextRequest) {
         id: aptId, tenantId,
         clientId, clientName,
         serviceId, addOnIds: addOnIds.length > 0 ? addOnIds : null, blueprintVersion: (svc as any)?.blueprint?.version || null,
+        // Answered while booking: the answers, and an answer's add-ons with their counts (checkout charges them by count).
+        ...(bookingAnswers ? { bookingAnswers, ...(answerAddOns.length ? { prepAddOns: answerAddOns, addOnIdsBeforePrep: addOnIds, addOnIds: [...new Set([...addOnIds, ...answerAddOns.map((x) => x.id)])] } : {}) } : {}),
         // ── Whose sale is this? ──────────────────────────────────────────────
         // An independent provider's booking is THEIR revenue, not the studio's.
         // Stamped at creation so reporting never has to re-derive it, and
@@ -1004,6 +1044,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: (result as any).conflict }, { status: 409 });
     }
     const r: any = result;
+    // An answer that needs someone (safety, the provider's review, a consultation first): the provider is told, and the
+    // owner and managers too when no one's on the visit yet. Never a client's words, only what to do.
+    // (A visit moved with its answers was told about when it was booked.)
+    if (bookingAnswers && !answersCarried && (bookingAnswers.safety || bookingAnswers.review || bookingAnswers.consult)) {
+      try {
+        const who = String(r.clientName || body?.client?.name || 'A client').split(' ')[0] || 'A client';
+        const whenTxt = new Date(r.placedStartIso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) });
+        const what = bookingAnswers.safety ? `Action needed: ${who} gave a safety-related answer when booking ${svc.name || 'a visit'} on ${whenTxt}. Please call them, and don’t start the service until you’ve spoken with them.`
+          : bookingAnswers.review ? `${who}’s answers for ${svc.name || 'their visit'} on ${whenTxt} need your review before the visit.`
+          : `${who} may need a consultation before ${svc.name || 'their visit'} on ${whenTxt}. Their answers are on the visit.`;
+        const to: (string | null)[] = r.staffId ? [String(r.staffId)] : (await db.collection(`tenants/${tenantId}/staff`).get()).docs.filter((d: any) => ['owner', 'admin', 'manager'].includes(String((d.data() || {}).role || '')) && !(d.data() || {}).archived).map((d: any) => d.id);
+        const b = db.batch();
+        for (const u of to.length ? to : [null]) { const ref = db.collection(`tenants/${tenantId}/notifications`).doc(); b.set(ref, { id: ref.id, ...(u ? { userId: u } : {}), type: 'booking_answers', title: bookingAnswers.safety ? 'Safety answer' : bookingAnswers.review ? 'Answers to review' : 'Consultation may be needed', message: what, link: `/planner?visit=${r.aptId}`, appointmentId: r.aptId, read: false, ...(bookingAnswers.safety ? { priority: 'high' } : {}), createdAt: new Date().toISOString() }); }
+        await b.commit();
+      } catch (e) { console.error('[book] answers note', e); /* the booking stands */ }
+    }
     const staffName = roster.find((s: any) => s.id === r.staffId)?.name || null;
 
     await logAuditAdmin(db, tenantId, {
@@ -1474,7 +1530,7 @@ export async function POST(req: NextRequest) {
     // Before the visit (lib/prep-check): when the service asks a few questions, the client can answer them now —
     // the same page the reminder links to, so holds, quotes and approvals work exactly the same.
     let prepUrl: string | null = null;
-    try { const { checkOf } = await import('@/lib/prep-check'); if (checkOf(svc) && (tenant as any)?.prep?.on !== false) { const { prepPath } = await import('@/lib/prep-check-server'); prepUrl = prepPath(tenantId, String(r.aptId)); } } catch { prepUrl = null; }
+    try { const { checkOf, stageCheck } = await import('@/lib/prep-check'); if (stageCheck(checkOf(svc), 'before') && (tenant as any)?.prep?.on !== false) { const { prepPath } = await import('@/lib/prep-check-server'); prepUrl = prepPath(tenantId, String(r.aptId)); } } catch { prepUrl = null; }
 
     return NextResponse.json({
       ok: true, prepUrl,

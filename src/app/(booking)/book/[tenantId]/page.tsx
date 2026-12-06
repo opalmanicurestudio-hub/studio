@@ -590,7 +590,8 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
         const gr = await fetch('/api/appointments/book-group', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, parts, notes: formData.notes, signedForms: Array.isArray(signedForms) ? signedForms : [],
           channel: channelFrom(new URLSearchParams(window.location.search).get('src')), ...(refSlug ? { referralCode: refSlug } : {}), ...(refCampaign ? { referralCampaign: refCampaign } : {}), ...((restDetails as any).referredBy ? { referredBy: (restDetails as any).referredBy } : {}), ...((restDetails as any).referralTypedCode ? { referralTypedCode: (restDetails as any).referralTypedCode } : {}), organizer: { name: formData.clientName, email: formData.clientEmail, phone: formData.clientPhone, smsConsent: ((restDetails as any).smsConsent ?? (formData as any).smsConsent) === true, smsConsentText: (restDetails as any).smsConsentText || null,
             smsMarketing: (restDetails as any).smsMarketing === true, smsMarketingText: (restDetails as any).smsMarketing === true ? (restDetails as any).smsMarketingText || null : null },
-          ...((restDetails as any).place ? { place: (restDetails as any).place } : {}), ...(Array.isArray((restDetails as any).inspirationPhotos) ? { inspirationPhotos: (restDetails as any).inspirationPhotos } : {}), ...((restDetails as any).nowPhoto ? { nowPhoto: (restDetails as any).nowPhoto } : {}) }) }).then((x) => x.json()).catch(() => null);
+          ...((restDetails as any).place ? { place: (restDetails as any).place } : {}), ...(Array.isArray((restDetails as any).inspirationPhotos) ? { inspirationPhotos: (restDetails as any).inspirationPhotos } : {}), ...((restDetails as any).nowPhoto ? { nowPhoto: (restDetails as any).nowPhoto } : {}),
+          ...((restDetails as any).answers && typeof (restDetails as any).answers === 'object' ? { answers: (restDetails as any).answers, answersFor: (restDetails as any).answersFor || restDetails.serviceId } : {}) }) }).then((x) => x.json()).catch(() => null);
         if (!gr?.ok) return { requiresPayment: true, error: gr?.error || 'We couldn’t send that request — please try again. Nothing was booked.' };
         setBookingOutcome({ status: 'requested', notice: String(gr.clientNotice || ''), depositCents: Number(gr.depositCents) || 0, cardOnFile: false, photosLeftOut: Number(gr.photosLeftOut) || 0 } as any);
         return { requiresPayment: false };
@@ -640,6 +641,8 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
             inspirationPhotos: Array.isArray((restDetails as any).inspirationPhotos) ? (restDetails as any).inspirationPhotos : undefined,
             nowPhoto: (restDetails as any).nowPhoto || undefined,
             signedForms: Array.isArray(signedForms) ? signedForms : [],
+            // The service's questions, as answered (checked again by the engine against the service they were asked for).
+            ...((restDetails as any).answers && typeof (restDetails as any).answers === 'object' ? { answers: (restDetails as any).answers, answersFor: (restDetails as any).answersFor || restDetails.serviceId } : {}),
             // A reschedule: the old visit is released once this one is booked (or, with a deposit, paid for).
             ...(reschedule?.id ? { replacesAppointmentId: reschedule.id } : {}),
           }),
@@ -737,7 +740,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
           look={sheetLook}
           holdNote={agentHold ? (agentHold.live ? `We’re holding this time for you until ${new Date(agentHold.expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Check your details and book it.` : 'The time your assistant held has been released. Please choose a time.') : null}
           initialStaffId={studioStaffId}
-          rescheduleOf={reschedule ? { serviceName: reschedule.serviceName, startTime: reschedule.startTime } : null}
+          rescheduleOf={reschedule ? { serviceName: reschedule.serviceName, startTime: reschedule.startTime, serviceId: reschedule.serviceId, extraMinutes: Number((reschedule as any).extraMinutes) || 0 } : null}
           lockedStaffId={sheetRenter ? providerId : undefined}
           prefillClient={reschedule ? { clientName: reschedule.clientName, clientEmail: reschedule.clientEmail, clientPhone: reschedule.clientPhone } : agentHold ? { clientName: agentHold.client.name, clientEmail: agentHold.client.email, clientPhone: agentHold.client.phone } : null}
           initialSlot={agentHold?.live ? { date: agentHold.date, time: agentHold.time, staffId: agentHold.staffId, staffAsked: agentHold.providerAsked } : null}

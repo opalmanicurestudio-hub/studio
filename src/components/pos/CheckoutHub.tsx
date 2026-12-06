@@ -1742,7 +1742,7 @@ function AgreedPrice({ tenantId, d, staff, firestore }: { tenantId: string; d: a
   const name = String(a.clientName || 'The client').split(' ')[0]; const m = (n: number) => `$${n.toFixed(2)}`;
   const nameOf = (id: string) => (d.addOnServices || []).find((s: any) => s.id === id)?.name || 'Add-on';
   return (<section className="space-y-2 rounded-3xl p-4" style={{ background: over && !agreedMore ? 'color-mix(in srgb, var(--warn) 10%, var(--card))' : 'var(--card)', border: '1px solid var(--line)' }} aria-label="What they agreed">
-    <div className="flex items-baseline justify-between gap-2"><p className="text-[15px] font-semibold">{a.dayChange?.answer === 'yes' ? 'Agreed today' : 'Agreed before the visit'}</p>{ceiling !== null && <p className="text-[14px]">up to <b>{m(ceiling)}</b></p>}</div>
+    <div className="flex items-baseline justify-between gap-2"><p className="text-[15px] font-semibold">{a.dayChange?.answer === 'yes' ? 'Agreed today' : !a.prep && a.bookingAnswers ? 'From their answers when booking' : 'Agreed before the visit'}</p>{ceiling !== null && <p className="text-[14px]">up to <b>{m(ceiling)}</b></p>}</div>
     {lines.map((x) => { const used = usedQty(a, x); return (
       <div key={x.id} className="flex items-center justify-between gap-2 text-[14px]"><span>{nameOf(x.id)} · {m(x.priceEach)} each</span>
         <span className="flex items-center gap-1.5" aria-label={`How many ${nameOf(x.id)} were done`}>

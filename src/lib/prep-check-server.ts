@@ -7,7 +7,7 @@
 // Changing the booking itself (time, add-ons, service) is round 2 — the provider or desk approves first.
 import { depositPaidCents } from '@/lib/prep-topup';
 import { createHmac } from 'crypto';
-import { checkOf, quoteFor, goodToKnow, prepSettingsOf, sendTimes, noAnswerSuggestion, type Answers } from '@/lib/prep-check';
+import { checkOf, stageCheck, cleanAnswers, quoteFor, goodToKnow, prepSettingsOf, sendTimes, noAnswerSuggestion, type Answers } from '@/lib/prep-check';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { linkOrigin } from '@/lib/app-origin';
 import { tenantTimeZone } from '@/lib/tenant-time';
@@ -35,7 +35,7 @@ export async function prepVisit(db: any, tenantId: string, appointmentId: string
 export function publicPrep(p: any): { status: string | null; answeredAt: string | null; agreedAt: string | null; answeredIds: string[]; quote: any } | null {
   if (!p || typeof p !== 'object') return null;
   const ans = p.answers && typeof p.answers === 'object' ? p.answers : {};
-  const answeredIds = Object.keys(ans).filter((id) => typeof ans[id] === 'string' && ans[id] !== '');
+  const answeredIds = Object.keys(ans).filter((id) => ans[id] !== '' && ans[id] !== null && ans[id] !== undefined && !(Array.isArray(ans[id]) && !ans[id].length));
   const quote = p.quote && typeof p.quote === 'object' ? { ...p.quote, safety: null } : null;
   return { status: p.status ? String(p.status) : null, answeredAt: p.answeredAt || null, agreedAt: p.agreedAt || null, answeredIds, quote };
 }
@@ -44,7 +44,8 @@ export function publicPrep(p: any): { status: string | null; answeredAt: string 
 export async function prepInfo(db: any, tenantId: string, v: { id: string; a: any }) {
   const a = v.a; const { prepCtx } = await import('@/lib/prep-ctx'); const ctx = await prepCtx(db, tenantId, a);   // a renter's visit: the renter's rules
   const tenant: any = ctx.tenant; const services = ctx.services;
-  const service = services.find((x: any) => x.id === a.serviceId) || null; const check = checkOf(service); const S = ctx.S;
+  // Only the questions asked before the visit (those asked while booking were answered then).
+  const service = services.find((x: any) => x.id === a.serviceId) || null; const check = stageCheck(checkOf(service), 'before'); const S = ctx.S;
   const tz = tenantTimeZone(tenant); const start = ms(a.startTime); const provider = first(a.staffName);
   const when = start ? new Date(start).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }) : '';
   const closed = CLOSED.includes(String(a.status || '')) || (!!start && start < Date.now());
@@ -61,8 +62,8 @@ export async function prepInfo(db: any, tenantId: string, v: { id: string; a: an
     topUp: a.depositTopUp && a.depositTopUp.cents > 0 ? { cents: Number(a.depositTopUp.cents), status: String(a.depositTopUp.status || 'due') } : null, prep: publicPrep(a.prep) };
 }
 
-const okAnswers = (check: any, raw: any): Answers => { const out: Answers = {}; for (const q of check?.questions || []) { const v = raw?.[q.id]; if (typeof v !== 'string') continue;
-  if (q.kind === 'photo') { if (/^https:\/\//.test(v)) out[q.id] = v.slice(0, 600); } else if (q.options.some((o: any) => o.id === v)) out[q.id] = v; } return out; };
+/** Answers in their own shapes, for the questions shown (lib/prep-check cleanAnswers). */
+const okAnswers = (check: any, raw: any): Answers => cleanAnswers(check, raw, 'before').answers;
 
 async function notify(db: any, tenantId: string, userId: string | null, message: string, appointmentId: string, high = false) {
   const r = db.collection(`${T(tenantId)}/notifications`).doc();
@@ -121,9 +122,11 @@ export async function prepQuestion(db: any, tenantId: string, v: { id: string; r
 export async function prepSweep(db: any, tenantId: string, tenant: any, now = Date.now()) {
   const base = linkOrigin(tenant, ''); if (!base) return { sent: 0, nudged: 0 };
   const services = (await db.collection(`${T(tenantId)}/services`).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) }));
-  const withCheck = new Set(services.filter((x: any) => checkOf(x)).map((x: any) => x.id));
+  // Only services that ask something before the visit (questions asked while booking were answered then).
+  const before = (x: any) => !!stageCheck(checkOf(x), 'before');
+  const withCheck = new Set(services.filter(before).map((x: any) => x.id));
   // Renters' own checks (Part 6): their services, their rules — decisions come only to them.
-  const renterChecks = (await db.collection(`${T(tenantId)}/renterServices`).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) })).filter((x: any) => checkOf(x) && x.isActive !== false);
+  const renterChecks = (await db.collection(`${T(tenantId)}/renterServices`).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) })).filter((x: any) => before(x) && x.isActive !== false);
   if (!withCheck.size && !renterChecks.length) return { sent: 0, nudged: 0 };
   const rctx = new Map<string, any>(); const { renterCtx } = await import('@/lib/prep-ctx');
   const snap = await db.collection(`${T(tenantId)}/appointments`).where('startTime', '>=', new Date(now).toISOString()).where('startTime', '<=', new Date(now + 8 * 864e5).toISOString()).get();
@@ -153,7 +156,7 @@ export async function prepSweep(db: any, tenantId: string, tenant: any, now = Da
       const due = !a.prepSentAt ? now >= sendAt : (!a.prepNudgedAt && now >= ms(a.prepSentAt) + 24 * 3600e3 && now < lockAt - 2 * 3600e3);
       if (!due) continue;
       const when = new Date(start).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: tz });
-      const n = (checkOf(svc)?.questions || []).length; const url = `${base}${prepPath(tenantId, d.id)}`;
+      const n = (stageCheck(checkOf(svc), 'before')?.questions || []).filter((q) => !q.showIf).length; /* follow-ups only show when called for */ const url = `${base}${prepPath(tenantId, d.id)}`;
       const text = !a.prepSentAt
         ? `Hi ${first(a.clientName) || 'there'}, your ${String(a.serviceName || 'visit').toLowerCase()} is on ${when}${a.staffName ? ` with ${first(a.staffName)}` : ''}. Please answer ${n === 1 ? 'one short question' : `${n} short questions`} so we can reserve the right amount of time: ${url}`
         : `Hi ${first(a.clientName) || 'there'}, this is a reminder to answer a few short questions before your ${String(a.serviceName || 'visit').toLowerCase()} on ${when}, so we can reserve the right amount of time. It takes about 20 seconds: ${url}`;

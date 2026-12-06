@@ -65,6 +65,7 @@ import { hoursToDeadline } from '@/lib/change-rules';
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { nanoid } from 'nanoid';
+import { movedVisitOf } from '@/lib/prep-questions';
 
 function getAdmin() {
   const { initializeApp, getApps, cert } = require('firebase-admin/app');
@@ -151,6 +152,15 @@ async function planSelfCancel(db: any, tenantId: string, appointmentId: string, 
   return { plan, credit, isLate, windowHours, hrs, hasCard, dp, feeDollars };
 }
 
+/** The visit's length beyond its service, as a move books it (lib/prep-questions movedVisitOf). */
+async function movedExtraMinutes(db: any, tenantId: string, appt: any): Promise<number> {
+  try {
+    const m = movedVisitOf(appt);
+    const docs = await Promise.all(m.addOnIds.map((id) => db.doc(`tenants/${tenantId}/services/${id}`).get().catch(() => null)));
+    return docs.reduce((n: number, d: any) => n + (Number(d?.exists ? (d.data() || {}).duration : 0) || 0), 0) + m.answerMinutes;
+  } catch { return 0; }
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const tenantId = searchParams.get('tenantId');
@@ -225,6 +235,9 @@ export async function GET(req: NextRequest) {
       staffId: appt.staffId || null,
       isRenterBooking: !!appt.isRenterBooking,
       status: appt.status || null,
+      // Moving it: how much longer than the service alone it really is (the add-ons they chose, and what their answers
+      // added), so the booking page offers only times it fits. The booking route books the move with the same.
+      extraMinutes: await movedExtraMinutes(db, String(tenantId), appt),
     },
     studioName: tenant.name || 'The Studio',
     studioPhone: tenant.twilioPhoneNumber || tenant.phone || null,

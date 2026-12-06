@@ -17,6 +17,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { formsAskedFor, formRulesOf, visitFormsRule, scheduleOf, asksInspirationPhotos } from '@/lib/forms';
+import { checkOf, stageCheck, questionsFor, quoteFor, type Answers } from '@/lib/prep-questions';
 import { formLeft, guardianSigns, FORM_META, type Guardian } from '@/lib/forms';
 import { StudioFlow, type FlowLook } from './StudioFlow';
 import { DepositGiftCard } from '@/components/gift/DepositGiftCard';
@@ -103,7 +104,9 @@ interface BookingSheetProps {
   /** The business — from the page's web address (sturdier than the loaded record). */
   tenantId?: string;
   /** The visit being moved (client reschedule) — said at the top of the time step. */
-  rescheduleOf?: { serviceName?: string | null; startTime?: string | null } | null;
+  /** A visit being moved: its service, when it was, and how much longer than the service alone it is (the add-ons they
+   *  chose and what their answers added: the move is booked with them, so only times it fits are offered). */
+  rescheduleOf?: { serviceName?: string | null; startTime?: string | null; serviceId?: string | null; extraMinutes?: number } | null;
   /** A line about a time held for the client (an assistant's hold), shown at the top. */
   holdNote?: string | null;
   /** The color and mood the sheet comes in: the page's own. Unset: the business's. */
@@ -143,17 +146,34 @@ interface BookingSheetProps {
   ) => Promise<ConfirmResult> | void;
 }
 
-export type FlowNote = { tone: 'info' | 'warn'; text: string; about?: 'forms' } | null;
+export type FlowNote = { tone: 'info' | 'warn'; text: string; about?: 'forms' | 'questions' } | null;
 /** A form finished in the sheet, as it's sent with the booking. */
 export type SignedFormOut = { formId: string; formTitle: string; formData: Record<string, any>; signedName?: string; acknowledged?: true; guardian?: { name: string; relationship: string; confirmed: true } };
 
 // ─── Component ────────────────────────────────────────────────────────────────
 export const BookingSheet: React.FC<BookingSheetProps> = ({
-  open, onOpenChange, service, staff, pricingTiers, initialStaffId, lockedStaffId, prefillClient, initialSlot = null,
+  open, onOpenChange, service: serviceProp, staff, pricingTiers, initialStaffId, lockedStaffId, prefillClient, initialSlot = null,
   scheduleProfiles, services, consentForms, tenant, onConfirm, tenantId: tenantIdProp, rescheduleOf = null, holdNote = null, look = null, partyOk = true, onReleaseHold, onSettled,
   bookingOutcome,
 }) => {
   const tid = String(tenantIdProp || (tenant as any)?.id || '');
+  // QUESTIONS ASKED WHILE BOOKING (lib/prep-check, boards BQ-02 and RX-00 R1): asked on the service step, before a time is
+  // chosen, so the visit's real length and total are known first. An answer can switch the visit to another service (the
+  // sheet then books that one), add priced add-ons with a count, and add minutes; the server works it all out again.
+  const askCheck = useMemo(() => stageCheck(checkOf(serviceProp), 'booking'), [serviceProp]);
+  const [answers, setAnswers] = useState<Answers>({});
+  useEffect(() => { setAnswers({}); }, [serviceProp?.id]);
+  const answerQuote = useMemo(() => (askCheck ? quoteFor(askCheck, serviceProp, services || [], answers, { price: Number(serviceProp?.price) || 0, duration: Number(serviceProp?.duration) || 0 }) : null), [askCheck, serviceProp, services, answers]);
+  const switchedTo = answerQuote?.switched ? (((services || []) as any[]).find((x: any) => x.id === answerQuote.serviceId) as Service | undefined) || null : null;
+  const service = (switchedTo || serviceProp) as Service;
+  const answerMinutes = answerQuote ? Math.max(0, Math.round(answerQuote.addMinutes)) : 0;
+  const moveExtra = rescheduleOf && rescheduleOf.serviceId && rescheduleOf.serviceId === serviceProp?.id ? Math.max(0, Math.min(600, Math.round(Number(rescheduleOf.extraMinutes) || 0))) : 0;
+  const answerAddOns = answerQuote?.addOns || [];
+  const answerTotal = answerAddOns.reduce((n, a) => n + a.priceEach * a.qty, 0);
+  const askedNow = askCheck ? questionsFor(askCheck, 'booking', answers) : [];
+  // (A number shows 0 until it's changed, so 0 is its answer; a photo is asked for on the details step.)
+  const answerMissing = askedNow.find((q) => q.kind !== 'photo' && q.kind !== 'number' && q.required !== false && (answers[q.id] === undefined || answers[q.id] === '' || (Array.isArray(answers[q.id]) && !(answers[q.id] as any[]).length))) || null;
+  const photoAsked = !rescheduleOf ? askedNow.find((q) => q.kind === 'photo' && q.required === true) || null : null;   // (a move isn't asked again)
   const discreet = privacyOf(tenant).discreet;
 
   const [selectedStaffId,      setSelectedStaffId]      = useState(lockedStaffId || initialStaffId || 'any');
@@ -177,9 +197,18 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   }, [service, services, tenant]);
   // A different visit length means different open times: the time is chosen again.
   const toggleAddOn = (id: string) => { setAddOnIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])); setSelectedTime(null); };
-  useEffect(() => { setAddOnIds([]); }, [service?.id]);
+  // A switch made by an answer keeps the add-ons the new service also offers; anything it doesn't is let go.
+  useEffect(() => { setAddOnIds((cur) => cur.filter((id) => ((service as any)?.compatibleAddOnIds || []).includes(id))); }, [service?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const addOnTotal = addOns.filter((a: any) => addOnIds.includes(a.id)).reduce((n: number, a: any) => n + (Number(a.price) || 0), 0);
   const addOnMinutes = addOns.filter((a: any) => addOnIds.includes(a.id)).reduce((n: number, a: any) => n + (Number(a.duration) || 0), 0);
+  // A photo question asked while booking is answered by the "how it looks now" photo on the details step.
+  const withPhotoAnswers = (): Answers => { const out: Answers = { ...answers }; const url = nowPhoto?.url && /^https:\/\//.test(String(nowPhoto.url)) ? String(nowPhoto.url) : '';
+    for (const q of askedNow) { if (q.kind === 'photo') { if (url) out[q.id] = url; else delete out[q.id]; } else if (q.kind === 'number' && out[q.id] === undefined) out[q.id] = 0; } return out; };
+  const setAnswer = (id: string, v: any) => { setAnswers((cur) => ({ ...cur, [id]: v })); };
+  // When the answers change the visit's length or its service, the time is chosen again (like an add-on); an answer that
+  // changes neither keeps it (an assistant's held time, say).
+  const lengthKey = useRef<string | null>(null);
+  useEffect(() => { const k = `${service?.id || ''}|${answerMinutes}`; if (lengthKey.current !== null && lengthKey.current !== k) setSelectedTime(null); lengthKey.current = k; }, [service?.id, answerMinutes]);
   const [formAnswers,          setFormAnswers]           = useState<Record<string, Record<string, any>>>({});
   // Forms (board FormsBook): signing for someone under 18, by form; and whether they're done now or later, from the
   // visit link (the server asks there for anything not done here: lib/forms, api/appointments/book).
@@ -200,7 +229,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   // Where it happens — when the service lets clients choose (in person / video call / phone / at their place).
   const placeOpts = placeOptionsOf(service);
   const [placeChoice, setPlaceChoice] = React.useState<string>(placeOpts[0]);
-  React.useEffect(() => { setPlaceChoice(placeOptionsOf(service)[0]); }, [service?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { setPlaceChoice((cur) => ((placeOptionsOf(service) as string[]).includes(cur) ? cur : placeOptionsOf(service)[0])); }, [service?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { watch } = methods;
   const clientEmail = watch('clientEmail');
   const clientPhone = watch('clientPhone');
@@ -301,15 +330,15 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     tierId: selectedStaffId === 'any' && selectedTierId !== 'any' ? selectedTierId : undefined,
     providerId,
     addOnIds,
-    extraMinutes: clientExtra,
+    extraMinutes: clientExtra + answerMinutes + moveExtra,
   });
   // "Anyone": ask the server who takes the chosen time, as soon as it's tapped (for the visit as chosen, add-ons and
   // their usual extra time included).
   const [anyPick, setAnyPick] = useState<{ key: string; staffId?: string; error?: string } | null>(null);
   const anyPickRef = useRef<{ key: string; staffId?: string; error?: string } | null>(null);
   useEffect(() => { anyPickRef.current = anyPick; }, [anyPick]);
-  const pickKey = `${dateKey}|${selectedTime}|${service?.id || ''}|${selectedTierId}|${addOnIds.join(',')}|${clientExtra}`;
-  const pickInput = () => ({ tenantId: tid, date: dateKey, time: String(selectedTime || ''), serviceId: service.id, tierId: selectedTierId !== 'any' ? selectedTierId : undefined, providerId, addOnIds, extraMinutes: clientExtra });
+  const pickKey = `${dateKey}|${selectedTime}|${service?.id || ''}|${selectedTierId}|${addOnIds.join(',')}|${clientExtra + answerMinutes + moveExtra}`;
+  const pickInput = () => ({ tenantId: tid, date: dateKey, time: String(selectedTime || ''), serviceId: service.id, tierId: selectedTierId !== 'any' ? selectedTierId : undefined, providerId, addOnIds, extraMinutes: clientExtra + answerMinutes + moveExtra });
   /** "Anyone": make sure the server's pick for THIS time is in hand before
    *  booking — if it hasn't arrived yet (slow connection), ask now and wait. */
   const ensureAnyPick = async () => {
@@ -355,22 +384,22 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   const formDone = (form: ConsentForm) => formLeft(form, formAnswers[form.id] || {}, guardians[form.id] || null, guardianAsk) === 0;
 
   const { price, priceRange } = useMemo(() => {
-    if (!service.serviceTiers || service.serviceTiers.length === 0) return { price: (Number(service.price) || 0) + addOnTotal, priceRange: null };
+    if (!service.serviceTiers || service.serviceTiers.length === 0) return { price: (Number(service.price) || 0) + (addOnTotal + answerTotal), priceRange: null };
     if (selectedStaffId && selectedStaffId !== 'any') {
       const staffMember = staff.find(s => s.id === selectedStaffId);
       const tierPricing = service.serviceTiers.find(t => t.tierId === staffMember?.pricingTierId);
-      if (tierPricing) return { price: tierPricing.price + addOnTotal, priceRange: null };
+      if (tierPricing) return { price: tierPricing.price + (addOnTotal + answerTotal), priceRange: null };
     }
     if (selectedStaffId === 'any' && selectedTierId !== 'any') {
       const tierPricing = service.serviceTiers.find(t => t.tierId === selectedTierId);
-      if (tierPricing) return { price: tierPricing.price + addOnTotal, priceRange: null };
+      if (tierPricing) return { price: tierPricing.price + (addOnTotal + answerTotal), priceRange: null };
     }
     const prices   = service.serviceTiers.map(t => t.price);
     const minPrice = Math.min(...prices);
     const maxPrice = Math.max(...prices);
-    if (minPrice === maxPrice) return { price: minPrice + addOnTotal, priceRange: null };
-    return { price: minPrice + addOnTotal, priceRange: { min: minPrice + addOnTotal, max: maxPrice + addOnTotal } };
-  }, [service, selectedStaffId, selectedTierId, staff, addOnTotal]);
+    if (minPrice === maxPrice) return { price: minPrice + (addOnTotal + answerTotal), priceRange: null };
+    return { price: minPrice + (addOnTotal + answerTotal), priceRange: { min: minPrice + (addOnTotal + answerTotal), max: maxPrice + (addOnTotal + answerTotal) } };
+  }, [service, selectedStaffId, selectedTierId, staff, addOnTotal, answerTotal]);
 
   const depositAmount = useMemo(() => {
     const poorHistory = isPoorHistory(matchedClient, tenant);
@@ -431,7 +460,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   // ── The steps ───────────────────────────────────────────────────────────────
   // The service step shows only when there's something to choose on it (add-ons, where to meet); a reschedule moves
   // the visit it already is. Paying happens on the review step, once the booking holds the time.
-  const serviceStep = !rescheduleOf && (addOns.length > 0 || placeOpts.length > 1);
+  const serviceStep = !rescheduleOf && (addOns.length > 0 || placeOpts.length > 1 || !!askCheck);
   const steps = useMemo(() => [...(serviceStep ? ['service'] : []), 'dateTime', 'details', 'review', 'confirmation'], [serviceStep]);
   // The step is kept by its name, so the booked screen stays the booked screen even if the list of steps changes
   // underneath it (a reschedule finishing, the menu changing while the sheet is open).
@@ -456,10 +485,10 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     setFormsWhen(me && !visitFormsRule(service, requiredForms).atBooking.length ? 'later' : 'now');
     methods.reset(prefillClient ? { clientName: prefillClient.clientName || '', clientEmail: prefillClient.clientEmail || '', clientPhone: phoneForField(prefillClient.clientPhone) } as any
       : me ? { clientName: me.name, clientEmail: me.email, clientPhone: phoneForField(me.phone) } as any : undefined);   // consent is always theirs to give on this booking
-    setFormAnswers({}); setGuardians({}); setBookedStaffId(null); setInspoPhotos([]); setNowPhoto(null); setParty(emptyParty);
+    setFormAnswers({}); setGuardians({}); setBookedStaffId(null); setInspoPhotos([]); setNowPhoto(null); setParty(emptyParty); setAnswers({}); lengthKey.current = `${serviceProp?.id || ''}|0`;
     resetPay(); setFlowNote(null); setExtraOffer(null); setAcceptExtraCents(0);
     if (initialSlot && /^\d{4}-\d{2}-\d{2}$/.test(initialSlot.date)) { const [y, m, d] = initialSlot.date.split('-').map(Number);
-      setSelectedStaffId(lockedStaffId || initialSlot.staffId || 'any'); setStaffAsked(!!lockedStaffId || initialSlot.staffAsked === true); setDate(new Date(y, m - 1, d)); setSelectedTime(initialSlot.time); setStepName('details'); }
+      setSelectedStaffId(lockedStaffId || initialSlot.staffId || 'any'); setStaffAsked(!!lockedStaffId || initialSlot.staffAsked === true); setDate(new Date(y, m - 1, d)); setSelectedTime(initialSlot.time); setStepName(askCheck ? 'service' : 'details'); }
     // The page passes a fresh copy of its details on every render: this runs when the sheet opens, or what it opens on changes.
   }, [open, initialStaffId, lockedStaffId, methods, initialSlot?.date, initialSlot?.time, initialSlot?.staffId, initialSlot?.staffAsked]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -484,7 +513,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     if (!service || !selectedTime) return null;
     const [hours, minutes] = selectedTime.split(':').map(Number);
     const startDateTime = setMinutes(setHours(startOfDay(date), hours), minutes);
-    const endDateTime   = addMinutes(startDateTime, (Number(service.duration) || 0) + addOnMinutes + clientExtra);
+    const endDateTime   = addMinutes(startDateTime, (Number(service.duration) || 0) + addOnMinutes + clientExtra + answerMinutes + moveExtra);
 
     let finalStaffId = selectedStaffId;
     if (finalStaffId === 'any') {
@@ -515,7 +544,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
       signedForms,
       appointmentDetails: {
         // Turns (lib/turns): whether the client chose this person themselves; "anyone available" resolved here isn't asking.
-        serviceId: service.id, serviceName: service.name, staffId: finalStaffId, askedFor: selectedStaffId !== 'any' && staffAsked, addOnIds, ...(partyHasMore(party) ? { party } : {}), ...(acceptExtraCents > 0 ? { acceptExtraCents } : {}),
+        serviceId: service.id, serviceName: service.name, staffId: finalStaffId, askedFor: selectedStaffId !== 'any' && staffAsked, addOnIds, ...(askCheck ? { answers: withPhotoAnswers(), answersFor: serviceProp.id } : {}), ...(partyHasMore(party) ? { party } : {}), ...(acceptExtraCents > 0 ? { acceptExtraCents } : {}),
         ...(placeOpts.length > 1 ? { place: placeChoice } : {}),
         startTime: startDateTime.toISOString(), endTime: endDateTime.toISOString(),
         status: 'confirmed', isWalkIn: false, source: 'online',
@@ -640,6 +669,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
 
   const handleNextStep = async () => {
     setFlowNote(null);
+    if (currentStep === 'service' && answerMissing) { setFlowNote({ tone: 'warn', text: `Please answer “${answerMissing.label}” to go on.`, about: 'questions' }); return; }
     if (currentStep === 'dateTime' && !selectedTime) { setFlowNote({ tone: 'warn', text: 'Choose a time to go on.' }); return; }
     if (currentStep === 'details') {
       const valid = await methods.trigger(['clientName', 'clientEmail'], { shouldFocus: true });
@@ -649,6 +679,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
       const consentPhone = (watch('clientPhone') || '').replace(/\D/g, '');
       if (watch('smsConsent') && consentPhone.length < 10) { setFlowNote({ tone: 'warn', text: 'Add the mobile number for your reminders, or turn text reminders off.' }); return; }
       if (watch('smsMarketing') && consentPhone.length < 10) { setFlowNote({ tone: 'warn', text: 'Add the mobile number for news and offers, or turn them off.' }); return; }
+      if (photoAsked && !(nowPhoto?.url && /^https:\/\//.test(String(nowPhoto.url)))) { setFlowNote({ tone: 'warn', text: 'Please add a photo of how it looks now to go on.', about: 'questions' }); return; }
       const found = await resolveIdentity(watch('clientEmail'), watch('clientPhone'));
       const who = found ? found.matched : matchedClient;
       if (found ? found.banned || found.balance : bannedClient || existingClientWithBalance) return;
@@ -721,7 +752,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     look: flowLook, holdNote,
     service, tenant, tenantId: tid, steps, currentStep, currentStepIndex, direction, handleNextStep, handlePrevStep, canGoBack, leaving, goTo, onOpenChange: closeSheet, partyOk, paid,
     qualifiedStaff, lockedStaffId, selectedStaffId, handleStaffSelect, selectedStaff, bookedStaff, availableTiersForService, selectedTierId, setSelectedTierId,
-    clientExtra, party, setParty, groupPol, allServices: services, date, setDate, selectedTime, setSelectedTime, timeSlots, hotSlotMap, availability, addOns, addOnIds, toggleAddOn, addOnMinutes,
+    clientExtra, moveExtra, askedNow, answers, setAnswer, answerQuote, answerMinutes, answerAddOns, answerMissing, switchedFrom: switchedTo ? serviceProp : null, party, setParty, groupPol, allServices: services, date, setDate, selectedTime, setSelectedTime, timeSlots, hotSlotMap, availability, addOns, addOnIds, toggleAddOn, addOnMinutes,
     placeOpts, placeChoice, setPlaceChoice, activeDaySchedule,
     methods, smsConsentWording, smsMarketingWording, isResolvingIdentity, bannedClient, existingClientWithBalance, known, forgetMe,
     requiredForms, formsToBook: toBookIds.length > 0, asksPhotos: asksInspirationPhotos(service), formAnswers, setFormAnswers, inspoPhotos, setInspoPhotos, nowPhoto, setNowPhoto, guardians, setGuardians, guardianAsk, formsWhen, setFormsWhen: (w: 'now' | 'later') => { setFormsWhen(w); setFlowNote(null); }, formDone,

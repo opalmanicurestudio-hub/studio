@@ -80,7 +80,8 @@ export async function ticketDetails(db: any, tenantId: string, appointmentId: st
     .slice(-3).map((e: any) => ({ text: String(e.text).slice(0, 300), by: e.by ? String(e.by).split(' ')[0] : null, at: String(e.at || '') }));
   const stations = resDocs.filter((d: any) => d?.exists).map((d: any) => String((d.data() || {}).name || '')).filter(Boolean);
   const details: TicketDetails = { lines, totalMinutes, totalCents, depositPaidCents, partySize: num(a.partySize) > 1 ? num(a.partySize) : null, stations, visitNumber, lastVisit, teamNotes,
-    safety: String(a?.prep?.status || '') === 'safety', zone: tenantTimeZone(t) };
+    // (A safety answer while booking flags it the same way; the answers themselves are read in the app.)
+    safety: String(a?.prep?.status || '') === 'safety' || a?.bookingAnswers?.safety === true, zone: tenantTimeZone(t) };
   const visit = { id, clientId: a.clientId || null, clientName: a.clientName || (cl as any).name || null, clientPhone: (cl as any).phone || null, staffId: a.staffId || null,
     staffName: a.staffName || (owner ? staffName.get(owner) : null) || null, serviceId: a.serviceId || null, serviceName: lines[0]?.name || a.serviceName || null, addOnIds: a.addOnIds || [],
     isWalkIn: !!a.isWalkIn, notes: a.notes || null, serviceNotes: a.serviceNotes || null, status: a.status || null, checkInStatus: a.checkInStatus || null,

@@ -25,6 +25,7 @@ import { ConfirmNumberCard } from '@/components/visit/VerifyCard';
 import { PartyBuilder, partyHasMore } from '@/components/booking/PartyBuilder';
 import { bookingPolicyLines, freeChangeLine } from '@/lib/policy-copy';
 import { PhotoMarkup } from './PhotoMarkup';
+import { BookingQuestions } from './BookingQuestions';
 import { FormRunner, formMinutes, hasSignature, wordingOnly } from './FormRunner';
 import { icsHref, googleHref } from '@/lib/ics';
 import { graceHoursOf } from '@/lib/deposit-policy';
@@ -187,14 +188,14 @@ export function StudioFlow({ c }: { c: any }) {
   const lastDay = horizon !== null ? addDays(today0, horizon) : null;
 
   // How many open times each day has (counts only, from the server), for the visit as chosen.
-  const qkey = `${c.selectedStaffId}|${c.selectedTierId}|${(c.addOnIds || []).join(',')}|${c.clientExtra || 0}`;
+  const qkey = `${service?.id || ''}|${c.selectedStaffId}|${c.selectedTierId}|${(c.addOnIds || []).join(',')}|${c.clientExtra || 0}|${c.answerMinutes || 0}|${c.moveExtra || 0}`;
   const [counts, setCounts] = useState<Record<string, number>>({});
   const asked = useRef(new Set<string>());
   const askDays = (from: Date, n: number) => {
     const start = isBefore(from, today0) ? today0 : from; const k = `${qkey}|${ymd(start)}|${n}`;
     if (!c.tenantId || !service?.id || asked.current.has(k)) return; asked.current.add(k);
     const key = qkey;
-    fetch('/api/booking/public-data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId: c.tenantId, action: 'days', from: ymd(start), days: n, serviceId: service.id, staffId: c.selectedStaffId, tierId: c.selectedTierId !== 'any' ? c.selectedTierId : undefined, providerId: c.providerId || undefined, addOnIds: c.addOnIds || [], extraMinutes: c.clientExtra || 0, holdId: holdParam() || undefined }) })
+    fetch('/api/booking/public-data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId: c.tenantId, action: 'days', from: ymd(start), days: n, serviceId: service.id, staffId: c.selectedStaffId, tierId: c.selectedTierId !== 'any' ? c.selectedTierId : undefined, providerId: c.providerId || undefined, addOnIds: c.addOnIds || [], extraMinutes: (c.clientExtra || 0) + (c.answerMinutes || 0) + (c.moveExtra || 0), holdId: holdParam() || undefined }) })
       .then((r) => r.json()).then((d) => { if (d?.ok) setCounts((p) => ({ ...p, ...Object.fromEntries((d.days || []).map((x: any) => [`${key}|${x.date}`, Number(x.count) || 0])) })); else asked.current.delete(k); })
       .catch(() => { asked.current.delete(k); });   // the counts are a nicety: asked again next time
   };
@@ -220,9 +221,9 @@ export function StudioFlow({ c }: { c: any }) {
   const whoName = c.lockedStaffId ? first(lockedStaff?.name) : c.selectedStaffId === 'any' ? '' : first(c.selectedStaff?.name);
   const bookedName = first(c.bookedStaff?.name) || whoName;
   const addOnsOn = (c.addOns || []).filter((a: any) => (c.addOnIds || []).includes(a.id));
-  const totalMin = (Number(service?.duration) || 0) + (Number(c.addOnMinutes) || 0);
+  const totalMin = (Number(service?.duration) || 0) + (Number(c.addOnMinutes) || 0) + (Number(c.answerMinutes) || 0) + (Number(c.moveExtra) || 0);
   const priceText = c.priceRange ? `From ${money(c.priceRange.min)}` : money(c.price);
-  const visitWhat = [service?.name, ...addOnsOn.map((a: any) => String(a.name || '').toLowerCase())].filter(Boolean).join(', ');
+  const visitWhat = [service?.name, ...addOnsOn.map((a: any) => String(a.name || '').toLowerCase()), ...(c.answerAddOns || []).map((a: any) => `${String(a.name || '').toLowerCase()}${a.qty > 1 ? ` (${a.qty})` : ''}`)].filter(Boolean).join(', ');
   const timeLine = c.selectedTime ? `${dayWords(c.date, today0)} · ${clockUp(c.selectedTime)}` : '';
   const isRequest = partyHasMore(c.party) || c.bookingPreview?.status === 'requested';
   const values = c.methods.getValues();
@@ -248,6 +249,8 @@ export function StudioFlow({ c }: { c: any }) {
             <Switch on={on} />
           </button>); })}</div>
       </section>}
+      <BookingQuestions asked={c.askedNow || []} answers={c.answers || {}} setAnswer={c.setAnswer} quote={c.answerQuote || null} catalog={c.allServices || []}
+        missingId={c.flowNote?.about === 'questions' ? c.answerMissing?.id || null : null} serviceName={service?.name || ''} switchedFrom={c.switchedFrom} baseMinutes={totalMin} price={priceText} />
       {(c.placeOpts || []).length > 1 && <section aria-label="Where">
         <p className="cf-lbl">How would you like to meet?</p>
         <div className="grid grid-cols-2 gap-2">{c.placeOpts.map((k: string) => <button key={k} type="button" aria-pressed={c.placeChoice === k} onClick={() => c.setPlaceChoice(k)} className="cf-chip cf-chip-full">{(PLACE_LABEL as any)[k] || k}</button>)}</div>
@@ -320,7 +323,7 @@ export function StudioFlow({ c }: { c: any }) {
             <div className="pub-card space-y-3 p-5 text-center">
               <p className="text-[15px] font-semibold">Nothing open on {format(c.date, 'EEEE, MMMM d')}</p>
               {nextOpen && <button type="button" onClick={() => pickDay(nextOpen)} className="cf-quiet mx-auto">Next open: {dayWords(nextOpen, today0)}</button>}
-              {waitlistHref && <a href={waitlistHref} className="cf-link mx-auto">Join the waitlist and we’ll text you when a time opens</a>}
+              {waitlistHref && <a href={waitlistHref} className="cf-link mx-auto">Join the waitlist and we’ll let you know when a time opens</a>}
               {c.availability.warnings?.[0] && <p className="text-[12.5px]" style={{ color: 'var(--muted)' }}>{c.availability.warnings[0]}</p>}
             </div>)
             : TIME_GROUPS.map(([label, test]) => { const ts = c.timeSlots.filter((t: string) => test(mins(t))); return ts.length ? (
@@ -396,7 +399,7 @@ export function StudioFlow({ c }: { c: any }) {
         <section aria-label="Anything we should know">
           <p className="cf-lbl">Anything we should know?</p>
           <div className="cf-grp"><textarea {...reg('notes')} rows={3} className="cf-in cf-area" placeholder="Allergies, what you’re hoping for, anything at all" /></div>
-          {c.asksPhotos !== false && <><p className="cf-lbl mt-4">Inspiration photos <span style={{ fontWeight: 400 }}>(optional)</span></p>
+          {(c.asksPhotos !== false || c.answerQuote?.photo || (c.askedNow || []).some((q: any) => q.kind === 'photo')) && <><p className="cf-lbl mt-4">{c.answerQuote?.photo || (c.askedNow || []).some((q: any) => q.kind === 'photo') ? <>A photo of how it looks now, and any inspiration</> : <>Inspiration photos <span style={{ fontWeight: 400 }}>(optional)</span></>}</p>
           <PhotoMarkup niche={chosenNiche(c.tenant)} tenantId={c.tenantId} value={c.inspoPhotos} onChange={c.setInspoPhotos} accent="var(--accent)" now={c.nowPhoto} onNow={c.setNowPhoto}
             who={whoName || undefined} /></>}
         </section>

@@ -213,7 +213,7 @@ export async function POST(req: NextRequest) {
       ? raw(rsv).filter((x: any) => x.isActive !== false && x.staffId === provider.id).map((x: any) => ({ ...x, staffIds: [provider.id] }))
       : raw(sv).filter((x: any) => x.isActive !== false);
     // A returning client's usual extra time (0–240 min): only ever makes the visit LONGER, so it can only remove times.
-    const extraMinutes = Math.max(0, Math.min(240, Math.round(Number(b.extraMinutes) || 0)));
+    const extraMinutes = Math.max(0, Math.min(600, Math.round(Number(b.extraMinutes) || 0)));   // (their usual extra time, their answers, a moved visit's add-ons)
     const services = extraMinutes ? listed.map((x: any) => (x.id === serviceId ? { ...x, duration: (Number(x.duration) || 60) + extraMinutes } : x)) : listed;
     const service = services.find((x: any) => x.id === serviceId);
     if (!service) return NextResponse.json({ ok: false, error: 'That service isn’t available.' }, { status: 404 });

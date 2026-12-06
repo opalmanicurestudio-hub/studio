@@ -96,7 +96,9 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
   const ready = asks.filter((a) => a.ask === 'done' || a.ask === 'confirm').length + docs.filter((d) => d.done && !d.optional).length;
   // How it looks now (sent with the inspiration photos, to compare with them).
   const nowP: any = appointment?.nowPhoto?.url ? appointment.nowPhoto : null;
-  if (!total && !photos.length && !nowP) return null;
+  // What they answered while booking (lib/prep-check answerLines): for the provider, with what needs them.
+  const ba: any = appointment?.bookingAnswers && Array.isArray(appointment.bookingAnswers.lines) ? appointment.bookingAnswers : null;
+  if (!total && !photos.length && !nowP && !ba) return null;
   // When the forms left are due and what happens if they aren't done: each form's own timing, or the visit's own service's.
   const own = visitFormsRule(services[0], forms.filter((f: any) => asks.some((a) => a.formId === f.id && (a.ask === 'sign' || a.ask === 'sign_again') && !a.atCheckin)));
   const dueMs = toMs(formsDueAt(appointment?.startTime, appointment?.createdAt, own.dueHours));
@@ -174,7 +176,16 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
         <h3 className="flex-1 text-[17px] font-semibold" style={{ color: INK }}>Before the visit</h3>
         {total > 0 && <span className="inline-flex h-[26px] items-center rounded-full px-2.5 text-[12.5px] font-semibold" style={ready >= total ? { background: '#eaf6ef', color: GOOD } : { background: '#fff7ed', color: WARN }}>{ready >= total ? 'All ready' : `${ready} of ${total} ready`}</span>}
       </div>
-      <div className="overflow-hidden rounded-[18px]" style={{ boxShadow: `0 0 0 1px ${LINE}`, background: '#fff' }}>
+      {ba && <div className="space-y-2 rounded-[18px] p-4" style={{ boxShadow: `0 0 0 1px ${ba.safety ? '#f5d9b8' : LINE}`, background: '#fff' }}>
+        <p className="text-[14px] font-semibold" style={{ color: INK }}>Their answers when booking</p>
+        {(ba.safety || ba.review || ba.consult) && <p className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#fff7ed', color: WARN }}>
+          {ba.safety ? 'A safety answer: call them, and don’t start until you’ve spoken.' : ba.review ? 'Their answers need your look before the visit.' : 'They may need a consultation first.'}</p>}
+        {canSeeHealth ? ba.lines.slice(0, 10).map((l: any, i: number) => (
+          <div key={i} className="text-[14px] leading-snug"><span style={{ color: MUTED }}>{String(l.question || '')}</span><br /><span style={{ color: INK }}>{String(l.answer || '')}</span></div>))
+          : <p className="text-[13.5px]" style={{ color: MUTED }}>Their answers are shown to the people who can see care notes.</p>}
+        {(Number(ba.addMinutes) > 0 || (Array.isArray(ba.addOns) && ba.addOns.length > 0)) && <p className="text-[13px]" style={{ color: MUTED }}>Added to the booking: {[Number(ba.addMinutes) > 0 ? `about ${ba.addMinutes} more minutes` : '', ...((ba.addOns || []) as any[]).map((x) => `${(services || []).find((y: any) => y?.id === x.id)?.name || 'an add-on'}${Number(x.qty) > 1 ? ` (${x.qty})` : ''}`)].filter(Boolean).join(', ')}.</p>}
+      </div>}
+      {(total > 0 || !!nowP || photos.length > 0) && <div className="overflow-hidden rounded-[18px]" style={{ boxShadow: `0 0 0 1px ${LINE}`, background: '#fff' }}>
         {asks.map((a, i) => {
           const def = forms.find((f) => f?.id === a.formId); const entry = entryFor(a.formId); const isWaived = waived.has(a.formId) && a.ask === 'done' && !!a.waived;
           const todo = a.ask === 'sign' || a.ask === 'sign_again';
@@ -249,7 +260,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
             : askAgain ? <div className="mt-3 flex flex-wrap gap-2 pl-[38px]"><Pill onClick={() => { setAsking(true); setAskNote(String(inspo?.note || '')); setSaid(null); }}>Ask again</Pill></div>
             : <div className="mt-3 flex flex-wrap gap-2 pl-[38px]"><Pill ink disabled={busy === 'photos'} onClick={() => void act('photos', { action: 'photos_ok' }, 'Marked as looked at.')}>Looks good</Pill><Pill onClick={() => { setAsking(true); setSaid(null); }}>Ask for different photos</Pill></div>)}
         </div>}
-      </div>
+      </div>}
       {markAt >= 0 && <TeamPhotoMarkup key={marking!} tenantId={tenantId} apptId={String(appointment.id)} photo={photos[markAt]} n={markAt + 1} of={photos.length}
         title={`${String(appointment?.serviceName || 'Visit')}${toMs(appointment?.startTime) ? `, ${format(wallDate(new Date(toMs(appointment.startTime)), zone), 'EEE h:mm a')}` : ''}`} clientName={String(appointment?.clientName || client?.name || '')} me={me || {}}
         nowUrl={nowP?.url || null} solo={solo} onClose={(text) => { setMarking(null); if (text) setSaid({ text, ok: true }); }} />}

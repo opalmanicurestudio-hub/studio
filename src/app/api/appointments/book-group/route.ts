@@ -52,9 +52,11 @@ export async function POST(req: NextRequest) {
     const client = g ? { name: g.name, ...(g.email ? { email: g.email } : {}), ...(g.phone ? { phone: g.phone } : {}) } : { ...organizer, smsConsent: b.organizer?.smsConsent === true, smsConsentText: b.organizer?.smsConsentText || null,
       // Their yes to offers, with the words they agreed to (never assumed): theirs only, never a guest's.
       smsMarketing: b.organizer?.smsMarketing === true, smsMarketingText: b.organizer?.smsMarketing === true ? s(b.organizer?.smsMarketingText, 600) || null : null };
-    // Where to meet and their inspiration photos belong to their own visit (the first part).
+    // Where to meet, their inspiration photos and their answers belong to their own visit (the first part).
     const own = i === 0 ? { ...(typeof b.place === 'string' && b.place ? { place: s(b.place, 20) } : {}), ...(Array.isArray(b.inspirationPhotos) ? { inspirationPhotos: b.inspirationPhotos.slice(0, 4).map((x: any) => ({ url: s(x?.url, 600), note: s(x?.note, 400), ...(typeof x?.original === 'string' ? { original: s(x.original, 1000) } : {}), ...(typeof x?.markup === 'string' ? { markup: s(x.markup, 16000) } : {}) })).filter((x: any) => /^https:\/\//.test(x.url)) } : {}),
-      ...(b.nowPhoto && typeof b.nowPhoto === 'object' ? { nowPhoto: { url: s(b.nowPhoto.url, 1000), note: s(b.nowPhoto.note, 400), ...(typeof b.nowPhoto.original === 'string' ? { original: s(b.nowPhoto.original, 1000) } : {}), ...(typeof b.nowPhoto.markup === 'string' ? { markup: s(b.nowPhoto.markup, 16000) } : {}) } } : {}) } : {};
+      ...(b.nowPhoto && typeof b.nowPhoto === 'object' ? { nowPhoto: { url: s(b.nowPhoto.url, 1000), note: s(b.nowPhoto.note, 400), ...(typeof b.nowPhoto.original === 'string' ? { original: s(b.nowPhoto.original, 1000) } : {}), ...(typeof b.nowPhoto.markup === 'string' ? { markup: s(b.nowPhoto.markup, 16000) } : {}) } } : {}),
+      // Their answers to their own service's questions (the engine checks them; a guest's part isn't asked).
+      ...(b.answers && typeof b.answers === 'object' && !Array.isArray(b.answers) ? { answers: b.answers, answersFor: s(b.answersFor, 120) || undefined } : {}) } : {};
     let r: any = null;
     try { const res = await fetch(`${origin}/api/appointments/book`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(groupSig(p) ? { 'x-cf-group-sig': groupSig(p) } : {}) },   // NO staff or internal credentials: a public booking
         body: JSON.stringify({ tenantId, source: 'booking-page', channel: s(b.channel, 24) || undefined, serviceId: s(p.serviceId, 120), addOnIds: Array.isArray(p.addOnIds) ? p.addOnIds.slice(0, 8) : [], staffId: s(p.staffId, 120) || 'any', askedFor: p.askedFor === true, startTime: s(p.startTime, 40),

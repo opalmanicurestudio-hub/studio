@@ -1656,7 +1656,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   useEffect(() => {
     const a: any = initialAppointment; const c: any = client;
     if (!open || !a?.id || !c?.id) return;
-    if (c.allergyNotes || c.medicalNotes || a.prep?.answers || (a.requirementFiles || []).length || (a.signedForms || []).length || a.healthDisclosedAt)
+    if (c.allergyNotes || c.medicalNotes || a.prep?.answers || a.bookingAnswers?.lines?.length || (a.requirementFiles || []).length || (a.signedForms || []).length || a.healthDisclosedAt)
       logHealthOpen(selectedTenant, { clientId: String(c.id), what: 'Visit: health notes and intake', appointmentId: String(a.id) });
   }, [open, initialAppointment?.id, client?.id, selectedTenant]);   // eslint-disable-line react-hooks/exhaustive-deps
   // This visit's formula lives on checkoutState.formula — the hand-off review opens with it and saves it.
