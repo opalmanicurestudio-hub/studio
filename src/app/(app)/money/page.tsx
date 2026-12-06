@@ -17,6 +17,7 @@ import { MonthCloseCard } from '@/components/money/MonthCloseCard';
 import { MoneyOverview } from '@/components/money/MoneyOverview';
 import { closeOf, inClosedMonth, monthName } from '@/lib/books-close';
 import { MilesCard } from '@/components/money/MilesCard';
+import { BridgeCard } from '@/components/money/BridgeCard';
 import { WriteOffsScreen } from '@/components/money/WriteOffsScreen';
 import { OwnerTaxes, OwnerTaxDueCard } from '@/components/money/OwnerTaxes';
 import { TipShareCard } from '@/components/money/TipShareCard';
@@ -1485,6 +1486,7 @@ function MoneyHubContent() {
         {seesAll && visitedTabs.has('overview') && <div role="tabpanel" id={panelId('overview')} aria-labelledby={tabId('overview')} tabIndex={-1} className={cn(activeTab !== 'overview' && 'hidden')}>
           <MoneyOverview bankCount={bankWaiting} onNavigate={(t) => handleTabChange(t as HubTab)} more={tenantId ? <>
             {isOwner && <OwnerTaxDueCard tenantId={tenantId} onOpen={() => handleTabChange('taxes')} />}
+            {isOwner && <BridgeCard tenantId={tenantId} />}
             <MonthCloseCard tenantId={tenantId} />
             <AppPayoutsCard tenantId={tenantId} />
             <MilesCard tenantId={tenantId} />

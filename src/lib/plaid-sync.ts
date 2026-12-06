@@ -22,7 +22,8 @@ import { runByOf, payDateOf, owedRunsFrom, payrollStateOf } from './payroll-taxe
 import { stateSpec } from './state-payroll';
 import { todayIn } from './pay-periods';
 import { owedItems, type OwedItem } from './payroll-owed';
-import { bankFamilyEntry, familyIds, familySorted, goesToFamily, pickFamily } from './personal-lines';
+import { bankFamilyEntry, familyIds, familySorted, goesToFamily, pickFamily, lifeBillFor, lifeBillsOf } from './personal-lines';
+import type { LifeBill } from './life-bills';
 
 const PLAID_BASE: Record<string, string> = {
   sandbox: 'https://sandbox.plaid.com',
@@ -171,6 +172,7 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
   // A purchase on a personal account, sorted on its own, goes to the owner's Family spending, private to them, and never
   // stops in the business's books (lib/personal-lines). Their Family categories are read once, the first time one does.
   const famOwner = String(tenantDoc.userId || tenantDoc.ownerId || ''); let famIds: Set<string> | null = null; let toFamily = 0;
+  let famBillList: LifeBill[] | null = null; const famBills = async () => (famBillList = famBillList || await lifeBillsOf(db, famOwner));
   const sortToFamily = async (btId: string, b: { amountCents: number; date: string; merchant: string }, want: unknown, category: string, record: any) => {
     famIds = famIds || await familyIds(db, famOwner);
     const e = bankFamilyEntry(btId, b, pickFamily(famIds, want, category, b.merchant), nowIso);
@@ -676,6 +678,24 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
       // matched line always goes to review with the bill suggestion
       // attached instead of silently auto-booking.
       const billMatch = outflow ? findBillMatch(cents, bt.date) : null;
+      // (On a personal account, one of the owner's household bills it pays: suggested for their tap, never sent to Family
+      // spending on its own, where it would count twice with the bill paid: lib/personal-lines.)
+      const lifeMatch = !billMatch && !bt.pending && goesToFamily(bt.__context, outflow, famOwner) ? lifeBillFor(await famBills(), { amountCents: cents, date: String(bt.date) }) : null;
+      if (lifeMatch) {
+        record.status = 'unmatched';
+        record.suggestedLifeBillId = lifeMatch.id;
+        record.suggestedLifeBillName = String(lifeMatch.name || 'A bill').slice(0, 80);
+        staged++;
+        await dropOwn(btId);
+        pendingWrites.push({ ref: btRef, data: record });
+        if (pendingWrites.length >= 400) {
+          const batch = db.batch();
+          for (const w of pendingWrites) batch.set(w.ref, w.data);
+          await batch.commit();
+          pendingWrites.length = 0;
+        }
+        continue;
+      }
       if (billMatch) {
         record.status = 'unmatched';
         record.suggestedBillInstanceId = billMatch.inst.id;
@@ -714,10 +734,15 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
       } else if (autoSort && rule && !bt.pending && !near && !appCode && outflow && (bt.__context || 'Business') === 'Personal' && String(rule.context || 'Personal') === 'Personal') {
         // (A payee the owner sorted as personal: to Family, under the Family category they picked. Money moved between
         // their own accounts, or a loan's payment, isn't spending: it waits for them, as it does with no owner on record.)
-        if (rule.taxBucket !== 'transfer' && goesToFamily('Personal', true, famOwner)) {
+        // (A place the business buys from too asks first: the same shop can be either's.)
+        const bizToo = vendorRules.has(`business:${vendorKey(bt.merchant_name || bt.name)}`);
+        if (rule.taxBucket !== 'transfer' && !bizToo && goesToFamily('Personal', true, famOwner)) {
           await sortToFamily(btId, { amountCents: cents, date: String(bt.date), merchant: vendorName }, rule.familyCategory, String(rule.category || ''), record);
           autoBooked++;
-        } else { record.status = 'unmatched'; staged++; }
+        } else {
+          if (bizToo) record.hint = 'The business buys from here too. Was this yours, or the business’s?';
+          record.status = 'unmatched'; staged++;
+        }
       } else if (rule && !outflow && (bt.__context || 'Business') === 'Personal' && String(rule.context || 'Personal') === 'Personal') {
         // (Money in on a personal account is the owner's own, never the business's books: it waits for them to skip it.)
         record.status = 'unmatched'; staged++;

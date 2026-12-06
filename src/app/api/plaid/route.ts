@@ -46,7 +46,7 @@ import { coverWithPayday, paydayPlanFor } from '@/lib/payroll-bank';
 import { plaid, vendorKey, syncTenantBankFeed } from '@/lib/plaid-sync';
 import { logAuditAdmin } from '@/lib/audit';
 import { closeOf, datedFor, inClosedMonth, monthName } from '@/lib/books-close';
-import { familyIds, goesToFamily, bankLineToFamily } from '@/lib/personal-lines';
+import { familyIds, goesToFamily, bankLineToFamily, bankLineToBill } from '@/lib/personal-lines';
 
 export async function POST(req: NextRequest) {
   try {
@@ -178,6 +178,17 @@ export async function POST(req: NextRequest) {
           amount: bt.amountCents / 100, actor,
         });
         return NextResponse.json({ ok: true, diffCents: r.diffCents });
+      }
+      // (A personal bank line that paid one of the owner's household bills: that bill marked paid, with no Family entry
+      // too, so home spending counts it once: lib/personal-lines.)
+      if (mode === 'lifebill') {
+        const owner = String(biz?.userId || biz?.ownerId || '');
+        const r = await bankLineToBill(db, tenantId, owner, bankTxnId, body.lifeBillId || bt.suggestedLifeBillId, nowIso);
+        if (!r.ok) return NextResponse.json(r.pending ? { ok: false, error: PENDING } : { ok: false, error: r.error }, { status: 409 });
+        if (bt.taxPayKey) await dropBankTaxMark(db, tenantId, bankTxnId, bt.taxPayKey, actor);
+        await logAuditAdmin(db, tenantId, { action: 'bank.family', targetType: 'bankTransaction', targetId: 'personal',
+          summary: 'Sorted a personal bank line to the owner’s private household bills', actor });
+        return NextResponse.json({ ok: true, bill: r.name });
       }
       if (mode === 'create') {
         // v61 — the review inbox can now (a) override the suggested category
@@ -317,7 +328,7 @@ export async function POST(req: NextRequest) {
     if (action === 'accept-all') {
       const snap = await db.collection(`tenants/${tenantId}/bankTransactions`).where('status', '==', 'unmatched').get();
       const nowIso = new Date().toISOString();
-      let booked = 0; let family = 0;
+      let booked = 0; let family = 0; let bills = 0;
       // (Purchases on a personal account go to the owner's Family spending, under the closest Family category, as Book does.)
       const owner = String(biz?.userId || biz?.ownerId || ''); let ids: Set<string> | null = null;
       for (const d of snap.docs) {
@@ -325,6 +336,12 @@ export async function POST(req: NextRequest) {
         if (w.pending) continue;
         // (Money in on a personal account is the owner's own: it waits for them to skip it, or book it as the business's.)
         if ((w.context || 'Business') === 'Personal' && w.direction !== 'out' && !w.suggestedBillInstanceId) continue;
+        // (One that pays a household bill of the owner's marks it paid, as Book does with a business bill.)
+        if (!w.suggestedBillInstanceId && w.suggestedLifeBillId && goesToFamily(w.context, w.direction === 'out', owner)) {
+          const f = await bankLineToBill(db, tenantId, owner, d.id, w.suggestedLifeBillId, nowIso);
+          if (f.ok) { if (w.taxPayKey) await dropBankTaxMark(db, tenantId, d.id, w.taxPayKey, actor); bills++; }
+          continue;
+        }
         if (!w.suggestedBillInstanceId && goesToFamily(w.context, w.direction === 'out', owner)) {
           // (Money moved between their own accounts, or a loan's payment, isn't spending: that one waits for them.)
           if (bucketOfBooked(String(w.suggestedCategory || 'Uncategorized'), 'expense', w.suggestedTaxBucket) === 'transfer') continue;
@@ -395,9 +412,9 @@ export async function POST(req: NextRequest) {
         });
       }
       // (Only how many: what was bought is the owner's.)
-      if (family > 0) await logAuditAdmin(db, tenantId, { action: 'bank.family', targetType: 'bankTransaction', targetId: 'personal',
-        summary: `Sorted ${family} personal bank ${family === 1 ? 'line' : 'lines'} to the owner’s private Family spending`, actor });
-      return NextResponse.json({ ok: true, booked, family });
+      if (family + bills > 0) await logAuditAdmin(db, tenantId, { action: 'bank.family', targetType: 'bankTransaction', targetId: 'personal',
+        summary: `Sorted ${family + bills} personal bank ${family + bills === 1 ? 'line' : 'lines'} to the owner’s private Family spending and household bills`, actor });
+      return NextResponse.json({ ok: true, booked, family, bills });
     }
 
     // recategorize — a line the app sorted (or one you booked) put under another category: its books line changes (never

@@ -75,7 +75,7 @@ export function correctionFor(t: any, what: 'category' | 'amount' | 'remove', ca
   const cents = Math.round((Number(t?.amount) || 0) * 100);
   const desc = String(t?.description || t?.category || 'the line'); const on = shortDay(t?.date);
   // (Where it was sold and how it was taxed go with it, so the sales tax report reads the correction the same way.)
-  const keep = Object.fromEntries(['staffId', 'clientId', 'taxFree', 'appKey', 'appTaxCents', 'retailOrderId', 'locationId', 'taxLocationId'].filter((k) => t?.[k] !== undefined && t?.[k] !== null).map((k) => [k, t[k]]));
+  const keep = Object.fromEntries(['staffId', 'clientId', 'taxFree', 'appKey', 'appTaxCents', 'retailOrderId', 'locationId', 'taxLocationId', 'paidPersonally'].filter((k) => t?.[k] !== undefined && t?.[k] !== null).map((k) => [k, t[k]]));
   const base = { context: t?.context || 'Business', clientOrVendor: t?.clientOrVendor || '', paymentMethod: 'Correction', hasReceipt: false, correctionOf: t?.id, ...keep };
   // (A line that takes another back, or a void: only taken out, or taken back by less.)
   if (takesBack(t) && (what === 'category' || (what === 'amount' && rightCents > cents))) return null;

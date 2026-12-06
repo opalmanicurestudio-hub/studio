@@ -58,7 +58,7 @@ const rows = async (db: any, path: string) => (await db.collection(path).get()).
   const sync = src('src/lib/plaid-sync.ts'); const bank = src('src/components/money/BankScreen.tsx');
   check('the bank feed: a pending charge sorted to Family that clears at another amount (a tip) changes that entry; the line that cleared keeps the link',
     /if \(p\.status === 'family'\) \{[\s\S]{0,500}users\/\$\{owner\}\/lifeSpend\/\$\{p\.lifeSpendId\}[\s\S]{0,200}amountCents: nowCents/.test(sync) && /'cashCents', 'lifeSpendId', 'sortedTo'\]/.test(sync));
-  check('the bank screen shows it as sorted, in Family, with nothing to undo', /'matched', 'family'\]/.test(bank) && /case 'family': return bt\.lifeSpendId \? 'In your Family spending, private to you' : 'Personal, taken back';/.test(bank));
+  check('the bank screen shows it as sorted, in Family, with nothing to undo', /'matched', 'family'\]/.test(bank) && /case 'family': return bt\.lifeBillId \? 'Paid a household bill, private to you' : bt\.lifeSpendId \? 'In your Family spending, private to you' : 'Personal, taken back';/.test(bank));
 
   const db2 = makeDb(); await db2.doc('tenants/t2').set({ timezone: 'America/Chicago' });
   await db2.doc('tenants/t2/transactions/x').set({ id: 'x', context: 'Personal', type: 'expense', amount: 10, date: '2026-12-01T15:00:00.000Z' });

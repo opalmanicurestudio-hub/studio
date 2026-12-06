@@ -11,7 +11,7 @@
 // the same definition and instance shapes the bill tracker uses, marked life: true so paying one goes to the server.
 import { normalizeCadence, nextDueDate, type BillCadence } from '@/lib/bills-recurrence';
 
-export type LifeBillPaid = { due: string; at: string; amount: number; method?: string };
+export type LifeBillPaid = { due: string; at: string; amount: number; method?: string; /** The personal bank line that paid it (lib/personal-lines). */ bankTransactionId?: string };
 export type LifeBill = {
   id: string; name: string; amount: number; category: string;
   cadence: BillCadence; dueDay: number; anchor: string; lateFee: number; paymentUrl: string;

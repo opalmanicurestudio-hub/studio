@@ -54,7 +54,7 @@ function matchedWhy(bt: any): string {
     case 'own_transfer': return bt.matchedTxnId ? 'Between your business and personal accounts, booked once' : 'Between your own accounts';
     case 'app_payout': return 'A delivery app’s payout for orders already in your books';
     case 'cash_deposit': return 'Cash and checks from your drawers';
-    case 'family': return bt.lifeSpendId ? 'In your Family spending, private to you' : 'Personal, taken back';
+    case 'family': return bt.lifeBillId ? 'Paid a household bill, private to you' : bt.lifeSpendId ? 'In your Family spending, private to you' : 'Personal, taken back';
     default: return bt.matchedBy === 'you' ? 'Matched by you to what’s in your books' : 'Already in your books';
   }
 }
@@ -182,9 +182,12 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
   }, asBusiness ? `${bt.merchant || bt.name} is booked as the business’s. Lines from it on your personal account still wait for you.`
     : toFamily(bt) ? `${bt.merchant || bt.name} is in your Family spending, private to you. Purchases there on your personal account will go to Family from now on.`
     : `${bt.merchant || bt.name} is booked as ${cat[bt.id] || bt.suggestedCategory || 'a line'}. Lines from it will be sorted for you from now on.`);
+  const payHome = (bt: any) => run(bt.id, () => api({ action: 'resolve', bankTxnId: bt.id, mode: 'lifebill', lifeBillId: bt.suggestedLifeBillId }),
+    `${bt.suggestedLifeBillName || 'That bill'} is marked paid in your Household bills, private to you.`);
   const skip = (bt: any) => run(bt.id, () => api({ action: 'resolve', bankTxnId: bt.id, mode: 'ignore' }), `${bt.merchant || bt.name} is skipped: it isn’t in your books.`);
-  const bookAll = () => run('all', () => api({ action: 'accept-all' }), (d) => [d.booked || !d.family ? `${d.booked} line${d.booked === 1 ? ' is' : 's are'} booked as picked.` : '',
-    d.family ? `${d.family} personal purchase${d.family === 1 ? ' is' : 's are'} in your Family spending, private to you.` : ''].filter(Boolean).join(' '));
+  const bookAll = () => run('all', () => api({ action: 'accept-all' }), (d) => [d.booked || !(d.family || d.bills) ? `${d.booked} line${d.booked === 1 ? ' is' : 's are'} booked as picked.` : '',
+    d.family ? `${d.family} personal purchase${d.family === 1 ? ' is' : 's are'} in your Family spending, private to you.` : '',
+    d.bills ? `${d.bills} household bill${d.bills === 1 ? ' is' : 's are'} marked paid.` : ''].filter(Boolean).join(' '));
 
   // Match to a sale (or a cost): the week before it (and a few days after), with lines of the same amount from the two
   // months before it (two small reads); then, on asking, two weeks back, or six. One payment's sale, tax and tip are one
@@ -306,7 +309,8 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
           const warn = !!bt.hint;
           const isIn = bt.direction !== 'out';
           const wait = !!bt.pending; const toFam = toFamily(bt);
-          const mine = !wait && bt.context === 'Personal' && isIn; const move = !wait && toFam && moveLike(bt);
+          const home = !wait && toFam && !!bt.suggestedLifeBillId;
+          const mine = !wait && bt.context === 'Personal' && isIn; const move = !wait && toFam && !home && moveLike(bt);
           return (
             <div key={bt.id} className="py-3" style={{ borderTop: `1px solid ${LINE}` }}>
               <div className="flex items-start justify-between gap-3">
@@ -314,7 +318,9 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
                   <p className="truncate text-[15px] font-medium">{bt.merchant || bt.name}</p>
                   <p className="text-[13px]" style={{ color: MUTED }}>{dayWords(String(bt.date || ''))}, {String(bt.context || 'Business').toLowerCase()} account</p>
                   {wait && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Still pending at your bank. It can be sorted once it clears.</p>}
-                  {!wait && toFam && !move && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Goes to your Family spending, private to you. It stays out of the business’s books.</p>}
+                  {!wait && toFam && bt.hint && <p className="mt-1 text-[13px]" style={{ color: AMBER }}>{bt.hint}</p>}
+                  {home && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>This looks like your {bt.suggestedLifeBillName || 'household bill'} payment. Marking it paid keeps it out of Family spending, so home spending counts it once.</p>}
+                  {!wait && toFam && !move && !home && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Goes to your Family spending, private to you. It stays out of the business’s books.</p>}
                   {move && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>That looks like money moved between your own accounts, like a card’s payment. It isn’t spending, so skip it. If it was a purchase, pick its Family category and tap It was spending.</p>}
                   {mine && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Money back to you, like a refund, is yours, not the business’s. Skip it, or book it as the business’s if a client paid you here.</p>}
                   {!wait && !toFam && !mine && hint && <p className="mt-1 text-[13px]" style={{ color: warn ? AMBER : MUTED }}>{hint}</p>}
@@ -357,7 +363,8 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
                     {backOn(bt).length > 0 && <optgroup label="Money back on a cost">{backOn(bt).map((c) => <option key={`b:${c}`} value={c}>{c}</option>)}</optgroup>}
                   </select></label>}
                 <span className="flex-1" />
-                {!wait && !mine && !move && <button type="button" onClick={() => book(bt)} disabled={!!busy} className={btn(true)} style={btnStyle(true)}>{busy === bt.id ? 'Saving' : toFam ? 'To Family' : 'Book'}</button>}
+                {home && <button type="button" onClick={() => payHome(bt)} disabled={!!busy} className={btn(true)} style={btnStyle(true)}>{busy === bt.id ? 'Saving' : `It paid ${bt.suggestedLifeBillName || 'that bill'}`}</button>}
+                {!wait && !mine && !move && <button type="button" onClick={() => book(bt)} disabled={!!busy} className={btn(!home)} style={btnStyle(!home)}>{busy === bt.id && !home ? 'Saving' : toFam ? 'To Family' : 'Book'}</button>}
                 {(mine || move) && <button type="button" onClick={() => skip(bt)} disabled={!!busy} className={btn(true)} style={btnStyle(true)}>{busy === bt.id ? 'Saving' : 'Skip'}</button>}
                 {move && <button type="button" onClick={() => book(bt, false, true)} disabled={!!busy} className={btn()} style={btnStyle()}>It was spending</button>}
                 {!wait && bt.suggestedMatchTxnId && <button type="button" onClick={() => match(bt, [bt.suggestedMatchTxnId])} disabled={!!busy} className={btn()} style={btnStyle()}>It’s the same</button>}

@@ -142,6 +142,43 @@ const src = (f: string) => fs.readFileSync(f, 'utf8');
   await P.syncTenantBankFeed(db, 't3');
   check('with no owner on record yet, it waits in the inbox, never in the books', (await get('tenants/t3/bankTransactions/tj3'))?.status === 'unmatched' && (await rows('tenants/t3/transactions')).length === 0);
 
+  console.log('Household bills');
+  await db.doc('tenants/t6').set({ name: 'Juniper Nails', userId: 'own6', timezone: 'America/Chicago' });
+  await db.doc('tenants/t6/plaidItems/i1').set({ accessToken: 'p', label: 'Personal', institution: 'My Bank' });
+  await db.doc('tenants/t6/vendorRules/personal:city power').set({ merchant: 'City Power', category: 'Utilities', type: 'expense', context: 'Personal', familyCategory: 'household', taxBucket: 'operating_cost' });
+  await db.doc('tenants/t6/vendorRules/personal:target').set({ merchant: 'Target', category: 'Supplies', type: 'expense', context: 'Personal', familyCategory: 'household', taxBucket: 'operating_cost' });
+  await db.doc('tenants/t6/vendorRules/business:target').set({ merchant: 'Target', category: 'Supplies', type: 'expense', context: 'Business', taxBucket: 'operating_cost' });
+  await db.doc('users/own6/lifeBills/elec').set({ id: 'elec', name: 'Electric', amount: 120, cadence: 'monthly', dueDay: Number(day.slice(8, 10)), dueDate: day, paid: [] });
+  await db.doc('users/own6/lifeBills/phone').set({ id: 'phone', name: 'Phone', amount: 85, cadence: 'monthly', dueDay: 1, dueDate: '2027-01-01',
+    paid: [{ due: '2026-12-01', at: `${day}T15:00:00.000Z`, amount: 85 }] });
+  (globalThis as any).fetch = async () => ({ ok: true, json: async () => ({ added: [
+    { transaction_id: 'el', pending: false, amount: 121.4, name: 'CITY POWER', merchant_name: 'City Power', date: day },
+    { transaction_id: 'ph', pending: false, amount: 85, name: 'PHONE CO', merchant_name: 'Phone Co', date: day },
+    { transaction_id: 'tg', pending: false, amount: 33, name: 'TARGET', merchant_name: 'Target', date: day },
+  ], next_cursor: 'c1', has_more: false }) });
+  await P.syncTenantBankFeed(db, 't6');
+  const el = await get('tenants/t6/bankTransactions/el'); const ph = await get('tenants/t6/bankTransactions/ph');
+  check('a personal line that pays a household bill waits with that bill suggested, even from a payee she sorted as personal: never Family on its own',
+    el?.status === 'unmatched' && el?.suggestedLifeBillId === 'elec' && el?.suggestedLifeBillName === 'Electric' && !(await get('users/own6/lifeSpend/bank_el')), el);
+  const tg = await get('tenants/t6/bankTransactions/tg');
+  check('a place the business buys from too asks first, even from a payee she sorted as personal', tg?.status === 'unmatched' && /The business buys from here too/.test(tg?.hint || '') && !(await get('users/own6/lifeSpend/bank_tg')), tg);
+  check('…and one marked paid by hand already is suggested too', ph?.status === 'unmatched' && ph?.suggestedLifeBillId === 'phone', ph);
+  const callT6 = async (body: any) => (await POST({ json: async () => ({ tenantId: 't6', actor, ...body }), headers: { get: () => null } } as any)) as any;
+  const pe = await callT6({ action: 'resolve', mode: 'lifebill', bankTxnId: 'el' });
+  const elec = await get('users/own6/lifeBills/elec');
+  check('It paid Electric: the bill is paid at what left the account, its next due day set, the line sorted, with no Family entry',
+    pe.body.ok && pe.body.bill === 'Electric' && elec?.dueDate !== day && elec?.paid?.[0]?.amount === 121.4 && elec?.paid?.[0]?.bankTransactionId === 'el' && elec?.paid?.[0]?.at === `${day}T12:00:00.000Z`
+    && (await get('tenants/t6/bankTransactions/el'))?.status === 'family' && (await get('tenants/t6/bankTransactions/el'))?.lifeBillId === 'elec' && !(await get('users/own6/lifeSpend/bank_el')), [pe.body, elec]);
+  const all6 = await callT6({ action: 'accept-all' });
+  const phone = await get('users/own6/lifeBills/phone');
+  check('Book all ties the one marked paid by hand to its bank line: paid once, its due day as it was', all6.body.ok && all6.body.bills === 1 && phone?.dueDate === '2027-01-01'
+    && phone?.paid?.length === 1 && phone?.paid?.[0]?.bankTransactionId === 'ph' && !(await get('users/own6/lifeSpend/bank_ph')), [all6.body, phone]);
+  await db.doc('tenants/t6/bankTransactions/zz').set({ id: 'zz', status: 'unmatched', context: 'Personal', direction: 'out', amountCents: 5000, date: '2026-06-01' });
+  const wrong = await callT6({ action: 'resolve', mode: 'lifebill', bankTxnId: 'zz', lifeBillId: 'elec' });
+  check('a line that isn’t near the bill’s due day doesn’t pay it', wrong.status === 409 && (await get('tenants/t6/bankTransactions/zz'))?.status === 'unmatched', wrong.body);
+  const logs6 = await rows('tenants/t6/auditLogs');
+  check('the activity log never names the bill or the payee', !/Electric|Phone|City Power|121/.test(JSON.stringify(logs6)), logs6.map((l: any) => l.summary));
+
   console.log('Lines in the books, nightly');
   await db.doc('tenants/t4').set({ userId: 'own4', timezone: 'America/Chicago' });
   await db.doc('tenants/t4/transactions/m1').set({ id: 'm1', context: 'Personal', type: 'expense', taxBucket: 'transfer', category: 'Transfer', amount: 300, date: '2026-12-01T15:00:00.000Z', bankTransactionId: 'bm1' });
@@ -162,6 +199,7 @@ const src = (f: string) => fs.readFileSync(f, 'utf8');
   check('a personal purchase in the inbox picks a Family category from her own, says where it goes, and is sent To Family',
     /Family category/.test(bank) && /'To Family'/.test(bank) && /lifeSettings\/budgets/.test(bank) && /It stays out of the business’s books\./.test(bank) && /familyCategory: famOf\(bt\)/.test(bank));
   check('…and Book as the business’s is still there for a business cost paid personally', /book\(bt, true\)/.test(bank) && /Book as the business’s/.test(bank));
+  check('a line that pays a household bill leads with It paid that bill, with To Family beside it', /mode: 'lifebill', lifeBillId: bt\.suggestedLifeBillId/.test(bank) && /`It paid \$\{bt\.suggestedLifeBillName/.test(bank) && /so home spending counts it once/.test(bank));
   check('a card’s payment leads with Skip, with It was spending beside it; money in on her personal account leads with Skip, with Book as the business’s',
     /\{\(mine \|\| move\) && <button type="button" onClick=\{\(\) => skip\(bt\)\}/.test(bank) && /book\(bt, false, true\)\}[^>]*>It was spending/.test(bank) && /Money back to you, like a refund, is yours, not the business’s\./.test(bank));
 

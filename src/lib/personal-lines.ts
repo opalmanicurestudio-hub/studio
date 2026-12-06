@@ -14,6 +14,7 @@ import { ymdIn, ME, readBudgets, familyCategoryOf } from '@/lib/life';
 export { familyCategoryOf };
 import { logAuditAdmin } from '@/lib/audit';
 import { inClosedMonth } from '@/lib/books-close';
+import { dueAfter, isYmd, PAID_KEPT, type LifeBill } from '@/lib/life-bills';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
 const BATCH = 200;
@@ -71,6 +72,61 @@ export async function bankLineToFamily(db: any, tenantId: string, owner: string,
     tx.set(db.doc(`users/${owner}/lifeSpend/${e.id}`), e);
     tx.set(btRef, familySorted(e.id, nowIso), { merge: true });
     return { ok: true, id: e.id, category };
+  });
+}
+
+// ── A household bill paid from the bank ───────────────────────────────────────────────────────────────────────────
+// A personal bank line that pays one of the owner's household bills (lib/life-bills) marks that bill paid, and never
+// goes to Family spending too: home spending counts household bills paid and Family spending side by side
+// (lib/owner-bridge-server), so the same payment in both would count twice. Suggested when the line comes in
+// (lib/plaid-sync), for the owner's tap, as a business bill's payment is.
+const DAY_MS = 86_400_000;
+const daysApart = (a: string, b: string) => Math.abs(Date.parse(`${a.slice(0, 10)}T12:00:00Z`) - Date.parse(`${b.slice(0, 10)}T12:00:00Z`)) / DAY_MS;
+const near = (aCents: number, bCents: number) => Math.abs(aCents - bCents) <= Math.max(100, Math.round(bCents * 0.02));
+
+/** The owner's household bill a bank line pays: open, about the same amount, due within a week of it; or marked paid by
+ *  hand within a week of it at that amount, and not tied to a bank line yet. */
+export function lifeBillFor(bills: LifeBill[], b: { amountCents: number; date: string }): LifeBill | null {
+  const date = String(b.date || '').slice(0, 10); if (!isYmd(date) || !(b.amountCents > 0)) return null;
+  const c = (v: unknown) => Math.round((Number(v) || 0) * 100);
+  return bills.find((x) => (Array.isArray(x.paid) ? x.paid : []).some((p: any) => !p?.bankTransactionId && near(b.amountCents, c(p?.amount)) && daysApart(String(p?.at || ''), date) <= 7))
+    || bills.find((x) => isYmd(String(x.dueDate || '')) && near(b.amountCents, c(x.amount)) && daysApart(x.dueDate, date) <= 7)
+    || null;
+}
+export async function lifeBillsOf(db: any, owner: string): Promise<LifeBill[]> {
+  if (!owner) return [];
+  return (await db.collection(`users/${owner}/lifeBills`).get().catch(() => ({ docs: [] }))).docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) }));
+}
+
+/** A personal bank line that paid a household bill: the bill marked paid at what left the account (or, marked paid by
+ *  hand already, that payment tied to the line), and the line sorted, with no Family entry. Claimed first. */
+export async function bankLineToBill(db: any, tenantId: string, owner: string, btId: string, lifeBillId: unknown, nowIso = new Date().toISOString()): Promise<Out<{ name: string }> & { sorted?: boolean; pending?: boolean }> {
+  if (!owner) return { ok: false, error: 'This business has no owner on record yet.' };
+  const billId = String(lifeBillId || '');
+  if (!ID.test(btId) || !ID.test(billId)) return { ok: false, error: 'Which bill?' };
+  const btRef = db.doc(`tenants/${tenantId}/bankTransactions/${btId}`); const billRef = db.doc(`users/${owner}/lifeBills/${billId}`);
+  return db.runTransaction(async (tx: any) => {
+    const b: any = (await tx.get(btRef)).data(); const s = await tx.get(billRef);
+    if (!b || b.status !== 'unmatched') return { ok: false, error: 'That bank line is sorted already.', sorted: true };
+    if (b.pending) return { ok: false, error: 'It’s still pending at the bank. Sort it once it clears.', pending: true };
+    if (!goesToFamily(b.context, b.direction === 'out', owner)) return { ok: false, error: 'Only a payment from a personal account pays a household bill.' };
+    if (!s.exists) return { ok: false, error: 'That bill isn’t here anymore.' };
+    const bill = { id: billId, ...(s.data() || {}) } as LifeBill; const cents = Math.round(Math.abs(Number(b.amountCents) || 0));
+    const paid: any[] = Array.isArray(bill.paid) ? [...bill.paid] : [];
+    const date = String(b.date || '').slice(0, 10);
+    const byHand = paid.findIndex((p: any) => !p?.bankTransactionId && near(cents, Math.round((Number(p?.amount) || 0) * 100)) && daysApart(String(p?.at || ''), date) <= 7);
+    const open = isYmd(String(bill.dueDate || '')) && daysApart(bill.dueDate, date) <= 7;
+    // (Marked paid by hand already: that payment is this line. Otherwise the bill due near it is paid now.)
+    if (byHand >= 0) {
+      paid[byHand] = { ...paid[byHand], bankTransactionId: btId };
+      tx.update(billRef, { paid, updatedAt: nowIso });
+    } else if (open) {
+      const next = dueAfter(bill, bill.dueDate);
+      // (Paid the day it left the account, not the day it was sorted: the month it counts in stays right.)
+      tx.update(billRef, { dueDate: next, paid: [{ due: bill.dueDate, at: isYmd(date) ? `${date}T12:00:00.000Z` : nowIso, amount: cents / 100, method: 'Bank', bankTransactionId: btId }, ...paid].slice(0, PAID_KEPT), updatedAt: nowIso });
+    } else return { ok: false, error: `That doesn’t look like ${bill.name || 'that bill'}’s payment: it isn’t due near then.` };
+    tx.set(btRef, { status: 'family', matchedTxnId: null, matchedTxnIds: [], lifeSpendId: null, lifeBillId: billId, sortedTo: 'bill', resolvedAt: nowIso }, { merge: true });
+    return { ok: true, name: String(bill.name || 'A bill') };
   });
 }
 
