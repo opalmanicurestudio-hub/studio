@@ -200,5 +200,16 @@ const DAY = 864e5; const NOW = Date.parse('2026-10-13T15:00:00-04:00'); const ag
   await RS.referralSweep(dbH, 't4', (await dbH.doc(TH).get()).data(), NOW);
   check('“give credit to one household”: the same card at the same address → given; the same card elsewhere still waits', (await dbH.doc(`${TH}/referrals/rh1`).get()).data()?.status === 'rewarded' && (await dbH.doc(`${TH}/referrals/rh2`).get()).data()?.status === 'held');
   check('household test: same address (spelling aside) and last name', JSON.stringify(R.household({ name: 'A Park', address: { street: '12 Elm St', zip: '10001' } }, { name: 'B Park', address: { street: '12 elm st.', zip: '10001-22' } })) === '{"sameAddress":true,"sameLastName":true}');
+  // The desk found the friend on the client list (RX-01 S2d): matched to them, the same checks after.
+  const dbD = makeDb(); const TD = 'tenants/t5';
+  await dbD.doc(TD).set({ name: 'Opal', timezone: 'America/New_York' }); await RS.setReferralSettings(dbD, 't5', { on: true }, { id: 'j', name: 'Jessica' }, NOW);
+  await dbD.doc(`${TD}/clients/mia`).set({ id: 'mia', name: 'Mia Lee', phone: '+15555550601' });
+  await dbD.doc(`${TD}/clients/rosa`).set({ id: 'rosa', name: 'Rosa Lee', phone: '+15555550602' });
+  await dbD.doc(`${TD}/appointments/r1`).set({ id: 'r1', clientId: 'rosa', status: 'confirmed', startTime: new Date(NOW + 2 * DAY).toISOString() });
+  const dm: any = await RS.matchOnBooking(dbD, 't5', { clientId: 'rosa', appointmentId: 'r1', deskPicked: 'mia', serviceIds: ['gel'] }, NOW);
+  const dr: any = (await dbD.collection(`${TD}/referrals`).get()).docs.map((d: any) => d.data())[0];
+  check('the desk picks Mia from the client list for Rosa → matched to Mia, booked like any referral', dm.matched === 'desk' && dr?.referrerId === 'mia' && dr?.friendClientId === 'rosa' && dr?.status === 'booked', { dm, dr });
+  await dbD.doc(`${TD}/appointments/r2`).set({ id: 'r2', clientId: 'mia', status: 'confirmed', startTime: new Date(NOW + 2 * DAY).toISOString() });
+  check('…and picking the client themselves never refers them', ((await RS.matchOnBooking(dbD, 't5', { clientId: 'mia', appointmentId: 'r2', deskPicked: 'mia' }, NOW)) as any).skipped === 'no referrer');
   console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed'); process.exit(failures ? 1 : 0);
 })();

@@ -31,6 +31,7 @@ import { useTurnStanding } from '@/components/turns/useTurnStanding';
 import { moduleEnabled } from '@/lib/modules';
 import { checkOf, stageCheck, questionsFor, quoteFor, keptFor, withKept, type Answers } from '@/lib/prep-questions';
 import { canSeeCareNoteContents } from '@/lib/privacy';
+import { HEARD_FROM, referralSettingsOf } from '@/lib/referrals';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { DeskQuestions } from '@/components/pos/desk/DeskQuestions';
@@ -94,6 +95,10 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // Answers on file the client says have changed (RX-01 S2b), as "client|service|question", so a different client or
   // service starts with what's on file.
   const [keptChanged, setKeptChanged] = React.useState<string[]>([]);
+  // HOW A NEW CLIENT HEARD ABOUT YOU (RX-01 S2d), and the friend when it was one: found on the client list, or their first
+  // name and mobile (matched on the server as online, or kept for the team to confirm).
+  const [heard, setHeard] = React.useState(''); const [friend, setFriend] = React.useState<{ id: string; name: string } | null>(null);
+  const [fq, setFq] = React.useState(''); const [fFirst, setFFirst] = React.useState(''); const [fPhone, setFPhone] = React.useState(''); const [fByName, setFByName] = React.useState(false);
   // How they're booking: a phone call or in person (saved with the booking and its answers).
   const [bookBy, setBookBy] = React.useState<'phone' | 'in_person' | ''>('');   // not chosen: “at the desk”
   // ── when ──
@@ -135,7 +140,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
-    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
+    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setHeard(''); setFriend(null); setFq(''); setFFirst(''); setFPhone(''); setFByName(false); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
     setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
     draftRef.current = null; autoP.current = null; setAutoAt(null); setAutoMade(false); setAutoOff(false);
@@ -164,7 +169,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       setStaffId(s.staffId || 'any'); if (s.date && s.date >= todayStr()) setDate(s.date); setTime(s.time || '');
       setMode(s.mode || 'one'); setEvery(s.every || '2'); setCount(s.count || '4'); setGuests(s.guests || []); setSteps(s.steps || []); setGroupName(s.groupName || '');
       setNotes(s.notes || ''); setPrivateNotes(s.privateNotes || ''); setPromo(s.promo || ''); setPlace(s.place || '');
-      if (s.answers && typeof s.answers === 'object') setAnswers(s.answers); if (s.askedSvcId) setAskedSvcId(String(s.askedSvcId)); if (Array.isArray(s.keptChanged)) setKeptChanged(s.keptChanged.map(String).slice(0, 40)); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
+      if (s.answers && typeof s.answers === 'object') setAnswers(s.answers); if (s.askedSvcId) setAskedSvcId(String(s.askedSvcId)); if (Array.isArray(s.keptChanged)) setKeptChanged(s.keptChanged.map(String).slice(0, 40));
+      if (typeof s.heard === 'string') setHeard(s.heard); if (s.friend?.id) setFriend({ id: String(s.friend.id), name: String(s.friend.name || '') }); if (typeof s.fFirst === 'string') setFFirst(s.fFirst); if (typeof s.fPhone === 'string') setFPhone(s.fPhone); if (s.fFirst || s.fPhone) setFByName(true); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
     } else {
       // The old quick-book form's snapshot — carry over what maps.
       if (resume.clientId) pickClientById(resume.clientId); else { setIsNew(true); setNName(resume.callerName && resume.callerName !== 'Unknown caller' ? resume.callerName : (s.newClientName || '')); setNPhone(resume.callerPhone || s.newClientPhone || ''); setNEmail(resume.callerEmail || s.newClientEmail || ''); }
@@ -234,6 +240,14 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // Finding the client: searched on the server (hooks/use-clients), plus any list the screen already had.
   const qSettled = useDebounced(q.trim().length >= 2 ? q : '', 200);
   const { clients: found } = useClientSearch(qSettled, 6);
+  const fSettled = useDebounced(heard === 'client-referral' && !friend && fq.trim().length >= 2 ? fq : '', 200);
+  const { clients: fFound } = useClientSearch(fSettled, 5);
+  const fMatches = React.useMemo(() => {
+    const t = fq.trim().toLowerCase(); if (t.length < 2 || friend) return [];
+    const d = digits(t);
+    const local = (clients || []).filter((c: any) => String(c.name || '').toLowerCase().includes(t) || (d.length >= 3 && digits(c.phone).includes(d)));
+    const m = new Map<string, any>(); for (const c of [...fFound, ...local]) if (c?.id && c.id !== client?.id) m.set(c.id, c); return [...m.values()].slice(0, 5);
+  }, [fq, fFound, clients, friend, client?.id]);
   const matches = React.useMemo(() => {
     const t = q.trim().toLowerCase(); if (t.length < 2) return [];
     const d = digits(t);
@@ -303,6 +317,9 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     ...(promo.trim() ? { promoCode: promo.trim() } : {}), ...(pkg ? { redeemPackageId: pkg } : {}), ...(place ? { place } : {}),
     ...(reminder ? { reminderHoursBefore: Number(reminder) } : {}),
     ...(draftRef.current || draftId ? { callbackDraftId: draftRef.current || draftId } : {}),
+    ...(isNew && !client && heard ? { heardFrom: heard } : {}),
+    ...(isNew && !client && heard === 'client-referral' && friend ? { referrerClientId: friend.id } : {}),
+    ...(isNew && !client && heard === 'client-referral' && !friend && fFirst.trim() && digits(fPhone).length >= 10 ? { referredBy: { firstName: fFirst.trim().slice(0, 40), phone: fPhone.trim() } } : {}),
     ...(hasDeposit && deposit === 'link' ? { holdUntil: new Date(Date.now() + 24 * 3600000).toISOString() } : {}),
     ...(clash && overrideReason.trim() ? { overrideConflict: { reason: overrideReason.trim() } } : {}),
     ...extra,
@@ -318,7 +335,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       const n = Math.max(2, Math.min(26, Number(count) || 2)), w = Math.max(1, Math.min(12, Number(every) || 1));
       // Their answers describe how things are now, so they go on the first visit only (later visits keep their own length).
       const items = Array.from({ length: n }, (_, i) => { const st = new Date(new Date(`${date}T${time}:00`).getTime() + i * w * 7 * 864e5); const b: any = oneBody({ startTime: st.toISOString() }); delete b.tenantId;
-        if (i > 0) { delete b.answers; delete b.answersFor; delete b.answersHow; if (lenAdj) b.durationMinutes = Math.min(600, length); else delete b.durationMinutes; } return b; });
+        if (i > 0) { delete b.answers; delete b.answersFor; delete b.answersHow; delete b.heardFrom; delete b.referrerClientId; delete b.referredBy; if (lenAdj) b.durationMinutes = Math.min(600, length); else delete b.durationMinutes; } return b; });
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'series', items, ...(allNow ? { seriesDeposit: 'all_now' } : {}) });
       if (!out?.ok && out?.needsCard) { setBusy(false); setError(out.error); return; }
     } else if (mode === 'group') {
@@ -386,7 +403,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   //  asked again, or shown as on file to the people who can see care notes.)
   const keepIds = (askCheck?.questions || []).filter((x) => x.keep).map((x) => x.id);
   const snapNow = () => ({ clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place,
-    answers: Object.fromEntries(Object.entries(answers).filter(([k]) => !keepIds.includes(k))), askedSvcId, keptChanged, bookBy });
+    answers: Object.fromEntries(Object.entries(answers).filter(([k]) => !keepIds.includes(k))), askedSvcId, keptChanged, bookBy, heard, friend, fFirst, fPhone });
   // Saved on its own (one save at a time, each after the last, so there's only ever one call-back for the call).
   const autoSave = () => {
     const before = autoP.current;
@@ -488,6 +505,26 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                     <input value={nEmail} onChange={(e) => setNEmail(e.target.value)} placeholder="Email" type="email" className={inp} style={inpS} />
                     {dupes.map((c: any) => <button key={c.id} type="button" onClick={() => { setClient(c); setIsNew(false); }} className="w-full rounded-2xl p-3 text-left text-[14px]" style={{ background: 'color-mix(in srgb, var(--warn) 10%, transparent)' }}>Already a client? <b>Use {c.name}</b> {(c.phone || c.phoneHint) ? `· ${c.phone || c.phoneHint}` : ''}</button>)}
                     <button type="button" className="text-[13px] underline" onClick={() => setIsNew(false)}>Search existing clients instead</button>
+                    <div className="space-y-2 pt-1">
+                      <p id="heard-label" className="text-[13.5px] font-semibold">How did they hear about you?</p>
+                      <div role="radiogroup" aria-labelledby="heard-label" className="flex flex-wrap gap-1.5">
+                        {HEARD_FROM.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={heard === k} onClick={() => { setHeard(heard === k ? '' : k); setFriend(null); setFq(''); }}
+                          className="min-h-[44px] rounded-full px-4 text-[14px] font-medium" style={heard === k ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
+                      </div>
+                      {heard === 'client-referral' && (friend ? <div className="flex items-center gap-2 rounded-2xl px-3 py-2" style={{ background: 'var(--soft)' }}>
+                          <span className="min-w-0 flex-1 text-[14px]"><b>{friend.name}</b> sent them.{referralSettingsOf(tenant).on ? ' Their thank-you follows your referral rules.' : ' Kept on the new client’s profile.'}</span>
+                          <button type="button" onClick={() => setFriend(null)} className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold">Change</button></div>
+                        : !fByName ? <div className="space-y-1.5">
+                          <input value={fq} onChange={(e) => setFq(e.target.value)} placeholder="Their friend’s name or number" className={inp} style={inpS} aria-label="Find the friend who sent them" />
+                          {fMatches.map((c: any) => <button key={c.id} type="button" onClick={() => { setFriend({ id: c.id, name: String(c.name || 'A client') }); setFq(''); }} className="flex min-h-[44px] w-full items-center justify-between rounded-2xl px-3 text-left" style={{ background: 'var(--soft)' }}>
+                            <span className="text-[14.5px] font-medium">{c.name}</span><span className="text-[13px]" style={{ color: 'var(--muted)' }}>{c.phone || c.phoneHint || ''}</span></button>)}
+                          {referralSettingsOf(tenant).on && <button type="button" className="min-h-[44px] text-[13px] underline" onClick={() => setFByName(true)}>Not on your list? Take their first name and mobile</button>}</div>
+                        : <div className="space-y-1.5">
+                          <div className="grid grid-cols-2 gap-2"><input value={fFirst} onChange={(e) => setFFirst(e.target.value)} placeholder="Friend’s first name" className={inp} style={inpS} />
+                            <input value={fPhone} onChange={(e) => setFPhone(e.target.value)} placeholder="Friend’s mobile" inputMode="tel" className={inp} style={inpS} /></div>
+                          {referralSettingsOf(tenant).on && <p className="text-[12.5px]" style={{ color: 'var(--muted)' }}>Matched to one client after booking; if it isn’t, it waits in Referrals for you to confirm.</p>}
+                          <button type="button" className="min-h-[44px] text-[13px] underline" onClick={() => { setFByName(false); setFFirst(''); setFPhone(''); }}>Search the client list instead</button></div>)}
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-2">

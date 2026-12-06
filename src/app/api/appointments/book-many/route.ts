@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
   }
 
   // group / visit — all or nothing
-  const made: { appointmentId: string; checkInToken?: string }[] = [];
+  const made: { appointmentId: string; checkInToken?: string; clientId?: string | null }[] = [];
   for (let i = 0; i < items.length; i++) {
     const link = kind === 'group' ? { groupId: linkId, groupRole: i === 0 ? 'organizer' : 'guest', groupName: b.groupName || null } : { visitId: linkId, visitStep: i };
     // One deposit for the whole group / visit, held on the first booking (who pays per guest comes with the group rebuild).
@@ -84,7 +84,17 @@ export async function POST(req: NextRequest) {
       const why = String(r.data?.error || 'not available').trim().replace(/[.!]+$/, '');
       return NextResponse.json({ ok: false, failedIndex: i, error: `Couldn’t book ${who}: ${why}. Nothing was booked.` }, { status: r.status === 409 ? 409 : 400 });
     }
-    made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken });
+    made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken, clientId: r.data.clientId || null });
+  }
+  // The new client's friend, when the desk said who sent them (RX-01 S2d): each part was booked quietly, which holds the
+  // referral with the messages, so it's matched here once everything is booked (the first part is theirs).
+  const lead: any = items[0] || {};
+  if (made[0]?.clientId && ((typeof lead.referrerClientId === 'string' && lead.referrerClientId) || (lead.referredBy && typeof lead.referredBy === 'object'))) {
+    try { const { matchOnBooking } = await import('@/lib/referrals-server');
+      await matchOnBooking(db, tenantId, { clientId: String(made[0].clientId), appointmentId: made[0].appointmentId, serviceIds: [String(lead.serviceId || '')],
+        deskPicked: typeof lead.referrerClientId === 'string' && lead.referrerClientId ? lead.referrerClientId.slice(0, 120) : null,
+        named: lead.referredBy && typeof lead.referredBy === 'object' ? { firstName: String(lead.referredBy.firstName || '').slice(0, 40), phone: String(lead.referredBy.phone || '').slice(0, 40) } : null });
+    } catch (e) { console.error('[book-many] referral', e); }   // a bonus; the booking stands
   }
   // Everything booked → now send the confirmations (a multi-provider visit is one client: one message).
   const toTell = kind === 'visit' ? made.slice(0, 1) : made;

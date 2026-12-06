@@ -137,6 +137,7 @@ import { graceHoursOf, resolveBookingPlan, shouldAutoApprove } from '@/lib/depos
 import { searchFields } from '@/lib/client-search';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { movedVisitOf } from '@/lib/prep-questions';
+import { heardFromOk } from '@/lib/referrals';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -932,6 +933,8 @@ export async function POST(req: NextRequest) {
         clientId, clientName,
         serviceId, addOnIds: addOnIds.length > 0 ? addOnIds : null, blueprintVersion: (svc as any)?.blueprint?.version || null,
         // Answered while booking: the answers, and an answer's add-ons with their counts (checkout charges them by count).
+        // How a new client heard about the business, as the desk asked it (RX-01 S2d): where bookings come from.
+        ...(staffSet && heardFromOk(body?.heardFrom) ? { heardFrom: heardFromOk(body.heardFrom) } : {}),
         ...(bookingAnswers ? { bookingAnswers, ...(answerAddOns.length ? { prepAddOns: answerAddOns, addOnIdsBeforePrep: addOnIds, addOnIds: [...new Set([...addOnIds, ...answerAddOns.map((x) => x.id)])] } : {}) } : {}),
         // ── Whose sale is this? ──────────────────────────────────────────────
         // An independent provider's booking is THEIR revenue, not the studio's.
@@ -1142,6 +1145,16 @@ export async function POST(req: NextRequest) {
         await recordSignedForms(db, tenantId, { clientId: r.clientId, appointmentId: r.aptId, source: staffSet ? 'desk_booking' : 'online_booking', forms: keptForms });
         formsCtx.cDoc = ((await db.doc(`tenants/${tenantId}/clients/${r.clientId}`).get()).data() as any) || formsCtx.cDoc;
       } catch (e) { console.error('[book] forms on file', e); /* they're on the visit either way */ }
+    }
+    // How they heard about the business, kept on their profile when it doesn't say yet (RX-01 S2d), with the friend the
+    // desk found when it was a friend. Only from the team's own booking.
+    if (staffSet && r.clientId && heardFromOk(body?.heardFrom)) {
+      try { const cRef = db.doc(`tenants/${tenantId}/clients/${r.clientId}`); const c: any = ((await cRef.get()).data() as any) || {};
+        const patch: any = {};
+        if (!c.intel?.referralSource && body.heardFrom !== 'other') patch.intel = { referralSource: heardFromOk(body.heardFrom) };   // (the client form's own choices)
+        if (body.heardFrom === 'client-referral' && typeof body.referrerClientId === 'string' && body.referrerClientId && body.referrerClientId !== r.clientId && !c.referringClientId) patch.referringClientId = body.referrerClientId.slice(0, 120);
+        if (Object.keys(patch).length) await cRef.set(patch, { merge: true });
+      } catch (e) { console.error('[book] heard from', e); }
     }
     // Answers kept on the client's profile (lib/prep-questions, RX-01 S2b): from the desk, or for a client record this
     // booking made (as signed forms are). An unchanged answer keeps the date it was first told and who took it; a changed
@@ -1456,7 +1469,8 @@ export async function POST(req: NextRequest) {
             const { matchOnBooking } = await import('@/lib/referrals-server');
             await matchOnBooking(db, tenantId, { clientId: String(r.clientId), appointmentId: String(r.aptId), slug: typeof body.referralCode === 'string' ? body.referralCode : null,
               named: body.referredBy && typeof body.referredBy === 'object' ? { firstName: String(body.referredBy.firstName || ''), phone: String(body.referredBy.phone || '') } : null,
-              serviceIds: [String(serviceId || '')], code: typeof body.referralTypedCode === 'string' ? body.referralTypedCode.slice(0, 20) : null, cp: typeof body.referralCampaign === 'string' ? body.referralCampaign.slice(0, 90) : null });
+              serviceIds: [String(serviceId || '')], code: typeof body.referralTypedCode === 'string' ? body.referralTypedCode.slice(0, 20) : null, cp: typeof body.referralCampaign === 'string' ? body.referralCampaign.slice(0, 90) : null,
+              deskPicked: staffSet && typeof body.referrerClientId === 'string' && body.referrerClientId ? body.referrerClientId.slice(0, 120) : null });
           } catch (e) { console.error('[book] referral', e); }   // a bonus; the booking stands
         }
 

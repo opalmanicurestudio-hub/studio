@@ -196,7 +196,8 @@ async function textTo(db: any, t: string, c: any, text: string, kind: string) {
   try { const { sendNotification } = await import('@/lib/notify'); const r: any = await sendNotification(db, { tenantId: t, channel: 'sms', to: String(c.phone), text, kind, clientId: c.id, clientName: c.name || null, recipientType: 'client', recipientId: c.id } as any); return !!r?.ok; } catch { return false; }
 }
 
-export async function matchOnBooking(db: any, t: string, o: { clientId: string; appointmentId: string; slug?: string | null; named?: { firstName: string; phone: string } | null; serviceIds?: string[]; broughtBy?: string | null; code?: string | null; cp?: string | null }, now = Date.now()) {
+export async function matchOnBooking(db: any, t: string, o: { clientId: string; appointmentId: string; slug?: string | null; named?: { firstName: string; phone: string } | null; serviceIds?: string[]; broughtBy?: string | null; code?: string | null; cp?: string | null;
+  /** The friend the desk found on the client list (a booking the team made; RX-01 S2d). */ deskPicked?: string | null }, now = Date.now()) {
   const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant); if (!S.on) return { ok: true, skipped: 'off' };
   if (o.broughtBy && !S.group) return { ok: true, skipped: 'group off' };
   const fSnap = await db.doc(`${T(t)}/clients/${o.clientId}`).get(); if (!fSnap.exists) return { ok: true, skipped: 'no client' };
@@ -208,6 +209,8 @@ export async function matchOnBooking(db: any, t: string, o: { clientId: string; 
   if (o.slug) referrer = await clientOfSlug(db, t, o.slug);
   // A code they typed at booking (HANNAH15, or a creator's MAYA20).
   if (!referrer && o.code) { const { clientOfCode } = await import('@/lib/circle-server'); referrer = await clientOfCode(db, t, o.code); if (referrer) via = 'code' as any; }
+  // The desk found the friend on the client list, from what the caller said (only ever sent by the team's own booking).
+  if (!referrer && o.deskPicked && o.deskPicked !== friend.id) { const ds = await db.doc(`${T(t)}/clients/${String(o.deskPicked).slice(0, 120)}`).get(); if (ds.exists) { referrer = { id: ds.id, ...(ds.data() || {}) }; via = 'desk' as any; } }
   // Bring a friend: the client who booked them in as a guest.
   if (!referrer && o.broughtBy && o.broughtBy !== friend.id) { const bs = await db.doc(`${T(t)}/clients/${o.broughtBy}`).get(); if (bs.exists) { referrer = { id: bs.id, ...(bs.data() || {}) }; via = 'brought'; } }
   if (!referrer && o.named && String(o.named.firstName || '').trim() && last10(o.named.phone).length === 10) {
@@ -260,7 +263,8 @@ export async function matchOnBooking(db: any, t: string, o: { clientId: string; 
   }
   await aRef.set(patch, { merge: true });
   // Someone who brought a friend along booked it themselves, so there's nothing to tell them yet; the thank-you comes after the visit.
-  if (via !== 'brought') await textTo(db, t, referrer, `Hi ${firstOf(referrer.name) || 'there'}! ${base.friendFirst} just booked their first visit with us. Thank you so much for sending them our way.${S.unlock === 'paid' ? ` Your ${dollars(S.rewardCents)} will be waiting for you after their appointment.` : ` Your ${dollars(S.rewardCents)} is on its way.`}`, 'referral_update');
+  // The same when the desk picked them from the client list: nothing is said on a tap alone (RX-01 S2d).
+  if (via !== 'brought' && via !== ('desk' as any)) await textTo(db, t, referrer, `Hi ${firstOf(referrer.name) || 'there'}! ${base.friendFirst} just booked their first visit with us. Thank you so much for sending them our way.${S.unlock === 'paid' ? ` Your ${dollars(S.rewardCents)} will be waiting for you after their appointment.` : ` Your ${dollars(S.rewardCents)} is on its way.`}`, 'referral_update');
   return { ok: true, matched: via, referralId: ref.id };
 }
 
