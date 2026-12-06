@@ -60,10 +60,9 @@ import { automationOn } from '@/lib/automation-switches';
 import { onTeam } from '@/lib/team-member';
 import { moduleEnabled } from '@/lib/modules';
 import { outreachHold, noneOptional, RENTER_RULES } from '@/lib/outreach-guard';
-/** A booking that took place (or was booked and held): not cancelled or missed, not waiting on payment, and not a request
- *  that was declined, ran out or was never accepted. Thank-you and review messages go only to these. */
-const NOT_A_VISIT = new Set(['cancelled', 'canceled', 'no_show', 'no-show', 'noshow', 'pending_payment', 'pending', 'requested', 'declined', 'provider_declined', 'asking_provider', 'expired', 'released', 'rejected']);
-const visitHappened = (a: any) => !NOT_A_VISIT.has(String(a?.status || '').toLowerCase());
+// A booking that took place (or was booked and held): not cancelled or missed, not waiting on payment, and not a request
+// that was declined, ran out or was never accepted (lib/visit-status). Thank-you and review messages go only to these.
+import { visitHappened } from '@/lib/visit-status';
 export async function GET(req: NextRequest) {
   // Same guard as the nightly cron: Vercel Cron sends the secret. No secret set: nobody.
   const refused = refuseCron(req); if (refused) return refused;

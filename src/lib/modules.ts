@@ -73,7 +73,7 @@ export const MODULES: Record<ModuleId, {
   // Guest experience (live updates, self check-in, forms) is part of every
   // booking now — no pages of its own to hide. Kept so saved choices still read.
   guest_experience: { label: 'Guest experience', pages: [], messageKinds: [] },
-  kiosk: { label: 'Front desk & walk-ins', pages: ['/walk-in', '/lobby'], messageKinds: [] },
+  kiosk: { label: 'Front desk & walk-ins', pages: ['/walk-in', '/lobby', '/turns'], messageKinds: [] },
   // Reviews (/reviews) is part of every plan: it holds the shop's reviews as well as visit reviews.
   marketing: { label: 'Marketing & reputation', pages: ['/campaigns', '/discounts', '/referrals'], messageKinds: [] },
   memberships: { label: 'Memberships & packages', pages: ['/memberships', '/memberships/ledger'], messageKinds: [] },

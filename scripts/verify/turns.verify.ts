@@ -1,0 +1,206 @@
+// Turns, part one (canvas TM-01 to TM-04; lib/turns, lib/turns-server, api/turns, the Turns page): the rules, the turns
+// each visit uses (by the ticket in bands, one each, or by the dollar; a client who asked for someone by name uses none
+// unless the rules say so), the day's sheet from every visit however it came in, who's next, and changes by hand.
+// Example: Juniper Nails, Saturday, December 12, 2026, five on the team.
+// Run: npx tsx --tsconfig tsconfig.json scripts/verify/turns.verify.ts
+import Module from 'module';
+import { readFileSync } from 'fs';
+import { makeDb, FV, check, failures } from './fake-db';
+
+const db: any = makeDb();
+let who: any = { ok: true, actor: { staffId: 'own', name: 'Rae Morgan', role: 'owner', isManager: true, isOwner: true, portal: false } };
+const M: any = Module as any; const load = M._load;
+M._load = function (request: string, ...rest: any[]) {
+  if (request === '@/lib/firebase-admin') return { getAdminDb: () => db, getAdminAuth: () => ({}) };
+  if (request === 'firebase-admin/firestore') return { getFirestore: () => db, FieldValue: FV };
+  if (request === '@/lib/request-actor') return { requestActor: async () => who };
+  if (request === 'next/server') return { NextResponse: { json: (body: any, init?: any) => ({ status: init?.status || 200, body }) } };
+  return load.call(this, request, ...rest);
+};
+const src = (f: string) => readFileSync(f, 'utf8');
+
+(async () => {
+  const T = await import('../../src/lib/turns');
+  const S = await import('../../src/lib/turns-server');
+  const { POST } = await import('../../src/app/api/turns/route');
+  const call = async (body: any) => (await POST({ json: async () => ({ tenantId: 't1', ...body }), headers: { get: () => 'Bearer x' } } as any)) as any;
+  const R = { ...T.DEFAULT_TURN_RULES, on: true };
+
+  console.log('Turns each visit uses');
+  check('by the ticket, the usual bands: under $25 is half, $25 to $74.99 one, $75 to $124.99 one and a half, $125 and up two, free none',
+    T.turnsFor(24.99, R) === 0.5 && T.turnsFor(25, R) === 1 && T.turnsFor(74.99, R) === 1 && T.turnsFor(105, R) === 1.5 && T.turnsFor(125, R) === 2 && T.turnsFor(0, R) === 0);
+  check('a client who asked for someone by name: no turn, unless the rules say half or full', T.turnsFor(105, R, true) === 0 && T.turnsFor(105, { ...R, asked: 0.5 }, true) === 0.5 && T.turnsFor(20, { ...R, asked: 1 }, true) === 1);
+  check('one each, or by the dollar to the nearest quarter (never less than a quarter for a paid visit)', T.turnsFor(105, { ...R, method: 'each' }) === 1 && T.turnsFor(0, { ...R, method: 'each' }) === 0
+    && T.turnsFor(105, { ...R, method: 'dollar', dollarPerTurn: 50 }) === 2 && T.turnsFor(10, { ...R, method: 'dollar', dollarPerTurn: 50 }) === 0.25);
+  check('the band in words', T.bandWords(105, R) === '$75 to $124.99' && T.bandWords(20, R) === 'Under $25' && T.bandWords(130, R) === '$125 and up' && T.bandWords(0, R) === 'Free or a fix-up' && T.bandWords(40, R) === '$25 to $74.99');
+  check('bands that don’t hold are refused: amounts must rise, turns in quarter steps up to 4, the last open-ended', T.cleanBands([{ upTo: 50, turns: 1 }, { upTo: 40, turns: 2 }, { upTo: null, turns: 2 }]) === null
+    && T.cleanBands([{ upTo: 50, turns: 0.3 }, { upTo: null, turns: 1 }]) === null && T.cleanBands([{ upTo: 50, turns: 5 }, { upTo: null, turns: 1 }]) === null
+    && T.cleanBands([{ upTo: 50, turns: 1 }, { upTo: 9999, turns: 2 }])![1].upTo === null && T.rulesOf({ bands: 'x', method: 'odd', asked: 3 }).method === 'ticket' && T.rulesOf({}).asked === 0 && T.rulesOf({}).on === false);
+  const prices = { gel: 65, art: 30, rep: 10, ped: 45 };
+  check('the ticket: what was paid for the service and add-ons once done; what’s booked until then; add-ons left out if the rules say', T.ticketOf({ status: 'completed', revenue: 105, price: 65 }, prices, R).ticket === 105
+    && T.ticketOf({ status: 'confirmed', serviceId: 'gel', addOnIds: ['art', 'rep'] }, prices, R).ticket === 105 && T.ticketOf({ status: 'confirmed', price: 65, addOnIds: ['art'] }, prices, { ...R, addOnsCount: false }).ticket === 65
+    && T.ticketOf({ status: 'completed', revenue: 105, price: 65 }, prices, { ...R, addOnsCount: false }).ticket === 65);
+  check('asked for by name: who the visit says they asked for, only while it’s that person’s (moved to someone else, it’s a turn given); older walk-ins by how they were seated',
+    T.askedOf({ staffId: 'l', askedForStaffId: 'l' }) && !T.askedOf({ staffId: 'k', askedForStaffId: 'l' }) && !T.askedOf({ staffId: 'k', askedForStaffId: null, isRequested: true })
+    && T.askedOf({ staffId: 'l', requestedStaffId: 'l' }) && !T.askedOf({ staffId: 'k', requestedStaffId: 'l' }) && T.askedOf({ staffId: 'l', isRequested: true }) && !T.askedOf({ staffId: 'l' }));
+  const cell = (x: any) => T.cellOf({ id: x.id || 'a', staffId: 'linh', startTime: '2026-12-12T16:00:00.000Z', serviceId: 'gel', ...x }, prices, R);
+  check('a cancelled visit, a no-show, a walk-in still waiting or a visit with nobody on it isn’t a turn (its turn goes back)', cell({ status: 'cancelled' }) === null && cell({ status: 'no_show' }) === null && cell({ status: 'waiting' }) === null && cell({ status: 'confirmed', staffId: '' }) === null);
+  check('nor one that was never accepted or ran out: waiting on payment or the provider, a request, expired, released, turned down (one list with the reminders, lib/visit-status)',
+    ['pending_payment', 'pending', 'requested', 'asking_provider', 'expired', 'released', 'rejected', 'provider_declined'].every((st) => cell({ status: st }) === null)
+    && /from '@\/lib\/visit-status'/.test(src('src/app/api/cron/reminders/route.ts')));
+  const split = T.cellsOf({ id: 's1', staffId: 'linh', startTime: '2026-12-12T16:00:00.000Z', status: 'completed', revenue: 95, serviceId: 'gel', addOnIds: ['art'], checkoutState: { serviceStaffOverrides: { art: 'kim' } } }, prices, R, { art: 'Nail art' });
+  check('an add-on someone else did is their turn, with its share of the ticket; whoever did the service has the rest',
+    split.length === 2 && split[0].staffId === 'linh' && split[0].ticket === 65 && split[0].turns === 1 && split[1].staffId === 'kim' && split[1].ticket === 30 && split[1].turns === 1 && split[1].addOn && split[1].service === 'Nail art' && !split[1].asked, split);
+  const eachSplit = T.cellsOf({ id: 's2', staffId: 'linh', startTime: '2026-12-12T16:00:00.000Z', status: 'servicing', price: 65, serviceId: 'gel', addOnIds: ['art'], checkoutState: { serviceStaffOverrides: { art: 'kim' } } }, prices, { ...R, method: 'each' });
+  const helper = T.sheetOf([{ id: 'linh', name: 'Linh' }, { id: 'kim', name: 'Kim' }], eachSplit);
+  check('under one each, a helper’s add-on adds no turn; helping with an add-on doesn’t make them busy for the whole visit', eachSplit[0].turns === 1 && eachSplit[1].turns === 0 && helper[0].busy && !helper[1].busy);
+  check('missed-call bookings are the team’s', cell({ status: 'confirmed', source: 'missed_call' })!.source === 'booked');
+  check('done, with a client, or booked (the turn held); a walk-in, online, or booked by the team', cell({ status: 'completed', revenue: 45 })!.kind === 'done' && cell({ status: 'servicing' })!.kind === 'with' && cell({ status: 'confirmed' })!.kind === 'held'
+    && cell({ status: 'confirmed', isWalkIn: true, source: 'walk-in' })!.source === 'walk-in' && cell({ status: 'confirmed', source: 'online' })!.source === 'online' && cell({ status: 'confirmed', source: 'planner' })!.source === 'booked');
+
+  console.log('The day’s sheet and who’s next');
+  const people = [{ id: 'linh', name: 'Linh' }, { id: 'kim', name: 'Kim' }, { id: 'vy', name: 'Vy' }];
+  const at = (h: number, m = 0) => `2026-12-12T${String(h + 6).padStart(2, '0')}:${String(m).padStart(2, '0')}:00.000Z`;
+  const cells = [
+    T.cellOf({ id: 'k1', staffId: 'kim', startTime: at(9, 30), status: 'completed', revenue: 20 }, prices, R)!,
+    T.cellOf({ id: 'k2', staffId: 'kim', startTime: at(10, 5), status: 'completed', revenue: 20 }, prices, R)!,
+    T.cellOf({ id: 'l1', staffId: 'linh', startTime: at(9, 15), status: 'completed', revenue: 45 }, prices, R)!,
+    T.cellOf({ id: 'l2', staffId: 'linh', startTime: at(11, 40), status: 'completed', revenue: 65, askedForStaffId: 'linh' }, prices, R)!,
+    T.cellOf({ id: 'v1', staffId: 'vy', startTime: at(10), status: 'servicing', price: 105 }, prices, R)!,
+  ];
+  const rows = T.sheetOf(people, cells);
+  const row = (id: string) => rows.find((r) => r.staffId === id)!;
+  check('two half turns make one; a client who asked for Linh adds to her pay figures but not her turns', row('kim').turns === 1 && row('linh').turns === 1 && row('linh').askedFor === 65 && row('linh').services === 45 && row('vy').turns === 1.5 && row('vy').busy);
+  const nx = T.nextUp(rows, [{ id: 'linh', since: at(9, 2) }, { id: 'kim', since: at(9, 10) }, { id: 'vy', since: at(9, 30) }]);
+  check('who’s next: the fewest turns among those free; a tie goes to whoever was given one longest ago (Linh at 9:15, not her asked-for client); busy people after', nx[0].staffId === 'linh' && nx[1].staffId === 'kim' && nx[2].staffId === 'vy' && nx[2].busy && /given one longest ago/.test(nx[0].why), nx);
+  const nx2 = T.nextUp(T.sheetOf([...people, { id: 'thu', name: 'Thu' }], cells), [{ id: 'kim', since: at(9) }, { id: 'thu', since: at(9, 5) }]);
+  const nx3 = T.nextUp(T.sheetOf([{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bea' }], []), [{ id: 'b', since: at(9) }, { id: 'a', since: at(9, 5) }]);
+  check('someone not given a turn yet today goes first; only those working are in it; with nobody given one, who clocked in first', nx2[0].staffId === 'thu' && nx2.length === 2 && nx3[0].staffId === 'b' && /not given one yet/.test(nx3[0].why), { nx2, nx3 });
+  const later = T.sheetOf(people, [...cells, T.cellOf({ id: 'k3', staffId: 'kim', startTime: at(17), status: 'confirmed', price: 20 }, prices, R)!], [], at(12, 20));
+  check('a visit booked for later holds its turn but isn’t when they were last given one', later.find((r) => r.staffId === 'kim')!.turns === 1.5 && later.find((r) => r.staffId === 'kim')!.lastAt === at(10, 5));
+  const adj = T.sheetOf(people, cells, [{ id: 'x', staffId: 'kim', delta: 0.5, reason: 'Added a repair at checkout', by: 'Ana Ruiz', at: at(12) }]);
+  check('a change by hand counts, and is kept with who and why', adj.find((r) => r.staffId === 'kim')!.turns === 1.5 && adj.find((r) => r.staffId === 'kim')!.adjustments[0].by === 'Ana Ruiz');
+  check('a change by hand: someone on the team, quarter steps up to 2 either way, and a reason', !T.cleanAdjustment({ staffId: 'zz', delta: 1, reason: 'abc' }, ['kim']).ok && !T.cleanAdjustment({ staffId: 'kim', delta: 0.3, reason: 'abc' }, ['kim']).ok
+    && !T.cleanAdjustment({ staffId: 'kim', delta: 3, reason: 'abc' }, ['kim']).ok && !T.cleanAdjustment({ staffId: 'kim', delta: 1, reason: '' }, ['kim']).ok && T.cleanAdjustment({ staffId: 'kim', delta: -0.5, reason: 'Counted twice' }, ['kim']).ok);
+
+  console.log('On the server, from every visit, as the app writes them');
+  await db.doc('tenants/t1').set({ userId: 'own', timezone: 'America/Chicago', turns: { on: true } });
+  const sat = { saturday: { enabled: true, start: '09:00', end: '18:00' } };
+  const team: any = { linh: 'Linh', thu: 'Thu', kim: 'Kim', vy: 'Vy' };
+  for (const [id, name] of Object.entries(team)) await db.doc(`tenants/t1/staff/${id}`).set({ name, role: 'staff', active: id !== 'thu', availability: { week: sat } });
+  await db.doc('tenants/t1/staff/ana').set({ name: 'Ana Ruiz', role: 'front_desk', availability: { week: sat } });
+  await db.doc('tenants/t1/staff/dee').set({ name: 'Dee', role: 'staff', isActive: false, availability: { week: sat } });
+  await db.doc('tenants/t1/staff/pat').set({ name: 'Pat', role: 'staff', availability: { week: { saturday: { enabled: true, start: '2:00 PM', end: '6:00 PM' } } } });
+  await db.doc('tenants/t1/staff/ren').set({ name: 'Renter Rosa', role: 'renter', isRenter: true });
+  await db.doc('tenants/t1/staff/old').set({ name: 'Gone', role: 'staff', archived: true });
+  for (const [id, p] of Object.entries(prices)) await db.doc(`tenants/t1/services/${id}`).set({ name: id, price: p });
+  const visit = async (id: string, x: any) => db.doc(`tenants/t1/appointments/${id}`).set({ id, startTime: at(10), status: 'confirmed', serviceId: 'gel', ...x });
+  // (As the booking route, the kiosk and the desk write them: who was asked for, not a turn field.)
+  await visit('a1', { staffId: 'linh', startTime: at(9, 15), status: 'completed', revenue: 45, source: 'online', askedForStaffId: null });
+  await visit('a2', { staffId: 'linh', startTime: at(10, 20), status: 'completed', revenue: 105, isWalkIn: true, source: 'walk-in', askedForStaffId: null });
+  await visit('a3', { staffId: 'linh', startTime: at(11, 40), status: 'completed', revenue: 65, source: 'online', askedForStaffId: 'linh' });
+  await visit('a4', { staffId: 'kim', startTime: at(9, 30), status: 'completed', revenue: 25, isWalkIn: true, source: 'walk-in', askedForStaffId: null });
+  await visit('a5', { staffId: 'kim', startTime: at(10, 5), status: 'completed', revenue: 20, source: 'planner', askedForStaffId: null });
+  await visit('a12', { staffId: 'kim', startTime: at(11, 10), status: 'completed', revenue: 45, isWalkIn: true, source: 'walk-in', askedForStaffId: 'kim', requestedStaffId: null });
+  await visit('a6', { staffId: 'vy', startTime: at(10), status: 'completed', revenue: 45, source: 'online' });
+  await visit('a7', { staffId: 'vy', startTime: at(14), status: 'confirmed', serviceId: 'ped', source: 'online', askedForStaffId: null });
+  await db.doc('tenants/t1/appointments/apt-walkin-w1').set({ id: 'apt-walkin-w1', staffId: null, startTime: at(12, 5), status: 'servicing', serviceId: 'rep', isWalkIn: true, source: 'walk-in', askedForStaffId: null });
+  await db.doc('tenants/t1/walkIns/w1').set({ staffId: 'vy', status: 'in_service', checkInTime: at(12, 5) });
+  await visit('a8', { staffId: 'thu', startTime: at(9, 20), status: 'completed', revenue: 65, isWalkIn: true, source: 'walk-in' });
+  await visit('a13', { staffId: 'thu', startTime: at(10, 30), status: 'cancelled', revenue: 65 });
+  await visit('a14', { staffId: 'kim', startTime: at(15), status: 'expired', source: 'online' });
+  await visit('a15', { staffId: 'linh', startTime: at(16), status: 'pending_payment', source: 'online' });
+  await visit('a9', { staffId: 'ren', startTime: at(11), status: 'completed', revenue: 90 });
+  await visit('a10', { staffId: 'kim', startTime: '2026-12-13T16:00:00.000Z', status: 'confirmed' });   // the next day
+  await db.doc('tenants/t1/activityLogs/c1').set({ staffId: 'linh', type: 'clock_in', timestamp: at(9, 2) });
+  await db.doc('tenants/t1/activityLogs/c2').set({ staffId: 'kim', type: 'clock_in', timestamp: at(9, 10) });
+  await db.doc('tenants/t1/activityLogs/c3').set({ staffId: 'vy', type: 'clock_in', timestamp: at(9, 30) });
+  await db.doc('tenants/t1/activityLogs/c4').set({ staffId: 'thu', type: 'clock_in', timestamp: at(9, 5) });
+  await db.doc('tenants/t1/activityLogs/c5').set({ staffId: 'thu', type: 'clock_out', timestamp: at(11) });
+  const NOW = new Date(at(12, 20));
+  const owner = { staffId: 'own', name: 'Rae Morgan', role: 'owner', isManager: true };
+  const day: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  const dr = (id: string) => day.rows.find((r: any) => r.staffId === id);
+  check('every visit counts, however it came in; asked for by name online or at the kiosk uses none; cancelled, expired, unpaid, a renter’s and the next day’s don’t',
+    day.ok && dr('linh').turns === 2.5 && dr('kim').turns === 1.5 && dr('linh').cells.length === 3 && dr('kim').cells.length === 3 && !dr('ren'), day.rows?.map((r: any) => [r.staffId, r.turns]));
+  check('a walk-in a tech started from the line counts for them while it’s going, and they’re with a client', dr('vy').turns === 2.5 && dr('vy').busy && dr('vy').going === 1.5, dr('vy'));
+  check('someone who clocked out (their record says not active) keeps their row and turns, and isn’t working', dr('thu') && dr('thu').turns === 1 && !day.working.includes('thu'));
+  check('working, person by person: clocked in; not the front desk, not someone switched off, not someone whose hours start later', day.working.slice().sort().join() === 'kim,linh,vy' && !dr('ana') && !dr('dee') && !dr('pat'), day.working);
+  check('who’s next: Kim, then Linh; Vy is with a client', day.timeClock && day.next.map((n: any) => n.staffId).join() === 'kim,linh,vy' && day.next[2].busy, day.next);
+  check('the tickets and money show for the owner, and whether they manage', day.money && day.canManage && dr('linh').services === 150 && dr('linh').askedFor === 65 && dr('linh').cells[1].ticket === 105 && day.zone === 'America/Chicago');
+  await db.doc('tenants/t1/activityLogs/c6').set({ staffId: 'kim', type: 'break_start', timestamp: at(12, 10) });
+  const brk: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('someone on a break isn’t offered', !brk.working.includes('kim') && brk.next[0].staffId === 'linh', brk.next);
+  const desk = await S.readTurnDay(db, 't1', '2026-12-12', { staffId: 'fd', name: 'Ana', role: 'front_desk', isManager: false, caps: ['bookings.all'] }, NOW) as any;
+  check('the front desk sees the sheet and the turns, never the tickets nor the dollar amounts the rules count by', desk.ok && !desk.money && !desk.canManage && desk.rows.every((r: any) => r.services === 0 && r.cells.every((c: any) => c.ticket === 0))
+    && desk.rows.find((r: any) => r.staffId === 'linh').turns === 2.5 && desk.rules.bands.length === 0 && desk.rules.dollarPerTurn === 0);
+  const tech = await S.readTurnDay(db, 't1', '2026-12-12', { staffId: 'kim', name: 'Kim', role: 'staff', isManager: false, caps: ['bookings.manage'] }, NOW);
+  check('someone who only sees their own bookings can’t open the sheet', !tech.ok);
+  await db.collection('tenants/t1/activityLogs').get().then(async (s: any) => { for (const x of s.docs) await x.ref.delete(); });
+  const sched: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('with nobody clocked in, working is whoever’s hours are now (not Pat, from 2), less the front desk', !sched.timeClock && sched.working.slice().sort().join() === 'kim,linh,thu,vy', sched.working);
+  // (Hours written the 12-hour way, as signup and some team records keep them: Pat 2 to 6, Sam on the business hours, 9 to 5.)
+  await db.doc('tenants/t1/staff/sam').set({ name: 'Sam', role: 'staff' });
+  await db.doc('tenants/t1/scheduleProfiles/p1').set({ isActive: true, week: { saturday: { enabled: true, start: '09:00 AM', end: '05:00 PM' } } });
+  const w12 = async (h: number, m = 0) => ((await S.readTurnDay(db, 't1', '2026-12-12', owner, new Date(at(h, m)))) as any).working;
+  const [noon, two, half5, eight] = [await w12(12, 20), await w12(14, 5), await w12(17, 30), await w12(8)];
+  check('hours written the 12-hour way: Sam on the business’s 9 to 5 is in at noon, not at 5:30 or 8; Pat from 2 PM is in at 2:05, not at noon',
+    noon.includes('sam') && !half5.includes('sam') && !eight.includes('sam') && two.includes('pat') && !noon.includes('pat'), { noon, two, half5, eight });
+  await db.doc('tenants/t1/staff/sam').delete(); await db.doc('tenants/t1/scheduleProfiles/p1').delete();
+  await db.doc('tenants/t1/shifts/s1').set({ staffId: 'kim', date: '2026-12-12', startTime: '09:00', endTime: '13:00', status: 'published' });
+  await db.doc('tenants/t1/shifts/s2').set({ staffId: 'linh', date: '2026-12-12', startTime: '13:00', endTime: '18:00', status: 'published' });
+  const rost: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('with shifts published, only who’s on a shift now', rost.working.join() === 'kim', rost.working);
+  for (const id of ['s1', 's2']) await db.doc(`tenants/t1/shifts/${id}`).delete();
+  await db.doc('tenants/t1/shiftDayOffBlocks/o1').set({ staffId: 'kim', date: '2026-12-12', status: 'approved' });
+  const off: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('someone with the day off approved isn’t working', !off.working.includes('kim') && off.working.includes('linh'), off.working);
+  await db.doc('tenants/t1').set({ modules: { kiosk: false } }, { merge: true });
+  const gated: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('with Front desk and walk-ins off, there’s no turn sheet', !gated.ok && /Front desk & walk-ins/.test(gated.error));
+  await db.doc('tenants/t1').set({ modules: { kiosk: true } }, { merge: true });
+
+  console.log('Rules and changes by hand');
+  const bad = await call({ action: 'rules', rules: { bands: [{ upTo: 50, turns: 1 }, { upTo: 10, turns: 2 }, { upTo: null, turns: 2 }] } });
+  const good = await call({ action: 'rules', rules: { on: true, method: 'ticket', asked: 0.5, bands: [{ upTo: 0, turns: 0 }, { upTo: 49.99, turns: 0.5 }, { upTo: null, turns: 1 }] } });
+  const saved = (await db.doc('tenants/t1').get()).data().turns;
+  const audits = (await db.collection('tenants/t1/auditLogs').get()).docs.map((d: any) => d.data());
+  check('the rules: bands that don’t rise are refused; good ones saved on the business with who, and kept on the record', bad.status === 400 && good.status === 200 && saved.asked === 0.5 && saved.bands.length === 3 && saved.updatedBy === 'Rae Morgan' && audits.some((a: any) => a.action === 'turns.rules'), good.body);
+  who = { ok: true, actor: { staffId: 'fd', name: 'Ana', role: 'front_desk', isManager: false, isOwner: false, portal: false, caps: ['bookings.all'] } };
+  const deskRules = await call({ action: 'rules', rules: { on: false } }); const deskAdj = await call({ action: 'adjust', date: '2026-12-12', staffId: 'kim', delta: 1, reason: 'Because' });
+  check('only a manager changes the rules or turns by hand', deskRules.status === 403 && deskAdj.status === 403 && (await db.doc('tenants/t1').get()).data().turns.on === true);
+  who = { ok: true, actor: { staffId: 'own', name: 'Rae Morgan', role: 'owner', isManager: true, isOwner: true, portal: false } };
+  const fut = await S.adjustTurns(db, 't1', '2026-12-13', { staffId: 'kim', delta: 1, reason: 'Early' }, owner, NOW);
+  const ok1 = await S.adjustTurns(db, 't1', '2026-12-12', { staffId: 'kim', delta: 0.5, reason: 'Added a repair at checkout' }, owner, NOW);
+  const kept = (await db.doc('tenants/t1/private/turns_2026-12-12').get()).data();
+  const after: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('a change by hand: not for a day still to come; kept beside the day, server only, with who and why; it counts on the sheet', !fut.ok && ok1.ok && kept.adjustments.length === 1 && kept.adjustments[0].by === 'Rae Morgan'
+    && after.rows.find((r: any) => r.staffId === 'kim').adjustments.length === 1 && (await db.collection('tenants/t1/auditLogs').get()).docs.some((d: any) => d.data().action === 'turns.adjust'), after.rows.find((r: any) => r.staffId === 'kim'));
+  check('the change is server only: never a document a screen can write', /match \/private\/\{docId\}/.test(src('firestore.rules')));
+
+  console.log('Screens');
+  const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
+  check('Turns go with Front desk and walk-ins, for a business that takes bookings: opened from the desk’s Tools and found by the search', /kiosk: \{ label: 'Front desk & walk-ins', pages: \['\/walk-in', '\/lobby', '\/turns'\]/.test(src('src/lib/modules.ts'))
+    && /pages: \['\/planner', '\/pos'\] \}/.test(src('src/lib/nav.ts')) && /'\/tidy', '\/turns'\] \}/.test(src('src/lib/nav.ts')) && /'\/book', '\/turns'\]/.test(src('src/lib/nav.ts'))
+    && /href: '\/turns',\s+icon: ListOrdered,\s+label: 'Turns'/.test(src('src/components/shared/AppSidebar.tsx'))
+    && /books && kioskOn && \{ label: 'Turns', icon: 'list'/.test(src('src/components/pos/desk/DeskPOS.tsx')));
+  check('the sheet: a row each, a cell each with the ticket (only for who sees money), the turns, when and how it came in; who’s next; asked for by name marked in words', /\{money \? usd\(c\.ticket\) : \(c\.service \|\| 'Visit'\)\}/.test(sheet) && /'Asked for by name'/.test(sheet) && /Next up/.test(sheet) && /sticky left-0/.test(sheet));
+  check('managers set the rules and change turns by hand with a reason; refreshed every half minute', /Save the rules/.test(page) && /Save the change/.test(page) && /reason\.trim\(\)\.length < 3/.test(page) && /30000/.test(page));
+  check('who manages is the server’s answer (custom manager roles too); times are where the business is', /const canManage = !!d\?\.canManage;/.test(page) && /timeZone: zone/.test(sheet));
+  const book = src('src/components/pos/desk/StaffBookSheet.tsx'); const bookRoute = src('src/app/api/appointments/book/route.ts'); const walk = src('src/app/api/walkins/route.ts');
+  check('who was asked for is kept: online only when the client chose someone (anyone available, settled on the page, isn’t, nor an assistant’s hold for anyone), the team’s sheet when it says so, a walk-in who asked for someone; the portal puts the tech on the visit',
+    /askedForStaffId: requestedStaffId !== 'any' && body\.askedFor === true \? staffId : null/.test(bookRoute)
+    && /staffId: finalStaffId, askedFor: selectedStaffId !== 'any' && staffAsked/.test(src('src/components/booking/BookingSheet.tsx'))
+    && /setSelectedStaffId\(staffId\); setStaffAsked\(staffId !== 'any'\);/.test(src('src/components/booking/BookingSheet.tsx'))
+    && /setStaffAsked\(!!lockedStaffId \|\| initialSlot\.staffAsked === true\)/.test(src('src/components/booking/BookingSheet.tsx'))
+    && /staffId, providerAsked: !!providerId, addOnIds/.test(src('src/app/api/agents/[tenantId]/hold/route.ts')) && /staffAsked: agentHold\.providerAsked/.test(src('src/app/(booking)/book/[tenantId]/page.tsx'))
+    && /askedFor: \(restDetails as any\)\.askedFor === true/.test(src('src/app/(booking)/book/[tenantId]/page.tsx')) && /askedFor: d\.askedFor === true/.test(src('src/lib/booking/engine-confirm.ts'))
+    && /askedForStaffId: seat\.isRequested && seat\.holder \? String\(seat\.holder\.id\) : null/.test(walk)
+    && /\.\.\.\(turnsOn && staffId !== 'any' \? \{ askedFor \} : \{\}\)/.test(book) && /Asked for \$\{first\} by name/.test(book) && /min-h-\[44px\] rounded-full px-4/.test(book)
+    && /status: 'servicing', actualStartTime: now, staffId: who/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx')));
+  check('house style and dark mode: no shouting labels, no heavy type, no dots between words, no comments in the markup, theme colors, 44px taps',
+    ![page, sheet].some((s) => /\buppercase\b|font-black|tracking-widest| · |\{\/\*|hsl\(var\(--(card|muted)\)\)/.test(s)) && /min-h-\[44px\]/.test(page) && /\.dark \.cf-turns/.test(sheet));
+
+  if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
+  console.log('\nAll passed');
+})();

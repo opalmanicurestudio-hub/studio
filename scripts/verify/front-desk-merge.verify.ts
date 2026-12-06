@@ -15,7 +15,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
 
   console.log('The menu');
   check('Appointments is the Calendar and the Front desk', N.sectionPages(salon, 'appointments').join() === '/planner,/pos');
-  check('the pages that left it are still found by the search', (N.SEARCH_TOO.appointments || []).join() === '/waitlist,/appointments/requests,/tidy' && /\[\.\.\.s\.pages, \.\.\.\(SEARCH_TOO\[s\.id\] \|\| \[\]\)\]/.test(src('components/shared/AppSidebar.tsx')));
+  check('the pages that left it are still found by the search', (N.SEARCH_TOO.appointments || []).join() === '/waitlist,/appointments/requests,/tidy,/turns' && /\[\.\.\.s\.pages, \.\.\.\(SEARCH_TOO\[s\.id\] \|\| \[\]\)\]/.test(src('components/shared/AppSidebar.tsx')));
   const side = src('components/shared/AppSidebar.tsx');
   check('the menu says Today and Calendar', /href: '\/dashboard',\s+icon: LayoutDashboard, label: 'Today'/.test(side) && /href: '\/planner',\s+icon: Calendar,\s+label: 'Calendar'/.test(side));
 

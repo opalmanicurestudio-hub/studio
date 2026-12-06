@@ -890,6 +890,10 @@ export async function POST(req: NextRequest) {
           revenue: 0,
         } : {}),
         staffId,
+        // Turns (lib/turns): who the client asked for by name, only when whoever sent it says so (`askedFor`): the booking
+        // page when the client chose someone themselves (not "anyone available", which it settles before sending), the
+        // team's booking sheet. Never worked out from the staff id. Moved to someone else later, it's a turn given.
+        askedForStaffId: requestedStaffId !== 'any' && body.askedFor === true ? staffId : null,
         startTime: placedStart.toISOString(),
         endTime: placedEnd.toISOString(),
         padBefore, padAfter,

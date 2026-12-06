@@ -25,7 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tena
   const s = await getAdminDb().doc(`tenants/${tenantId}/agentHolds/${id}`).get(); const h: any = s.exists ? s.data() : null;
   if (!h || h.key !== k) return j(agentErr('bad_request', 'This link isn’t valid.'), 404);
   if (h.status === 'booked') return j({ ok: false, code: 'booked', message: 'This time is already booked. Check your messages for the confirmation.' }, 409);
-  return j({ ok: true, code: holdLive(h) ? 'held' : 'hold_expired', live: holdLive(h), serviceId: h.serviceId, staffId: h.staffId, date: h.date, time: h.time, startTime: h.startTime, expiresAt: h.expiresAt,
+  return j({ ok: true, code: holdLive(h) ? 'held' : 'hold_expired', live: holdLive(h), serviceId: h.serviceId, staffId: h.staffId, providerAsked: h.providerAsked === true, date: h.date, time: h.time, startTime: h.startTime, expiresAt: h.expiresAt,
     addOnIds: h.addOnIds || [], client: { name: h.clientName, phone: h.clientPhone, email: h.clientEmail || '' } });
 }
 
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ten
   const len = (Number(svc.duration) || 60) + (await Promise.all(addOnIds.map(async (id: string) => Number(((await db.doc(`${T}/services/${id}`).get()).data() as any)?.duration) || 0))).reduce((a, x) => a + x, 0);
   const startTime = slot.startsAt; const endTime = new Date(Date.parse(startTime) + len * 60000).toISOString();
   const ref = db.collection(`${T}/agentHolds`).doc(); const key = holdKey(); const expiresAt = new Date(now + pol.holdMinutes * 60000).toISOString();
-  await ref.set({ id: ref.id, key, status: 'held', serviceId, serviceName: svc.name || null, staffId, addOnIds, date, time, startTime, endTime, durationMinutes: len,
+  await ref.set({ id: ref.id, key, status: 'held', serviceId, serviceName: svc.name || null, staffId, providerAsked: !!providerId, addOnIds, date, time, startTime, endTime, durationMinutes: len,
     clientName: name, clientPhone: phone, clientEmail: email || null, createdAt: new Date(now).toISOString(), expiresAt, via: String(b.assistant || '').slice(0, 60) || null });
   // One text to the client, in the business's name.
   const link = `${book}?service=${encodeURIComponent(serviceId)}&hold=${ref.id}&k=${key}`;

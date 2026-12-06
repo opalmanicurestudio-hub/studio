@@ -83,7 +83,7 @@ const src = (p: string) => fs.readFileSync(p, 'utf8');
 
   // ── From the review ─────────────────────────────────────────────────────
   ok(bs.includes('const [stepName, setStepName] = useState<string>(steps[0]);') && !bs.includes('setCurrentStepIndex'), 'the step is kept by name, so the booked screen stays put when the steps change underneath it (a reschedule finishing)');
-  ok(bs.includes('initialSlot?.date, initialSlot?.time, initialSlot?.staffId]'), 'a held time from an assistant doesn’t reset the sheet every time the page redraws');
+  ok(bs.includes('initialSlot?.date, initialSlot?.time, initialSlot?.staffId, initialSlot?.staffAsked]'), 'a held time from an assistant doesn’t reset the sheet every time the page redraws');
   ok(sf.includes("{c.availability.loading ? <div className=\"grid grid-cols-3 gap-2\">") && bs.includes("if (!availability.times.includes(selectedTime)) setSelectedTime(null);") && bs.includes('setSelectedTime(null); };'), 'while times load the old day’s times never show; a time not open on the day as loaded, or after an add-on changes the length, is chosen again');
   ok(bs.includes('onComplete: () => { setPaid(true);') && sf.includes("c.paid && c.bookingOutcome.status === 'pending_payment' ? { ...c.bookingOutcome, status: 'confirmed' }"), 'paid on the sheet (card or gift card): the booked screen says booked, with calendar and visit link');
   ok(bs.includes('addMinutes(startDateTime, (Number(service.duration) || 0) + addOnMinutes + clientExtra)'), 'the booking ends after its add-ons and the client’s usual extra time');

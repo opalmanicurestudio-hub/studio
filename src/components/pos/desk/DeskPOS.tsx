@@ -733,6 +733,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     { label: 'Needs attention', icon: 'alert', count: opsCount.attention, hint: opsCount.decisions ? `${opsCount.decisions} to decide, with today’s refunds, calls and call-backs` : 'Today’s cases, refunds, calls and call-backs', onSelect: () => openAttention(null) },
     // The waitlist opens from here now that Appointments is just the Calendar and the Front desk (design board L).
     books && { label: 'Waitlist', icon: 'clock', hint: 'Who is waiting for a time, and adding someone', onSelect: () => { window.location.href = '/waitlist'; } },
+    // Turns are part of Front desk & walk-ins: the day's turn sheet and who's next open from here (app/(app)/turns).
+    books && kioskOn && { label: 'Turns', icon: 'list', hint: 'Who’s next and today’s turn sheet', onSelect: () => { window.location.href = '/turns'; } },
     { label: 'Log a call', icon: 'phone', onSelect: () => setLogCallOpen(true) },
     { label: 'Take a payment', icon: 'card', hint: 'Anyone, for anything they owe', onSelect: () => { setTakeFor(null); setPayOpen(true); } },
     kioskOn && { label: 'Find a client', icon: 'search', onSelect: () => e.setIsScanLookupOpen?.(true) },

@@ -25,6 +25,8 @@ import { pageAccent } from '@/lib/studio-page';
 import { onTeam } from '@/lib/team-member';
 import { soloBusiness } from '@/lib/solo-business';
 import { NewTabs } from '@/components/planner/NewTabs';
+import { rulesOf } from '@/lib/turns';
+import { moduleEnabled } from '@/lib/modules';
 
 export type Mode = 'one' | 'repeat' | 'group' | 'steps';
 type Guest = { name: string; phone: string; serviceId: string; staffId: string };
@@ -84,6 +86,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const [staffId, setStaffId] = React.useState('any'); const [date, setDate] = React.useState(todayStr()); const [time, setTime] = React.useState('');
   const [times, setTimes] = React.useState<any[] | null>(null); const [timesErr, setTimesErr] = React.useState<string | null>(null); const [ownTime, setOwnTime] = React.useState(false);
   const [clash, setClash] = React.useState<string | null>(null); const [overrideReason, setOverrideReason] = React.useState('');
+  // Turns (lib/turns): whether the client asked for this person by name, so it uses no turn (or what the rules say).
+  const [askedFor, setAskedFor] = React.useState(false);
   // ── extras ──
   const [mode, setMode] = React.useState<Mode>('one');
   const [every, setEvery] = React.useState('2'); const [count, setCount] = React.useState('4');
@@ -113,7 +117,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
     setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
-    setClash(null); setOverrideReason(''); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
+    setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
   }, []);
 
@@ -172,6 +176,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const qualified = React.useMemo(() => (staff || []).filter((m: any) => onTeam(m) && (!svc?.staffIds?.length || svc.staffIds.includes(m.id))), [staff, svc]);
   // THE SOLO PLAN (or a team of one): no provider choices anywhere, and a group is booked one after another.
   const solo = soloBusiness(tenant, staff || []);
+  const turnsOn = rulesOf(tenant?.turns).on && moduleEnabled(tenant, 'kiosk');
   const after = solo || groupAfter;
   // Finding the client: searched on the server (hooks/use-clients), plus any list the screen already had.
   const qSettled = useDebounced(q.trim().length >= 2 ? q : '', 200);
@@ -233,6 +238,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   };
   const oneBody = (extra: any = {}) => ({
     tenantId, source: 'front-desk', serviceId, staffId, startTime: new Date(`${date}T${time}:00`).toISOString(), client: clientBody(), addOnIds,
+    ...(turnsOn && staffId !== 'any' ? { askedFor } : {}),
     ...(lenAdj ? { durationMinutes: length } : {}), ...(price.trim() && Number(price) >= 0 ? { price: Number(price) } : {}),
     ...(notes.trim() ? { notes: notes.trim() } : {}),
     internalNotes: [privateNotes.trim(), owes > 0 && owesOk && owesReason.trim() ? `Booked with ${money(owes)} owed (manager) — ${owesReason.trim()}` : ''].filter(Boolean).join(' · '),
@@ -459,6 +465,12 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                   </select>}
                   <input type="date" value={date} min={todayStr()} onChange={(e) => { setDate(e.target.value); setTime(''); setClash(null); }} className={inp} style={inpS} />
                 </div>
+                {turnsOn && mode === 'one' && !solo && staffId !== 'any' && (() => { const first = String((staff || []).find((m: any) => m.id === staffId)?.name || '').split(' ')[0] || 'them';
+                  return <div role="radiogroup" aria-label={`Did the client ask for ${first} by name?`} className="flex flex-wrap gap-1.5">
+                    {([[true, `Asked for ${first} by name`], [false, 'Given as a turn']] as const).map(([v, l]) => (
+                      <button key={String(v)} type="button" role="radio" aria-checked={askedFor === v} onClick={() => setAskedFor(v)} className="min-h-[44px] rounded-full px-4 text-[13.5px] font-medium"
+                        style={askedFor === v ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>))}
+                  </div>; })()}
                 {!ownTime ? <>
                   {times === null && !timesErr && <p className="text-[14px]" style={{ color: 'var(--muted)' }}>Finding open times…</p>}
                   {timesErr && <p className="text-[14px]" style={{ color: 'var(--warn)' }}>{timesErr}</p>}

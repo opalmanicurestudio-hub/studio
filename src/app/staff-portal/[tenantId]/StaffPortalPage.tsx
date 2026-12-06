@@ -2162,14 +2162,18 @@ function WalkInLeaderboard({
         status: 'in_service', serviceStartTime: now,
       });
       if (walkInAptId(walkIn) && (await getDoc(doc(firestore, `tenants/${tenantId}/appointments`, walkInAptId(walkIn)))).exists()) {
+        // The visit gets the provider too (not just the line's row): the turn sheet, the day's books and the desk read
+        // who's with the guest from the visit, and an unassigned walk-in's visit was made with nobody on it.
+        const who = walkIn.staffId || currentStaffId;
         batch.update(doc(firestore, `tenants/${tenantId}/appointments`, walkInAptId(walkIn)), {
-          status: 'servicing', actualStartTime: now,
+          status: 'servicing', actualStartTime: now, staffId: who,
+          staffName: String((allStaff || []).find((s: any) => s.id === who)?.name || '').slice(0, 80) || null,
         });
       }
       batch.set(doc(firestore, `tenants/${tenantId}/staff`, currentStaffId),
         { status: 'busy', lastWalkInStartedAt: now }, { merge: true });
       await batch.commit();
-      toast({ title: 'Service Started ✓' });
+      toast({ title: 'Service started' });
     } catch { toast({ variant: 'destructive', title: 'Failed.' }); }
     finally { setProcessing(null); }
   };

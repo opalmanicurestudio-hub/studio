@@ -99,7 +99,7 @@ interface BookingSheetProps {
   /** Client details to start the form with — a returning client rescheduling from their email. */
   prefillClient?: { clientName?: string | null; clientEmail?: string | null; clientPhone?: string | null } | null;
   /** A time already chosen (a time an assistant held for this client): opens straight on the details step. */
-  initialSlot?: { date: string; time: string; staffId?: string | null } | null;
+  initialSlot?: { date: string; time: string; staffId?: string | null; /** The client asked for that person (an assistant's hold that named them). */ staffAsked?: boolean } | null;
   /** The business — from the page's web address (sturdier than the loaded record). */
   tenantId?: string;
   /** The visit being moved (client reschedule) — said at the top of the time step. */
@@ -157,6 +157,9 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   const discreet = privacyOf(tenant).discreet;
 
   const [selectedStaffId,      setSelectedStaffId]      = useState(lockedStaffId || initialStaffId || 'any');
+  // Turns (lib/turns): the person was the client's own choice (tapped, their link, or a hold that named them), not one
+  // filled in for them (an assistant's hold for anyone).
+  const [staffAsked,           setStaffAsked]           = useState(!!(lockedStaffId || initialStaffId));
   const [selectedTierId,       setSelectedTierId]        = useState<string>('any');
   const [date,                 setDate]                  = useState(new Date());
   const [selectedTime,         setSelectedTime]          = useState<string | null>(null);
@@ -436,7 +439,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setSelectedStaffId(lockedStaffId || initialStaffId || 'any');
+    setSelectedStaffId(lockedStaffId || initialStaffId || 'any'); setStaffAsked(!!(lockedStaffId || initialStaffId));
     setSelectedTierId('any'); setSelectedTime(null); setDate(new Date()); setDirection('fwd'); setStepName(steps[0]);
     setAddOnIds([]); setClientExtra(0); setPaid(false); setMatchedClient(null); setBannedClient(null); setExistingClientWithBalance(null);
     // Their details: a reschedule's or an assistant's hold first, else what this device used last time.
@@ -450,9 +453,9 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     setFormAnswers({}); setGuardians({}); setBookedStaffId(null); setInspoPhotos([]); setNowPhoto(null); setParty(emptyParty);
     resetPay(); setFlowNote(null); setExtraOffer(null); setAcceptExtraCents(0);
     if (initialSlot && /^\d{4}-\d{2}-\d{2}$/.test(initialSlot.date)) { const [y, m, d] = initialSlot.date.split('-').map(Number);
-      setSelectedStaffId(lockedStaffId || initialSlot.staffId || 'any'); setDate(new Date(y, m - 1, d)); setSelectedTime(initialSlot.time); setStepName('details'); }
+      setSelectedStaffId(lockedStaffId || initialSlot.staffId || 'any'); setStaffAsked(!!lockedStaffId || initialSlot.staffAsked === true); setDate(new Date(y, m - 1, d)); setSelectedTime(initialSlot.time); setStepName('details'); }
     // The page passes a fresh copy of its details on every render: this runs when the sheet opens, or what it opens on changes.
-  }, [open, initialStaffId, lockedStaffId, methods, initialSlot?.date, initialSlot?.time, initialSlot?.staffId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, initialStaffId, lockedStaffId, methods, initialSlot?.date, initialSlot?.time, initialSlot?.staffId, initialSlot?.staffAsked]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /** "Not you?": forget this device's client and clear what was filled in. */
   const forgetMe = () => {
@@ -505,7 +508,8 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
       clientData,
       signedForms,
       appointmentDetails: {
-        serviceId: service.id, serviceName: service.name, staffId: finalStaffId, addOnIds, ...(partyHasMore(party) ? { party } : {}), ...(acceptExtraCents > 0 ? { acceptExtraCents } : {}),
+        // Turns (lib/turns): whether the client chose this person themselves; "anyone available" resolved here isn't asking.
+        serviceId: service.id, serviceName: service.name, staffId: finalStaffId, askedFor: selectedStaffId !== 'any' && staffAsked, addOnIds, ...(partyHasMore(party) ? { party } : {}), ...(acceptExtraCents > 0 ? { acceptExtraCents } : {}),
         ...(placeOpts.length > 1 ? { place: placeChoice } : {}),
         startTime: startDateTime.toISOString(), endTime: endDateTime.toISOString(),
         status: 'confirmed', isWalkIn: false, source: 'online',
@@ -689,7 +693,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
 
   const handleStaffSelect = (staffId: string) => {
     if (lockedStaffId) return;
-    setSelectedStaffId(staffId);
+    setSelectedStaffId(staffId); setStaffAsked(staffId !== 'any');
     setSelectedTime(null);
   };
 

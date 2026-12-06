@@ -10,7 +10,7 @@ import {
   SidebarFooter, SidebarContent, SidebarSeparator, SidebarGroup,
   SidebarGroupLabel, SidebarRail, SidebarTrigger, useSidebar,
 } from '@/components/ui/sidebar';
-import { Archive, NotebookPen, Tent, ShoppingBasket, HeartHandshake, AlertTriangle, Gamepad2, Armchair, BarChart, BookOpen, Bot, Box, Boxes, Building2, Calendar, CalendarClock, CalendarDays, Car, CarFront, ChevronRight, ClipboardList, Clock, Coffee, ConciergeBell, ExternalLink, FileText, FlaskConical, Gauge, Globe, HandCoins, HardHat, History as HistoryIcon, Hourglass, KeyRound, Landmark, LayoutDashboard, LifeBuoy, ListChecks, LogOut, Megaphone, MessageSquare, PackageCheck, PackageOpen, Paintbrush, PanelLeftClose, PanelLeftOpen, PartyPopper, Percent, Receipt, RotateCcw, Send, Settings, Shield, ShieldQuestion, ShoppingBag, Star, User, Users, Users2, Wallet, Wrench, UserCheck, ChevronDown, Gift, Target, AlignVerticalJustifyStart, Inbox, ScanBarcode, ScrollText, Home as HomeIcon, Moon, BellRing, SprayCan, PieChart, ShoppingCart, Wine, MonitorSmartphone, ReceiptText, CirclePlus } from 'lucide-react';
+import { Archive, NotebookPen, Tent, ShoppingBasket, HeartHandshake, AlertTriangle, Gamepad2, Armchair, BarChart, BookOpen, Bot, Box, Boxes, Building2, Calendar, CalendarClock, CalendarDays, Car, CarFront, ChevronRight, ClipboardList, Clock, Coffee, ConciergeBell, ExternalLink, FileText, FlaskConical, Gauge, Globe, HandCoins, HardHat, History as HistoryIcon, Hourglass, KeyRound, Landmark, LayoutDashboard, LifeBuoy, ListChecks, ListOrdered, LogOut, Megaphone, MessageSquare, PackageCheck, PackageOpen, Paintbrush, PanelLeftClose, PanelLeftOpen, PartyPopper, Percent, Receipt, RotateCcw, Send, Settings, Shield, ShieldQuestion, ShoppingBag, Star, User, Users, Users2, Wallet, Wrench, UserCheck, ChevronDown, Gift, Target, AlignVerticalJustifyStart, Inbox, ScanBarcode, ScrollText, Home as HomeIcon, Moon, BellRing, SprayCan, PieChart, ShoppingCart, Wine, MonitorSmartphone, ReceiptText, CirclePlus } from 'lucide-react';
 import Link from 'next/link';
 import { TenantSwitcher } from './TenantSwitcher';
 import { ClientOnly } from './ClientOnly';
@@ -51,6 +51,8 @@ const DAILY_HUB = [
   { href: '/planner',     icon: Calendar,        label: 'Calendar'       },
   { href: '/before-the-visit', icon: ClipboardList, label: 'Before the visit' },
   { href: '/pos',         icon: ListChecks,      label: 'Front desk' },
+  // The day's turn sheet and who's next (Front desk and walk-ins; components/turns/TurnSheet).
+  { href: '/turns',       icon: ListOrdered,     label: 'Turns' },
   { href: '/host',        icon: ConciergeBell,   label: 'Host stand'     },
   { href: '/tables',      icon: BellRing,        label: 'My tables'      },
   { href: '/clear',       icon: SprayCan,        label: 'Clear tables'   },

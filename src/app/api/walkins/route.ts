@@ -2427,6 +2427,9 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
         staffId: seat.assigned && seat.holder ? String(seat.holder.id) : null,
         staffName: seat.assigned && seat.holder ? str(seat.holder.name, 80) : null,
         requestedStaffId: !seat.assigned && seat.waitingForRequested && seat.holder ? String(seat.holder.id) : null,
+        // Turns (lib/turns): who they asked for by name, seated with them now or waiting for them. Whoever ends up with
+        // the guest uses no turn only if it's that person.
+        askedForStaffId: seat.isRequested && seat.holder ? String(seat.holder.id) : null,
 
         startTime: nowIso,
         endTime: seatEnd,

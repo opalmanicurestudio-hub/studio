@@ -193,7 +193,7 @@ const sessionEvent = (account: string, id: string, md: any, amount = 2500) => ({
   check('an older business without one keeps the offset it saved', TT.visitWhen('2026-01-16T19:00:00.000Z', { clientNotify: { tzOffsetMinutes: -300 } }) === 'Friday, January 16 at 2:00 PM');
   check('the resend and visit-request messages use it', src('src/app/api/notifications/resend-confirmation/route.ts').includes('visitWhen(apt.startTime, tData)') && src('src/lib/visit-requests.ts').includes('visitWhen(o.startTime, o.tenant)') && !src('src/app/api/notifications/resend-confirmation/route.ts').includes(': -300'));
   const rem = src('src/app/api/cron/reminders/route.ts');
-  check('thank-you and review messages go only to visits that took place', rem.includes('if (!visitHappened(a)) continue;') && ['declined', 'requested', 'pending', 'expired', 'provider_declined', 'released'].every((x) => rem.includes(`'${x}'`)));
+  check('thank-you and review messages go only to visits that took place', rem.includes('if (!visitHappened(a)) continue;') && rem.includes("import { visitHappened } from '@/lib/visit-status';") && ['declined', 'requested', 'pending', 'expired', 'provider_declined', 'released'].every((x) => readFileSync('src/lib/visit-status.ts', 'utf8').includes(`'${x}'`)));
 
   console.log('Words clients see');
   const said = ['src/app/api/stripe/completion/route.ts', 'src/app/api/stripe/deposit/route.ts', 'src/app/api/stripe/booking-card/route.ts', 'src/components/visit/VisitGates.tsx', 'src/app/(booking)/complete/[tenantId]/[token]/page.tsx'].map(src).join('\n');

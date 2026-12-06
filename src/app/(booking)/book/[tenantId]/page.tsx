@@ -343,9 +343,9 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
     return () => window.removeEventListener('cf-book', h);
   }, [services]);
   // ?hold=…&k=… — a time an assistant held for this client (lib/agent-holds): open straight on it, details filled in.
-  const [agentHold, setAgentHold] = useState<{ id: string; key: string; live: boolean; date: string; time: string; staffId: string | null; expiresAt: string; client: { name: string; phone: string; email: string } } | null>(null);
+  const [agentHold, setAgentHold] = useState<{ id: string; key: string; live: boolean; date: string; time: string; staffId: string | null; providerAsked: boolean; expiresAt: string; client: { name: string; phone: string; email: string } } | null>(null);
   useEffect(() => { if (!tenantId) return; try { const q = new URLSearchParams(window.location.search); const id = q.get('hold') || '', k = q.get('k') || ''; if (!id || !k) return;
-    fetch(`/api/agents/${encodeURIComponent(tenantId)}/hold?id=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}`).then((x) => x.json()).then((h) => { if (h?.ok) setAgentHold({ id, key: k, live: !!h.live, date: h.date, time: h.time, staffId: h.staffId || null, expiresAt: h.expiresAt, client: h.client || {} }); }).catch(() => {}); } catch { /* no hold */ } }, [tenantId]);
+    fetch(`/api/agents/${encodeURIComponent(tenantId)}/hold?id=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}`).then((x) => x.json()).then((h) => { if (h?.ok) setAgentHold({ id, key: k, live: !!h.live, date: h.date, time: h.time, staffId: h.staffId || null, providerAsked: h.providerAsked === true, expiresAt: h.expiresAt, client: h.client || {} }); }).catch(() => {}); } catch { /* no hold */ } }, [tenantId]);
   // A link to one service (e.g. the school website's clinic menu:
   // /book/{t}?service={id}) opens the booking sheet for it — once.
   const openedServiceLink = useRef(false);
@@ -630,6 +630,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
             ...((restDetails as any).place ? { place: (restDetails as any).place } : {}),
             addOnIds: restDetails.addOnIds || [],
             staffId: restDetails.staffId || 'any',
+            askedFor: (restDetails as any).askedFor === true,
             startTime: restDetails.startTime,
             client: { name: formData.clientName, email: formData.clientEmail, phone: formData.clientPhone,
               smsConsent: ((restDetails as any).smsConsent ?? (formData as any).smsConsent) === true, smsConsentText: (restDetails as any).smsConsentText || null,
@@ -739,7 +740,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
           rescheduleOf={reschedule ? { serviceName: reschedule.serviceName, startTime: reschedule.startTime } : null}
           lockedStaffId={sheetRenter ? providerId : undefined}
           prefillClient={reschedule ? { clientName: reschedule.clientName, clientEmail: reschedule.clientEmail, clientPhone: reschedule.clientPhone } : agentHold ? { clientName: agentHold.client.name, clientEmail: agentHold.client.email, clientPhone: agentHold.client.phone } : null}
-          initialSlot={agentHold?.live ? { date: agentHold.date, time: agentHold.time, staffId: agentHold.staffId } : null}
+          initialSlot={agentHold?.live ? { date: agentHold.date, time: agentHold.time, staffId: agentHold.staffId, staffAsked: agentHold.providerAsked } : null}
           open
           onOpenChange={o => { if (!o) { setDialogOpen(false); setDialogService(null); setStudioStaffId(undefined); } }}
           service={dialogService}

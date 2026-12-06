@@ -9,7 +9,7 @@ import { takesBookings } from '@/lib/business-shape';
 import { isFoodBusiness } from '@/lib/food-setup';
 
 /** Pages only a business that takes bookings uses. */
-export const BOOKING_PAGES = ['/planner', '/before-the-visit', '/waitlist', '/appointments/requests', '/tidy', '/services', '/book'];
+export const BOOKING_PAGES = ['/planner', '/before-the-visit', '/waitlist', '/appointments/requests', '/tidy', '/services', '/book', '/turns'];
 /** Pages only a business that serves food or drink uses (the food menu, and what runs service). */
 export const FOOD_PAGES = ['/menu', '/food-cost', '/binder', '/briefing', '/prep', '/host', '/tables', '/clear', '/bar-tabs', '/counter', '/drive-live', '/close'];
 
@@ -51,7 +51,7 @@ export const NAV_SECTIONS: { id: NavSectionId; label: string; pages: string[] }[
 /** Pages a section no longer lists, that the header search still finds by name (design board L: Appointments is the
  *  Calendar and the Front desk; the waitlist opens from the desk's Tools, requests and openings come to Waiting on you,
  *  Tidy my day sits on Today, and Before the visit is the desk's Coming up). */
-export const SEARCH_TOO: Partial<Record<NavSectionId, string[]>> = { appointments: ['/waitlist', '/appointments/requests', '/tidy'] };
+export const SEARCH_TOO: Partial<Record<NavSectionId, string[]>> = { appointments: ['/waitlist', '/appointments/requests', '/tidy', '/turns'] };
 
 /** A section's pages at this business, in order (none: the section isn't shown). */
 export function sectionPages(t: any, id: NavSectionId): string[] {
