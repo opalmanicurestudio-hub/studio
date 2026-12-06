@@ -6,10 +6,12 @@
 // comes from the server (lib/turns-server) and the rules (lib/turns); money only for those who see it. Beside it, the
 // day's activity as a live feed (ActivityFeed), pointing back at the chart.
 import * as React from 'react';
-import { bandWords, turnWords, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
+import { bandWords, turnWords, type ActivityLine, type TurnCell, type TurnLive, type TurnRow, type TurnRules } from '@/lib/turns';
+import { Face, LiveFace, LiveFree, LiveState, ServerClock, liveLabel, useFlip, useReducedMotion, useWide } from '@/components/turns/TurnLive';
 
 export type TurnDay = { day: string; today: string; zone: string; rules: TurnRules; money: boolean; canManage: boolean; timeClock: boolean; rows: TurnRow[];
-  next: { staffId: string; turns: number; busy: boolean; why: string; name?: string }[]; working: string[]; activity?: ActivityLine[] };
+  next: { staffId: string; turns: number; busy: boolean; why: string; name?: string }[]; working: string[]; activity?: ActivityLine[];
+  /** Right now (today): each person's state for live timers, their photos, and the server's clock. */ live?: Record<string, TurnLive>; photos?: Record<string, string>; now?: string };
 
 export const TURNS_CSS = `.cf-turns{--blue:#3d5a99;--blue-bg:#eef2fa;--ok-bg:#eaf6ef;--warn-bg:#fff7ed}
 .dark .cf-turns{--blue:#a9bce6;--blue-bg:#1d2740;--ok-bg:#173324;--warn-bg:#3a2a14}
@@ -17,11 +19,13 @@ export const TURNS_CSS = `.cf-turns{--blue:#3d5a99;--blue-bg:#eef2fa;--ok-bg:#ea
 .cf-turns .cf-live-dot{animation:cfLive 2.4s infinite}
 @keyframes cfFresh{0%{background:var(--ok-bg);transform:translateY(-4px);opacity:.4}12%{transform:none;opacity:1}100%{background:transparent}}
 .cf-turns .cf-fresh{animation:cfFresh 6s ease-out}
+@keyframes cfHeroIn{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.cf-turns .cf-hero{animation:cfHeroIn .45s cubic-bezier(.2,.8,.2,1)}
 @keyframes cfCellNew{0%,60%{outline-color:var(--ok)}100%{outline-color:transparent}}
 .cf-turns .cf-cell-new{outline:2px solid transparent;outline-offset:2px;animation:cfCellNew 6s ease-out}
 .cf-turns .cf-cell-hi{outline:2px solid var(--ink);outline-offset:2px}
 .cf-turns .cf-row-hi{background:var(--soft)}
-@media (prefers-reduced-motion:reduce){.cf-turns .cf-live-dot,.cf-turns .cf-fresh,.cf-turns .cf-cell-new{animation:none}}`;
+@media (prefers-reduced-motion:reduce){.cf-turns .cf-live-dot,.cf-turns .cf-fresh,.cf-turns .cf-cell-new,.cf-turns .cf-hero{animation:none}}`;
 const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const t2 = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 /** The time where the business is, not where the screen is. */
@@ -31,7 +35,7 @@ const SOURCE: Record<TurnCell['source'], string> = { 'walk-in': 'walk-in', onlin
 const KIND: Record<TurnCell['kind'], string> = { done: 'Done', with: 'With a client', held: 'Booked' };
 const muted = { color: 'var(--muted)' } as React.CSSProperties;
 
-function Cell({ c, money, zone, onOpen, mark = '' }: { c: TurnCell; money: boolean; zone: string; onOpen: () => void; mark?: string }) {
+const Cell = React.memo(function Cell({ c, money, zone, onOpen, mark = '' }: { c: TurnCell; money: boolean; zone: string; onOpen: () => void; mark?: string }) {
   const tone = c.asked ? { background: 'var(--card)', border: '1.5px solid var(--ink)', color: 'var(--ink)' }
     : c.kind === 'done' ? { background: 'var(--ok-bg)', border: '1px solid transparent', color: 'var(--ok)' }
     : c.kind === 'with' ? { background: 'var(--blue-bg)', border: '1px solid transparent', color: 'var(--blue)' }
@@ -44,7 +48,7 @@ function Cell({ c, money, zone, onOpen, mark = '' }: { c: TurnCell; money: boole
       <span className="text-[11.5px]" style={muted}>{timeOf(c.at, zone)}, {c.addOn ? 'add-on' : SOURCE[c.source]}</span>
       <span className="max-w-full truncate text-[11.5px]" style={{ color: c.asked ? 'var(--muted)' : tone.color }}>{c.asked ? 'Asked for' : KIND[c.kind]}</span>
     </button>);
-}
+});
 
 export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, onPrintSlip, canManage, hi = null }: {
   d: TurnDay; onDay: (day: string) => void; onOpenCell: (row: TurnRow, c: TurnCell) => void; onOpenRow: (row: TurnRow) => void; onRules?: () => void; onPrint?: () => void; onPrintSlip?: () => void; canManage: boolean;
@@ -59,51 +63,101 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, o
     seenCells.current = { day: d.day, ids: new Set(ids) }; setNewCells(new Set());
   }, [d.rows, d.day]);
   const skipsOf = (id: string) => (d.activity || []).filter((l) => l.kind === 'skip' && l.staffId === id).length;
+  // (Live: the server's clock, ticking; who's next and the cards slide when the order changes.)
+  // (The clock ticks inside the faces and timers only (TurnLive ServerClock), never the whole sheet.)
+  const reduced = useReducedMotion(); const today = d.day === d.today; const wide = useWide();
+  const lv = (id: string) => (today ? d.live?.[id] || null : null);
+  const photo = (id: string) => d.photos?.[id] || null;
+  const free = d.next.filter((n) => !n.busy); const lead = free[0] || null;
+  const nextRef = React.useRef<HTMLDivElement | null>(null); useFlip(nextRef, free.map((n) => n.staffId).join(','), reduced);
+  // (On a phone: a card for each person, in the order they'll be free: next up first, then whoever finishes soonest.)
+  const RANK = { free: 0, with: 1, break: 2, off: 3 } as const;
+  const cards = [...d.rows].sort((a, b) => { const la = lv(a.staffId), lb = lv(b.staffId);
+    const ra = la ? RANK[la.state] : 3, rb = lb ? RANK[lb.state] : 3; if (ra !== rb) return ra - rb;
+    if (la?.state === 'free') { const ia = free.findIndex((n) => n.staffId === a.staffId), ib = free.findIndex((n) => n.staffId === b.staffId); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }
+    if (la?.state === 'with') return String(la.until || '9').localeCompare(String(lb?.until || '9'));
+    return a.name.localeCompare(b.name); });
+  const cardRef = React.useRef<HTMLDivElement | null>(null); useFlip(cardRef, cards.map((r) => r.staffId).join(','), reduced);
+  const [chartOnPhone, setChartOnPhone] = React.useState(false);
   const shift = (n: number) => { const x = new Date(`${d.day}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); onDay(x.toISOString().slice(0, 10)); };
   const label = new Date(`${d.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const name = (id: string) => d.rows.find((r) => r.staffId === id)?.name || d.next.find((n) => n.staffId === id)?.name || 'Team member';
   const maxCells = Math.max(4, ...d.rows.map((r) => r.cells.length + 1));
   const btn = 'inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold';
   return (
+    <ServerClock serverNow={d.now}>
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0"><h1 className="text-[24px] font-semibold leading-tight tracking-[-0.02em]">Turns</h1><p className="text-[13px]" style={muted}>{label}{d.day === d.today ? ', today' : ''}</p></div>
         <button type="button" aria-label="The day before" onClick={() => shift(-1)} className={`${btn} min-w-[44px]`} style={{ background: 'var(--soft)' }}>‹</button>
         {d.day !== d.today && <button type="button" onClick={() => onDay(d.today)} className={btn} style={{ background: 'var(--soft)' }}>Today</button>}
         <button type="button" aria-label="The day after" onClick={() => shift(1)} disabled={d.day >= d.today} className={`${btn} min-w-[44px] disabled:opacity-40`} style={{ background: 'var(--soft)' }}>›</button>
-        {onPrint && d.rows.length > 0 && <button type="button" onClick={onPrint} className={btn} style={{ background: 'var(--soft)' }}>Print the day</button>}
-        {onPrintSlip && d.rows.length > 0 && <button type="button" onClick={onPrintSlip} className={btn} style={{ background: 'var(--soft)' }}>On a receipt printer</button>}
-        {onRules && <button type="button" onClick={onRules} className={btn} style={{ background: 'var(--soft)' }}>Turn rules</button>}
+        <div className="-mx-1 flex w-full gap-2 overflow-x-auto px-1 sm:mx-0 sm:w-auto sm:overflow-visible sm:px-0">
+          {onPrint && d.rows.length > 0 && <button type="button" onClick={onPrint} className={`${btn} shrink-0`} style={{ background: 'var(--soft)' }}>Print the day</button>}
+          {onPrintSlip && d.rows.length > 0 && <button type="button" onClick={onPrintSlip} className={`${btn} shrink-0`} style={{ background: 'var(--soft)' }}>On a receipt printer</button>}
+          {onRules && <button type="button" onClick={onRules} className={`${btn} shrink-0`} style={{ background: 'var(--soft)' }}>Turn rules</button>}
+        </div>
       </div>
 
+      {d.day === d.today && lead && !wide && <div key={lead.staffId} role="region" className="cf-hero flex items-center gap-4 rounded-[24px] px-4 py-4 md:hidden" style={{ background: 'var(--ok-bg)' }} aria-label="Next up">
+        <Face name={name(lead.staffId)} photo={photo(lead.staffId)} size={64} tone="ok" reduced={reduced} />
+        <div className="min-w-0 flex-1"><p className="text-[13px] font-semibold" style={{ color: 'var(--ok)' }}>Next up</p>
+          <p className="truncate text-[24px] font-semibold leading-tight tracking-[-0.02em]">{name(lead.staffId)}</p>
+          <p className="text-[13px]" style={muted}>{t2(lead.turns)} {lead.turns === 1 ? 'turn' : 'turns'}{lv(lead.staffId) ? <>, <LiveFree live={lv(lead.staffId)} zone={d.zone} lower /></> : null}</p></div>
+      </div>}
       {d.day === d.today && <div className="flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3" style={{ background: 'var(--soft)' }} aria-label="Who’s next">
-        <span className="text-[13px]" style={muted}>Next up</span>
-        {d.next.filter((n) => !n.busy).length
-          ? d.next.filter((n) => !n.busy).slice(0, 4).map((n, i) => (
-            <span key={n.staffId} className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold" style={i === 0 ? { background: 'var(--ok-bg)', color: 'var(--ok)' } : { border: '1px solid var(--line)', background: 'var(--card)' }}>
-              {name(n.staffId)}, {t2(n.turns)}</span>))
+        <span className="text-[13px]" style={muted}>{lead ? <><span className="md:hidden">Then</span><span className="hidden md:inline">Next up</span></> : 'Next up'}</span>
+        <div ref={nextRef} className="contents">
+        {free.length
+          ? free.slice(0, 5).map((n, i) => (
+            <span key={n.staffId} data-flip={n.staffId} className={`${i === 0 ? 'hidden md:inline-flex' : 'inline-flex'} min-h-[40px] items-center gap-2 rounded-full py-1 pl-1 pr-3 text-[13.5px] font-semibold`} style={i === 0 ? { background: 'var(--ok-bg)', color: 'var(--ok)' } : { border: '1px solid var(--line)', background: 'var(--card)' }}>
+              <Face name={name(n.staffId)} photo={photo(n.staffId)} size={32} tone={i === 0 ? 'ok' : 'muted'} reduced={reduced} />{name(n.staffId)}, {t2(n.turns)}</span>))
           : <span className="text-[13.5px]">Nobody free right now</span>}
+        </div>
         {d.next.some((n) => n.busy) && <span className="text-[13px]" style={muted}>{d.next.filter((n) => n.busy).map((n) => name(n.staffId)).join(' and ')} {d.next.filter((n) => n.busy).length === 1 ? 'is' : 'are'} with a client</span>}
         <span className="basis-full text-[12.5px]" style={muted}>{d.next.filter((n) => !n.busy)[0]?.why ? `${d.next.filter((n) => !n.busy)[0].why}. ` : ''}Working is who’s clocked in and not on a break, or on today’s schedule now if they don’t use the time clock. Only people who take walk-ins are in line.</span>
       </div>}
 
+      {d.rows.length > 0 && !wide && !chartOnPhone && <div ref={cardRef} role="region" className="flex flex-col gap-2" aria-label="The team">
+        {cards.map((r) => { const l = lv(r.staffId);
+          return (
+            <div key={r.staffId} data-flip={r.staffId} className={`rounded-[22px] p-3 ${hi === r.staffId ? 'cf-row-hi' : ''}`} style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
+              <button type="button" onClick={() => onOpenRow(r)} aria-label={`${liveLabel(r.name, l, d.zone) || r.name}, ${t2(r.turns)} ${r.turns === 1 ? 'turn' : 'turns'}`} className="flex min-h-[56px] w-full items-center gap-3 text-left">
+                <LiveFace name={r.name} photo={photo(r.staffId)} live={l} size={52} reduced={reduced} />
+                <span className="min-w-0 flex-1"><span className="block truncate text-[16px] font-semibold">{r.name}</span>
+                  <LiveState live={l} zone={d.zone} fallback={d.working.includes(r.staffId) ? 'Working' : 'Not in now'} className="block text-[13px] font-semibold" />
+                  <LiveFree live={l} zone={d.zone} className="block truncate text-[12.5px]" style={muted} /></span>
+                <span className="flex shrink-0 flex-col items-end"><span className="text-[20px] font-semibold tabular-nums">{t2(r.turns)}</span><span className="text-[12px]" style={muted}>{r.turns === 1 ? 'turn' : 'turns'}{skipsOf(r.staffId) ? `, ${skipsOf(r.staffId)} ${skipsOf(r.staffId) === 1 ? 'skip' : 'skips'}` : ''}</span></span>
+              </button>
+              {r.cells.length > 0 && <div className="-mx-3 mt-2 flex gap-2 overflow-x-auto px-3 pb-1">{r.cells.map((c) => <Cell key={c.id} c={c} money={d.money} zone={d.zone} onOpen={() => onOpenCell(r, c)} mark={hi === c.id ? 'cf-cell-hi' : newCells.has(c.id) ? 'cf-cell-new' : ''} />)}</div>}
+            </div>); })}
+        <button type="button" onClick={() => setChartOnPhone(true)} className="min-h-[44px] rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Show the whole chart</button>
+      </div>}
+      {d.rows.length > 0 && chartOnPhone && !wide && <button type="button" onClick={() => setChartOnPhone(false)} className="min-h-[44px] rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Show the team as cards</button>}
+
       {d.rows.length === 0
         ? <p className="rounded-2xl px-4 py-6 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>Nobody’s working or booked this day.</p>
-        : <div className="overflow-x-auto rounded-2xl" style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
+        : (wide || chartOnPhone) && <div className="overflow-x-auto rounded-2xl" style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
           <div className="min-w-max">
             <div className="flex items-center gap-2 px-3 py-2 text-[12.5px] font-semibold" style={{ ...muted, borderBottom: '1px solid var(--line)' }}>
-              <span className="sticky left-0 z-10 w-[124px] shrink-0 pl-1 md:w-[150px]" style={{ background: 'var(--card)' }}>Who</span>
+              <span className="sticky left-0 z-10 w-[150px] shrink-0 pl-1 md:w-[190px]" style={{ background: 'var(--card)' }}>Who</span>
               {Array.from({ length: maxCells }, (_, i) => <span key={i} className="w-[118px] shrink-0">Turn {i + 1}</span>)}
               <span className="w-[84px] shrink-0 text-right">Turns</span>
               {d.money && <><span className="w-[92px] shrink-0 text-right">Services</span><span className="w-[92px] shrink-0 text-right">Asked for</span></>}
             </div>
             {d.rows.map((r) => (
               <div key={r.staffId} className={`flex items-center gap-2 px-3 py-2 ${hi === r.staffId ? 'cf-row-hi' : ''}`} style={{ borderBottom: '1px solid var(--line)' }}>
-                <button type="button" onClick={() => onOpenRow(r)} className="sticky left-0 z-10 flex min-h-[56px] w-[124px] shrink-0 flex-col items-start justify-center pl-1 text-left md:w-[150px]" style={{ background: 'var(--card)' }}>
-                  <span className="text-[15px] font-semibold">{r.name}</span>
-                  <span className="text-[12.5px] font-semibold" style={{ color: r.busy ? 'var(--blue)' : d.working.includes(r.staffId) ? 'var(--ok)' : 'var(--muted)' }}>{r.busy ? 'With a client' : d.working.includes(r.staffId) ? 'Working' : 'Not in now'}</span>
+                {(() => { const l = lv(r.staffId); return (
+                <button type="button" onClick={() => onOpenRow(r)} aria-label={`${liveLabel(r.name, l, d.zone) || r.name}, ${t2(r.turns)} ${r.turns === 1 ? 'turn' : 'turns'}`} className="sticky left-0 z-10 flex min-h-[64px] w-[150px] shrink-0 items-center gap-2.5 pl-1 text-left md:w-[190px]" style={{ background: 'var(--card)' }}>
+                  <LiveFace name={r.name} photo={photo(r.staffId)} live={l} size={42} reduced={reduced} />
+                  <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-[15px] font-semibold">{r.name}</span>
+                  {l ? <LiveState live={l} zone={d.zone} fallback="" className="text-[12.5px] font-semibold" />
+                    : <span className="text-[12.5px] font-semibold" style={{ color: r.busy ? 'var(--blue)' : d.working.includes(r.staffId) ? 'var(--ok)' : 'var(--muted)' }}>{r.busy ? 'With a client' : d.working.includes(r.staffId) ? 'Working' : 'Not in now'}</span>}
+                  <LiveFree live={l} zone={d.zone} className="truncate text-[12px]" style={muted} />
                   <span className="text-[12.5px] tabular-nums" style={muted}>{t2(r.turns)} {r.turns === 1 ? 'turn' : 'turns'}{skipsOf(r.staffId) ? <span style={{ color: 'var(--warn)' }}>, {skipsOf(r.staffId)} {skipsOf(r.staffId) === 1 ? 'skip' : 'skips'}</span> : null}</span>
-                </button>
+                  </span>
+                </button>); })()}
                 {r.cells.map((c) => <Cell key={c.id} c={c} money={d.money} zone={d.zone} onOpen={() => onOpenCell(r, c)} mark={hi === c.id ? 'cf-cell-hi' : newCells.has(c.id) ? 'cf-cell-new' : ''} />)}
                 {Array.from({ length: maxCells - r.cells.length }, (_, i) => <span key={`e${i}`} aria-hidden="true" className="min-h-[78px] w-[118px] shrink-0 rounded-xl" style={{ border: '1.5px dashed var(--line)' }} />)}
                 <span className="flex w-[84px] shrink-0 flex-col items-end"><span className="text-[17px] font-semibold tabular-nums">{t2(r.turns)}</span>
@@ -120,7 +174,8 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, o
         <span>{d.rules.method === 'ticket' ? `Counted by the ticket. ${d.rules.asked === 0 ? 'Asked for by name uses no turn.' : `Asked for by name uses ${d.rules.asked === 1 ? 'a full turn' : 'half a turn'}.`}` : d.rules.method === 'each' ? 'One turn each visit.' : d.money ? `$${d.rules.dollarPerTurn} makes a turn.` : 'Counted by the dollar.'}</span>
         {canManage && <span>Tap a turn for its ticket, or a name to change their turns.</span>}
       </div>
-    </div>);
+    </div>
+    </ServerClock>);
 }
 
 /** A turn, tapped: the ticket, why it counted what it did, how it came in. */

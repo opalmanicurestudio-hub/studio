@@ -13,6 +13,7 @@ import { onTeam } from '@/lib/team-member';
 import { punchState } from '@/lib/punch';
 import { findShift, hasApprovedDayOff, overnightTail, parseClock, resolveDayHours, rosterPublished } from '@/lib/availability';
 import { staffLangOf, type StaffLang } from '@/lib/staff-words';
+import { liveOf, type TurnLive } from '@/lib/turns';
 import { activityOf, cellsOf, cleanAdjustment, cleanBands, closeCheck, nextUp, ranksOf, rulesOf, rulesOn, rulesWords, sheetOf, standingOf, statementOf, SKIP_REASONS, type TurnRow, type TurnAdjustment, type TurnCell, type TurnEvent, type TurnRules, type TurnStanding } from '@/lib/turns';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
@@ -123,6 +124,10 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
     offSnap.docs.map((x: any) => x.data() || {}), profile, roll);
   // (Who's on a break now, for the board; and the team for roll call: who takes turns, clocked in or not, and the roll.)
   const breaks: string[] = d === today ? team.filter((s: any) => { const mine = logs.filter((l: any) => String(l.staffId || '') === s.id); return mine.length > 0 && punchState(mine, tenant, now.getTime()).onBreak; }).map((s: any) => s.id) : [];
+  // (When each break began, for its timer.)
+  const breakSince: Record<string, string | null> = Object.fromEntries(breaks.map((id) => [id, String([...logs].reverse().find((l: any) => String(l.staffId || '') === id && l.type === 'break_start')?.timestamp || '') || null]));
+  // (Each person's photo from their profile, for the screens: only a real web address.)
+  const photos: Record<string, string> = Object.fromEntries(team.map((s: any) => [s.id, String(s.avatarUrl || s.imageUrl || s.photoUrl || s.photoURL || '')]).filter(([, u]: any) => /^https:\/\//.test(u)));
   const rollTeam: { id: string; name: string; clockedIn: boolean; roll: { here: boolean; at: string; by: string } | null; working: boolean }[] = team.filter(takesTurns).map((s: any) => ({ id: s.id, name: String(s.name || 'Team member'), clockedIn: logs.some((l: any) => String(l.staffId || '') === s.id && l.type === 'clock_in'),
     roll: roll[s.id] ? { here: roll[s.id].here === true, at: String(roll[s.id].at || ''), by: String(roll[s.id].by || '') } : null, working: working.some((w) => w.id === s.id) }));
   // (On the sheet: whoever's working, and anyone else with a visit that day.)
@@ -138,7 +143,8 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   // (The language each person chose for team chat, when paper can print in it, for their statement: lib/staff-words.
   //  Anyone else's prints in the language the desk chose.)
   const langs: Record<string, StaffLang> = Object.fromEntries(team.filter((s: any) => staffLangOf(s.chatLanguage) === s.chatLanguage).map((s: any) => [s.id, staffLangOf(s.chatLanguage)]));
-  return { d, today, zone, rules, rows, working, langs, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity,
+  const live: Record<string, TurnLive> = d === today ? liveOf(rows, working, breakSince, now.toISOString()) : {};
+  return { d, today, zone, rules, rows, working, langs, live, photos, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity,
     events, breaks, rollTeam, closed: closed ? { at: String(closed.at || ''), by: String(closed.by || ''), rows: closed.rows as typeof rows, rules: rulesOf(closed.rules), activity: Array.isArray(closed.activity) ? closed.activity : activity } : null };
 }
 
@@ -167,6 +173,8 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
     timeClock: t.timeClock, rows: shown, next: t.next.map((n) => ({ ...n, name: t.rows.find((r) => r.staffId === n.staffId)?.name || t.rollTeam.find((p) => p.id === n.staffId)?.name || 'Team member' })), working: t.working.map((w) => w.id), activity: c ? c.activity : t.activity,
     closed: c ? { at: c.at, by: c.by } : null, check: !c && t.d <= t.today ? closeCheck(t.rows) : null, rollTeam: t.d === t.today ? t.rollTeam : [],
     langs: Object.fromEntries(rows.filter((r) => t.langs[r.staffId]).map((r) => [r.staffId, t.langs[r.staffId]])),
+    // (Right now, for live timers and "free about": today only. Client first names only for those who see the sheet.)
+    live: t.live, photos: t.photos, now: now.toISOString(),
     skips: t.events.filter((e) => e.type === 'skip' && (!c || String(e.at) <= String(c.at))).map((e) => ({ staffId: e.staffId || '', at: e.at, reason: e.reason || '' })) };
 }
 
@@ -362,12 +370,14 @@ export async function readTurnBoard(db: any, tenantId: string, viewer: TurnViewe
   const t = await computeTurnDay(db, tenantId, tenant, ymdIn(now, tenantTimeZone(tenant)), now);
   if (!t) return { ok: false as const, error: 'Which day?' };
   const at = now.toISOString(); const byId = new Map(t.rows.map((r) => [r.staffId, r]));
+  // (Each with their photo, and since and until for live timers; never who they're with.)
+  const lv = (id: string) => { const x = t.live[id]; return { photo: t.photos[id] || null, since: x?.since || null, until: x?.state === 'with' ? x.until : null }; };
   const line = t.next.map((n) => { const r = byId.get(n.staffId);
     const next = r?.cells.filter((c) => c.kind === 'held' && c.at > at).sort((a, b) => a.at.localeCompare(b.at))[0];
-    return { id: n.staffId, name: String(r?.name || '').split(' ')[0] || 'Someone', turns: n.turns, status: n.busy ? 'with' : 'free', nextAt: next ? next.at : null }; });
+    return { id: n.staffId, name: String(r?.name || '').split(' ')[0] || 'Someone', turns: n.turns, status: n.busy ? 'with' : 'free', nextAt: next ? next.at : null, ...lv(n.staffId) }; });
   const onBreak = t.breaks.filter((id) => !line.some((l) => l.id === id)).map((id) => ({ id, name: String(t.rollTeam.find((x) => x.id === id)?.name || '').split(' ')[0] || 'Someone',
-    turns: byId.get(id)?.turns || 0, status: 'break', nextAt: null }));
-  return { ok: true as const, on: true, zone: t.zone, people: [...line, ...onBreak] };
+    turns: byId.get(id)?.turns || 0, status: 'break', nextAt: null, ...lv(id) }));
+  return { ok: true as const, on: true, zone: t.zone, now: at, people: [...line, ...onBreak] };
 }
 
 /** Their own day, for someone on the team (the staff app): their turns in order, with their own tickets, and their
@@ -382,7 +392,7 @@ export async function readMyTurns(db: any, tenantId: string, viewer: TurnViewer,
   const events = t.closed ? t.events.filter((e) => String(e.at) <= String(t.closed!.at)) : t.events;
   const me = t.next.find((n) => n.staffId === viewer.staffId); const free = t.next.filter((n) => !n.busy);
   const place = me && !me.busy ? free.findIndex((n) => n.staffId === viewer.staffId) + 1 : 0;
-  return { ok: true as const, on: true, zone: t.zone, row: row || null, statement: row ? statementOf(row, events) : null, place: place > 0 ? place : null };
+  return { ok: true as const, on: true, zone: t.zone, row: row || null, statement: row ? statementOf(row, events) : null, place: place > 0 ? place : null, live: t.live[viewer.staffId] || null, now: now.toISOString() };
 }
 
 /** A visit's turn, for the studio copy of its ticket (lib/appointment-ticket): whose turn and which of theirs that day,

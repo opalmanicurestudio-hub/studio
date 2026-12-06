@@ -41,12 +41,13 @@ export type StaffWords = {
   going: (n: string) => string; finished: (n: string) => string; srcWalkIn: string; srcOnline: string; srcBooked: string; srcAddOn: string;
   methodEach: string; methodTicket: string; methodDollar: string; askedNoTurn: string; askedHalf: string; askedFull: string;
   // The board on the wall
-  next: string; then: string; free: string; onBreak: string; bookedAt: string; nobody: string; off: string; updated: string; back: string;
+  next: string; then: string; free: string; onBreak: string; bookedAt: string; nobody: string; off: string; updated: string; back: string; freeAbout: (time: string) => string;
 };
 
 export const STAFF_WORDS: Record<StaffLang, StaffWords> = {
   en: {
     lang: 'en', locale: STAFF_LOCALE.en, num: num('en'),
+    freeAbout: (t) => `Free about ${t}`,
     teamCopy: 'Team copy', servicesList: 'Services', total: 'Total', depositPaid: 'Deposit paid', party: (n) => `Party of ${n}`, firstVisit: 'First visit', nthVisit: (n) => `Visit ${n}`,
     lastVisit: (sv, w, d) => `Last time: ${sv}${w ? ` with ${w}` : ''}, ${d}`, teamNotes: 'Notes for the team', safety: 'A safety answer came in before this visit. Read it in the app before starting.', scanDesk: 'Scan at the desk to open this visit.',
     appointmentTicket: 'Appointment ticket', walkInTicket: 'Walk-in ticket', provider: 'Provider', station: 'Station', stations: 'Stations', serviceTotal: 'Service total',
@@ -67,6 +68,7 @@ export const STAFF_WORDS: Record<StaffLang, StaffWords> = {
   },
   es: {
     lang: 'es', locale: STAFF_LOCALE.es, num: num('es'),
+    freeAbout: (t) => `Libre hacia las ${t}`,
     teamCopy: 'Copia del equipo', servicesList: 'Servicios', total: 'Total', depositPaid: 'Depósito pagado', party: (n) => `Grupo de ${n}`, firstVisit: 'Primera visita', nthVisit: (n) => `Visita ${n}`,
     lastVisit: (sv, w, d) => `La última vez: ${sv}${w ? ` con ${w}` : ''}, ${d}`, teamNotes: 'Notas para el equipo', safety: 'Llegó una respuesta de seguridad antes de esta visita. Léala en la app antes de empezar.', scanDesk: 'Escanee en recepción para abrir esta visita.',
     appointmentTicket: 'Ticket de cita', walkInTicket: 'Ticket sin cita', provider: 'Profesional', station: 'Estación', stations: 'Estaciones', serviceTotal: 'Total del servicio',
@@ -87,6 +89,7 @@ export const STAFF_WORDS: Record<StaffLang, StaffWords> = {
   },
   vi: {
     lang: 'vi', locale: STAFF_LOCALE.vi, num: num('vi'),
+    freeAbout: (t) => `Rảnh khoảng ${t}`,
     teamCopy: 'Bản cho thợ', servicesList: 'Dịch vụ', total: 'Tổng cộng', depositPaid: 'Đã cọc', party: (n) => `Nhóm ${n} người`, firstVisit: 'Lần đầu đến', nthVisit: (n) => `Lần thứ ${n}`,
     lastVisit: (sv, w, d) => `Lần trước: ${sv}${w ? ` với ${w}` : ''}, ${d}`, teamNotes: 'Ghi chú cho thợ', safety: 'Khách có trả lời về an toàn trước buổi hẹn. Xem trong ứng dụng trước khi làm.', scanDesk: 'Quét ở quầy để mở lượt khách này.',
     appointmentTicket: 'Phiếu hẹn', walkInTicket: 'Phiếu khách vãng lai', provider: 'Thợ', station: 'Bàn', stations: 'Bàn', serviceTotal: 'Tổng tiền dịch vụ',
@@ -107,6 +110,7 @@ export const STAFF_WORDS: Record<StaffLang, StaffWords> = {
   },
   ko: {
     lang: 'ko', locale: STAFF_LOCALE.ko, num: num('ko'),
+    freeAbout: (t) => `${t}쯤 가능`,
     teamCopy: '팀용', servicesList: '서비스', total: '합계', depositPaid: '예약금 결제', party: (n) => `${n}명 일행`, firstVisit: '첫 방문', nthVisit: (n) => `${n}번째 방문`,
     lastVisit: (sv, w, d) => `지난 방문: ${sv}${w ? ` (${w})` : ''}, ${d}`, teamNotes: '팀 메모', safety: '방문 전에 안전 관련 답변이 들어왔습니다. 시작하기 전에 앱에서 확인하세요.', scanDesk: '카운터에서 스캔하면 이 방문이 열립니다.',
     appointmentTicket: '예약 티켓', walkInTicket: '워크인 티켓', provider: '담당자', station: '자리', stations: '자리', serviceTotal: '서비스 합계',
@@ -127,6 +131,7 @@ export const STAFF_WORDS: Record<StaffLang, StaffWords> = {
   },
   zh: {
     lang: 'zh', locale: STAFF_LOCALE.zh, num: num('zh'),
+    freeAbout: (t) => `约 ${t} 空闲`,
     teamCopy: '员工联', servicesList: '服务项目', total: '合计', depositPaid: '已付定金', party: (n) => `${n} 人同行`, firstVisit: '首次到店', nthVisit: (n) => `第 ${n} 次到店`,
     lastVisit: (sv, w, d) => `上次：${sv}${w ? `（${w}）` : ''}，${d}`, teamNotes: '团队备注', safety: '客人到店前提交了安全相关的回答。开始前请在应用中查看。', scanDesk: '在前台扫码打开此次服务。',
     appointmentTicket: '预约单', walkInTicket: '散客单', provider: '技师', station: '工位', stations: '工位', serviceTotal: '服务合计',

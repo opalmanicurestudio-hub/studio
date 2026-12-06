@@ -455,7 +455,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const shS = src('src/components/turns/TurnSheet.tsx'); const pgF = src('src/app/(app)/turns/page.tsx'); const tpF = src('src/components/turns/TurnPrint.tsx');
   check('the feed sits beside the chart: live, grouped by the hour, new lines glow and new turns are ringed (not for anyone who asked for less motion), pointing at a line marks that person or turn, a line about a visit opens it; skips show on each person',
     /xl:grid-cols-\[minmax\(0,1fr\)_340px\]/.test(pgF) && /onPoint=\{setHi\}/.test(pgF) && /hi=\{hi\}/.test(pgF) && /export function ActivityFeed\(/.test(shS) && /cf-live-dot/.test(shS) && /cf-fresh/.test(shS) && /cf-cell-new/.test(shS)
-    && /prefers-reduced-motion:reduce\)\{\.cf-turns \.cf-live-dot,\.cf-turns \.cf-fresh,\.cf-turns \.cf-cell-new\{animation:none\}/.test(shS) && /'Just now' : `\$\{m\} \$\{m === 1 \? 'minute' : 'minutes'\} ago`/.test(shS)
+    && /prefers-reduced-motion:reduce\)\{\.cf-turns \.cf-live-dot,\.cf-turns \.cf-fresh,\.cf-turns \.cf-cell-new,\.cf-turns \.cf-hero\{animation:none\}/.test(shS) && /'Just now' : `\$\{m\} \$\{m === 1 \? 'minute' : 'minutes'\} ago`/.test(shS)
     && /hi === c\.id \? 'cf-cell-hi'/.test(shS) && /hi === r\.staffId \? 'cf-row-hi'/.test(shS) && /skipsOf\(r\.staffId\) === 1 \? 'skip' : 'skips'/.test(shS) && /onOpenCell!\(l\.cellId!\)/.test(shS) && /<p role="status" className="sr-only">\{said\}<\/p>/.test(shS) && !/aria-live/.test(shS) && /<span aria-hidden="true">\{whenOf\(l\.at, d, now\)\}<\/span><span className="sr-only">\{timeOf\(l\.at, d\.zone\)\}<\/span>/.test(shS)
     && !/\buppercase\b|font-black| · |\{\/\*/.test(shS));
   check('the day and each statement print on any receipt printer too: the roll’s width, no margins, black on white, each visit with its code',
@@ -485,6 +485,45 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /printVisitTicket\(tenantId, v\.id, \{ size \}\)/.test(vtS) && !/printAppointmentTicket/.test(vtS) && /\['letter', 'studio', 'receipt'\]/.test(vtS)
     && /const slot = printSlot\('Ticket'\);\n  const \[vr, tr\] = await Promise\.all/.test(vpS) && /action: 'ticket', appointmentId/.test(vpS)
     && ![tpS, pgS, vpS, src('src/app/(app)/turns/board/page.tsx')].some((x) => /\buppercase\b|font-black| · |\{\/\*/.test(x)));
+
+  console.log('The team, live: photos, timers, when each will be free');
+  const R0 = { ...T.DEFAULT_TURN_RULES, on: true };
+  const cW = T.cellsOf({ id: 'w1', staffId: 'kim', status: 'servicing', startTime: at(12), endTime: at(12, 45), actualStartTime: at(12, 5), clientName: 'Jo Park', price: 45 }, {}, R0)[0];
+  const cD = T.cellsOf({ id: 'd1', staffId: 'kim', status: 'ready_for_checkout', startTime: at(10), endTime: at(10, 45), serviceEndedAt: at(10, 50), completedAt: at(10, 52), revenue: 45 }, {}, R0)[0];
+  const cH = T.cellsOf({ id: 'h1', staffId: 'kim', status: 'confirmed', startTime: at(13, 15), endTime: at(14), price: 45 }, {}, R0)[0];
+  check('each visit knows when it ends: when it finished, once done; its booked length from when it started; or when it’s booked to',
+    cW.endAt === new Date(new Date(at(12, 5)).getTime() + 45 * 60000).toISOString() && cW.startedAt === at(12, 5) && cW.at === at(12) && cD.endAt === at(10, 50) && cH.endAt === at(14) && !cH.startedAt, { w: cW, d: cD.endAt, h: cH.endAt });
+  const rowsL = T.sheetOf([{ id: 'kim', name: 'Kim Tran' }, { id: 'vy', name: 'Vy' }, { id: 'pat', name: 'Pat' }, { id: 'linh', name: 'Linh' }], [cW, cD, cH,
+    T.cellsOf({ id: 'd2', staffId: 'vy', status: 'completed', startTime: at(11), endTime: at(11, 30), completedAt: at(11, 40), revenue: 30 }, {}, R0)[0]], [], at(12, 20));
+  const L = T.liveOf(rowsL, [{ id: 'kim', since: at(9) }, { id: 'vy', since: at(9, 30) }, { id: 'pat', since: at(8) }], { pat: at(12, 10) }, at(12, 20));
+  check('each person now: with a client (since it started, until it’s due, who), on a break (since when), free (since their last visit ended or they started), not in; their next booking',
+    L.kim.state === 'with' && L.kim.since === at(12, 5) && L.kim.until === cW.endAt && L.kim.client === 'Jo' && L.kim.nextAt === at(13, 15)
+    && L.vy.state === 'free' && L.vy.since === at(11, 40) && L.pat.state === 'break' && L.pat.since === at(12, 10) && L.linh.state === 'off', L);
+  const TL: any = await import('../../src/components/turns/TurnLive');
+  const nowMs = new Date(at(12, 20)).getTime();
+  const wWith = TL.liveWords(L.kim, nowMs, 'America/Chicago'); const wOver = TL.liveWords({ ...L.kim, until: at(12, 10) }, nowMs, 'America/Chicago');
+  const wFree = TL.liveWords(L.vy, nowMs, 'America/Chicago'); const wBreak = TL.liveWords(L.pat, nowMs, 'America/Chicago');
+  check('in words: with whom and for how long, free about when (or running over), free since, on a break for how long; and how far through the service the ring is',
+    wWith.state === 'With Jo' && wWith.timer === '15:00' && /^Free about 12:50 PM, booked at 1:15 PM$/.test(wWith.free) && wOver.free.startsWith('Running 10 minutes over') && wOver.tone === 'warn'
+    && wFree.free === 'Free since 11:40 AM' && wFree.tone === 'ok' && wBreak.state === 'On a break' && wBreak.timer === '10:00' && TL.elapsed(at(11), nowMs) === '1:20:00'
+    && Math.abs(TL.progressOf(L.kim, nowMs) - 15 / 45) < 0.001 && TL.progressOf(L.vy, nowMs) === null, { wWith, wOver, wFree, wBreak });
+  await db.doc('tenants/t1/staff/kim').set({ avatarUrl: 'https://cdn.example.com/kim.jpg' }, { merge: true }); await db.doc('tenants/t1/staff/vy').set({ avatarUrl: 'javascript:alert(1)' }, { merge: true });
+  const dayLive: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW); const boardLive: any = await S.readTurnBoard(db, 't1', deskV, NOW); const mineLive: any = await S.readMyTurns(db, 't1', kimV, NOW);
+  const pastLive: any = await S.readTurnDay(db, 't1', '2026-12-11', owner, NOW);
+  check('the screens get each person’s photo (a real web address only), their state now and the server’s clock; the board never says who they’re with; their own day has their own state; a past day has none',
+    dayLive.photos.kim === 'https://cdn.example.com/kim.jpg' && !('vy' in dayLive.photos) && typeof dayLive.now === 'string' && Object.keys(dayLive.live).length > 0 && Object.values(dayLive.live).every((x: any) => ['free', 'with', 'break', 'off'].includes(x.state))
+    && boardLive.people.every((p: any) => 'photo' in p && 'since' in p && 'until' in p && !('client' in p)) && !JSON.stringify(boardLive).includes('"client"') && typeof boardLive.now === 'string'
+    && mineLive.live && ['free', 'with', 'break', 'off'].includes(mineLive.live.state) && JSON.stringify(pastLive.live) === '{}', { photos: dayLive.photos, live: dayLive.live });
+  await db.doc('tenants/t1/staff/kim').set({ avatarUrl: FV.delete() }, { merge: true }); await db.doc('tenants/t1/staff/vy').set({ avatarUrl: FV.delete() }, { merge: true });
+  const shL = src('src/components/turns/TurnSheet.tsx'); const bdL = src('src/app/(app)/turns/board/page.tsx'); const tlS = src('src/components/turns/TurnLive.tsx');
+  check('phones and tablets: a big “next up” card and a card for each person on a phone (the whole chart a tap away), faces with a ring that fills as the service runs and live timers in the chart, people sliding to their new places; the wall board the same; nothing moves for anyone who asked for less motion',
+    /role="region" className="cf-hero flex items-center gap-4 rounded-\[24px\] px-4 py-4 md:hidden"/.test(shL) && /d\.rows\.length > 0 && !wide && !chartOnPhone && <div ref=\{cardRef\} role="region"/.test(shL) && /Show the whole chart/.test(shL) && /\(wide \|\| chartOnPhone\) && <div className="overflow-x-auto rounded-2xl"/.test(shL)
+    && /<LiveFace name=\{r\.name\} photo=\{photo\(r\.staffId\)\} live=\{l\} size=\{42\}/.test(shL) && /<ServerClock serverNow=\{d\.now\}>/.test(shL) && !/useServerNow\(/.test(shL) && /const Cell = React\.memo\(/.test(shL)
+    && /aria-label=\{`\$\{liveLabel\(r\.name, l, d\.zone\) \|\| r\.name\}/.test(shL) && /<span className="tabular-nums" aria-hidden="true">, \{w\.timer\}<\/span>/.test(tlS) && /referrerPolicy="no-referrer" decoding="async"/.test(tlS)
+    && /if \(!was\.width \|\| !was\.height \|\| !is\.width \|\| !is\.height\) continue;/.test(tlS) && /Math\.abs\(k - skew\.current\) > 2000/.test(tlS) && /useFlip\(cardRef,/.test(shL) && /useFlip\(nextRef,/.test(shL) && /\.cf-turns \.cf-cell-new,\.cf-turns \.cf-hero\{animation:none\}/.test(shL)
+    && /<Face name=\{first\.name\} photo=\{first\.photo\} size=\{112\}/.test(bdL) && /data-flip=\{p\.id\}/.test(bdL) && /W\.freeAbout\(tm\(p\.until\)\)/.test(bdL) && /elapsed\(p\.since, now\)/.test(bdL)
+    && /if \(!reduced && typeof \(els\[0\] as any\)\?\.animate === 'function'\)/.test(tlS) && /style=\{reduced \? undefined : \{ transition: 'stroke-dashoffset 1s linear, stroke \.4s' \}\}/.test(tlS)
+    && ![shL, bdL, tlS].some((x) => /\buppercase\b|font-black| · |\{\/\*/.test(x)));
 
   console.log('Screens');
   const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');

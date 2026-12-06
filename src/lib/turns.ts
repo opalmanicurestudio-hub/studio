@@ -95,7 +95,9 @@ export type TurnSource = 'walk-in' | 'online' | 'booked';
 export type TurnCell = { id: string; staffId: string; at: string; kind: TurnKind; source: TurnSource; asked: boolean;
   ticket: number; estimated: boolean; turns: number; service: string; client: string;
   /** An add-on this person did on someone else's visit. */ addOn: boolean;
-  /** The visit's ticket code (its short code), the one its printed ticket's barcode carries. */ code?: string };
+  /** The visit's ticket code (its short code), the one its printed ticket's barcode carries. */ code?: string;
+  /** When it ends: when it finished, once done; else when it's due to (its booked length from when it started). */ endAt?: string;
+  /** When the service actually started (the desk, the staff board or the visit screen), once it has. */ startedAt?: string };
 
 const DONE = ['completed', 'ready_for_checkout', 'paid', 'checked_out'];
 const WITH = ['servicing', 'in_service', 'in-service', 'started', 'in_progress'];
@@ -149,8 +151,9 @@ export function cellsOf(a: any, prices: Record<string, number>, rules: TurnRules
   const asked = askedOf({ ...a, staffId: mainBy });
   const mainTicket = c2(Math.max(0, ticket - otherSum * scale));
   const code = String(a.shortCode || '').trim().toUpperCase().slice(0, 24);
+  const endAt = endOf(a, kind); const startedAt = kind !== 'held' ? isoOf(a.serviceStartedAt || a.actualStartTime) : '';
   const out: TurnCell[] = [{ ...base, id: String(a.id || ''), staffId: mainBy, asked, ticket: mainTicket, turns: turnsFor(mainTicket, rules, asked),
-    service: String(a.serviceName || '').slice(0, 80), addOn: false, ...(code ? { code } : {}) }];
+    service: String(a.serviceName || '').slice(0, 80), addOn: false, ...(code ? { code } : {}), ...(endAt ? { endAt } : {}), ...(startedAt ? { startedAt } : {}) }];
   for (const [by, o] of others) {
     const t = c2(o.amount * scale);
     // (Under one each, the visit is one turn: whoever did the service has it, a helper's add-on adds none.)
@@ -158,6 +161,16 @@ export function cellsOf(a: any, prices: Record<string, number>, rules: TurnRules
       service: (o.ids.map((id) => names[id]).filter(Boolean).join(' and ') || 'Add-on').slice(0, 80), addOn: true });
   }
   return out;
+}
+
+const isoOf = (v: any): string => { try { if (!v) return ''; const d = typeof v?.toDate === 'function' ? v.toDate() : new Date(v); return isNaN(d.getTime()) ? '' : d.toISOString(); } catch { return ''; } };
+/** When a visit ends: finished, when it did; started, its booked length from when it started; else when it's booked to. */
+function endOf(a: any, kind: TurnKind): string {
+  if (kind === 'done') { const d = isoOf(a.serviceEndedAt || a.completedAt || a.actualEndTime || a.checkedOutAt || a.paidAt); if (d) return d; }
+  const s = isoOf(a.startTime); const e = isoOf(a.endTime); const len = s && e ? new Date(e).getTime() - new Date(s).getTime() : 0;
+  const began = isoOf(a.serviceStartedAt || a.actualStartTime);
+  if (kind !== 'held' && began && len > 0) return new Date(new Date(began).getTime() + len).toISOString();
+  return e;
 }
 
 /** One visit's own turn (whoever did the service), or null when it isn't one. */
@@ -335,4 +348,32 @@ export function statementOf(row: TurnRow, events: TurnEvent[]): { turns: number;
   return { turns: row.turns, visits: row.cells.filter((c) => !c.addOn).length, given: row.cells.filter((c) => !c.asked && !c.addOn).length, asked: row.cells.filter((c) => c.asked).length,
     services: row.services, askedFor: row.askedFor, skips: events.filter((e) => e.type === 'skip' && e.staffId === row.staffId).map((e) => ({ at: e.at, reason: e.reason || '' })),
     changes: row.adjustments };
+}
+
+// ── Live: each person right now ─────────────────────────────────────────────────────────────────────────────────────
+export type TurnLive = {
+  state: 'free' | 'with' | 'break' | 'off';
+  /** When this began: their service started, their break started, or they became free. */ since: string | null;
+  /** When they're due to be free: their service's booked end. Past it, they're running over. */ until: string | null;
+  /** Their next booked visit today, if any. */ nextAt: string | null;
+  /** Who they're with, by first name (for the desk). */ client: string | null;
+};
+
+/** Each person's state now, for live timers and "free about" (the Turns page, the wall board, their own day): with a
+ *  client (since it started, until it's due to end), on a break (since it started), free (since their last visit
+ *  ended or they started work), or not in. Their next booked visit too. */
+export function liveOf(rows: TurnRow[], working: { id: string; since: string | null }[], breaks: Record<string, string | null>, now: string): Record<string, TurnLive> {
+  const out: Record<string, TurnLive> = {};
+  const w = new Map(working.map((x) => [x.id, x.since]));
+  for (const r of rows) {
+    const own = r.cells.filter((c) => !c.addOn);
+    const withC = own.find((c) => c.kind === 'with');
+    const nextAt = own.filter((c) => c.kind === 'held' && c.at > now).sort((a, b) => a.at.localeCompare(b.at))[0]?.at || null;
+    const lastEnd = own.filter((c) => c.kind === 'done' && c.endAt && c.endAt <= now).map((c) => c.endAt as string).sort().pop() || null;
+    if (withC) out[r.staffId] = { state: 'with', since: withC.startedAt || withC.at || null, until: withC.endAt || null, nextAt, client: String(withC.client || '').split(' ')[0] || null };
+    else if (r.staffId in breaks) out[r.staffId] = { state: 'break', since: breaks[r.staffId] || null, until: null, nextAt, client: null };
+    else if (w.has(r.staffId)) { const s = [lastEnd, w.get(r.staffId) || null].filter(Boolean).sort().pop() || null; out[r.staffId] = { state: 'free', since: s, until: null, nextAt, client: null }; }
+    else out[r.staffId] = { state: 'off', since: null, until: null, nextAt, client: null };
+  }
+  return out;
 }
