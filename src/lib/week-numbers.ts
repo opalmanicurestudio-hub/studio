@@ -31,6 +31,21 @@ export function weekNumbers(o: { weekStart: Date; now?: number; transactions: an
   };
 }
 
+/** Each day of the week (from weekStart, seven): what was taken that day so far and what's still booked on it, each
+ *  visit at its own price, the same way weekNumbers counts the week. */
+export function dayTotals(o: { weekStart: Date; now?: number; transactions: any[]; appointments: any[]; services: any[] }): number[] {
+  const now = o.now ?? Date.now(); const s = o.weekStart.getTime();
+  const price = (a: any) => { const p = Number(a.price ?? a.totalPrice ?? a.checkoutState?.total); if (Number.isFinite(p) && p > 0) return p; return Number((o.services || []).find((x) => x.id === a.serviceId)?.price) || 0; };
+  return Array.from({ length: 7 }, (_, i) => {
+    const from = new Date(o.weekStart); from.setDate(from.getDate() + i); const to = new Date(o.weekStart); to.setDate(to.getDate() + i + 1);
+    const a0 = Math.max(from.getTime(), s); const a1 = to.getTime();
+    const taken = (o.transactions || []).filter((t) => { const d = ms(t.date); return isTaken(t) && d >= a0 && d < Math.min(a1, now); }).reduce((n, t) => n + (Number(t.amount) || 0), 0);
+    const ahead = (o.appointments || []).filter((a) => { const d = ms(a.startTime); return d >= Math.max(a0, now - 3 * 3600000) && d < a1 && LIVE.includes(String(a.status || '')) && !a.paidAt && !a.checkoutSessionId; })
+      .reduce((n, a) => n + price(a), 0);
+    return taken + ahead;
+  });
+}
+
 /** The "needs you" line for bills: how many, how much, and the soonest. */
 export function billsLine(due: any[], now = Date.now()): string | null {
   if (!due?.length) return null;

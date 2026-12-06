@@ -24,16 +24,24 @@ const dayOfLine = (v: any, zone: string) => {
 };
 const col = (db: any, uid: string) => db.collection(`users/${uid}/whatIfs`);
 
-/** How things are now, and today's pace. */
-export async function readBase(db: any, tenantId: string, uid: string, now = new Date()): Promise<{ base: Base; today: string; tenant: any } | null> {
+/** The floor's money side, as it is now: business costs, home, hours, taxes set aside and the running costs it counts,
+ *  and the owner's own place on the team (by their sign-in). No pace: for what a month or a week has to bring in. */
+export async function readMoneyBase(db: any, tenantId: string, uid: string) {
   const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return null;
-  const zone = tenantTimeZone(tenant); const today = ymdIn(now, zone); const from = shiftDay(today, -7 * BOOKED_WEEKS);
   const [business, home, schedule] = await Promise.all([active(db, `tenants/${tenantId}/businessProfiles`), active(db, `tenants/${tenantId}/lifestyleProfiles`),
     db.collection(`tenants/${tenantId}/scheduleProfiles`).where('isActive', '==', true).get().then((s: any) => s.docs.map((d: any) => d.data() || {})[0] || null)]);
   const inc = tenant.rateIncludes || {}; const add = tenant.rateAddOnsMonthly || {};
   const pct = Number(tenant.floorTaxPct);
-  // (The owner's own calendar: their place on the team, by their sign-in.)
   const mine = (await db.doc(`tenants/${tenantId}/staff/${uid}`).get()).exists ? uid : String((await db.collection(`tenants/${tenantId}/staff`).where('userId', '==', uid).limit(1).get()).docs[0]?.id || '');
+  return { tenant, mine, business, home, schedule, taxShare: Number.isFinite(pct) && pct > 0 && pct <= 60 ? pct / 100 : 0,
+    runningMonthly: inc.runningCosts === true ? Number(add.running) || 0 : 0, wearMonthly: inc.equipmentWear === true ? Number(add.wear) || 0 : 0 };
+}
+
+/** How things are now, and today's pace. */
+export async function readBase(db: any, tenantId: string, uid: string, now = new Date()): Promise<{ base: Base; today: string; tenant: any } | null> {
+  const m = await readMoneyBase(db, tenantId, uid); if (!m) return null;
+  const { tenant, mine, business, home, schedule } = m;
+  const zone = tenantTimeZone(tenant); const today = ymdIn(now, zone); const from = shiftDay(today, -7 * BOOKED_WEEKS);
   const b = mine ? await bookedShare(db, tenantId, tenant, schedule, mine, now) : null;
   // What came in: the books' net sales and other income over the same eight weeks (the business's alone). With others on
   // the team taking bookings too, only what the owner's own visits brought in, so the pace is theirs, hour for hour.
@@ -46,8 +54,7 @@ export async function readBase(db: any, tenantId: string, uid: string, now = new
   const perMonth = (v: number) => (v * 52 / 12) / BOOKED_WEEKS;
   const came = (Number(s.netSales) || 0) + (Number(s.otherIncome) || 0);
   return { today, tenant, base: {
-    business, home, schedule, taxShare: Number.isFinite(pct) && pct > 0 && pct <= 60 ? pct / 100 : 0,
-    runningMonthly: inc.runningCosts === true ? Number(add.running) || 0 : 0, wearMonthly: inc.equipmentWear === true ? Number(add.wear) || 0 : 0,
+    business, home, schedule, taxShare: m.taxShare, runningMonthly: m.runningMonthly, wearMonthly: m.wearMonthly,
     bookedShare: b ? b.share : null, useBooked: tenant.floorBooked?.on === true && !!b,
     cameInMonthly: lines.length ? Math.round(perMonth(came) * 100) / 100 : null, bookedHoursMonthly: b ? Math.round(perMonth(b.bookedHours) * 100) / 100 : null,
   } };

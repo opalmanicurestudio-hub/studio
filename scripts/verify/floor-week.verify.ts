@@ -1,0 +1,91 @@
+// The week's one number (canvas PL-15, "The week on your planner"; lib/floor-week, lib/floor-week-server, api/floor-week,
+// components/planner/WeekToCover): what this week has to cover, from the floor's own month, and how much is booked. Her
+// example: booth rent $250 every Friday, supplies $300 and $100 of other costs a month, home $4,000, 25% set aside.
+// Run: npx tsx --tsconfig tsconfig.json scripts/verify/floor-week.verify.ts
+import Module from 'module';
+import { readFileSync } from 'fs';
+import { makeDb, FV, check, failures } from './fake-db';
+
+const db: any = makeDb();
+let who: any = { ok: true, actor: { isOwner: true, portal: false, staffId: 'own1' } };
+const M: any = Module as any; const load = M._load;
+M._load = function (request: string, ...rest: any[]) {
+  if (request === '@/lib/firebase-admin') return { getAdminDb: () => db, getAdminAuth: () => ({}) };
+  if (request === 'firebase-admin/firestore') return { getFirestore: () => db, FieldValue: FV };
+  if (request === '@/lib/request-actor') return { requestActor: async () => who };
+  if (request === 'next/server') return { NextResponse: { json: (body: any, init?: any) => ({ status: init?.status || 200, body }) } };
+  return load.call(this, request, ...rest);
+};
+const src = (f: string) => readFileSync(f, 'utf8');
+
+(async () => {
+  const F = await import('../../src/lib/floor-week');
+  const N = await import('../../src/lib/week-numbers');
+  const { POST } = await import('../../src/app/api/floor-week/route');
+  const call = async (body: any) => (await POST({ json: async () => ({ tenantId: 't1', ...body }), headers: { get: () => 'Bearer x' } } as any)) as any;
+
+  console.log('The sums');
+  const day = (on: boolean) => ({ enabled: on, start: '9:00 AM', end: '5:00 PM' });
+  const schedule = { week: { sunday: day(false), monday: day(false), tuesday: day(true), wednesday: day(true), thursday: day(true), friday: day(true), saturday: day(false) }, timeOff: { vacationDays: 8, holidays: 0 } };
+  const business = { categories: [{ name: 'Rent', bills: [{ id: 'rent', title: 'Booth rent', amount: 250, cadence: 'weekly', dueDay: 5 }] }, { name: 'Other', bills: [{ id: 's', title: 'Supplies', amount: 300 }, { id: 'i', title: 'Insurance and booking app', amount: 100 }, { id: 'p', title: 'Phone case fund', amount: 40, cadence: 'bi-weekly' }] }] };
+  const home = { categories: [{ name: 'Housing', bills: [{ id: 'm', title: 'Mortgage', amount: 4000 }] }] };
+  const base: any = { business: { categories: [business.categories[0], { name: 'Other', bills: business.categories[1].bills.slice(0, 2) }] }, home, schedule, taxShare: 0.25, runningMonthly: 0, wearMonthly: 0, bookedShare: null, useBooked: false, cameInMonthly: null, bookedHoursMonthly: null };
+  const c = F.weekCover(base)!;
+  const part = (k: string) => c.parts.find((p) => p.key === k);
+  check('her week: $1,573 to cover: booth rent $250 on Friday, other costs $92, taxes $308, her pay $923, and the parts add up to it',
+    c.total === 1573 && part('bill:rent')?.amount === 250 && part('bill:rent')?.weekday === 5 && part('bill:rent')?.label === 'Booth rent' && part('costs')?.amount === 92 && part('costs')?.label === 'Other costs'
+    && part('taxes')?.amount === 308 && part('pay')?.amount === 923 && c.parts.reduce((n, p) => n + p.amount, 0) === c.total && !c.seasons.length, c);
+  check('only a cost paid every week is named on its own (every 2 weeks is in the costs line)', F.weeklyCosts(business).length === 1);
+  const summer: any = { id: 'summer', name: 'Summer, kids home', business: null, home: { categories: [...home.categories, { name: 'Kids', bills: [{ id: 'c', title: 'Summer camp', amount: 600 }] }] }, hours: null, bookedShare: 0.6, when: { kind: 'season', months: [6, 7, 8] }, createdAt: '', updatedAt: '' };
+  const cs = F.weekCover(base, [summer])!;
+  check('a season she keeps, in its month: camp adds to her pay and the taxes on it, and says by how much', cs.parts.find((p) => p.key === 'pay')?.amount === 1062 && cs.parts.find((p) => p.key === 'taxes')?.amount === 354
+    && cs.seasons[0]?.name === 'Summer, kids home' && cs.seasons[0]?.amount === 185 && cs.total === 250 + 92 + 354 + 1062, cs);
+  check('the month a week falls in is its middle day’s', F.monthOfWeek('2027-05-30') === '2027-06' && F.monthOfWeek('2027-06-27') === '2027-06' && F.monthOfWeek('2027-06-28') === '2027-07');
+  check('with nothing set up yet, no number', F.weekCover({ ...base, business: null, home: null, taxShare: 0 }) === null);
+  const plain = F.weekCover({ ...base, business: { categories: [{ name: 'Rent', bills: [{ title: 'Studio rent', amount: 1600 }] }] } })!;
+  check('rent paid by the month is in the costs line, as a week’s share', plain.parts[0].key === 'costs' && plain.parts[0].label === 'Costs' && plain.parts[0].amount === 369, plain.parts);
+
+  console.log('Booked, day by day');
+  const ws = new Date(2027, 0, 3); const at = (d: number, h: number) => new Date(2027, 0, 3 + d, h).toISOString();
+  const tx = [{ type: 'income', category: 'Service Revenue', amount: 65, date: at(2, 11) }, { type: 'income', category: 'Tips', amount: 10, date: at(2, 11) }];
+  const ap = [{ status: 'booked', startTime: at(3, 10), price: 120 }, { status: 'confirmed', startTime: at(3, 13), serviceId: 'g' }, { status: 'cancelled', startTime: at(4, 9), price: 95 }];
+  const per = N.dayTotals({ weekStart: ws, now: Date.parse(at(2, 18)), transactions: tx, appointments: ap, services: [{ id: 'g', price: 65 }] });
+  const wn = N.weekNumbers({ weekStart: ws, now: Date.parse(at(2, 18)), transactions: tx, appointments: ap, services: [{ id: 'g', price: 65 }], billDefinitions: [], tenant: {}, openDays: 0 });
+  check('each day: what was taken (a tip isn’t a sale), what’s still booked at its own price, never a cancelled visit; the days add up to the week', per[2] === 65 && per[3] === 185 && per[4] === 0
+    && per.reduce((n, v) => n + v, 0) === wn.projected, { per, projected: wn.projected });
+
+  console.log('The owner’s alone');
+  await db.doc('tenants/t1').set({ userId: 'own1', timezone: 'America/Chicago', floorTaxPct: 25 });
+  await db.doc('tenants/t1/businessProfiles/b').set({ isActive: true, ...base.business });
+  await db.doc('tenants/t1/lifestyleProfiles/l').set({ isActive: true, ...home });
+  await db.doc('tenants/t1/scheduleProfiles/s').set({ isActive: true, ...schedule });
+  await db.doc('tenants/t1/staff/own1').set({ name: 'Rae' });
+  await db.doc('users/own1/whatIfs/summer').set({ ...summer, tenantId: 't1', start: { home: { categories: home.categories } } });
+  const r = await call({ weekStart: '2027-01-03' });
+  check('read: her week’s number and her own calendar', r.status === 200 && r.body.cover?.total === 1573 && r.body.staffId === 'own1' && r.body.month === '2027-01', r.body);
+  const june = await call({ weekStart: '2027-06-13' });
+  check('in June her summer season is counted', june.body.cover?.total === 1758 && june.body.cover.seasons.length === 1, june.body.cover);
+  const bad = await call({ weekStart: 'next week' });
+  check('a week is a day', bad.status === 400);
+  who = { ok: true, actor: { isOwner: false, isManager: true, portal: false, staffId: 'mgr' } };
+  const no = await call({ weekStart: '2027-01-03' });
+  check('a manager can’t: her pay is in it', no.status === 403 && !no.body.cover);
+  who = { ok: true, actor: { isOwner: true, portal: false, staffId: 'own1' } };
+
+  console.log('Screens');
+  const page = src('src/app/(app)/planner/page.tsx'); const card = src('src/components/planner/WeekToCover.tsx'); const sheet = src('src/components/planner/ThisWeekSheet.tsx'); const phone = src('src/components/planner/PhonePlanner.tsx'); const head = src('src/components/planner/PlannerHeader.tsx');
+  check('asked for only by the account owner, for the week on screen', /if \(!isAccountOwner \|\| !tenantId\) \{ setWeekCoverData\(null\); return; \}/.test(page) && /const isAccountOwner = !!currentUser\?\.uid && \(selectedTenant as any\)\?\.userId === currentUser\.uid;/.test(page));
+  check('with others on the team taking bookings or walk-ins, booked counts only her own visits and takings', /const onlyMine = !!mine && \(inWeek\.some/.test(page) && /takenBy\.some\(\(t: any\) => String\(t\.staffId\) !== mine\)/.test(page)
+    && /String\(a\.staffId \|\| ''\) === mine/.test(page) && /String\(t\.staffId \|\| ''\) === mine/.test(page));
+  check('a bill on its own day as Bills reads it (never a day early on the browser’s clock), and only the week on screen', /billDay\(bi\) === key/.test(page) && /T00:00:00\(\\\.000\)\?Z\$/.test(page) && /ymdIn\(new Date\(t\), zone\)/.test(page)
+    && /weekCoverData\.weekStart !== coverWeek\) return null;/.test(page));
+  check('on a computer, a screen others may see: the total and what’s booked only; what it’s for is in This week', /shared \/> : null\}/.test(page) && /\{!shared && <span className="mt-1\.5 flex flex-wrap/.test(src('src/components/planner/WeekToCover.tsx')));
+  check('at the top of the planner on a phone and on a computer, opening This week; each day of the strip shows what’s booked and a bill due', /week=\{coverView \? <WeekToCover/.test(page) && /weekCard=\{coverView \? <WeekToCover/.test(page)
+    && /dayNotes=\{coverView \? coverView\.days : null\}/.test(page) && /\{weekCard\}/.test(phone) && /\{weekCard && <div className="mt-2 max-w-xl">\{weekCard\}<\/div>\}/.test(head) && /cover=\{coverView\}/.test(page));
+  check('This week leads with it: what’s still to fill, each part and what it’s for, a season counted, each day', /CoverDetails v=\{cover\}/.test(sheet) && /still to fill/.test(card) && /already in the numbers above/.test(card) && /What home needs, as a steady weekly pay/.test(card));
+  check('house style: no shouting labels, no heavy type, no dots between words, no comments in the markup, 44px-tall card on a phone',
+    ![card, sheet].some((s) => /\buppercase\b|font-black|tracking-widest| · |\{\/\*/.test(s)) && /py-2\.5/.test(card) && !/hsl\(var\(--(card|muted)\)\)/.test(card));
+
+  if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
+  console.log('\nAll passed');
+})();

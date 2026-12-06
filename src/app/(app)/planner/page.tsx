@@ -9,7 +9,8 @@ import { startBlocker } from '@/lib/visit-requests';
 import { StaffBookSheet } from '@/components/pos/desk/StaffBookSheet';
 import { FindATime } from '@/components/planner/FindATime';
 import { FamilySheet, type FamilyStart } from '@/components/planner/FamilySheet';
-import { readBudgets } from '@/lib/life';
+import { readBudgets, ymdIn } from '@/lib/life';
+import { tenantTimeZone } from '@/lib/tenant-time';
 import { FamilyPlanSheet } from '@/components/planner/FamilyPlanCard';
 import { MonthView, WeekView } from '@/components/planner/RangeViews';
 import { PlannerHeader } from '@/components/planner/PlannerHeader';
@@ -39,7 +40,8 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { arrivalFields } from '@/lib/check-in';
 import { arrivalCall } from '@/lib/arrival-client';
 import { unconfirmedOn } from '@/lib/confirm-ask';
-import { weekNumbers, billsLine } from '@/lib/week-numbers';
+import { weekNumbers, billsLine, dayTotals } from '@/lib/week-numbers';
+import { WeekToCover, type CoverView } from '@/components/planner/WeekToCover';
 import { goalForDate } from '@/lib/daily-goal';
 import { ThisWeekSheet } from '@/components/planner/ThisWeekSheet';
 import { dayInfo } from '@/components/planner/PlannerHeader';
@@ -1007,6 +1009,50 @@ function PlannerPageContent() {
     return weekNumbers({ weekStart: ws, transactions: transactions || [], appointments: appointments || [], services: services || [], billDefinitions: billDefinitions || [], tenant: selectedTenant, openDays: openWeekdays.length, openWeekdays });
   }, [transactions, appointments, services, billDefinitions, currentDate, selectedTenant, allStaff]);
 
+  // The week's one number (canvas PL-15; api/floor-week): what this week has to cover, the account owner's alone since
+  // their pay is in it. Booked is the planner's own count (lib/week-numbers): with others on the team taking bookings,
+  // only the owner's own visits and takings, as the floor counts the owner's pace.
+  const isAccountOwner = !!currentUser?.uid && (selectedTenant as any)?.userId === currentUser.uid;
+  const coverWeek = format(startOfWeek(currentDate), 'yyyy-MM-dd');
+  const [weekCoverData, setWeekCoverData] = useState<any>(null);
+  useEffect(() => {
+    if (!isAccountOwner || !tenantId) { setWeekCoverData(null); return; }
+    let off = false;
+    (async () => {
+      const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
+      const r = await fetch('/api/floor-week', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, weekStart: coverWeek }) })
+        .then((x) => x.json()).catch(() => null);
+      if (!off) setWeekCoverData(r?.ok && r.cover ? r : null);
+    })();
+    return () => { off = true; };
+  }, [isAccountOwner, tenantId, coverWeek]);
+  const coverView: CoverView | null = useMemo(() => {
+    // (Only the week on screen: while the next week's number is on its way, none.)
+    if (!weekCoverData?.cover || weekCoverData.weekStart !== coverWeek) return null;
+    const ws = startOfWeek(currentDate); const s0 = ws.getTime(); const s1 = addDays(ws, 7).getTime(); const mine = String(weekCoverData.staffId || '');
+    const inWeek = (appointments || []).filter((a: any) => { const t = safeDate(a.startTime).getTime(); return t >= s0 && t < s1 && !['cancelled', 'declined'].includes(String(a.status)); });
+    // (Anyone else's visits or takings this week, walk-ins too: then only hers are counted.)
+    const takenBy = (transactions || []).filter((t: any) => { const d = safeDate(t.date).getTime(); return d >= s0 && d < s1 && t.type === 'income' && t.staffId; });
+    const onlyMine = !!mine && (inWeek.some((a: any) => a.staffId && String(a.staffId) !== mine) || takenBy.some((t: any) => String(t.staffId) !== mine));
+    const ap = onlyMine ? (appointments || []).filter((a: any) => String(a.staffId || '') === mine) : (appointments || []);
+    const tx = onlyMine ? (transactions || []).filter((t: any) => String(t.staffId || '') === mine) : (transactions || []);
+    const n = weekNumbers({ weekStart: ws, transactions: tx, appointments: ap, services: services || [], billDefinitions: [], tenant: selectedTenant, openDays: 0 });
+    const per = dayTotals({ weekStart: ws, transactions: tx, appointments: ap, services: services || [] });
+    // (A bill's day as Bills reads it, lib/bills-join dayOf: a plain date, or midnight UTC as the nightly makes them, is
+    // that day; anything else, the day where the business is. Never the browser's clock, which would move it a day.)
+    const zone = tenantTimeZone(selectedTenant);
+    const billDay = (bi: any) => { const v = bi?.dueDate; let str = ''; try { str = typeof v === 'string' ? v : safeDate(v).toISOString(); } catch { return ''; }
+      if (/^\d{4}-\d{2}-\d{2}/.test(str) && (str.length === 10 || /T00:00:00(\.000)?Z$/.test(str))) return str.slice(0, 10);
+      const t = Date.parse(str); return isNaN(t) ? '' : bi?.generatedBy === 'bill-scheduler' ? new Date(t).toISOString().slice(0, 10) : ymdIn(new Date(t), zone); };
+    const days = per.map((amount, i) => { const d = addDays(ws, i); const key = format(d, 'yyyy-MM-dd');
+      const due = (billInstances || []).map((bi: any) => ({ bi, def: (billDefinitions || []).find((x: any) => x.id === bi.billDefinitionId) }))
+        .filter(({ bi, def }) => def && def.context !== 'Personal' && billDay(bi) === key).map(({ def }) => String(def?.name || 'A bill'));
+      // (A cost paid every week, on its day, when Bills doesn't have it that day yet.)
+      const weekly = weekCoverData.cover.parts.filter((p: any) => p.weekday === d.getDay()).map((p: any) => String(p.label));
+      return { date: d, amount, bills: [...new Set([...due, ...weekly])] }; });
+    return { cover: weekCoverData.cover, booked: n.projected, taken: n.taken, days, onlyMine };
+  }, [weekCoverData, coverWeek, currentDate, appointments, transactions, services, selectedTenant, billInstances, billDefinitions]);
+
   // ── Visits from earlier days that were never finished — closed overnight, settled here (components/ops/LeftOpen) ──
   const leftOpenList = useLeftOpen(firestore, tenantId);
   const [leftOpenSheet, setLeftOpenSheet] = useState(false);
@@ -1630,12 +1676,14 @@ function PlannerPageContent() {
           providers={phoneProviders} provider={phoneView === 'grid' && agendaProvider === 'all' && phoneProviders.some((st: any) => st.id === mobileSelectedColumnId) ? mobileSelectedColumnId : agendaProvider}
           onProvider={(id: string) => { setAgendaProvider(id); if (id !== 'all' && columns.some((c: any) => c.id === id)) setMobileSelectedColumnId(id); }}
           strip={phoneDayView} bell={<PhoneBell />}
+          week={coverView ? <WeekToCover v={coverView} onOpen={() => setIsKpiSheetOpen(true)} /> : null} dayNotes={coverView ? coverView.days : null}
           dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-11 shrink-0 rounded-full border px-3 text-[13.5px] font-semibold" style={{ borderColor: 'var(--line, #ececee)', background: 'var(--paper, #fff)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
         <NeedsYouLine requests={awaitingUpcoming.length} others={needsYouOthers} onOpen={() => setPhoneMoreOpen(true)} />
       </div> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
         appointments={appointments || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []}
         figures={{ visits: dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status))).length, booked: dayPulse ? dayPulse.booked : null, goal: goalForDate(selectedTenant, currentDate) }}
         onFigures={can('money.view') ? () => setIsKpiSheetOpen(true) : undefined}
+        weekCard={coverView ? <WeekToCover v={coverView} onOpen={() => setIsKpiSheetOpen(true)} shared /> : null}
         needsYou={[
           ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
           ...unconfirmedItem,
@@ -1886,7 +1934,7 @@ function PlannerPageContent() {
         onPrintTicket={handlePrintTicket}
       />
 
-      {isKpiSheetOpen && can('money.view') && <ThisWeekSheet n={weekNums} label={`${format(startOfWeek(currentDate), 'MMM d')} – ${format(addDays(startOfWeek(currentDate), 6), 'MMM d')}`} onClose={() => setIsKpiSheetOpen(false)} />}
+      {isKpiSheetOpen && (can('money.view') || !!coverView) && <ThisWeekSheet n={weekNums} cover={coverView} label={`${format(startOfWeek(currentDate), 'MMM d')} – ${format(addDays(startOfWeek(currentDate), 6), 'MMM d')}`} onClose={() => setIsKpiSheetOpen(false)} />}
       <WaitlistSheet
         open={isWaitlistSheetOpen}
         onOpenChange={setIsWaitlistSheetOpen}

@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { useNotifications } from '@/context/NotificationContext';
 import { useTenant } from '@/context/TenantContext';
 import { PushPrompt } from '@/components/shared/PushPrompt';
+import { billWord } from '@/components/planner/WeekToCover';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const muted = { color: 'var(--muted, #6d7075)' } as React.CSSProperties;
@@ -35,9 +36,11 @@ function Sheet({ label, onClose, children }: { label: string; onClose: () => voi
 /** The planner's one header on a phone: the app's menu, the date (tap for any date), the day in one line, the week to
  *  tap a day (the Day view), and a bar of people to tap whose day it is. Swiping still works, but nothing depends on
  *  knowing about it (canvas PL-02). It stands in for the app's header, so it carries the menu button (useWayHome). */
-export function PhoneHeader({ date, onDate, visits, booked, providers, provider, onProvider, appointments, staff, events, onFindTime, dayToggle, strip = false, bell }: {
+export function PhoneHeader({ date, onDate, visits, booked, providers, provider, onProvider, appointments, staff, events, onFindTime, dayToggle, strip = false, bell, week: weekCard, dayNotes }: {
   date: Date; onDate: (d: Date) => void; visits: number; booked: number | null; providers: any[]; provider: string; onProvider: (id: string) => void;
   appointments: any[]; staff: any[]; events?: any[]; onFindTime?: () => void; dayToggle?: React.ReactNode; strip?: boolean; bell?: React.ReactNode;
+  /** The week's one number (components/planner/WeekToCover), the account owner's alone. */ week?: React.ReactNode;
+  /** Under each day of the strip (the week of `date`, Sunday first): what's booked, and a bill due that day. */ dayNotes?: { amount: number; bills: string[] }[] | null;
 }) {
   const [picker, setPicker] = React.useState(false); const x0 = React.useRef<number | null>(null);
   useWayHome(true);
@@ -66,15 +69,19 @@ export function PhoneHeader({ date, onDate, visits, booked, providers, provider,
         {providers.length > 1 ? null : dayToggle}
         {bell}
       </div>
+      {weekCard}
       {strip && <div className="grid grid-cols-7 gap-1" role="group" aria-label="This week">
-        {week.map((d) => { const on = isSameDay(d.date, date); const dot = d.closed ? null : d.full >= 0.85 ? AMBER : d.visits > 0 ? 'var(--muted, #6d7075)' : null;
+        {week.map((d, i) => { const on = isSameDay(d.date, date); const dot = d.closed ? null : d.full >= 0.85 ? AMBER : d.visits > 0 ? 'var(--muted, #6d7075)' : null;
+          const note = dayNotes?.[i] || null; const bill = note?.bills.length ? (note.bills.length > 1 ? `${note.bills.length} bills` : billWord(note.bills[0])) : null; const amt = note && note.amount > 0 ? money(note.amount) : null;
           return (
             <button key={d.date.toISOString()} type="button" aria-pressed={on} onClick={() => onDate(d.date)}
-              aria-label={`${format(d.date, 'EEEE, MMMM d')}${d.closed ? ', closed' : `, ${d.visits} visit${d.visits === 1 ? '' : 's'}${d.full >= 0.85 ? ', nearly full' : ''}`}`}
+              aria-label={`${format(d.date, 'EEEE, MMMM d')}${d.closed ? ', closed' : `, ${d.visits} visit${d.visits === 1 ? '' : 's'}${d.full >= 0.85 ? ', nearly full' : ''}`}${amt ? `, ${amt} booked` : ''}${bill ? `, ${note!.bills.join(' and ')} due` : ''}`}
               className="flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-[14px]" style={on ? { background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : undefined}>
               <span className="text-[12px]" style={on ? undefined : muted}>{format(d.date, 'EEE')}</span>
               <span className="text-[16px] font-semibold leading-tight" style={!on && isToday(d.date) ? { textDecoration: 'underline', textUnderlineOffset: 3 } : undefined}>{format(d.date, 'd')}</span>
-              <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full" style={{ background: dot || 'transparent' }} />
+              {note && (bill || amt)
+                ? <span aria-hidden="true" className="max-w-full truncate px-0.5 text-[10.5px] leading-tight tabular-nums" style={bill ? { color: on ? undefined : AMBER, fontWeight: 600 } : on ? undefined : muted}>{bill || amt}</span>
+                : <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full" style={{ background: dot || 'transparent' }} />}
             </button>); })}
       </div>}
       {providers.length > 1 && <div className="flex items-center gap-2">
