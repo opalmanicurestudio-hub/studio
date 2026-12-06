@@ -233,7 +233,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const tp = src('src/components/turns/TurnPrint.tsx');
   check('printing: a tapped turn prints its ticket, the sheet prints the day; only the printout shows on paper; dollars only for who sees money',
     /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /setPrintJob\(\{ kind: 'turn', row: cell\.row, cell: cell\.c \}\)/.test(src('src/app/(app)/turns/page.tsx'))
-    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <th/.test(tp) && /width:72mm/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
+    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <span className="n">Services/.test(tp) && /\{d\.money && <div className="n">\{usd\(r\.services\)\}/.test(tp) && /\.sheet \.done\{background:#eaf6ef\}/.test(tp) && /width:72mm/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
   check('groups, the waitlist, a recovered request, follow-ups and rebooking say whether the client asked for that person',
     /askedFor: \(restDetails as any\)\.askedFor === true, startTime/.test(src('src/app/(booking)/book/[tenantId]/page.tsx')) && /askedFor: p\.askedFor === true/.test(src('src/app/api/appointments/book-group/route.ts'))
     && (src('src/lib/waitlist-server.ts').match(/askedFor: (i === 0 && )?askedOn\(/g) || []).length === 4
