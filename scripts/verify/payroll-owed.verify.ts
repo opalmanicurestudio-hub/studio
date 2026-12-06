@@ -102,8 +102,8 @@ const rae = (amount: number, cash: number, tips = 0) => ({ staffId: 'rae', name:
   await dropBankTaxMark(mdb, 't1', 'b8', 'sui_2026q4');
   check('…one the bank alone marked is unmarked', !(await mdb.doc('tenants/t1/payrollRuns/taxpay_sui_2026q4').get()).exists);
   const plaidRoute = src('src/app/api/plaid/route.ts');
-  check('…when it’s ignored, matched to lines that aren’t payday’s payroll taxes, booked or changed to another category (Payroll Taxes or Payroll Tax Deposit keep it, everywhere)',
-    (plaidRoute.match(/dropBankTaxMark\(db, tenantId, /g) || []).length === 5 && (plaidRoute.match(/\/\^payroll tax\(es\| deposit\)\$\/i\.test\(/g) || []).length === 4);
+  check('…when it’s ignored, matched to lines that aren’t payday’s payroll taxes, booked, sent to Family (Book and Book all) or changed to another category (Payroll Taxes or Payroll Tax Deposit keep it, everywhere)',
+    (plaidRoute.match(/dropBankTaxMark\(db, tenantId, /g) || []).length === 7 && (plaidRoute.match(/\/\^payroll tax\(es\| deposit\)\$\/i\.test\(/g) || []).length === 4);
   check('the hint for a state payment goes by whom it’s paid to: income tax withheld to Revenue, unemployment to Employment Security',
     /return \(rv && near\(stateOwed\)\) \|\| \(ui && near\(suiOwed\)\) \? 'paid' : null;/.test(sync) && /if \(sui\) \{ suiOwed\.add\(sui\)/.test(sync));
   console.log('January');

@@ -4,7 +4,8 @@
 //   To sort        — lines waiting for you, each with a category picked: Book it, Match it to what's in your books
 //                    already (a sale paid by Zelle or check, a visit's sale with its tax and tip, a cost you logged), or
 //                    Skip it. A bill it pays, a receipt, a personal line that was the business's. A line still pending at
-//                    the bank waits until it clears.
+//                    the bank waits until it clears. A purchase on a personal account goes To Family instead, under a
+//                    Family category: the owner's private spending, never the business's books (lib/personal-lines).
 //   Sorted for you — the last 30 days the app booked on its own; Change one and lines from that payee follow.
 //   Matched        — the last 30 days already in your books (card payouts, moves between your accounts, app payouts,
 //                    cash deposits, lines matched), never counted twice. A match can be undone.
@@ -15,7 +16,9 @@
 // from one button (and are only read then). On a phone each line shows Book (and It's the same); the rest are a tap
 // on More away.
 import * as React from 'react';
-import { collection, getDocs, limit, onSnapshot, query, where, type Firestore } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where, type Firestore } from 'firebase/firestore';
+import { useUser } from '@/firebase';
+import { DEFAULT_CATEGORIES, familyCategoryOf, readBudgets, type SpendCategory } from '@/lib/life';
 import { categoriesFor, findCategory, CUSTOM_CATEGORY } from '@/lib/categories';
 import { useToast } from '@/hooks/use-toast';
 import { normalizeLine } from '@/lib/books-summary';
@@ -92,6 +95,9 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
     if (error) toast({ variant: 'destructive', title: error }); else if (note) toast({ title: note });
   }, [inBooks, note, error]); // eslint-disable-line react-hooks/exhaustive-deps
   const [cat, setCat] = React.useState<Record<string, string>>({});
+  // (A purchase on a personal account goes to the owner's Family spending: picked from their own Family categories.)
+  const { user } = useUser(); const [famCats, setFamCats] = React.useState<SpendCategory[]>(DEFAULT_CATEGORIES);
+  const [fam, setFam] = React.useState<Record<string, string>>({});
   const [receipt, setReceipt] = React.useState<Record<string, string>>({}); const [receiptFor, setReceiptFor] = React.useState('');
   const [billOff, setBillOff] = React.useState<Record<string, boolean>>({});
   const [extraFor, setExtraFor] = React.useState<Record<string, { cents: number; short: boolean; tipOk: boolean }>>({});
@@ -165,16 +171,20 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
     return { ok: true };
   });
 
-  const book = (bt: any, asBusiness = false) => run(bt.id, () => {
+  const book = (bt: any, asBusiness = false, spending = false) => run(bt.id, () => {
     const p: any = { action: 'resolve', bankTxnId: bt.id, mode: 'create' };
+    if (!asBusiness && toFamily(bt)) return api({ ...p, familyCategory: famOf(bt), ...(spending ? { spending: true } : {}) });
     const chosen = cat[bt.id]; if (chosen && chosen !== bt.suggestedCategory) p.categoryOverride = chosen;
     if (receipt[bt.id]) p.receiptUrl = receipt[bt.id];
     if (bt.suggestedBillInstanceId && !billOff[bt.id]) p.billInstanceId = bt.suggestedBillInstanceId;
     if (asBusiness) p.contextOverride = 'Business';
     return api(p);
-  }, asBusiness ? `${bt.merchant || bt.name} is booked as the business’s. Lines from it on your personal account still wait for you.` : `${bt.merchant || bt.name} is booked as ${cat[bt.id] || bt.suggestedCategory || 'a line'}. Lines from it will be sorted for you from now on.`);
+  }, asBusiness ? `${bt.merchant || bt.name} is booked as the business’s. Lines from it on your personal account still wait for you.`
+    : toFamily(bt) ? `${bt.merchant || bt.name} is in your Family spending, private to you. Purchases there on your personal account will go to Family from now on.`
+    : `${bt.merchant || bt.name} is booked as ${cat[bt.id] || bt.suggestedCategory || 'a line'}. Lines from it will be sorted for you from now on.`);
   const skip = (bt: any) => run(bt.id, () => api({ action: 'resolve', bankTxnId: bt.id, mode: 'ignore' }), `${bt.merchant || bt.name} is skipped: it isn’t in your books.`);
-  const bookAll = () => run('all', () => api({ action: 'accept-all' }), (d) => `${d.booked} line${d.booked === 1 ? ' is' : 's are'} booked as picked.`);
+  const bookAll = () => run('all', () => api({ action: 'accept-all' }), (d) => [d.booked || !d.family ? `${d.booked} line${d.booked === 1 ? ' is' : 's are'} booked as picked.` : '',
+    d.family ? `${d.family} personal purchase${d.family === 1 ? ' is' : 's are'} in your Family spending, private to you.` : ''].filter(Boolean).join(' '));
 
   // Match to a sale (or a cost): the week before it (and a few days after), with lines of the same amount from the two
   // months before it (two small reads); then, on asking, two weeks back, or six. One payment's sale, tax and tip are one
@@ -219,6 +229,16 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
     if (bt.suggestedCategory && !l.includes(bt.suggestedCategory) && !backOn(bt).includes(bt.suggestedCategory)) l.unshift(bt.suggestedCategory);
     return l;
   };
+  // (A purchase on a personal account, not kept with a bill's payment: to the owner's Family spending.)
+  function toFamily(bt: any) { return bt.context === 'Personal' && bt.direction === 'out' && !(bt.suggestedBillInstanceId && !billOff[bt.id]); }
+  // (Money moved between her own accounts, like a card's payment, isn't spending: the same test as lib/personal-lines.)
+  const moveLike = (bt: any) => String(bt.suggestedTaxBucket || '') === 'transfer' || /^(transfer|loan payment|distribution)$/i.test(String(bt.suggestedCategory || ''));
+  function famOf(bt: any) { const want = fam[bt.id] || familyCategoryOf(bt.suggestedCategory, bt.merchant || bt.name); return famCats.some((c) => c.id === want) ? want : 'other'; }
+  const hasFamily = (inbox || []).some((b) => b.context === 'Personal' && b.direction === 'out');
+  React.useEffect(() => {
+    if (!hasFamily || !user?.uid || !firestore) return;
+    getDoc(doc(firestore, `users/${user.uid}/lifeSettings/budgets`)).then((d) => setFamCats(readBudgets(d.exists() ? d.data() : null).categories)).catch(() => { /* the defaults */ });
+  }, [hasFamily, user?.uid, firestore]);
   function backOn(bt: any) { return bt.direction === 'out' ? [] : categoriesFor('expense').map((c) => c.name).filter((c) => c !== 'Transfer'); }
   const sorted = recent.filter((b) => b.status === 'auto_categorized');
   const matched = recent.filter((b) => MATCHED.includes(String(b.status)));
@@ -285,7 +305,8 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
           const hint = bt.hint || findCategory(chosen)?.hint || '';
           const warn = !!bt.hint;
           const isIn = bt.direction !== 'out';
-          const wait = !!bt.pending;
+          const wait = !!bt.pending; const toFam = toFamily(bt);
+          const mine = !wait && bt.context === 'Personal' && isIn; const move = !wait && toFam && moveLike(bt);
           return (
             <div key={bt.id} className="py-3" style={{ borderTop: `1px solid ${LINE}` }}>
               <div className="flex items-start justify-between gap-3">
@@ -293,7 +314,10 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
                   <p className="truncate text-[15px] font-medium">{bt.merchant || bt.name}</p>
                   <p className="text-[13px]" style={{ color: MUTED }}>{dayWords(String(bt.date || ''))}, {String(bt.context || 'Business').toLowerCase()} account</p>
                   {wait && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Still pending at your bank. It can be sorted once it clears.</p>}
-                  {!wait && hint && <p className="mt-1 text-[13px]" style={{ color: warn ? AMBER : MUTED }}>{hint}</p>}
+                  {!wait && toFam && !move && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Goes to your Family spending, private to you. It stays out of the business’s books.</p>}
+                  {move && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>That looks like money moved between your own accounts, like a card’s payment. It isn’t spending, so skip it. If it was a purchase, pick its Family category and tap It was spending.</p>}
+                  {mine && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>Money back to you, like a refund, is yours, not the business’s. Skip it, or book it as the business’s if a client paid you here.</p>}
+                  {!wait && !toFam && !mine && hint && <p className="mt-1 text-[13px]" style={{ color: warn ? AMBER : MUTED }}>{hint}</p>}
                   {!wait && bt.suggestedMatchTxnId && bt.suggestedMatchLabel && <p className="mt-1 text-[13px]" style={{ color: MUTED }}>The same as {String(bt.suggestedMatchLabel).replace(/ · /g, ', ').replace(/(on )?(\d{4}-\d{2}-\d{2})$/, (_m: string, _on: string, d: string) => `on ${dayWords(d)}`)} in your books?</p>}
                 </div>
                 <span className="shrink-0 text-[15px] font-semibold tabular-nums" style={{ color: isIn ? GREEN : INK }}>{money(bt)}</span>
@@ -321,19 +345,26 @@ export function BankScreen({ tenantId, firestore, actor, inBooks = false }: { te
                 </div>
               )}
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                {!wait && <label className="inline-flex items-center gap-2 text-[14px]" style={{ color: MUTED }}>Category
+                {!wait && toFam && <label className="inline-flex items-center gap-2 text-[14px]" style={{ color: MUTED }}>Family category
+                  <select value={famOf(bt)} onChange={(e) => setFam((m) => ({ ...m, [bt.id]: e.target.value }))} disabled={busy === bt.id}
+                    className={`h-11 max-w-[220px] rounded-xl bg-[#fff] px-3 text-[14px] ${RING}`} style={{ border: `1px solid ${LINE}`, color: INK }}>
+                    {famCats.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                  </select></label>}
+                {!wait && !toFam && !mine && <label className="inline-flex items-center gap-2 text-[14px]" style={{ color: MUTED }}>Category
                   <select value={chosen} onChange={(e) => setCat((m) => ({ ...m, [bt.id]: e.target.value }))} disabled={busy === bt.id}
                     className={`h-11 max-w-[220px] rounded-xl bg-[#fff] px-3 text-[14px] ${RING}`} style={{ border: `1px solid ${LINE}`, color: INK }}>
                     {catsFor(bt).map((c) => <option key={c} value={c}>{c}</option>)}
                     {backOn(bt).length > 0 && <optgroup label="Money back on a cost">{backOn(bt).map((c) => <option key={`b:${c}`} value={c}>{c}</option>)}</optgroup>}
                   </select></label>}
                 <span className="flex-1" />
-                {!wait && <button type="button" onClick={() => book(bt)} disabled={!!busy} className={btn(true)} style={btnStyle(true)}>{busy === bt.id ? 'Saving' : 'Book'}</button>}
+                {!wait && !mine && !move && <button type="button" onClick={() => book(bt)} disabled={!!busy} className={btn(true)} style={btnStyle(true)}>{busy === bt.id ? 'Saving' : toFam ? 'To Family' : 'Book'}</button>}
+                {(mine || move) && <button type="button" onClick={() => skip(bt)} disabled={!!busy} className={btn(true)} style={btnStyle(true)}>{busy === bt.id ? 'Saving' : 'Skip'}</button>}
+                {move && <button type="button" onClick={() => book(bt, false, true)} disabled={!!busy} className={btn()} style={btnStyle()}>It was spending</button>}
                 {!wait && bt.suggestedMatchTxnId && <button type="button" onClick={() => match(bt, [bt.suggestedMatchTxnId])} disabled={!!busy} className={btn()} style={btnStyle()}>It’s the same</button>}
                 {!wait && <button id={`more-${bt.id}`} type="button" onClick={() => openMatch(bt)} disabled={!!busy} aria-expanded={matchFor === bt.id} className={`${btn()} ${phoneMore(bt.id)}`} style={btnStyle()}>{isIn ? 'Match to a sale' : 'Match to a cost'}</button>}
-                {!wait && bt.context === 'Personal' && <button type="button" onClick={() => book(bt, true)} disabled={!!busy} className={`${btn()} ${phoneMore(bt.id)}`} style={btnStyle()}>Book as the business’s</button>}
-                {!wait && <button type="button" onClick={() => setReceiptFor(receiptFor === bt.id ? '' : bt.id)} aria-expanded={receiptFor === bt.id} className={`${btn()} ${phoneMore(bt.id)}`} style={btnStyle()}>{receipt[bt.id] ? 'Receipt added' : 'Add a receipt'}</button>}
-                <button type="button" onClick={() => skip(bt)} disabled={!!busy} className={`${quiet} ${wait ? '' : phoneMore(bt.id)}`} style={{ color: MUTED }}>Skip</button>
+                {!wait && bt.context === 'Personal' && <button type="button" onClick={() => book(bt, true)} disabled={!!busy} className={`${btn()} ${mine ? '' : phoneMore(bt.id)}`} style={btnStyle()}>Book as the business’s</button>}
+                {!wait && !toFam && <button type="button" onClick={() => setReceiptFor(receiptFor === bt.id ? '' : bt.id)} aria-expanded={receiptFor === bt.id} className={`${btn()} ${phoneMore(bt.id)}`} style={btnStyle()}>{receipt[bt.id] ? 'Receipt added' : 'Add a receipt'}</button>}
+                {!mine && !move && <button type="button" onClick={() => skip(bt)} disabled={!!busy} className={`${quiet} ${wait ? '' : phoneMore(bt.id)}`} style={{ color: MUTED }}>Skip</button>}
                 {!wait && !rowMore[bt.id] && <button type="button" onClick={() => { setRowMore((m) => ({ ...m, [bt.id]: true })); requestAnimationFrame(() => document.getElementById(`more-${bt.id}`)?.focus()); }} aria-label={`More for ${bt.merchant || bt.name}`} className={`${btn()} md:hidden`} style={btnStyle()}>More</button>}
               </div>
               {receiptFor === bt.id && (

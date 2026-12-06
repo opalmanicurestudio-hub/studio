@@ -61,7 +61,8 @@ check('a read that failed is said, never Nothing to sort; no bank connected is o
 check('More moves the focus to what it shows', /document\.getElementById\(`more-\$\{bt\.id\}`\)\?\.focus\(\)/.test(bank) && /id=\{`more-\$\{bt\.id\}`\}/.test(bank));
 check('sorted and matched read only once opened', /React\.useEffect\(\(\) => \{\n    if \(!more\) return;\n    loadRecent\(\);/.test(bank) && /aria-controls="bank-more"/.test(bank) && /\{more && <div id="bank-more"/.test(bank));
 check('checking, adding an account and signing in again beside the lines', /inBooks && !none && <div className="-ml-3 flex flex-wrap items-center pb-1">/.test(bank) && /needsLogin/.test(bank));
-check('on a phone: Book (and It’s the same) shown, the rest behind More', /const phoneMore = \(id: string\) => \(rowMore\[id\] \? '' : 'hidden md:inline-flex'\);/.test(bank) && (bank.match(/\$\{phoneMore\(bt\.id\)\}/g) || []).length === 3
+check('on a phone: Book (and It’s the same) shown, the rest behind More (Book as the business’s shown for money in on a personal account, its other way)', /const phoneMore = \(id: string\) => \(rowMore\[id\] \? '' : 'hidden md:inline-flex'\);/.test(bank) && (bank.match(/\$\{phoneMore\(bt\.id\)\}/g) || []).length === 2
+  && /\$\{mine \? '' : phoneMore\(bt\.id\)\}/.test(bank)
   && /aria-label=\{`More for \$\{bt\.merchant \|\| bt\.name\}`\} className=\{`\$\{btn\(\)\} md:hidden`\}/.test(bank));
 check('the house style', ![tabsSrc, bank.replace("replace(/ · /g, ', ')", ''), books].some((s) => /\buppercase\b|font-black|\{\/\*| · /.test(s)) && ![...tabsSrc.matchAll(/>([^<>{}\n]*)</g), ...bank.matchAll(/>([^<>{}\n]*)</g)].some((m) => m[1].includes("'")));
 

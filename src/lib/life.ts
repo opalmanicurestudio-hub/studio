@@ -275,5 +275,17 @@ export function levelOf(spentCents: number, budgetCents: number | null): Categor
   return spentCents >= budgetCents * 0.8 ? 'close' : 'ok';
 }
 
+/** The Family category a books category most likely is ('other' when nothing fits). */
+export function familyCategoryOf(category: unknown, description?: unknown): string {
+  const s = `${String(category || '')} ${String(description || '')}`.toLowerCase();
+  if (/grocer|supermarket/.test(s)) return 'groceries';
+  if (/meal|restaurant|dining|eating out|food|coffee|takeout/.test(s)) return 'eating_out';
+  if (/\bgas\b|fuel|vehicle|auto|car wash|parking/.test(s)) return 'gas';
+  if (/kid|child|school|daycare|sport|soccer|dance|swim|lesson/.test(s)) return 'kids';
+  if (/household|home|cleaning|hardware/.test(s)) return 'household';
+  if (/entertain|fun|movie|hobb|streaming|game/.test(s)) return 'fun';
+  return 'other';
+}
+
 /** The business's own category for a family category, when a cost was really the business's (Books, lib/categories). */
 export const BUSINESS_CATEGORY: Record<string, string> = { eating_out: 'Meals & Entertainment', gas: 'Vehicle', groceries: 'Supplies', household: 'Supplies' };

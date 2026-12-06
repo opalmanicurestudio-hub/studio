@@ -46,6 +46,7 @@ import { coverWithPayday, paydayPlanFor } from '@/lib/payroll-bank';
 import { plaid, vendorKey, syncTenantBankFeed } from '@/lib/plaid-sync';
 import { logAuditAdmin } from '@/lib/audit';
 import { closeOf, datedFor, inClosedMonth, monthName } from '@/lib/books-close';
+import { familyIds, goesToFamily, bankLineToFamily } from '@/lib/personal-lines';
 
 export async function POST(req: NextRequest) {
   try {
@@ -189,6 +190,30 @@ export async function POST(req: NextRequest) {
         // second cost. Money out is never a sale.)
         const finalType: 'income' | 'expense' = bt.direction === 'out' ? 'expense' : 'income';
         const finalCategory = String(body.categoryOverride || category || bt.suggestedCategory || 'Uncategorized').slice(0, 80);
+        // (A purchase on a personal account goes to the owner's Family spending, private to them, never the business's
+        // books: lib/personal-lines. One kept with a bill's payment is that bill's, booked as before.)
+        { const owner = String(biz?.userId || biz?.ownerId || '');
+          const ctxNow = body.contextOverride === 'Business' ? 'Business' : (bt.context || 'Business');
+          if (!body.billInstanceId && goesToFamily(ctxNow, bt.direction === 'out', owner)) {
+            const f = await bankLineToFamily(db, tenantId, owner, bankTxnId, body.familyCategory, nowIso, undefined, { spending: body.spending === true });
+            if (!f.ok) return NextResponse.json(f.pending ? { ok: false, error: PENDING } : { ok: false, error: f.error }, { status: 409 });
+            if (bt.taxPayKey) await dropBankTaxMark(db, tenantId, bankTxnId, bt.taxPayKey, actor);
+            // (Learned the same way: purchases there on the personal account go to Family on their own from now on, under
+            // the Family category picked.)
+            const vk = vendorKey(bt.merchant || bt.name);
+            if (vk) await db.doc(`tenants/${tenantId}/vendorRules/personal:${vk}`).set({
+              merchant: bt.merchant || bt.name, category: finalCategory, taxBucket: bucketOfBooked(finalCategory, 'expense', bt.suggestedTaxBucket), type: 'expense',
+              context: 'Personal', familyCategory: f.category, learnedAt: nowIso,
+            }, { merge: true });
+            // (The business's activity log says only that it happened: what was bought is the owner's.)
+            await logAuditAdmin(db, tenantId, { action: 'bank.family', targetType: 'bankTransaction', targetId: 'personal',
+              summary: 'Sorted a personal bank line to the owner’s private Family spending', actor });
+            return NextResponse.json({ ok: true, family: true, category: f.category, ruleLearned: !!vk });
+          }
+          // (Money in on a personal account is the owner's own (a refund, a friend paying them back): never the business's
+          // books, unless it's booked as the business's, like a client paying them there.)
+          if (ctxNow === 'Personal' && bt.direction !== 'out') return NextResponse.json({ ok: false, error: 'Money in on your personal account isn’t the business’s. Book it as the business’s if a client paid you there, or skip it.' }, { status: 400 });
+        }
         const def = findCategory(finalCategory);
         if (finalType === 'expense' && def?.type === 'income' && def.taxBucket !== 'transfer') return NextResponse.json({ ok: false, error: `Money out can’t be ${def.name}. If you gave money back, pick Refunds.` }, { status: 400 });
         const finalBucket = taxBucket || bucketOfBooked(finalCategory, finalType, body.categoryOverride ? null : bt.suggestedTaxBucket);
@@ -197,7 +222,10 @@ export async function POST(req: NextRequest) {
         // to an unpaid bill and the owner kept the link, booking it ALSO
         // marks the bill instance paid — one tap, no drift.
         const billInstanceId = typeof body.billInstanceId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(body.billInstanceId) ? body.billInstanceId : null;
-        const ctx = body.contextOverride === 'Business' ? 'Business' : (bt.context || 'Business');
+        // (A bill's payment is the business's bill, whichever account it came from. A business cost from a personal
+        // account is the business's, paid personally: owed back to the owner until the business pays them back.)
+        const ctx = body.contextOverride === 'Business' || billInstanceId ? 'Business' : (bt.context || 'Business');
+        const paidPersonally = ctx === 'Business' && (bt.context || 'Business') === 'Personal' && finalType === 'expense';
 
         // (Payroll paid through a payroll company, after payday was recorded: matched to payday's pay, never booked twice;
         // only what's beyond it is booked, as payroll taxes. lib/payroll-bank.)
@@ -222,6 +250,7 @@ export async function POST(req: NextRequest) {
             id: txnRef.id,
             type: finalType,
             context: ctx,
+            ...(paidPersonally ? { paidPersonally: true } : {}),
             taxBucket: finalBucket,
             amount: b.amountCents / 100,
             category: finalCategory,
@@ -288,10 +317,28 @@ export async function POST(req: NextRequest) {
     if (action === 'accept-all') {
       const snap = await db.collection(`tenants/${tenantId}/bankTransactions`).where('status', '==', 'unmatched').get();
       const nowIso = new Date().toISOString();
-      let booked = 0;
+      let booked = 0; let family = 0;
+      // (Purchases on a personal account go to the owner's Family spending, under the closest Family category, as Book does.)
+      const owner = String(biz?.userId || biz?.ownerId || ''); let ids: Set<string> | null = null;
       for (const d of snap.docs) {
         const w: any = d.data() || {};
         if (w.pending) continue;
+        // (Money in on a personal account is the owner's own: it waits for them to skip it, or book it as the business's.)
+        if ((w.context || 'Business') === 'Personal' && w.direction !== 'out' && !w.suggestedBillInstanceId) continue;
+        if (!w.suggestedBillInstanceId && goesToFamily(w.context, w.direction === 'out', owner)) {
+          // (Money moved between their own accounts, or a loan's payment, isn't spending: that one waits for them.)
+          if (bucketOfBooked(String(w.suggestedCategory || 'Uncategorized'), 'expense', w.suggestedTaxBucket) === 'transfer') continue;
+          ids = ids || await familyIds(db, owner);
+          const f = await bankLineToFamily(db, tenantId, owner, d.id, null, nowIso, ids);
+          if (!f.ok) continue;
+          if (w.taxPayKey) await dropBankTaxMark(db, tenantId, d.id, w.taxPayKey, actor);
+          const vk = vendorKey(w.merchant || w.name);
+          if (vk) await db.doc(`tenants/${tenantId}/vendorRules/personal:${vk}`).set({
+            merchant: w.merchant || w.name, category: String(w.suggestedCategory || 'Uncategorized').slice(0, 80), taxBucket: bucketOfBooked(String(w.suggestedCategory || 'Uncategorized'), 'expense', w.suggestedTaxBucket),
+            type: 'expense', context: 'Personal', familyCategory: f.category, learnedAt: nowIso,
+          }, { merge: true });
+          family++; continue;
+        }
         // (Payroll after payday was recorded: matched to payday's pay, as Book does.)
         if (w.direction === 'out' && (w.context || 'Business') === 'Business' && /^payroll( taxes)?$/i.test(String(w.suggestedCategory || '')) && !w.suggestedBillInstanceId) {
           const pc = await coverWithPayday(db, tenantId, biz, { id: d.id, amountCents: Number(w.amountCents) || 0, date: String(w.date), context: 'Business', name: w.merchant || w.name }, nowIso, { write: true });
@@ -312,7 +359,9 @@ export async function POST(req: NextRequest) {
           const bill: any = billRef ? (await tx.get(billRef)).data() : null;
           tx.set(txnRef, {
             id: txnRef.id, type,
-            context: b.context || 'Business', taxBucket: bucket,
+            // (A bill's payment from a personal account is still the business's bill, paid personally.)
+            context: b.suggestedBillInstanceId ? 'Business' : (b.context || 'Business'), taxBucket: bucket,
+            ...(b.suggestedBillInstanceId && (b.context || 'Business') === 'Personal' ? { paidPersonally: true } : {}),
             amount: b.amountCents / 100, category,
             description: b.merchant || b.name, clientOrVendor: b.merchant || b.name,
             ...datedFor(biz, b.date + 'T12:00:00.000Z'), paymentMethod: 'Bank feed', hasReceipt: false,
@@ -345,7 +394,10 @@ export async function POST(req: NextRequest) {
           actor,
         });
       }
-      return NextResponse.json({ ok: true, booked });
+      // (Only how many: what was bought is the owner's.)
+      if (family > 0) await logAuditAdmin(db, tenantId, { action: 'bank.family', targetType: 'bankTransaction', targetId: 'personal',
+        summary: `Sorted ${family} personal bank ${family === 1 ? 'line' : 'lines'} to the owner’s private Family spending`, actor });
+      return NextResponse.json({ ok: true, booked, family });
     }
 
     // recategorize — a line the app sorted (or one you booked) put under another category: its books line changes (never

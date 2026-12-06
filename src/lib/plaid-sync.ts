@@ -22,6 +22,7 @@ import { runByOf, payDateOf, owedRunsFrom, payrollStateOf } from './payroll-taxe
 import { stateSpec } from './state-payroll';
 import { todayIn } from './pay-periods';
 import { owedItems, type OwedItem } from './payroll-owed';
+import { bankFamilyEntry, familyIds, familySorted, goesToFamily, pickFamily } from './personal-lines';
 
 const PLAID_BASE: Record<string, string> = {
   sandbox: 'https://sandbox.plaid.com',
@@ -167,6 +168,16 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
   // match to something already in the books or a card payout, which are matches, not choices.
   const tenantDoc: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
   const autoSort = automationOn(tenantDoc, 'bank-sort');
+  // A purchase on a personal account, sorted on its own, goes to the owner's Family spending, private to them, and never
+  // stops in the business's books (lib/personal-lines). Their Family categories are read once, the first time one does.
+  const famOwner = String(tenantDoc.userId || tenantDoc.ownerId || ''); let famIds: Set<string> | null = null; let toFamily = 0;
+  const sortToFamily = async (btId: string, b: { amountCents: number; date: string; merchant: string }, want: unknown, category: string, record: any) => {
+    famIds = famIds || await familyIds(db, famOwner);
+    const e = bankFamilyEntry(btId, b, pickFamily(famIds, want, category, b.merchant), nowIso);
+    await db.doc(`users/${famOwner}/lifeSpend/${e.id}`).set(e);
+    Object.assign(record, familySorted(e.id, e.updatedAt), { appliedRule: category });
+    toFamily++;
+  };
   // Payroll run in ClarityFlow (lib/payroll-taxes): a payment to the IRS, or to the state for what recent paydays owe it
   // (a payday, a month or a quarter of them), is a payroll tax deposit, already in the books from payday. It's suggested
   // as one, never as sales tax or a second payroll expense, and never booked by a payee rule on its own.
@@ -693,7 +704,24 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
       // (changing it in the books or the inbox teaches a rule for that vendor). The way the money went decides the
       // side: money back on a cost brings that cost down.
       const sureFits = sugg.sure && (sugg.taxBucket === 'transfer' || sugg.type === (outflow ? 'expense' : 'income') || (!outflow && sugg.type === 'expense'));
-      if (autoSort && !rule && sureFits && !bt.pending && !near && !appCode) {
+      // (On a personal account, the bank being sure isn't enough: what it's sure of is a business cost by its nature, so one
+      // paid personally waits for the owner to say whose it is. Only a bank's own fee there is plainly theirs: to Family.)
+      if (autoSort && !rule && sureFits && !bt.pending && !near && !appCode && (bt.__context || 'Business') === 'Personal') {
+        if (sugg.category === 'Bank Fees' && goesToFamily(bt.__context, outflow, famOwner)) {
+          await sortToFamily(btId, { amountCents: cents, date: String(bt.date), merchant: vendorName }, null, sugg.category, record);
+          autoBooked++;
+        } else { record.status = 'unmatched'; staged++; }
+      } else if (autoSort && rule && !bt.pending && !near && !appCode && outflow && (bt.__context || 'Business') === 'Personal' && String(rule.context || 'Personal') === 'Personal') {
+        // (A payee the owner sorted as personal: to Family, under the Family category they picked. Money moved between
+        // their own accounts, or a loan's payment, isn't spending: it waits for them, as it does with no owner on record.)
+        if (rule.taxBucket !== 'transfer' && goesToFamily('Personal', true, famOwner)) {
+          await sortToFamily(btId, { amountCents: cents, date: String(bt.date), merchant: vendorName }, rule.familyCategory, String(rule.category || ''), record);
+          autoBooked++;
+        } else { record.status = 'unmatched'; staged++; }
+      } else if (rule && !outflow && (bt.__context || 'Business') === 'Personal' && String(rule.context || 'Personal') === 'Personal') {
+        // (Money in on a personal account is the owner's own, never the business's books: it waits for them to skip it.)
+        record.status = 'unmatched'; staged++;
+      } else if (autoSort && !rule && sureFits && !bt.pending && !near && !appCode) {
         const txnRef = db.doc(`tenants/${tenantId}/transactions/bank_${String(btId).replace(/[^A-Za-z0-9_-]/g, '')}`);   // (one id per bank line: a check started again never books it twice)
         await txnRef.set({
           id: txnRef.id, type: outflow ? 'expense' : 'income',
@@ -723,6 +751,8 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
         await txnRef.set({
           id: txnRef.id, type: outflow ? 'expense' : 'income',
           context: rule.context || bt.__context || 'Business', taxBucket: rule.taxBucket || 'operating_cost',
+          // (A payee the owner said was the business's, paid from their personal account: owed back to them.)
+          ...((rule.context || bt.__context || 'Business') === 'Business' && (bt.__context || 'Business') === 'Personal' ? { paidPersonally: true } : {}),
           amount: cents / 100, category: rule.category,
           description: bt.merchant_name || bt.name,
           clientOrVendor: bt.merchant_name || bt.name,
@@ -760,6 +790,9 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
     for (const w of pendingWrites) batch.set(w.ref, w.data);
     await batch.commit();
   }
+  // (The business's activity log says only how many went to Family: what was bought is the owner's.)
+  if (toFamily) await logAuditAdmin(db, tenantId, { action: 'bank.family', targetType: 'bankTransaction', targetId: 'personal',
+    summary: `Sorted ${toFamily} personal bank ${toFamily === 1 ? 'line' : 'lines'} to the owner’s private Family spending`, actor: { type: 'system', name: 'bank-sync' } });
   for (const c of cursors) await c.ref.set({ cursor: c.cursor, lastSyncAt: new Date().toISOString(), needsLogin: false }, { merge: true });
   // (App weeks the bank paid only part of, ten days on: filled in, so the Money page shows them short.)
   if (AP) await AP.settleBankWeeks(db, tenantId, tenantDoc).catch(() => 0);
