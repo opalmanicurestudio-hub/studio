@@ -5,10 +5,14 @@
 //   { tenantId, action: 'standing' }                      today's turns by person, no tickets (the desk's suggestions)
 //   { tenantId, action: 'given', staffId, nextId?, guest?, service?, appointmentId? }   the desk gave a walk-in (kept in the day's activity)
 //   { tenantId, action: 'skip', walkInId, reason }        someone can't take a walk-in they were given
+//   { tenantId, action: 'roll', staffId, here }           roll call: here or out today (front desk, managers)
+//   { tenantId, action: 'close', date } / 'reopen', date, reason   closing a day, reopening it (managers)
+//   { tenantId, action: 'board' }                         the board on the wall (front desk, managers)
+//   { tenantId, action: 'mine' }                          their own turns today and statement (the team)
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
-import { adjustTurns, readTurnDay, readTurnStanding, recordGiven, saveTurnRules, skipTurn } from '@/lib/turns-server';
+import { adjustTurns, closeDay, readMyTurns, readTurnBoard, readTurnDay, readTurnStanding, recordGiven, reopenDay, rollCall, saveTurnRules, skipTurn } from '@/lib/turns-server';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -26,6 +30,11 @@ export async function POST(req: NextRequest) {
     : action === 'standing' ? await readTurnStanding(db, tenantId, v)
     : action === 'given' ? await recordGiven(db, tenantId, b, v)
     : action === 'skip' ? await skipTurn(db, tenantId, b, v)
+    : action === 'roll' ? await rollCall(db, tenantId, b, v)
+    : action === 'close' ? await closeDay(db, tenantId, b.date, v)
+    : action === 'reopen' ? await reopenDay(db, tenantId, b.date, b, v)
+    : action === 'board' ? await readTurnBoard(db, tenantId, v)
+    : action === 'mine' ? await readMyTurns(db, tenantId, v)
     : { ok: false as const, error: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : (/manager|front desk|own team/.test((r as any).error || '') ? 403 : 400) });
 }

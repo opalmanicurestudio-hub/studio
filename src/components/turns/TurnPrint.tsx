@@ -8,7 +8,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { turnWords, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
-export type TurnPrintJob = { kind: 'turn'; row: TurnRow; cell: TurnCell } | { kind: 'day' };
+export type TurnPrintJob = { kind: 'turn'; row: TurnRow; cell: TurnCell } | { kind: 'day' } | { kind: 'person'; row: TurnRow; skips: { at: string; reason: string }[] };
 type Day = { day: string; zone: string; rules: TurnRules; money: boolean; rows: TurnRow[]; activity?: ActivityLine[] };
 
 const usd = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -66,7 +66,7 @@ const PRINT_CSS = `#cf-turn-print{display:none}
   #cf-turn-print .sheet .key{display:inline-block;width:3.5mm;height:3.5mm;border-radius:1mm;vertical-align:-0.6mm;margin-right:1.2mm;border:1px solid #d9d9dc}
 }`;
 /** The page itself, per printout: a slip uses the roll's width; the day lies across the page. */
-const PAGE_CSS = { turn: '@media print{@page{margin:3mm}}', day: '@media print{@page{size:landscape;margin:9mm}}' };
+const PAGE_CSS = { turn: '@media print{@page{margin:3mm}}', person: '@media print{@page{margin:3mm}}', day: '@media print{@page{size:landscape;margin:9mm}}' };
 
 function TurnSlip({ business, row, c, d }: { business: string; row: TurnRow; c: TurnCell; d: Day }) {
   const n = row.cells.findIndex((x) => x.id === c.id) + 1;
@@ -86,6 +86,28 @@ function TurnSlip({ business, row, c, d }: { business: string; row: TurnRow; c: 
       {line('Status', KIND[c.kind])}
       {line(`${row.name.split(' ')[0]}’s turns today`, t2(row.turns))}
       <div className="muted" style={{ marginTop: '2mm', fontSize: '9pt' }}>Printed {new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: d.zone })}</div>
+    </div>);
+}
+
+function Statement({ business, row, skips, d }: { business: string; row: TurnRow; skips: { at: string; reason: string }[]; d: Day }) {
+  const line = (k: string, v: string) => <div className="row"><span>{k}</span><span>{v}</span></div>;
+  const asked = row.cells.filter((c) => c.asked).length;
+  return (
+    <div className="slip">
+      <div style={{ fontWeight: 600 }}>{business}</div>
+      <div className="muted">Daily statement, {inZone(`${d.day}T18:00:00Z`, 'UTC', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</div>
+      <div className="big">{row.name}</div>
+      {row.cells.map((c, i) => line(`${i + 1}. ${timeOf(c.at, d.zone)} ${c.service || 'Visit'}${c.asked ? ', asked for' : c.addOn ? ', add-on' : ''}`,
+        `${d.money ? `${usd(c.ticket)}, ` : ''}${turnWords(c.turns).toLowerCase()}`))}
+      {row.cells.length === 0 && <div className="muted" style={{ padding: '1.2mm 0' }}>No visits</div>}
+      <div style={{ marginTop: '2mm' }} />
+      {line('Turns today', t2(row.turns))}
+      {line('Visits', String(row.cells.filter((c) => !c.addOn).length))}
+      {line('Asked for by name', String(asked))}
+      {d.money && line('Services', usd(row.services))}
+      {skips.length > 0 && line('Skips', skips.map((s) => `${timeOf(s.at, d.zone)} ${s.reason}`).join('; '))}
+      {row.adjustments.length > 0 && line('Changed by hand', row.adjustments.map((a) => `${a.delta > 0 ? '+' : '−'}${t2(Math.abs(a.delta))} (${a.reason})`).join('; '))}
+      <div className="muted" style={{ marginTop: '2mm', fontSize: '9pt' }}>Printed {new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: d.zone })}. Pay comes from payroll.</div>
     </div>);
 }
 
@@ -152,6 +174,7 @@ export function TurnPrint({ job, d, business }: { job: TurnPrintJob | null; d: D
   return createPortal(
     <div id="cf-turn-print" aria-hidden="true">
       <style>{PRINT_CSS + PAGE_CSS[shot.job.kind]}</style>
-      {shot.job.kind === 'turn' ? <TurnSlip business={business} row={shot.job.row} c={shot.job.cell} d={shot.d} /> : <DaySheet business={business} d={shot.d} />}
+      {shot.job.kind === 'turn' ? <TurnSlip business={business} row={shot.job.row} c={shot.job.cell} d={shot.d} />
+        : shot.job.kind === 'person' ? <Statement business={business} row={shot.job.row} skips={shot.job.skips} d={shot.d} /> : <DaySheet business={business} d={shot.d} />}
     </div>, document.body);
 }

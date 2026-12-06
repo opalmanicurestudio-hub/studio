@@ -31,6 +31,14 @@ export const fromQ = (quarters: number) => quarters / 4;
 export const turnWords = (t: number) => (t === 0 ? 'No turn' : t === 1 ? '1 turn' : `${t.toLocaleString('en-US', { maximumFractionDigits: 2 })} turns`);
 
 /** The business's turn rules, checked: what it saved (tenant.turns), or the usual ones. */
+/** The rules a day went by: each save is kept from the day it was made (tenant.turns.history), so a past day is read
+ *  with the rules it had, not today's. */
+export function rulesOn(raw: any, day: string): TurnRules {
+  const hist: { from: string; rules: any }[] = Array.isArray(raw?.history) ? raw.history.filter((h: any) => h && /^\d{4}-\d{2}-\d{2}$/.test(String(h.from || '')) && h.rules) : [];
+  const then = hist.filter((h) => h.from <= day).sort((a, b) => b.from.localeCompare(a.from))[0];
+  return then ? rulesOf(then.rules) : rulesOf(raw);
+}
+
 export function rulesOf(raw: any): TurnRules {
   const r = raw && typeof raw === 'object' ? raw : {};
   const method: TurnMethod = r.method === 'each' || r.method === 'dollar' ? r.method : 'ticket';
@@ -239,7 +247,8 @@ export function byRank(ranks: TurnRanks | null | undefined, a: string, b: string
 // ── What happened: the day's activity ───────────────────────────────────────────────────────────────────────────────
 /** A decision kept with the day (lib/turns-server, server only): a client given to someone at the desk (and who was
  *  next if it wasn't them), a skip, a change by hand, the rules changed. */
-export type TurnEvent = { id: string; at: string; type: 'given' | 'skip' | 'adjust' | 'rules'; by: string; byId?: string;
+export type TurnEvent = { id: string; at: string; type: 'given' | 'skip' | 'adjust' | 'rules' | 'roll' | 'close' | 'reopen'; by: string; byId?: string;
+  /** Roll call: here (true) or out today (false). */ here?: boolean;
   staffId?: string; nextId?: string | null; guest?: string; service?: string; reason?: string; delta?: number; summary?: string; appointmentId?: string;
   /** A skip by the person the guest asked for (the guest then goes to whoever's next). */ asked?: boolean };
 export type ActivityKind = 'clock' | 'turn' | 'given' | 'skip' | 'change';
@@ -278,6 +287,9 @@ export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId
     else if (e.type === 'adjust') { const d = Number(e.delta) || 0; out.push({ id: e.id, at: e.at, kind: 'change', staffId: e.staffId,
       text: `${e.by} ${d > 0 ? 'added' : 'took off'} ${Math.abs(d)} ${Math.abs(d) === 1 ? 'turn' : 'turns'} for ${first(e.staffId)}: ${e.reason || ''}`.trim() }); }
     else if (e.type === 'rules') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} changed the turn rules: ${e.summary || ''}`.trim() });
+    else if (e.type === 'roll') out.push({ id: e.id, at: e.at, kind: 'clock', staffId: e.staffId, text: `${e.by} marked ${first(e.staffId)} ${e.here ? 'here' : 'out today'} at roll call` });
+    else if (e.type === 'close') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} closed the day${e.summary ? `: ${e.summary}` : ''}` });
+    else if (e.type === 'reopen') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} reopened the day${e.reason ? `: ${e.reason}` : ''}` });
   }
   return out.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }
@@ -291,4 +303,19 @@ export function cleanAdjustment(x: any, staffIds: string[]): { ok: true; staffId
   const reason = String(x?.reason || '').trim().replace(/\s+/g, ' ').slice(0, 200);
   if (reason.length < 3) return { ok: false, error: 'Say why, so the day’s record shows it.' };
   return { ok: true, staffId, delta: d, reason };
+}
+
+// ── Closing the day ─────────────────────────────────────────────────────────────────────────────────────────────────
+/** What doesn't add up before a day is closed: visits still with a client or booked that never finished. */
+export function closeCheck(rows: TurnRow[]): { open: number; withClient: number; names: string[]; turns: number; people: number } {
+  const open = rows.flatMap((r) => r.cells.filter((c) => c.kind !== 'done').map(() => r.name));
+  return { open: open.length, withClient: rows.reduce((n, r) => n + r.cells.filter((c) => c.kind === 'with').length, 0), names: Array.from(new Set(open)),
+    turns: fromQ(rows.reduce((n, r) => n + q(r.turns), 0)), people: rows.length };
+}
+
+/** One person's day, for their statement: their turns in order, totals, asked for by name, skips and changes by hand. */
+export function statementOf(row: TurnRow, events: TurnEvent[]): { turns: number; visits: number; given: number; asked: number; services: number; askedFor: number; skips: { at: string; reason: string }[]; changes: TurnAdjustment[] } {
+  return { turns: row.turns, visits: row.cells.filter((c) => !c.addOn).length, given: row.cells.filter((c) => !c.asked && !c.addOn).length, asked: row.cells.filter((c) => c.asked).length,
+    services: row.services, askedFor: row.askedFor, skips: events.filter((e) => e.type === 'skip' && e.staffId === row.staffId).map((e) => ({ at: e.at, reason: e.reason || '' })),
+    changes: row.adjustments };
 }

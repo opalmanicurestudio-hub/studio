@@ -8,7 +8,7 @@ import * as React from 'react';
 import { bandWords, turnWords, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
 export type TurnDay = { day: string; today: string; zone: string; rules: TurnRules; money: boolean; canManage: boolean; timeClock: boolean; rows: TurnRow[];
-  next: { staffId: string; turns: number; busy: boolean; why: string }[]; working: string[]; activity?: ActivityLine[] };
+  next: { staffId: string; turns: number; busy: boolean; why: string; name?: string }[]; working: string[]; activity?: ActivityLine[] };
 
 export const TURNS_CSS = `.cf-turns{--blue:#3d5a99;--blue-bg:#eef2fa;--ok-bg:#eaf6ef;--warn-bg:#fff7ed}
 .dark .cf-turns{--blue:#a9bce6;--blue-bg:#1d2740;--ok-bg:#173324;--warn-bg:#3a2a14}`;
@@ -41,7 +41,7 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, c
 }) {
   const shift = (n: number) => { const x = new Date(`${d.day}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); onDay(x.toISOString().slice(0, 10)); };
   const label = new Date(`${d.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
-  const name = (id: string) => d.rows.find((r) => r.staffId === id)?.name || 'Team member';
+  const name = (id: string) => d.rows.find((r) => r.staffId === id)?.name || d.next.find((n) => n.staffId === id)?.name || 'Team member';
   const maxCells = Math.max(4, ...d.rows.map((r) => r.cells.length + 1));
   const btn = 'inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold';
   return (

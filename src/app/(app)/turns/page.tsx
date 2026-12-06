@@ -72,7 +72,7 @@ function RulesForm({ start, busy, onSave }: { start: TurnRules; busy: boolean; o
     </div>);
 }
 
-function RowDetail({ row, canManage, busy, onAdjust }: { row: TurnRow; canManage: boolean; busy: boolean; onAdjust: (delta: number, reason: string) => void }) {
+function RowDetail({ row, canManage, closed, busy, onAdjust, onStatement }: { row: TurnRow; canManage: boolean; closed: boolean; busy: boolean; onAdjust: (delta: number, reason: string) => void; onStatement: () => void }) {
   const [delta, setDelta] = React.useState(0.5); const [reason, setReason] = React.useState('');
   const t = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
   return (
@@ -81,13 +81,57 @@ function RowDetail({ row, canManage, busy, onAdjust }: { row: TurnRow; canManage
       {row.adjustments.length > 0 && <div className="rounded-2xl px-4 py-1" style={{ border: '1px solid var(--line)' }}>
         {row.adjustments.map((a) => <div key={a.id} className="py-2 text-[14px]" style={{ borderTop: '1px solid var(--line)' }}><span className="font-semibold">{a.delta > 0 ? '+' : '−'}{t(Math.abs(a.delta))}</span> by {a.by}: {a.reason}</div>)}
       </div>}
-      {canManage && <div className="flex flex-col gap-2 rounded-2xl p-4" style={soft}>
+      <button type="button" onClick={onStatement} className={btn} style={{ background: 'var(--soft)' }}>Print {row.name.split(' ')[0]}’s statement</button>
+      {canManage && closed && <p className="rounded-2xl px-4 py-3 text-[14px]" style={soft}>This day is closed. Reopen it to change turns.</p>}
+      {canManage && !closed && <div className="flex flex-col gap-2 rounded-2xl p-4" style={soft}>
         <p className="text-[15px] font-semibold">Change their turns</p>
         <div className="flex flex-wrap gap-2">{[-1, -0.5, 0.5, 1].map((v) => <button key={v} type="button" aria-pressed={delta === v} onClick={() => setDelta(v)} className={btn} style={delta === v ? solid : { background: 'var(--card)' }}>{v > 0 ? `Add ${t(v)}` : `Take off ${t(-v)}`}</button>)}</div>
         <label className="flex flex-col gap-1 text-[13px]" style={muted}>Why<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Added a repair at checkout" className={field} style={{ border: '1px solid var(--line)', color: 'var(--ink)', background: 'var(--card)' }} /></label>
         <button type="button" onClick={() => onAdjust(delta, reason)} disabled={busy || reason.trim().length < 3} className={btn} style={solid}>{busy ? 'Saving' : 'Save the change'}</button>
         <p className="text-[12.5px]" style={muted}>Kept on the day’s record with your name and why. The visits themselves don’t change.</p>
       </div>}
+    </div>);
+}
+
+type RollPerson = { id: string; name: string; clockedIn: boolean; working: boolean; roll: { here: boolean; at: string; by: string } | null };
+function RollCall({ team, zone, busy, onMark }: { team: RollPerson[]; zone: string; busy: boolean; onMark: (id: string, here: boolean) => void }) {
+  const tm = (iso: string) => { try { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }); } catch { return ''; } };
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[14px]" style={muted}>Who’s here today, for anyone who doesn’t clock in. Marked here, they’re in line from then, so the order follows who came in first. Clocking in or out still decides for anyone who does.</p>
+      {team.length === 0 && <p className="text-[14px]" style={muted}>Nobody on the team takes walk-ins yet.</p>}
+      {team.map((p) => (
+        <div key={p.id} className="flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3" style={{ border: '1px solid var(--line)' }}>
+          <div className="mr-auto min-w-0"><p className="text-[15px] font-semibold">{p.name}</p>
+            <p className="text-[13px]" style={muted}>{p.clockedIn ? 'Clocked in, the time clock decides' : p.roll ? `${p.roll.here ? 'Here' : 'Out today'}, marked by ${p.roll.by.split(' ')[0]} at ${tm(p.roll.at)}` : p.working ? 'On today’s schedule' : 'Not on today’s schedule'}</p></div>
+          {!p.clockedIn && <div role="radiogroup" aria-label={`${p.name} today`} className="flex gap-1.5">
+            {([[true, 'Here'], [false, 'Out today']] as const).map(([v, l]) => <button key={l} type="button" role="radio" aria-checked={p.roll?.here === v} disabled={busy} onClick={() => onMark(p.id, v)}
+              className="min-h-[44px] rounded-full px-4 text-[14px] font-semibold disabled:opacity-50" style={p.roll?.here === v ? solid : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
+          </div>}
+        </div>))}
+    </div>);
+}
+
+function CloseDay({ d, busy, onClose }: { d: any; busy: boolean; onClose: () => void }) {
+  const c = d.check || { open: 0, withClient: 0, names: [], turns: 0, people: 0 };
+  const t = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[15px]">{t(c.turns)} {c.turns === 1 ? 'turn' : 'turns'} for {c.people} {c.people === 1 ? 'person' : 'people'}.</p>
+      {c.open > 0 ? <p className="rounded-2xl px-4 py-3 text-[14px]" style={{ background: 'var(--warn-bg)', color: 'var(--warn)' }}>{c.open} {c.open === 1 ? 'visit isn’t' : 'visits aren’t'} finished yet ({c.names.join(', ')}). Check them out first if they happened, or close anyway and they stay as they are on the sheet.</p>
+        : <p className="rounded-2xl px-4 py-3 text-[14px]" style={soft}>Every visit is finished.</p>}
+      <p className="text-[13.5px]" style={muted}>Closing keeps the sheet, the rules and the activity as they are now. Changes to visits afterward don’t move it, and turns can’t be changed by hand until a manager reopens it.</p>
+      <button type="button" onClick={onClose} disabled={busy} className={`${btn} min-h-[48px]`} style={solid}>{busy ? 'Closing' : 'Close the day'}</button>
+    </div>);
+}
+
+function Reopen({ busy, onReopen }: { busy: boolean; onReopen: (reason: string) => void }) {
+  const [reason, setReason] = React.useState('');
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[14px]" style={muted}>The sheet is worked out from the visits again, and turns can be changed by hand. Kept on the day’s record with why.</p>
+      <label className="flex flex-col gap-1 text-[13px]" style={muted}>Why<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="A visit was checked out late" className={field} style={{ border: '1px solid var(--line)', color: 'var(--ink)', background: 'var(--card)' }} /></label>
+      <button type="button" onClick={() => onReopen(reason)} disabled={busy || reason.trim().length < 3} className={btn} style={solid}>{busy ? 'Reopening' : 'Reopen the day'}</button>
     </div>);
 }
 
@@ -100,6 +144,7 @@ export default function TurnsPage() {
   const [cell, setCell] = React.useState<{ row: TurnRow; c: TurnCell } | null>(null); const [row, setRow] = React.useState<TurnRow | null>(null);
   const [printJob, setPrintJob] = React.useState<TurnPrintJob | null>(null);
   const [rules, setRules] = React.useState(false); const [busy, setBusy] = React.useState(false);
+  const [sheet, setSheet] = React.useState<'' | 'roll' | 'close' | 'reopen'>('');
   const call = React.useCallback(async (body: any) => {
     const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
     return fetch('/api/turns', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, ...body }) })
@@ -119,6 +164,19 @@ export default function TurnsPage() {
   const adjust = async (delta: number, reason: string) => { if (!row || !d) return; setBusy(true); const x = await call({ action: 'adjust', date: d.day, staffId: row.staffId, delta, reason }); setBusy(false);
     if (!x?.ok) { toast({ variant: 'destructive', title: x?.error || 'That didn’t save. Try again.' }); return; }
     toast({ title: 'Turns changed', description: 'Kept on the day’s record with why.' }); setRow(null); await load(); };
+  const act = async (body: any, done: string) => { setBusy(true); const x = await call(body); setBusy(false);
+    if (!x?.ok) { toast({ variant: 'destructive', title: x?.error || 'That didn’t save. Try again.' }); return false; }
+    toast({ title: done }); await load(); return true; };
+  const dd: any = d;
+  const deskTools = d && d.rules.on && (
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      {dd.closed ? <span className="mr-auto min-w-0 text-[14px]">Closed by {String(dd.closed.by).split(' ')[0]} at {new Date(dd.closed.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: d.zone })}. The sheet is kept as it was{d.day === d.today ? '. The line keeps going, and visits after that show once it’s reopened.' : '.'}</span>
+        : <span className="mr-auto" />}
+      {d.day === d.today && <button type="button" onClick={() => setSheet('roll')} className={btn} style={{ background: 'var(--soft)' }}>Roll call</button>}
+      {d.day === d.today && <a href="/turns/board" target="_blank" rel="noreferrer" className={btn} style={{ background: 'var(--soft)', color: 'var(--ink)' }}>Wall board</a>}
+      {canManage && !dd.closed && d.day <= d.today && <button type="button" onClick={() => setSheet('close')} className={btn} style={{ background: 'var(--soft)' }}>Close the day</button>}
+      {canManage && dd.closed && <button type="button" onClick={() => setSheet('reopen')} className={btn} style={{ background: 'var(--soft)' }}>Reopen</button>}
+    </div>);
   return (
     <div className="cf-settings cf-turns min-h-full w-full" style={{ background: 'var(--paper)' }}>
       <SettingsStyle /><style>{TURNS_CSS}</style>
@@ -129,12 +187,17 @@ export default function TurnsPage() {
           <span className="min-w-0 flex-1 text-[14px]">Turns are off. Turn them on to keep the day’s sheet from every visit, and to send each client who didn’t ask for anyone to whoever’s next: booked online, walking in or at the desk.</span>
           {canManage && <button type="button" onClick={() => setRules(true)} className={btn} style={solid}>Set up turns</button>}
         </div>}
+        {deskTools}
         {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} onPrint={() => setPrintJob({ kind: 'day' })} />}
         {d && <div className="mt-4"><ActivityList d={d} /></div>}
       </div>
       {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} onPrint={() => setPrintJob({ kind: 'turn', row: cell.row, cell: cell.c })} /></Sheet>}
-      {row && d && <Sheet label={row.name} onClose={() => setRow(null)}><RowDetail row={row} canManage={canManage && d.day <= d.today} busy={busy} onAdjust={(dl, rs) => void adjust(dl, rs)} /></Sheet>}
+      {row && d && <Sheet label={row.name} onClose={() => setRow(null)}><RowDetail row={row} canManage={canManage && d.day <= d.today} closed={!!dd.closed} busy={busy} onAdjust={(dl, rs) => void adjust(dl, rs)}
+        onStatement={() => setPrintJob({ kind: 'person', row, skips: (dd.skips || []).filter((s: any) => s.staffId === row.staffId) })} /></Sheet>}
       <TurnPrint job={printJob} d={d} business={String(selectedTenant?.name || selectedTenant?.businessName || 'Turns')} />
+      {sheet === 'roll' && d && <Sheet label="Roll call" onClose={() => setSheet('')}><RollCall team={dd.rollTeam || []} zone={d.zone} busy={busy} onMark={(id, here) => void act({ action: 'roll', staffId: id, here }, here ? 'Marked here' : 'Marked out today')} /></Sheet>}
+      {sheet === 'close' && d && <Sheet label="Close the day" onClose={() => setSheet('')}><CloseDay d={dd} busy={busy} onClose={() => void act({ action: 'close', date: d.day }, 'The day is closed').then((ok) => ok && setSheet(''))} /></Sheet>}
+      {sheet === 'reopen' && d && <Sheet label="Reopen the day" onClose={() => setSheet('')}><Reopen busy={busy} onReopen={(reason) => void act({ action: 'reopen', date: d.day, reason }, 'The day is open again').then((ok) => ok && setSheet(''))} /></Sheet>}
       {rules && d && <Sheet label="Turn rules" onClose={() => setRules(false)}><RulesForm start={d.rules.on ? d.rules : { ...(d.rules || DEFAULT_TURN_RULES), on: true }} busy={busy} onSave={(r) => void saveRules(r)} /></Sheet>}
     </div>);
 }

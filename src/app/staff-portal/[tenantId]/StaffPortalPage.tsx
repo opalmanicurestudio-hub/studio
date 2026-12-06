@@ -2107,6 +2107,13 @@ function WalkInLeaderboard({
   const [actionSheet, setActionSheet] = useState<{ walkIn: any; type: 'cancel' | 'noshow' | 'skip' } | null>(null);
   // Turns (lib/turns): with them on, passing on a guest is a skip with a reason, kept in the day's activity.
   const [skipFor, setSkipFor] = useState<any>(null); const [skipOther, setSkipOther] = useState('');
+  // Their own turns today (api/turns 'mine'): how many, place in line, asked for by name; nobody else's.
+  const [mine, setMine] = useState<any>(null);
+  useEffect(() => {
+    if (!turnsOn || !tenantId) { setMine(null); return; } let live = true;
+    const load = async () => { if (document.visibilityState === 'hidden') return; const r = await turnsPost(tenantId, { action: 'mine' }); if (live) setMine(r?.ok && r.on ? r : null); };
+    void load(); const t = window.setInterval(load, 60000); return () => { live = false; window.clearInterval(t); };
+  }, [turnsOn, tenantId]);
   const [cancelReason, setCancelReason] = useState('');
   const [customReason, setCustomReason] = useState('');
   const today = bizNow();
@@ -2298,8 +2305,14 @@ function WalkInLeaderboard({
       </button>
     </div>);
 
+  const myTurns = mine?.row ? (
+    <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[18px] border border-[#ececee] px-4 py-3">
+      <span className="text-[15px] font-semibold">Your turns today: {Number(mine.row.turns).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>
+      <span className="text-[13px] text-muted-foreground">{mine.statement?.visits || 0} {mine.statement?.visits === 1 ? 'client' : 'clients'}{mine.statement?.asked ? `, ${mine.statement.asked} asked for you by name` : ''}{mine.place ? `, number ${mine.place} in line` : ''}</span>
+    </div>) : null;
   return (
     <>
+      {myTurns}
       {skipFor && (
         <div className="fixed inset-0 z-[9999] flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setSkipFor(null)}>
           <div role="dialog" aria-label="Can’t take this guest" className="w-full max-w-md rounded-t-[28px] bg-card p-5 sm:rounded-[28px]" onClick={(e) => e.stopPropagation()}>

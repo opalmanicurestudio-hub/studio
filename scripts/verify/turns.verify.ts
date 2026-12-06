@@ -309,6 +309,75 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/app/(app)/turns/page.tsx')) && /<ActivityList d=\{d\} \/>/.test(src('src/app/(app)/turns/page.tsx'))
     && /className="log"><h2>Activity<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));
 
+  console.log('Roll call, the board, closing the day, statements, rules by day');
+  check('a day goes by the rules it had: each save kept from its day', T.rulesOn({ method: 'each', history: [{ from: '2026-12-01', rules: { method: 'ticket' } }, { from: '2026-12-10', rules: { method: 'dollar' } }] }, '2026-12-05').method === 'ticket'
+    && T.rulesOn({ method: 'each', history: [{ from: '2026-12-01', rules: { method: 'ticket' } }, { from: '2026-12-10', rules: { method: 'dollar' } }] }, '2026-12-12').method === 'dollar' && T.rulesOn({ method: 'each' }, '2026-12-12').method === 'each');
+  const deskV = { staffId: 'fd', name: 'Ana Ruiz', role: 'front_desk', isManager: false, caps: ['bookings.all'] };
+  const rcOut: any = await S.rollCall(db, 't1', { staffId: 'linh', here: false }, deskV, NOW);
+  const rcIn: any = await S.rollCall(db, 't1', { staffId: 'pat', here: true }, deskV, new Date(at(12, 10)));
+  const rcTech: any = await S.rollCall(db, 't1', { staffId: 'pat', here: true }, kimV, NOW);
+  const rcd: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('roll call: marked out today, not in line; marked here, in line from then (even before their hours); only the desk or a manager; kept in the activity and the roll-call list',
+    rcOut.ok && rcIn.ok && !rcTech.ok && !rcd.working.includes('linh') && rcd.working.includes('pat') && rcd.activity.some((l: any) => l.text === 'Ana Ruiz marked Pat here at roll call')
+    && rcd.rollTeam.find((p: any) => p.id === 'linh').roll.here === false && !rcd.rollTeam.some((p: any) => p.id === 'ana'), { working: rcd.working });
+  await S.rollCall(db, 't1', { staffId: 'pat', here: true }, deskV, new Date(at(14)));
+  const patRoll: any = ((await db.doc('tenants/t1/private/turns_2026-12-12').get()).data() || {}).roll?.pat;
+  check('marked here again, they keep the time they were first marked (their place in line)', !!patRoll && patRoll.at === at(12, 10), patRoll);
+  await S.rollCall(db, 't1', { staffId: 'linh', here: true }, deskV, NOW);
+  const board: any = await S.readTurnBoard(db, 't1', deskV, NOW); const boardTech: any = await S.readTurnBoard(db, 't1', kimV, NOW);
+  check('the board on the wall: who’s next and the line, first names, turns and whether they’re free or with a client; no tickets; only the desk or a manager opens it',
+    board.ok && board.on && board.people.length > 0 && board.people.every((p: any) => !/\s/.test(p.name) && typeof p.turns === 'number' && ['free', 'with', 'break'].includes(p.status))
+    && !JSON.stringify(board).match(/ticket|services|\$/) && !boardTech.ok, board.people);
+  const mineK: any = await S.readMyTurns(db, 't1', kimV, NOW); const mineR: any = await S.readMyTurns(db, 't1', { staffId: 'ren2', name: 'Renter Rae', role: 'staff', isManager: false, caps: [] }, NOW);
+  check('their own day for someone on the team: their row and statement only, never a renter', mineK.ok && mineK.on && mineK.row.staffId === 'kim' && typeof mineK.statement.turns === 'number' && !('rows' in mineK) && !mineR.ok);
+  const st0 = T.statementOf({ staffId: 'kim', name: 'Kim', turns: 2.5, finished: 2.5, going: 0, services: 150, askedFor: 45, lastAt: null, busy: false, adjustments: [], cells: [
+    { id: 'x', staffId: 'kim', at: at(10), kind: 'done', source: 'walk-in', asked: false, ticket: 105, estimated: false, turns: 1.5, service: 'Set', client: '', addOn: false },
+    { id: 'y', staffId: 'kim', at: at(11), kind: 'done', source: 'online', asked: true, ticket: 45, estimated: false, turns: 0, service: 'Fill', client: '', addOn: false }] } as any,
+    [{ id: 'k', at: at(10, 30), type: 'skip', by: 'Kim', staffId: 'kim', reason: 'On a break' }, { id: 'k2', at: at(10, 40), type: 'skip', by: 'Vy', staffId: 'vy', reason: 'x' }]);
+  check('a statement: turns, visits, given and asked for by name, services, their own skips', st0.turns === 2.5 && st0.visits === 2 && st0.given === 1 && st0.asked === 1 && st0.services === 150 && st0.skips.length === 1);
+  const opened: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  const closeTech: any = await S.closeDay(db, 't1', '2026-12-12', deskV, NOW);
+  const closeFuture: any = await S.closeDay(db, 't1', '2026-12-13', owner, NOW);
+  const cl: any = await S.closeDay(db, 't1', '2026-12-12', owner, NOW);
+  await db.doc('tenants/t1/appointments/a6').set({ status: 'cancelled' }, { merge: true });
+  const shut: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  const adjClosed: any = await S.adjustTurns(db, 't1', '2026-12-12', { staffId: 'vy', delta: 0.5, reason: 'Late add' }, owner, NOW);
+  const again2: any = await S.closeDay(db, 't1', '2026-12-12', owner, NOW);
+  check('closing the day: a manager, once it has started; what doesn’t add up is said first; the sheet is kept as it was, so a visit changed later doesn’t move it; no changes by hand until reopened',
+    !closeTech.ok && !closeFuture.ok && cl.ok && typeof cl.check.open === 'number' && shut.closed && shut.closed.by === 'Rae Morgan' && JSON.stringify(shut.rows) === JSON.stringify(opened.rows)
+    && !adjClosed.ok && /closed/.test(adjClosed.error) && !again2.ok && shut.activity.some((l: any) => /^Rae Morgan closed the day: /.test(l.text)) && opened.check && shut.check === null, { cl, closed: shut.closed });
+  const dayAfter: any = (await db.doc('tenants/t1/private/turns_2026-12-12').get()).data() || {}; const keptSnap: any = await db.doc('tenants/t1/private/turns_2026-12-12_closed').get();
+  const tSkip: any = (await db.doc('tenants/t1').get()).data(); await db.doc('tenants/t1').set({ turns: { ...tSkip.turns, skip: 1 } }, { merge: true });
+  await db.doc('tenants/t1/walkIns/wk9').set({ status: 'notified', staffId: 'kim', assignedStaffId: 'kim', clientName: 'Rosa Lee', checkInTime: at(13) });
+  const adjN = (dayAfter.adjustments || []).length;
+  const skClosed: any = await S.skipTurn(db, 't1', { walkInId: 'wk9', reason: 'On a break' }, kimV, new Date(NOW.getTime() + 60000));
+  const dayAfter2: any = (await db.doc('tenants/t1/private/turns_2026-12-12').get()).data() || {};
+  await db.doc('tenants/t1').set({ turns: { ...tSkip.turns, skip: tSkip.turns?.skip ?? 0 } }, { merge: true });
+  const rcClosed: any = await S.rollCall(db, 't1', { staffId: 'linh', here: false }, deskV, NOW);
+  const shut2: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('a statement printed for a closed day lists only the skips made before it closed', dayAfter2.events.some((e: any) => e.type === 'skip' && e.at > shut2.closed.at) && !shut2.skips.some((k: any) => k.reason === 'On a break' && k.staffId === 'kim' && k.at > shut2.closed.at), shut2.skips);
+  check('closed today, the line goes on: who’s next and roll call stay live; a skip is kept but changes nobody’s turns; the sheet as it was is kept in its own document',
+    shut.next.length > 0 && shut.next.every((n: any) => typeof n.name === 'string' && n.name.length > 0) && shut.rollTeam.length > 0 && skClosed.ok && skClosed.counted === 0 && (dayAfter2.adjustments || []).length === adjN
+    && dayAfter2.events.some((e: any) => e.type === 'skip' && e.staffId === 'kim' && e.delta === 0 && e.reason === 'On a break') && rcClosed.ok
+    && !('rows' in dayAfter.closed) && dayAfter.closed.by === 'Rae Morgan' && keptSnap.exists && Array.isArray(keptSnap.data().rows), { next: shut.next.length, roll: shut.rollTeam.length, skClosed });
+  const reNo: any = await S.reopenDay(db, 't1', '2026-12-12', { reason: '' }, owner, NOW);
+  const re: any = await S.reopenDay(db, 't1', '2026-12-12', { reason: 'A visit was cancelled after closing' }, owner, NOW);
+  const live2: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  const keptGone: any = await db.doc('tenants/t1/private/turns_2026-12-12_closed').get();
+  check('reopening: a manager with why; the sheet is worked out from the visits again', !keptGone.exists && !reNo.ok && re.ok && !live2.closed && JSON.stringify(live2.rows) !== JSON.stringify(opened.rows)
+    && live2.activity.some((l: any) => l.text === 'Rae Morgan reopened the day: A visit was cancelled after closing'));
+  await db.doc('tenants/t1/appointments/a6').set({ status: 'completed' }, { merge: true });
+  await db.doc('tenants/t1').set({ turns: { ...R, on: true, method: 'ticket', history: [] } }, { merge: true });
+  const sv1: any = await S.saveTurnRules(db, 't1', { method: 'each' }, owner);
+  const tnow: any = (await db.doc('tenants/t1').get()).data();
+  check('saving the rules keeps the earlier ones for the days before', sv1.ok && Array.isArray(tnow.turns.history) && tnow.turns.history.length >= 2 && T.rulesOn(tnow.turns, '2001-01-01').method === 'ticket' && T.rulesOn(tnow.turns, '2099-01-01').method === 'each', tnow.turns.history);
+  await db.doc('tenants/t1').set({ turns: { ...R, on: true, method: 'ticket', history: [] } }, { merge: true });
+  const pg = src('src/app/(app)/turns/page.tsx'); const bd = src('src/app/(app)/turns/board/page.tsx');
+  check('screens: roll call, close and reopen the day, a statement for each person, the wall board in English and Vietnamese, and their own turns on the staff board',
+    /Roll call/.test(pg) && /Close the day/.test(pg) && /Reopen the day/.test(pg) && /setPrintJob\(\{ kind: 'person', row/.test(pg) && /href="\/turns\/board"/.test(pg)
+    && /vi: \{ title: 'Lượt', next: 'Đến lượt'/.test(bd) && /action: 'board'/.test(bd) && /window\.localStorage\.setItem\(LANG_KEY, l\)/.test(bd) && !/\buppercase\b|font-black| · /.test(bd)
+    && /Your turns today:/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx')) && /function Statement\(/.test(src('src/components/turns/TurnPrint.tsx')));
+
   console.log('Screens');
   const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
   check('Turns go with Front desk and walk-ins, for a business that takes bookings: opened from the desk’s Tools and found by the search', /kiosk: \{ label: 'Front desk & walk-ins', pages: \['\/walk-in', '\/lobby', '\/turns'\]/.test(src('src/lib/modules.ts'))
