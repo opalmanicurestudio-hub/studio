@@ -302,9 +302,14 @@ export function HouseholdEditor({ bills, tenantId, onDone, toast }: { bills: Lif
                 {OFTEN.map((o) => <Chip key={o.value} on={r.cadence === o.value} onClick={() => set(i, { cadence: o.value, dueDay: (o.value === 'weekly' || o.value === 'bi-weekly') === weekly ? r.dueDay : 1 })}>{o.label}</Chip>)}
                 {!OFTEN.some((o) => o.value === r.cadence) && <Chip on onClick={() => {}}>Every day</Chip>}
               </div>
-              {r.cadence !== 'daily' && <label className="flex items-center justify-between gap-3 text-[14.5px]"><span className="text-[var(--muted,#6d7075)]">Due on</span>
+              {r.cadence !== 'daily' && weekly && <div className="space-y-1.5"><span className="block text-[14.5px] text-[var(--muted,#6d7075)]">Due on</span>
+                <div role="radiogroup" aria-label="Due on" className="flex gap-1">
+                  {WEEKDAYS.map((d, k) => <button key={d} type="button" role="radio" aria-checked={r.dueDay === k} aria-label={d} onClick={() => set(i, { dueDay: k })}
+                    className={cn('inline-flex h-11 w-11 items-center justify-center rounded-full text-[14px] font-semibold', r.dueDay === k ? 'bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]')}>{d[0]}</button>)}
+                </div></div>}
+              {r.cadence !== 'daily' && !weekly && <label className="flex items-center justify-between gap-3 text-[14.5px]"><span className="text-[var(--muted,#6d7075)]">Due on</span>
                 <select value={r.dueDay} onChange={(e) => set(i, { dueDay: Number(e.target.value) })} className={cn(fieldCls, 'w-auto min-w-[150px]')}>
-                  {weekly ? WEEKDAYS.map((d, k) => <option key={d} value={k}>{d}</option>) : Array.from({ length: 31 }, (_, k) => k + 1).map((d) => <option key={d} value={d}>The {nth(d)}</option>)}
+                  {Array.from({ length: 31 }, (_, k) => k + 1).map((d) => <option key={d} value={d}>The {nth(d)}</option>)}
                 </select></label>}
             </div>
           </Card>

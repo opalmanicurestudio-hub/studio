@@ -11,7 +11,7 @@ const ui = page.slice(page.indexOf('  return ('));
 check('one number first: the hourly floor, and what it does', /Your hourly floor/.test(page) && /Services are costed at this rate for the time they take\./.test(page));
 check('the four lines it comes from: home (the owner’s alone), the business, the hours open, and the sum',
   /\{isAccountOwner && \(\n\s+<div[^\n]*\n\s+<span className="min-w-0"><span className="block text-\[15px\] font-semibold">Home needs \{usd\(homeMonthly\)\} a month/.test(page)
-  && /The business costs \{usd\(/.test(page) && /hours open a month/.test(page) && /÷ \$\{Math\.round\(totalHours\)\} hours = \$\{usd\(live, true\)\}/.test(page)
+  && /The business costs \{usd\(/.test(page) && /hours open a month/.test(page) && /÷ \$\{Math\.round\(hours\)\} hours = \$\{usd\(live, true\)\}/.test(page)
   && /When home or the business changes, the floor moves with it/.test(page));
 check('home is changed in Family, never listed here; hours in Settings', /href="\/planner\?family=spending"/.test(page) && /href="\/settings\?tab=hours"/.test(page) && !/<BillEditor|lifestyleProfiles\/\$\{/.test(page));
 check('someone else on the team sees the floor as it stands, never how home makes it', /const shown = isAccountOwner \? live : saved;/.test(page) && /only the owner sees how it’s made/.test(page)

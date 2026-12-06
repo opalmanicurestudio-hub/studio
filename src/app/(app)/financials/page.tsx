@@ -18,9 +18,9 @@ import { getAuth } from 'firebase/auth';
 import { nanoid } from 'nanoid';
 import { useTenant } from '@/context/TenantContext';
 import { useInventory } from '@/context/InventoryContext';
-import { rateAddOns } from '@/lib/product-cost';
+import { rateAddOns, stationMinutes } from '@/lib/product-cost';
 import { monthlyEquivalent, normalizeCadence, type BillCadence } from '@/lib/bills-recurrence';
-import { billableHours, floorOf, monthlyTotal } from '@/lib/hourly-floor';
+import { billableHours, BOOKED_WEEKS, floorOf, monthlyTotal, taxesMonthly } from '@/lib/hourly-floor';
 
 const BUSINESS_TEMPLATE = [
   { name: 'Rent & Facility', bills: [{ title: 'Rent', amount: 0, dueDay: 1 }, { title: 'Business Insurance', amount: 0, dueDay: 20 }, { title: 'Parking / Building Fees', amount: 0, dueDay: 1 }] },
@@ -73,20 +73,47 @@ export default function FinancialFoundationPage() {
   const schedule = useMemo(() => (scheduleData || [])[0] || null, [scheduleData]);
 
   // Running-cost items used and equipment wear: what they'd add, for the owner to count or not.
-  const { inventory } = useInventory();
+  const { inventory, services } = useInventory();
   const since = useMemo(() => new Date(Date.now() - 30 * 86400000).toISOString(), []);
   const usedQ = useMemoFirebase(() => (firestore && tenantId && isAccountOwner ? query(collection(firestore, 'tenants', tenantId, 'stockCorrections'), where('date', '>=', since)) : null), [firestore, tenantId, since, isAccountOwner]);
   const { data: recentMoves } = useCollection<any>(usedQ);
   const homeMonthly = isAccountOwner ? monthlyTotal(home) : 0;
   const businessMonthly = monthlyTotal(plan);
   const totalHours = billableHours(schedule);
-  const extra = useMemo(() => rateAddOns(inventory || [], recentMoves || [], totalHours), [inventory, recentMoves, totalHours]);
+  // How full the owner has been: their own calendar's last eight weeks, against the hours open (canvas PL-15).
+  const t: any = selectedTenant;
+  // (Worked out on the server, from the owner's own visits: never every visit in the business streamed to this page.)
+  const [booked, setBooked] = useState<{ share: number; bookedHours: number; openHours: number } | null>(null);
+  const [ownerStaffId, setOwnerStaffId] = useState('');
+  useEffect(() => {
+    if (!isAccountOwner || !tenantId) return; let on = true;
+    (async () => {
+      const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
+      const r = tk ? await fetch('/api/bridge', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk}` }, body: JSON.stringify({ tenantId, action: 'booked' }) }).then((x) => x.json()).catch(() => null) : null;
+      if (on && r?.ok) { setBooked(r.booked || null); setOwnerStaffId(String(r.staffId || '')); }
+    })();
+    return () => { on = false; };
+  }, [isAccountOwner, tenantId, schedule?.week]);
+  const [useBooked, setUseBooked] = useState<boolean>(t?.floorBooked?.on === true);
+  const [taxPct, setTaxPct] = useState<number | null>(Number(t?.floorTaxPct) > 0 ? Number(t.floorTaxPct) : null);
+  const [otherTax, setOtherTax] = useState(''); const [otherOpen, setOtherOpen] = useState(false);
+  useEffect(() => { setUseBooked(t?.floorBooked?.on === true); }, [t?.id, t?.floorBooked?.on]);
+  useEffect(() => { const v = Number(t?.floorTaxPct); setTaxPct(v > 0 ? v : null); setOtherOpen(v > 0 && ![20, 25, 30].includes(v)); setOtherTax(v > 0 && ![20, 25, 30].includes(v) ? String(v) : ''); }, [t?.id, t?.floorTaxPct]);
+  const bookedOn = isAccountOwner && useBooked && !!booked;
+  const hours = bookedOn && booked ? totalHours * booked.share : totalHours;
+  const extra = useMemo(() => rateAddOns(inventory || [], recentMoves || [], hours), [inventory, recentMoves, hours]);
   const [incRunning, setIncRunning] = useState<boolean>((selectedTenant as any)?.rateIncludes?.runningCosts === true);
   const [incWear, setIncWear] = useState<boolean>((selectedTenant as any)?.rateIncludes?.equipmentWear === true);
   // The business loads after the page: take its saved choices when it arrives, or when another business is chosen.
   useEffect(() => { setIncRunning((selectedTenant as any)?.rateIncludes?.runningCosts === true); setIncWear((selectedTenant as any)?.rateIncludes?.equipmentWear === true); }, [selectedTenant?.id, (selectedTenant as any)?.rateIncludes?.runningCosts, (selectedTenant as any)?.rateIncludes?.equipmentWear]);
   const counted = (incRunning ? extra.runningPerMonth : 0) + (incWear ? extra.wearPerMonth : 0);
-  const live = floorOf({ homeMonthly, businessMonthly, hours: totalHours, runningMonthly: incRunning ? extra.runningPerMonth : 0, wearMonthly: incWear ? extra.wearPerMonth : 0 });
+  const taxShare = isAccountOwner && taxPct ? taxPct / 100 : 0;
+  const taxes = taxesMonthly(homeMonthly, taxShare);
+  const parts = { homeMonthly, businessMonthly, taxShare, runningMonthly: incRunning ? extra.runningPerMonth : 0, wearMonthly: incWear ? extra.wearPerMonth : 0 };
+  const live = floorOf({ ...parts, hours });
+  const everyOpen = floorOf({ ...parts, hours: totalHours });
+  // (A tax line kept in business costs as well would count taxes twice.)
+  const taxLine = taxPct ? (plan?.categories || []).flatMap((c: any) => c.bills || []).find((b: any) => Number(b.amount) > 0 && /tax (reserve|savings|set ?aside)|reserve.*tax|set aside.*tax|estimated tax|income tax/i.test(String(b.title || ''))) : null;
   const saved = Number(selectedTenant?.tmhr) || 0;
   const shown = isAccountOwner ? live : saved;
 
@@ -104,7 +131,17 @@ export default function FinancialFoundationPage() {
     toast(r?.ok ? { title: done, description: r.tmhr ? `Your hourly floor is ${usd(Number(r.tmhr), true)}.` : 'Bills are up to date.' } : { variant: 'destructive', title: 'Saved, but Bills didn’t update', description: 'Save again to try once more.' });
   };
   /** The owner's choice of running costs and wear is kept with the amounts it counts, so the floor can follow on its own. */
-  const ownerChoices = () => (isAccountOwner ? { rateIncludes: { runningCosts: incRunning, equipmentWear: incWear }, rateAddOnsMonthly: { running: Math.round(extra.runningPerMonth * 100) / 100, wear: Math.round(extra.wearPerMonth * 100) / 100 } } : {});
+  const ownerChoices = (o: { tax?: number | null; booked?: boolean } = {}) => (isAccountOwner ? { rateIncludes: { runningCosts: incRunning, equipmentWear: incWear },
+    rateAddOnsMonthly: { running: Math.round(extra.runningPerMonth * 100) / 100, wear: Math.round(extra.wearPerMonth * 100) / 100 },
+    floorTaxPct: o.tax !== undefined ? o.tax : taxPct, floorBooked: { on: (o.booked !== undefined ? o.booked : useBooked) && !!ownerStaffId, staffId: ownerStaffId || null } } : {});
+  /** Taxes set aside, or counting the hours booked: chosen, saved, and the floor follows. */
+  const chooseFloor = async (o: { tax?: number | null; booked?: boolean }) => {
+    if (!isAccountOwner || !firestore || !tenantId) return;
+    if (o.tax !== undefined) setTaxPct(o.tax); if (o.booked !== undefined) setUseBooked(o.booked);
+    try { await setDoc(doc(firestore, 'tenants', tenantId), ownerChoices(o), { merge: true }); } catch { toast({ variant: 'destructive', title: 'That didn’t save. Try again.' }); return; }
+    await follow('Saved');
+  };
+  const saveOtherTax = () => { const v = Math.round(Number(otherTax)); if (Number.isFinite(v) && v >= 1 && v <= 60 && v !== taxPct) void chooseFloor({ tax: v }); };
   const savePlan = async (next: any, done: string) => {
     if (!firestore || !tenantId) return false;
     setBusy('plan');
@@ -178,6 +215,10 @@ export default function FinancialFoundationPage() {
   };
 
   const groups = (plan?.categories || []).filter((c: any) => (c.bills || []).length > 0);
+  // Each service's time at the floor: the ones furthest under first.
+  const svcRows = (services || []).filter((x: any) => x?.type !== 'addon' && !x?.archived && Number(x?.price) > 0 && Number(x?.duration) > 0)
+    .map((x: any) => { const minutes = Math.round(stationMinutes(x)); return { id: String(x.id), name: String(x.name || 'A service'), price: Number(x.price), minutes, cost: (minutes / 60) * shown }; })
+    .sort((a: any, b: any) => (a.price - a.cost) - (b.price - b.cost)).slice(0, 6);
   const muted = 'text-muted-foreground';
   return (
     <div className="flex min-h-screen w-full flex-col bg-background text-foreground">
@@ -186,7 +227,7 @@ export default function FinancialFoundationPage() {
         <section className="flex flex-col items-center gap-1 pt-2 text-center" aria-labelledby="floor-title">
           <h1 id="floor-title" className={cn('text-[13px] font-medium', muted)}>Your hourly floor</h1>
           <p className="text-[44px] font-semibold leading-none tracking-[-0.03em] tabular-nums">{usd(shown, true)}</p>
-          <p className={cn('text-[13px]', muted)}>{!(totalHours > 0) ? 'Set your opening hours to work it out.' : 'Services are costed at this rate for the time they take.'}</p>
+          <p className={cn('text-[13px]', muted)}>{!(totalHours > 0) ? 'Set your opening hours to work it out.' : bookedOn ? 'An hour, at the hours you actually book. Services are costed at this rate for the time they take.' : 'Services are costed at this rate for the time they take.'}</p>
           {!isAccountOwner && <p className={cn('max-w-md text-[13px]', muted)}>It includes the owner’s own pay, so only the owner sees how it’s made. A change to a business cost here moves it.</p>}
           {isAccountOwner && totalHours > 0 && Math.abs(Math.round(live * 100) - Math.round(saved * 100)) >= 1 && <div className="mt-2 flex flex-col items-center gap-2">
             <p className={cn('text-[13px]', muted)}>The floor in use is {usd(saved, true)}.</p>
@@ -206,16 +247,55 @@ export default function FinancialFoundationPage() {
             <span className="block text-[15px] font-semibold">The business costs {usd(businessMonthly + (isAccountOwner ? counted : 0))} a month</span>
             <span className={cn('block text-[13px]', muted)}>Rent, supplies and the rest, below{isAccountOwner && counted > 0 ? `, with ${usd(counted)} of running costs and wear` : ''}</span>
           </div>
+          {isAccountOwner && (
+            <div className="space-y-2 border-b border-border py-3">
+              <span className="block text-[15px] font-semibold">{taxPct ? `Taxes set aside, ${taxPct}%: ${usd(taxes)} a month` : 'Taxes aren’t counted yet'}</span>
+              <span className={cn('block text-[13px]', muted)}>{taxPct ? 'A share of what’s left after business costs, so what home needs is what you keep. Your accountant can give you your own number.' : 'Nobody takes tax out of what the business makes for you. Pick a share to set aside, and the floor counts it.'}</span>
+              <div role="radiogroup" aria-label="Taxes to set aside" className="flex flex-wrap gap-2">
+                {[20, 25, 30].map((p) => <button key={p} type="button" role="radio" aria-checked={taxPct === p && !otherOpen} onClick={() => { setOtherOpen(false); void chooseFloor({ tax: p }); }} className={cn(btn, taxPct === p && !otherOpen ? 'bg-foreground text-background' : 'border border-border')}>{p}%</button>)}
+                <button type="button" role="radio" aria-checked={otherOpen} onClick={() => setOtherOpen(true)} className={cn(btn, otherOpen ? 'bg-foreground text-background' : 'border border-border')}>Other</button>
+                <button type="button" role="radio" aria-checked={!taxPct && !otherOpen} onClick={() => { setOtherOpen(false); void chooseFloor({ tax: null }); }} className={cn(btn, !taxPct && !otherOpen ? 'bg-foreground text-background' : 'border border-border')}>Not counted</button>
+              </div>
+              {otherOpen && <label className="flex items-center gap-2 text-[14px]"><span className={muted}>Set aside</span>
+                <input inputMode="numeric" value={otherTax} onChange={(e) => setOtherTax(e.target.value.replace(/\D/g, '').slice(0, 2))} onBlur={saveOtherTax} onKeyDown={(e) => { if (e.key === 'Enter') saveOtherTax(); }} aria-label="Percent to set aside for taxes" className={cn(field, 'w-[76px] text-right')} /><span>%</span></label>}
+              {taxLine && <p className="text-[13px] text-amber-700 dark:text-amber-400">{taxLine.title} in business costs counts taxes a second time. Take it out there, or choose Not counted here.</p>}
+            </div>
+          )}
           <div className="flex items-start justify-between gap-3 border-b border-border py-3">
-            <span className="min-w-0"><span className="block text-[15px] font-semibold">{Math.round(totalHours)} hours open a month</span>
-              <span className={cn('block text-[13px]', muted)}>Your opening hours, less time off</span></span>
+            <span className="min-w-0"><span className="block text-[15px] font-semibold">{bookedOn ? `${Math.round(hours)} hours booked a month` : `${Math.round(totalHours)} hours open a month`}</span>
+              <span className={cn('block text-[13px]', muted)}>{bookedOn && booked ? `About ${Math.round(booked.share * 100)}% of your ${Math.round(totalHours)} open hours, from your own calendar, last ${BOOKED_WEEKS} weeks` : 'Your opening hours, less time off'}</span></span>
             <a href="/settings?tab=hours" className={cn(btn, 'shrink-0 border border-border')}>Change hours</a>
           </div>
+          {isAccountOwner && booked && (
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3 border-b border-border py-3 text-[14px]">
+              <input type="checkbox" className="mt-1 h-5 w-5" checked={useBooked} onChange={(e) => void chooseFloor({ booked: e.target.checked })} />
+              <span className="min-w-0"><span className="block font-semibold">Count only the hours you book</span>
+                <span className={cn('block text-[13px]', muted)}>You were booked about {Math.round(booked.share * 100)}% of your open hours, last {BOOKED_WEEKS} weeks. Spread over those hours, each one has to carry more. It follows your calendar each night.</span></span>
+            </label>
+          )}
           <div className="py-3">
-            <span className="block text-[15px] font-semibold tabular-nums">{isAccountOwner ? `${usd(homeMonthly + businessMonthly + counted)} ÷ ${Math.round(totalHours)} hours = ${usd(live, true)}` : `With the owner’s pay, ${usd(saved, true)} an hour`}</span>
-            <span className={cn('block text-[13px]', muted)}>When home or the business changes, the floor moves with it</span>
+            <span className="block text-[15px] font-semibold tabular-nums">{isAccountOwner ? `${usd(homeMonthly + businessMonthly + counted + taxes)} ÷ ${Math.round(hours)} hours = ${usd(live, true)}` : `With the owner’s pay, ${usd(saved, true)} an hour`}</span>
+            <span className={cn('block text-[13px]', muted)}>When home or the business changes, the floor moves with it{bookedOn ? `. If every open hour were booked, it would be ${usd(everyOpen, true)}.` : ''}</span>
           </div>
         </section>
+
+        {svcRows.length > 0 && shown > 0 && (
+          <section aria-labelledby="svc-title" className="space-y-3">
+            <div className="flex items-end justify-between gap-3">
+              <h2 id="svc-title" className="text-[17px] font-semibold">Your services against the floor</h2>
+              <a href="/services" className={cn('min-h-[44px] content-center text-[14px] font-semibold underline underline-offset-2')}>All services</a>
+            </div>
+            <div className="rounded-3xl border border-border bg-card px-4">
+              {svcRows.map((r) => (
+                <div key={r.id} className="flex min-h-[56px] items-center gap-3 border-b border-border py-2 last:border-b-0">
+                  <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-medium">{r.name}, {usd(r.price, r.price % 1 !== 0)}</span>
+                    <span className={cn('block text-[13px]', muted)}>{r.minutes} minutes, your time costs {usd(r.cost, true)}</span></span>
+                  <span className={cn('shrink-0 text-[13px] font-semibold', r.price >= r.cost ? 'text-[#1f7a4d] dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}>{r.price >= r.cost ? 'Covers it' : `Under by ${usd(r.cost - r.price, true)}`}</span>
+                </div>))}
+            </div>
+            <p className={cn('text-[13px]', muted)}>Time only, at the floor. The Services page counts products as well.</p>
+          </section>
+        )}
 
         <section aria-labelledby="costs-title" className="space-y-3">
           <div className="flex items-end justify-between gap-3">
@@ -315,9 +395,16 @@ export default function FinancialFoundationPage() {
                     className={cn(btn, draft.cadence === o.value ? 'bg-foreground text-background' : 'border border-border')}>{o.label}</button>)}
                   {draft.cadence === 'daily' && <span className={cn(btn, 'bg-foreground text-background')}>Every day</span>}
                 </div></div>
-              {draft.cadence !== 'daily' && <label className="block space-y-1.5"><span className={cn('text-[13px] font-medium', muted)}>Due on</span>
+              {draft.cadence !== 'daily' && isWeekly(draft.cadence) && <div className="space-y-1.5"><span className={cn('block text-[13px] font-medium', muted)}>Due on</span>
+                <div role="radiogroup" aria-label="Due on" className="flex gap-1">
+                  {WEEKDAYS.map((d, k) => <button key={d} type="button" role="radio" aria-checked={draft.dueDay === k} aria-label={d} onClick={() => setDraft({ ...draft, dueDay: k })}
+                    className={cn('inline-flex h-11 w-11 items-center justify-center rounded-full text-[14px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground', draft.dueDay === k ? 'bg-foreground text-background' : 'border border-border')}>{d[0]}</button>)}
+                </div>
+                {Number(draft.amount) > 0 && <p className={cn('text-[13px]', muted)}>Counts as {usd(monthlyEquivalent({ amount: Number(draft.amount), cadence: draft.cadence }))} a month: {draft.cadence === 'weekly' ? '52' : '26'} {WEEKDAYS[draft.dueDay]}s ÷ 12.{draft.cadence === 'weekly' ? ' Four months a year have five.' : ''}</p>}
+              </div>}
+              {draft.cadence !== 'daily' && !isWeekly(draft.cadence) && <label className="block space-y-1.5"><span className={cn('text-[13px] font-medium', muted)}>Due on</span>
                 <select value={draft.dueDay} onChange={(e) => setDraft({ ...draft, dueDay: Number(e.target.value) })} className={field}>
-                  {isWeekly(draft.cadence) ? WEEKDAYS.map((d, k) => <option key={d} value={k}>{d}</option>) : Array.from({ length: 31 }, (_, k) => k + 1).map((d) => <option key={d} value={d}>The {nth(d)}</option>)}
+                  {Array.from({ length: 31 }, (_, k) => k + 1).map((d) => <option key={d} value={d}>The {nth(d)}</option>)}
                 </select></label>}
               <label className="block space-y-1.5"><span className={cn('text-[13px] font-medium', muted)}>Group</span>
                 <select value={draft.cat} onChange={(e) => setDraft({ ...draft, cat: e.target.value })} className={field}>
@@ -328,7 +415,7 @@ export default function FinancialFoundationPage() {
               <label className="block space-y-1.5"><span className={cn('text-[13px] font-medium', muted)}>Late fee, if it’s paid late</span>
                 <span className="relative block"><span className={cn('pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[15px]', muted)}>$</span>
                   <input inputMode="decimal" value={draft.lateFee} onChange={(e) => setDraft({ ...draft, lateFee: e.target.value.replace(/[^\d.]/g, '').slice(0, 9) })} placeholder="Optional" className={cn(field, 'pl-7')} /></span></label>
-              {Number(draft.amount) > 0 && draft.cadence !== 'monthly' && <p className={cn('text-[13px]', muted)}>About {usd(monthlyEquivalent({ amount: Number(draft.amount), cadence: draft.cadence }))} a month, which is what the floor counts.</p>}
+              {Number(draft.amount) > 0 && draft.cadence !== 'monthly' && !isWeekly(draft.cadence) && <p className={cn('text-[13px]', muted)}>About {usd(monthlyEquivalent({ amount: Number(draft.amount), cadence: draft.cadence }))} a month, which is what the floor counts.</p>}
               {draftBad && draft.title && <p className="text-[13px] text-amber-700 dark:text-amber-400">{draftBad}</p>}
               {draft.id && <button type="button" onClick={() => void removeItem()} disabled={busy === 'plan'} className={cn(btn, 'gap-1.5 text-destructive')}><Trash2 className="h-4 w-4" aria-hidden="true" />Take it out</button>}
             </div>
