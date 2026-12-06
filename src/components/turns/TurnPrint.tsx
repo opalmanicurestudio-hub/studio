@@ -6,10 +6,10 @@
 // so a browser that prints after print() returns still has it.
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { turnWords, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
+import { turnWords, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
 export type TurnPrintJob = { kind: 'turn'; row: TurnRow; cell: TurnCell } | { kind: 'day' };
-type Day = { day: string; zone: string; rules: TurnRules; money: boolean; rows: TurnRow[] };
+type Day = { day: string; zone: string; rules: TurnRules; money: boolean; rows: TurnRow[]; activity?: ActivityLine[] };
 
 const usd = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const t2 = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -60,6 +60,9 @@ const PRINT_CSS = `#cf-turn-print{display:none}
   #cf-turn-print .sheet .n{text-align:right;white-space:nowrap}
   #cf-turn-print .sheet .n b{display:block;font-size:13pt;font-weight:600}
   #cf-turn-print .sheet .foot{display:flex;flex-wrap:wrap;align-items:center;gap:4mm;margin-top:3mm;color:#6d7075}
+  #cf-turn-print .sheet .log{break-before:page;padding-top:2mm}
+  #cf-turn-print .sheet .log h2{font-size:14pt;font-weight:600;margin:0 0 2mm}
+  #cf-turn-print .sheet .log li{display:grid;grid-template-columns:20mm 1fr;gap:3mm;padding:1.4mm 0;border-top:1px solid #ececee;break-inside:avoid}
   #cf-turn-print .sheet .key{display:inline-block;width:3.5mm;height:3.5mm;border-radius:1mm;vertical-align:-0.6mm;margin-right:1.2mm;border:1px solid #d9d9dc}
 }`;
 /** The page itself, per printout: a slip uses the roll's width; the day lies across the page. */
@@ -128,6 +131,8 @@ function DaySheet({ business, d }: { business: string; d: Day }) {
         <span><i className="key" style={{ background: '#fff', border: '1.5px solid #16171a' }} />Asked for by name</span>
         <span style={{ marginLeft: 'auto' }}>Printed {new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: d.zone })}</span>
       </div>
+      {(d.activity || []).length > 0 && <div className="log"><h2>Activity</h2><div className="muted" style={{ marginBottom: '2mm' }}>{dayWords(d.day)}, oldest first.</div>
+        <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>{[...(d.activity || [])].reverse().map((l) => <li key={l.id}><span className="muted">{timeOf(l.at, d.zone)}</span><span>{l.text}</span></li>)}</ol></div>}
     </div>);
 }
 

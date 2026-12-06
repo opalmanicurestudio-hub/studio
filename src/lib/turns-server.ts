@@ -12,7 +12,7 @@ import { moduleEnabled } from '@/lib/modules';
 import { onTeam } from '@/lib/team-member';
 import { punchState } from '@/lib/punch';
 import { findShift, hasApprovedDayOff, overnightTail, parseClock, resolveDayHours, rosterPublished } from '@/lib/availability';
-import { cellsOf, cleanAdjustment, cleanBands, nextUp, ranksOf, rulesOf, sheetOf, standingOf, type TurnAdjustment, type TurnCell, type TurnRules, type TurnStanding } from '@/lib/turns';
+import { activityOf, cellsOf, cleanAdjustment, cleanBands, nextUp, ranksOf, rulesOf, rulesWords, sheetOf, standingOf, SKIP_REASONS, type TurnAdjustment, type TurnCell, type TurnEvent, type TurnRules, type TurnStanding } from '@/lib/turns';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
 export type TurnViewer = { staffId: string; name: string; role: string; isManager: boolean; caps?: string[] };
@@ -20,6 +20,20 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const KEYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const OFF = 'Turns are part of Front desk & walk-ins, which is off for this business.';
 const dayDoc = (db: any, tenantId: string, day: string) => db.doc(`tenants/${tenantId}/private/turns_${day}`);
+const EVENTS = 1000;
+/** A decision kept with the day, server only (tenants/{t}/private/turns_{day}.events), newest kept when it's full. */
+async function keepEvent(db: any, tenantId: string, day: string, e: Omit<TurnEvent, 'id' | 'at'> & { at?: string }) {
+  const ref = dayDoc(db, tenantId, day); const ev: TurnEvent = { ...e, id: db.collection('_').doc().id, at: e.at || new Date().toISOString() } as TurnEvent;
+  await db.runTransaction(async (tx: any) => { const snap = await tx.get(ref); const evs = Array.isArray(snap.data()?.events) ? snap.data().events : [];
+    tx.set(ref, { day, events: [...evs, ev].slice(-EVENTS), updatedAt: ev.at }, { merge: true }); });
+  return ev;
+}
+/** The viewer is on the business's own team (not a renter). */
+async function onOwnTeam(db: any, tenantId: string, viewer: TurnViewer) {
+  if (String(viewer.role || '').toLowerCase() === 'renter') return false;
+  const me: any = viewer.staffId ? (await db.doc(`tenants/${tenantId}/staff/${viewer.staffId}`).get()).data() : null;
+  return !(me?.isRenter === true || me?.role === 'renter' || me?.employmentType === 'renter');
+}
 /** Who can see the sheet: managers, and anyone who sees everyone's bookings (the front desk). Dollars: who sees money. */
 export const seesTurns = (v: TurnViewer) => v.isManager || (v.caps || []).includes('bookings.all');
 export const seesMoney = (v: TurnViewer) => v.isManager || (v.caps || []).includes('money.view');
@@ -102,7 +116,10 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   const onSheet = team.filter((s: any) => working.some((w) => w.id === s.id) || cells.some((c) => c.staffId === s.id));
   const adjustments: TurnAdjustment[] = (Array.isArray(adjSnap.data()?.adjustments) ? adjSnap.data().adjustments : []).filter((x: any) => x && x.staffId);
   const rows = sheetOf(onSheet.map((s: any) => ({ id: s.id, name: String(s.name || 'Team member') })), cells, adjustments, now.toISOString());
-  return { d, today, zone, rules, rows, working, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in') };
+  const events: TurnEvent[] = (Array.isArray(adjSnap.data()?.events) ? adjSnap.data().events : []).filter((x: any) => x && x.type && x.at);
+  const people: Record<string, string> = Object.fromEntries(all.map((s: any) => [s.id, String(s.name || 'Team member')]));
+  const activity = activityOf(rows, events, logs.filter((l: any) => team.some((s: any) => s.id === String(l.staffId || ''))), people, now.toISOString());
+  return { d, today, zone, rules, rows, working, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity };
 }
 
 /** Where each person stands in turns on a day, so a booking for anyone goes to whoever's next (lib/turns byTurns).
@@ -124,7 +141,7 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
   // (Without money: the turns, never the tickets, nor the dollar amounts the rules count by.)
   const shown = money ? t.rows : t.rows.map((r) => ({ ...r, services: 0, askedFor: 0, cells: r.cells.map((c) => ({ ...c, ticket: 0 })) }));
   return { ok: true as const, day: t.d, today: t.today, zone: t.zone, rules: money ? t.rules : { ...t.rules, bands: [], dollarPerTurn: 0 }, money, canManage: viewer.isManager,
-    timeClock: t.timeClock, rows: shown, next: t.next, working: t.working.map((w) => w.id) };
+    timeClock: t.timeClock, rows: shown, next: t.next, working: t.working.map((w) => w.id), activity: t.activity };
 }
 
 /** Today's line for the desk and the staff board (suggestions and assign-next go by it while turns are on): each
@@ -148,6 +165,7 @@ export async function saveTurnRules(db: any, tenantId: string, input: any, viewe
   if (!moduleEnabled(cur, 'kiosk')) return { ok: false, error: OFF };
   const rules = rulesOf({ ...(cur.turns || {}), ...input });
   await tRef.set({ turns: { ...rules, updatedAt: new Date().toISOString(), updatedBy: viewer.name } }, { merge: true });
+  await keepEvent(db, tenantId, ymdIn(new Date(), tenantTimeZone(cur)), { type: 'rules', by: viewer.name, byId: viewer.staffId, summary: rules.on ? rulesWords(rules, false) : 'turned turns off' });
   await logAuditAdmin(db, tenantId, { action: 'turns.rules', targetType: 'turns', summary: `${viewer.name} ${rules.on ? 'set the turn rules' : 'turned turns off'}`, before: cur.turns || null, after: rules,
     actor: { type: 'user', id: viewer.staffId, name: viewer.name, role: viewer.role } });
   return { ok: true, rules };
@@ -167,10 +185,70 @@ export async function adjustTurns(db: any, tenantId: string, day: unknown, input
   const adjustment: TurnAdjustment = { id: db.collection('_').doc().id, staffId: c.staffId, delta: c.delta, reason: c.reason, by: viewer.name, at: now.toISOString() };
   await db.runTransaction(async (tx: any) => {
     const snap = await tx.get(ref); const list = Array.isArray(snap.data()?.adjustments) ? snap.data().adjustments : [];
-    tx.set(ref, { day: d, adjustments: [...list, adjustment].slice(-500), updatedAt: adjustment.at }, { merge: true });
+    const evs = Array.isArray(snap.data()?.events) ? snap.data().events : [];
+    const ev: TurnEvent = { id: adjustment.id, at: adjustment.at, type: 'adjust', by: viewer.name, byId: viewer.staffId, staffId: c.staffId, delta: c.delta, reason: c.reason };
+    tx.set(ref, { day: d, adjustments: [...list, adjustment].slice(-500), events: [...evs, ev].slice(-EVENTS), updatedAt: adjustment.at }, { merge: true });
   });
   await logAuditAdmin(db, tenantId, { action: 'turns.adjust', targetType: 'turns', targetId: `${d}:${c.staffId}`,
     summary: `${viewer.name} ${c.delta > 0 ? 'added' : 'took off'} ${Math.abs(c.delta)} ${Math.abs(c.delta) === 1 ? 'turn' : 'turns'} on ${d}: ${c.reason}`, after: adjustment,
     actor: { type: 'user', id: viewer.staffId, name: viewer.name, role: viewer.role } });
   return { ok: true, adjustment };
+}
+
+/** The desk gave a walk-in to someone (lib/turns activity): who, by whom, and who was next if it wasn't them. The desk
+ *  says who it showed as next; this only records it. While turns are on, for the business's own team. */
+export async function recordGiven(db: any, tenantId: string, input: any, viewer: TurnViewer, now = new Date()): Promise<Out<{ id: string }>> {
+  if (!seesTurns(viewer) || !(await onOwnTeam(db, tenantId, viewer))) return { ok: false, error: 'Only the front desk or a manager gives out walk-ins.' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false, error: 'That business isn’t here.' };
+  if (!rulesOf(tenant.turns).on || !moduleEnabled(tenant, 'kiosk')) return { ok: false, error: 'Turns are off.' };
+  const ids = new Set((await db.collection(`tenants/${tenantId}/staff`).get()).docs.map((x: any) => x.id));
+  const staffId = String(input?.staffId || ''); if (!ids.has(staffId)) return { ok: false, error: 'Who was it given to?' };
+  const nextId = ids.has(String(input?.nextId || '')) ? String(input.nextId) : null;
+  const ev = await keepEvent(db, tenantId, ymdIn(now, tenantTimeZone(tenant)), { type: 'given', by: viewer.name, byId: viewer.staffId, staffId, nextId,
+    guest: String(input?.guest || '').slice(0, 60) || undefined, service: String(input?.service || '').slice(0, 80) || undefined, appointmentId: String(input?.appointmentId || '').slice(0, 120) || undefined, at: now.toISOString() });
+  return { ok: true, id: ev.id };
+}
+
+/** Someone can't take a walk-in they were given (a skip): the guest goes back to the front of the line, unassigned and
+ *  marked so they aren't offered to the same person again; the skip is kept with why and who said so; under the rules it
+ *  keeps their place or counts as half or a full turn. The person given the guest, a manager or the front desk may. */
+export async function skipTurn(db: any, tenantId: string, input: any, viewer: TurnViewer, now = new Date()): Promise<Out<{ counted: number }>> {
+  if (!(await onOwnTeam(db, tenantId, viewer))) return { ok: false, error: 'Turns are for the business’s own team.' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false, error: 'That business isn’t here.' };
+  if (!moduleEnabled(tenant, 'kiosk')) return { ok: false, error: OFF };
+  const rules = rulesOf(tenant.turns);
+  const walkInId = String(input?.walkInId || '').slice(0, 120); if (!walkInId) return { ok: false, error: 'Which guest?' };
+  const raw = String(input?.reason || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  const reason = (SKIP_REASONS as readonly string[]).includes(raw) ? raw : raw.length >= 3 ? raw : '';
+  if (!reason) return { ok: false, error: 'Say why, so the day’s record shows it.' };
+  const wRef = db.doc(`tenants/${tenantId}/walkIns/${walkInId}`); const aRef = db.doc(`tenants/${tenantId}/appointments/apt-walkin-${walkInId}`);
+  const day = ymdIn(now, tenantTimeZone(tenant)); const ref = dayDoc(db, tenantId, day);
+  const r = await db.runTransaction(async (tx: any) => {
+    const [w, a, dsnap] = [await tx.get(wRef), await tx.get(aRef), await tx.get(ref)];
+    const row: any = w.data(); if (!row) return { ok: false as const, error: 'That guest isn’t in line.' };
+    const staffId = String(row.staffId || row.assignedStaffId || '');
+    if (!staffId) return { ok: false as const, error: 'Nobody has this guest yet.' };
+    const tech: any = (await tx.get(db.doc(`tenants/${tenantId}/staff/${staffId}`))).data() || {};
+    const st = String(row.status || '');
+    if (['in_service', 'servicing', 'started', 'in_progress', 'completed', 'ready_for_checkout', 'paid'].includes(st)) return { ok: false as const, error: 'That service has already started.' };
+    if (!['waiting', 'notified', 'arrived', 'called'].includes(st)) return { ok: false as const, error: 'That guest isn’t waiting for a provider.' };
+    if (staffId !== viewer.staffId && !seesTurns(viewer)) return { ok: false as const, error: 'Only the person given this guest, a manager or the front desk can skip it.' };
+    const at = now.toISOString(); const skipped = Array.from(new Set([...(Array.isArray(row.skippedBy) ? row.skippedBy : []), staffId])).slice(-20);
+    // (A guest who asked for the person skipping isn't left waiting for them: they go to whoever's next; the ask stays on record.)
+    const askedHer = [row.requestedStaffId, row.preferredStaffId, row.askedForStaffId].some((x: any) => x && String(x) === staffId);
+    tx.set(wRef, { status: 'waiting', staffId: null, assignedStaffId: null, notifiedAt: null, notifiedTimestamp: null, guestNotifiedAt: null, guestNotifyResentAt: null, skippedBy: skipped, updatedAt: at,
+      ...(askedHer ? { waitingForRequested: false, waitForPreferred: false } : {}) }, { merge: true });
+    const who = String(tech.name || (viewer.staffId === staffId ? viewer.name : 'Their provider')).split(' ')[0];
+    if (a.exists) { const tl = Array.isArray(a.data()?.timeline) ? a.data().timeline : [];
+      tx.set(aRef, { staffId: null, staffName: null, status: 'waiting', stage: 'waiting', updatedAt: at,
+        timeline: [...tl, { at, kind: 'stage', stage: 'waiting', text: `${who} couldn’t take them (${reason}). Back in line for whoever’s next.`, by: viewer.name, via: 'turns' }].slice(-60) }, { merge: true }); }
+    const evs = Array.isArray(dsnap.data()?.events) ? dsnap.data().events : []; const adj = Array.isArray(dsnap.data()?.adjustments) ? dsnap.data().adjustments : [];
+    const id = db.collection('_').doc().id;
+    const guest = String(row.clientName || row.customerName || row.name || '').split(' ')[0] || undefined;
+    const ev: TurnEvent = { id, at, type: 'skip', by: viewer.name, byId: viewer.staffId, staffId, reason, delta: rules.skip || 0, guest, service: String(row.serviceName || '').slice(0, 80) || undefined, ...(askedHer ? { asked: true } : {}) };
+    const more = rules.skip ? [{ id: `${id}a`, staffId, delta: rules.skip, reason: `Skip: ${reason}`, by: viewer.name, at } as TurnAdjustment] : [];
+    tx.set(ref, { day, events: [...evs, ev].slice(-EVENTS), adjustments: [...adj, ...more].slice(-500), updatedAt: at }, { merge: true });
+    return { ok: true as const, counted: rules.skip || 0 };
+  });
+  return r;
 }

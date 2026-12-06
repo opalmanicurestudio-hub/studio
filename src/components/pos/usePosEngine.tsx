@@ -57,7 +57,7 @@ import { posTaxAmount, posTaxLabel } from '@/lib/pos-tax';
 import { useWaitlist } from '@/hooks/useWaitlist';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { useOpenTill } from '@/hooks/use-till';
-import { noteTurnGiven, useTurnStanding } from '@/components/turns/useTurnStanding';
+import { noteTurnGiven, turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 import { byRank, rulesOf } from '@/lib/turns';
 import { moduleEnabled } from '@/lib/modules';
 
@@ -944,10 +944,24 @@ export function usePosEngine() {
       ...((w.customerEmail || w.email) ? { clientEmail: w.customerEmail || w.email } : {}),
     }), { merge: true });
 
+    // Turns (lib/turns): who was next by turns when the desk chose, by the same checks assign-next makes (working, free,
+    // takes walk-ins, has the skills, no booked time clash, hasn't skipped this guest). None when the guest asked for
+    // the person they're given, or is holding out for someone: nobody was passed over then.
+    const skippedThis: string[] = Array.isArray(w.skippedBy) ? w.skippedBy.map(String) : [];
+    const askedThis = [w.askedForStaffId, w.requestedStaffId, w.preferredStaffId].some((x: any) => x && String(x) === String(staffId));
+    const holding = !!(w.requestedStaffId || w.preferredStaffId) && (w.waitingForRequested === true || w.waitForPreferred === true);
+    const nextByTurns = turnStanding && !askedThis && !holding ? (staff || []).filter((s: any) => turnStanding[String(s.id)]?.working && !s.onBreak && s.status !== 'busy' && s.acceptingWalkIns !== false && !skippedThis.includes(String(s.id))
+        && personServices.every((sv) => !sv.requiredSkills?.length || sv.requiredSkills.every((k: string) => (s.skillSet || []).includes(k)))
+        && !(appointmentsFromInventory || []).some((a) => a.staffId === s.id && (a.status === 'confirmed' || a.status === 'deposit_pending') && safeDate(a.startTime) > now && safeDate(a.startTime) < walkInEndsAt))
+      .sort((a: any, b: any) => byRank(turnStanding, String(a.id), String(b.id)))[0] : null;
     batch.commit()
-      .then(() => toast({ title: "Staff Assigned" + (upcomingConflict ? " \u26a0 Conflict detected" : "") }))
+      .then(() => {
+        toast({ title: 'Staff assigned', ...(upcomingConflict ? { description: 'Booked time clash' } : {}) });
+        if (turnStanding && !askedThis) void turnsPost(tenantId, { action: 'given', staffId, nextId: nextByTurns?.id || null, appointmentId,
+          guest: String(w.clientName || w.customerName || '').split(' ')[0], service: personServices.map((x) => x.name).join(' and ') });
+      })
       .catch((e: any) => toast({ variant: 'destructive', title: 'Assignment failed', description: e?.message || 'Nothing was changed — the guest is still waiting.' }));
-  }, [firestore, tenantId, services, appointmentsFromInventory, clients, toast]);
+  }, [firestore, tenantId, services, appointmentsFromInventory, clients, toast, turnStanding, staff]);
 
   // Expire held slots that were never claimed.
   //
@@ -1060,6 +1074,8 @@ export function usePosEngine() {
       const requestedId = g.requestedStaffId || g.preferredStaffId || null;
       const holdingOut = !!requestedId && (g.waitingForRequested === true || g.waitForPreferred === true);
       if (holdingOut) qualified = qualified.filter((s: any) => String(s.id) === String(requestedId));
+      // Turns: someone who already said they can't take this guest (a skip) isn't given them again.
+      if (Array.isArray(g.skippedBy)) qualified = qualified.filter((s: any) => !g.skippedBy.map(String).includes(String(s.id)));
 
       if (qualified.length === 0) continue;
 
@@ -1115,7 +1131,7 @@ export function usePosEngine() {
               return !hasConflict;
             });
             const mHoldingOut = !!(m.preferredStaffId && (m.waitForPreferred === true || m.waitingForRequested === true));
-            const mPool = mHoldingOut ? mQualified.filter((s: any) => String(s.id) === String(m.preferredStaffId)) : mQualified;
+            const mPool = (mHoldingOut ? mQualified.filter((s: any) => String(s.id) === String(m.preferredStaffId)) : mQualified).filter((s: any) => !(Array.isArray(m.skippedBy) ? m.skippedBy.map(String) : []).includes(String(s.id)));
             if (mPool.length === 0) continue;
             const mSelected = [...mPool].sort((a: any, b: any) => {
               if (turnStanding) return byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''));

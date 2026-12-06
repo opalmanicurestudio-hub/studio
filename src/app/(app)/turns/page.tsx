@@ -8,7 +8,7 @@ import { getAuth } from 'firebase/auth';
 import { useTenant } from '@/context/TenantContext';
 import { useToast } from '@/hooks/use-toast';
 import { SettingsStyle } from '@/components/settings/settings-style';
-import { TurnSheet, CellDetail, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
+import { TurnSheet, CellDetail, ActivityList, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
 import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
 import { DEFAULT_TURN_RULES, turnWords, type TurnBand, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
@@ -62,6 +62,8 @@ function RulesForm({ start, busy, onSave }: { start: TurnRules; busy: boolean; o
       {r.method === 'dollar' && <label className="flex items-center gap-2 text-[14.5px]">A turn for every $<input type="number" inputMode="decimal" min={1} value={r.dollarPerTurn} onChange={(e) => setR({ ...r, dollarPerTurn: Number(e.target.value) || 1 })} className={`${field} w-[96px]`} style={{ border: '1px solid var(--line)' }} /></label>}
       <div className="flex flex-col gap-2"><p className="text-[13px] font-semibold" style={muted}>A client who asks for someone by name</p>
         {seg<0 | 0.5 | 1>([[0, 'No turn'], [0.5, 'Half'], [1, 'Full']], r.asked, (v) => setR({ ...r, asked: v }), 'A client who asks for someone by name')}</div>
+      <div className="flex flex-col gap-2"><p className="text-[13px] font-semibold" style={muted}>Someone who can’t take a client they’re given (a skip)</p>
+        {seg<0 | 0.5 | 1>([[0, 'Keeps their place'], [0.5, 'Half a turn'], [1, 'A full turn']], r.skip, (v) => setR({ ...r, skip: v }), 'Someone who can’t take a client they’re given')}</div>
       <label className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl px-4" style={{ border: '1px solid var(--line)' }}>
         <span><span className="block text-[15px] font-semibold">Add-ons count toward the ticket</span><span className="block text-[13px]" style={muted}>Art, repairs, removal</span></span>
         <input type="checkbox" checked={r.addOnsCount} onChange={(e) => setR({ ...r, addOnsCount: e.target.checked })} className="h-6 w-6" />
@@ -128,6 +130,7 @@ export default function TurnsPage() {
           {canManage && <button type="button" onClick={() => setRules(true)} className={btn} style={solid}>Set up turns</button>}
         </div>}
         {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} onPrint={() => setPrintJob({ kind: 'day' })} />}
+        {d && <div className="mt-4"><ActivityList d={d} /></div>}
       </div>
       {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} onPrint={() => setPrintJob({ kind: 'turn', row: cell.row, cell: cell.c })} /></Sheet>}
       {row && d && <Sheet label={row.name} onClose={() => setRow(null)}><RowDetail row={row} canManage={canManage && d.day <= d.today} busy={busy} onAdjust={(dl, rs) => void adjust(dl, rs)} /></Sheet>}

@@ -3,10 +3,12 @@
 //   { tenantId, action: 'rules', rules }                  the turn rules saved, or turns turned on or off (managers)
 //   { tenantId, action: 'adjust', date, staffId, delta, reason }   a change by hand, with why (managers)
 //   { tenantId, action: 'standing' }                      today's turns by person, no tickets (the desk's suggestions)
+//   { tenantId, action: 'given', staffId, nextId?, guest?, service?, appointmentId? }   the desk gave a walk-in (kept in the day's activity)
+//   { tenantId, action: 'skip', walkInId, reason }        someone can't take a walk-in they were given
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
-import { adjustTurns, readTurnDay, readTurnStanding, saveTurnRules } from '@/lib/turns-server';
+import { adjustTurns, readTurnDay, readTurnStanding, recordGiven, saveTurnRules, skipTurn } from '@/lib/turns-server';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -22,6 +24,8 @@ export async function POST(req: NextRequest) {
     : action === 'rules' ? await saveTurnRules(db, tenantId, b.rules || {}, v)
     : action === 'adjust' ? await adjustTurns(db, tenantId, b.date, b, v)
     : action === 'standing' ? await readTurnStanding(db, tenantId, v)
+    : action === 'given' ? await recordGiven(db, tenantId, b, v)
+    : action === 'skip' ? await skipTurn(db, tenantId, b, v)
     : { ok: false as const, error: 'Unknown action.' };
-  return NextResponse.json(r, { status: r.ok ? 200 : (/manager|front desk/.test((r as any).error || '') ? 403 : 400) });
+  return NextResponse.json(r, { status: r.ok ? 200 : (/manager|front desk|own team/.test((r as any).error || '') ? 403 : 400) });
 }

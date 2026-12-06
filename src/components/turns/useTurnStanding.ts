@@ -13,6 +13,15 @@ import type { TurnRanks } from '@/lib/turns';
 
 const EVENT = 'cf-turn-given';
 
+/** A signed-in call to api/turns (the desk's record of who it gave a walk-in to, a skip). */
+export async function turnsPost(tenantId: string, body: any): Promise<any> {
+  try {
+    const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
+    const r = await fetch('/api/turns', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, ...body }) });
+    return await r.json().catch(() => ({ ok: false, error: 'Something went wrong.' }));
+  } catch { return { ok: false, error: 'We couldn’t reach the server.' }; }
+}
+
 export function noteTurnGiven(staffId: string) {
   if (typeof window === 'undefined' || !staffId) return;
   window.dispatchEvent(new CustomEvent(EVENT, { detail: { staffId: String(staffId) } }));

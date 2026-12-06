@@ -16,9 +16,10 @@ export type TurnRules = {
   /** By the dollar: the ticket that makes one turn. */ dollarPerTurn: number;
   /** A client who asked for someone by name: no turn, half or a full one. */ asked: 0 | 0.5 | 1;
   /** Add-ons count toward the ticket. */ addOnsCount: boolean;
+  /** Someone who can't take a client they were given (a skip): keeps their place (0), or it counts as half or a full turn. */ skip: 0 | 0.5 | 1;
 };
 export const DEFAULT_TURN_RULES: TurnRules = {
-  on: false, method: 'ticket', dollarPerTurn: 50, asked: 0, addOnsCount: true,
+  on: false, method: 'ticket', dollarPerTurn: 50, asked: 0, addOnsCount: true, skip: 0,
   bands: [{ upTo: 0, turns: 0 }, { upTo: 24.99, turns: 0.5 }, { upTo: 74.99, turns: 1 }, { upTo: 124.99, turns: 1.5 }, { upTo: null, turns: 2 }],
 };
 
@@ -36,7 +37,8 @@ export function rulesOf(raw: any): TurnRules {
   const asked = r.asked === 0.5 || r.asked === 1 ? r.asked : 0;
   const dpt = Number(r.dollarPerTurn); const dollarPerTurn = Number.isFinite(dpt) && dpt >= 1 && dpt <= 1000 ? c2(dpt) : DEFAULT_TURN_RULES.dollarPerTurn;
   const bands = cleanBands(r.bands) || DEFAULT_TURN_RULES.bands;
-  return { on: r.on === true, method, bands, dollarPerTurn, asked, addOnsCount: r.addOnsCount !== false };
+  const skip = r.skip === 0.5 || r.skip === 1 ? r.skip : 0;
+  return { on: r.on === true, method, bands, dollarPerTurn, asked, addOnsCount: r.addOnsCount !== false, skip };
 }
 
 /** Bands checked: rising amounts, each a quarter turn step from 0 to 4, the last one open-ended. Null if they don't hold. */
@@ -232,6 +234,52 @@ export function byRank(ranks: TurnRanks | null | undefined, a: string, b: string
   if (!ranks) return 0;
   const x = ranks[a]?.rank ?? Number.MAX_SAFE_INTEGER; const y = ranks[b]?.rank ?? Number.MAX_SAFE_INTEGER;
   return x - y;
+}
+
+// ── What happened: the day's activity ───────────────────────────────────────────────────────────────────────────────
+/** A decision kept with the day (lib/turns-server, server only): a client given to someone at the desk (and who was
+ *  next if it wasn't them), a skip, a change by hand, the rules changed. */
+export type TurnEvent = { id: string; at: string; type: 'given' | 'skip' | 'adjust' | 'rules'; by: string; byId?: string;
+  staffId?: string; nextId?: string | null; guest?: string; service?: string; reason?: string; delta?: number; summary?: string; appointmentId?: string;
+  /** A skip by the person the guest asked for (the guest then goes to whoever's next). */ asked?: boolean };
+export type ActivityKind = 'clock' | 'turn' | 'given' | 'skip' | 'change';
+export type ActivityLine = { id: string; at: string; kind: ActivityKind; text: string; staffId?: string };
+/** Why someone can't take a client they were given. */
+export const SKIP_REASONS = ['Finishing a client', 'On a break', 'Not trained for this service', 'Stepped out'] as const;
+
+/** The rules in a sentence, for the activity and the printed day. `money` false: no dollar amounts (the activity is
+ *  read by people who don't see money). */
+export function rulesWords(r: TurnRules, money = true): string {
+  return `${r.method === 'each' ? 'one turn each visit' : r.method === 'ticket' ? 'counted by the ticket' : money ? `$${r.dollarPerTurn} makes a turn` : 'counted by the dollar'}; asked for by name uses ${r.asked === 0 ? 'no turn' : r.asked === 1 ? 'a full turn' : 'half a turn'}; a skip ${r.skip === 0 ? 'keeps their place' : r.skip === 1 ? 'counts as a full turn' : 'counts as half a turn'}`;
+}
+
+/** The day as it happened, newest first: clocking in and out and breaks (the time clock), each visit as it was given
+ *  (from the visits themselves, up to now), who gave a walk-in to whom at the desk and who was next, skips with why,
+ *  changes by hand and to the rules, each with who did it. No dollars. */
+export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId?: string; type?: string; timestamp?: string }[], names: Record<string, string>, now: string): ActivityLine[] {
+  const nm = (id?: string | null) => (id && names[id]) || 'Someone';
+  const first = (id?: string | null) => nm(id).split(' ')[0];
+  const out: ActivityLine[] = [];
+  const CLOCK: Record<string, string> = { clock_in: 'clocked in', clock_out: 'clocked out', break_start: 'went on a break', break_end: 'came back from a break' };
+  logs.forEach((l, i) => { const w = CLOCK[String(l.type || '')]; if (w && l.staffId && l.timestamp) out.push({ id: `c${i}`, at: String(l.timestamp), kind: 'clock', text: `${nm(l.staffId)} ${w}`, staffId: String(l.staffId) }); });
+  for (const r of rows) for (const c of r.cells) {
+    if (!c.at || c.at > now) continue;
+    const how = c.addOn ? 'did an add-on' : c.kind === 'held' ? (c.source === 'walk-in' ? 'was given' : 'was booked for') : 'took';
+    const src = c.addOn ? '' : c.source === 'walk-in' ? ', a walk-in' : c.source === 'online' ? ', booked online' : ', booked by the team';
+    const why = c.addOn ? '' : c.asked ? ', asked for by name' : ', given as a turn';
+    out.push({ id: `v${c.id}`, at: c.at, kind: 'turn', text: `${first(r.staffId)} ${how} ${c.service || 'a visit'}${c.client ? ` for ${c.client}` : ''}${src}${why}: ${turnWords(c.turns).toLowerCase()}`, staffId: r.staffId });
+  }
+  for (const e of events) {
+    const who = e.guest ? e.guest : 'a walk-in';
+    if (e.type === 'given') out.push({ id: e.id, at: e.at, kind: 'given', staffId: e.staffId,
+      text: `${e.by} gave ${who}${e.service ? ` (${e.service})` : ''} to ${first(e.staffId)}${e.nextId ? (e.nextId !== e.staffId ? `; ${first(e.nextId)} was next` : ', next in turns') : ''}` });
+    else if (e.type === 'skip') out.push({ id: e.id, at: e.at, kind: 'skip', staffId: e.staffId,
+      text: `${first(e.staffId)} skipped ${who}${e.service ? ` (${e.service})` : ''}${e.asked ? `, who asked for ${first(e.staffId)}` : ''}: ${e.reason || 'no reason given'}${e.byId && e.byId !== e.staffId ? `, marked by ${e.by}` : ''}${e.delta ? `; counted as ${turnWords(e.delta).toLowerCase()}` : '; keeps their place'}` });
+    else if (e.type === 'adjust') { const d = Number(e.delta) || 0; out.push({ id: e.id, at: e.at, kind: 'change', staffId: e.staffId,
+      text: `${e.by} ${d > 0 ? 'added' : 'took off'} ${Math.abs(d)} ${Math.abs(d) === 1 ? 'turn' : 'turns'} for ${first(e.staffId)}: ${e.reason || ''}`.trim() }); }
+    else if (e.type === 'rules') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} changed the turn rules: ${e.summary || ''}`.trim() });
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }
 
 /** A change by hand, checked: someone on the team, a quarter-turn step up to 2 either way, and a reason. */

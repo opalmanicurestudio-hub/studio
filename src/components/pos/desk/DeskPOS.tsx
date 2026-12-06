@@ -82,7 +82,7 @@ import { opsStatus, paymentOutstanding } from '@/lib/appointment-ops';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
-import { byRank } from '@/lib/turns';
+import { byRank, turnWords } from '@/lib/turns';
 
 type Stage = 'arriving' | 'waiting' | 'service' | 'ready' | 'done';
 type View = 'day' | 'timeline' | 'lanes' | 'stations' | 'mix';
@@ -522,7 +522,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     for (const g of walkQueue) {
       if (g.staffId) continue;
       const w = g.walkIn || {}; const req = w.requestedStaffId || w.preferredStaffId || null; const hold = !!req && (w.waitForPreferred === true || w.waitingForRequested === true);
-      let pool = rotation.filter((s) => !s.onBreak && !taken.has(s.id)); if (hold) pool = pool.filter((s) => String(s.id) === String(req));
+      const skipped: string[] = Array.isArray(w.skippedBy) ? w.skippedBy.map(String) : [];   // (who said they can't take this guest)
+      let pool = rotation.filter((s) => !s.onBreak && !taken.has(s.id) && !skipped.includes(String(s.id))); if (hold) pool = pool.filter((s) => String(s.id) === String(req));
       if (!pool.length) continue;
       const free = pool.find((s) => !busyNow(s.id));
       const pk = free || [...pool].sort((a, b) => (freeAt(a.id)?.getTime() || 0) - (freeAt(b.id)?.getTime() || 0))[0];
@@ -723,7 +724,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         return <div key={s.id} className="flex shrink-0 items-center gap-2.5 rounded-2xl py-2 pl-2 pr-2.5" style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
           {busy[0] ? <Ring progress={progressOf(busy[0])} size={40}><Face sid={s.id} size={30} /></Ring>
             : <span className="relative"><Face sid={s.id} size={40} />{!s.onBreak && <span aria-hidden className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full" style={{ background: 'var(--ok)', border: '2px solid var(--card)' }} />}</span>}
-          <div className="text-[12px] leading-tight"><p className="flex items-center gap-1.5 text-[13px] font-semibold">{first(s.name)}{t > 0 && <span className="rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }} title="Walk-in turn">turn {t}</span>}</p>
+          <div className="text-[12px] leading-tight"><p className="flex items-center gap-1.5 text-[13px] font-semibold">{first(s.name)}{t > 0 && <span className="rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }} title={e.turnStanding ? `Number ${t} in line by turns, ${turnWords(e.turnStanding[String(s.id)]?.turns ?? 0).toLowerCase()} today` : 'Walk-in turn'}>{e.turnStanding ? turnWords(e.turnStanding[String(s.id)]?.turns ?? 0).toLowerCase() : `turn ${t}`}</span>}</p>
             <p style={{ color: s.onBreak ? 'var(--warn)' : busy.length ? 'var(--ink)' : 'var(--ok)' }}>{s.onBreak ? 'On a break' : busy.length ? `${busy.length > 1 ? `${busy.length} guests · ` : ''}free ~${f ? format(f, 'h:mm') : '—'}` : 'Free now'}</p>
             {nx?.at && <p style={{ color: 'var(--muted)' }}>next {format(nx.at, 'h:mm')}</p>}</div>
           <button type="button" aria-pressed={taking} disabled={!isMgr} onClick={() => setTaking(s, !taking)} title={taking ? 'Taking walk-ins' : 'Not taking walk-ins'} aria-label={`${first(s.name)} ${taking ? 'is taking walk-ins' : 'is not taking walk-ins'}`}

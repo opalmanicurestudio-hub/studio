@@ -246,6 +246,69 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /String\(body\.providerId\) === String\(staffMember\.id\) \? \{ askedForStaffId/.test(src('src/app/api/voice/execute-reschedule/route.ts'))
     && /String\(body\.requestedProviderId\) === String\(staffMember\.id\) \? \{ askedForStaffId/.test(src('src/app/api/voice/log-call-intent/route.ts')));
 
+  console.log('What happened: activity, skips');
+  const lines = T.activityOf([{ staffId: 'linh', name: 'Linh', cells: [T.cellOf({ id: 'q1', staffId: 'linh', startTime: at(10), status: 'completed', revenue: 45, isWalkIn: true, serviceName: 'Gel polish', clientName: 'Mai T.' }, prices, R)!,
+      T.cellOf({ id: 'q2', staffId: 'linh', startTime: at(15), status: 'confirmed', price: 45, serviceName: 'Later' }, prices, R)!] } as any],
+    [{ id: 'g1', at: at(10, 1), type: 'given', by: 'Ana Ruiz', staffId: 'kim', nextId: 'linh', guest: 'Rosa' }, { id: 's1', at: at(10, 2), type: 'skip', by: 'Kim', byId: 'kim', staffId: 'kim', reason: 'On a break', delta: 0 },
+     { id: 'a1', at: at(10, 3), type: 'adjust', by: 'Rae Morgan', staffId: 'kim', delta: -0.5, reason: 'Counted twice' }, { id: 'r1', at: at(10, 4), type: 'rules', by: 'Rae Morgan', summary: 'counted by the ticket' }],
+    [{ staffId: 'kim', type: 'clock_in', timestamp: at(9) }, { staffId: 'kim', type: 'break_start', timestamp: at(9, 30) }], { linh: 'Linh Tran', kim: 'Kim Le' }, at(12));
+  const tx = lines.map((l) => l.text);
+  check('the activity, newest first: clocking in and breaks, each visit as it was given (not one booked for later), who gave a walk-in to whom and who was next, skips with why, changes and rules, with who did them; no dollars',
+    lines[0].kind === 'change' && tx.includes('Kim Le clocked in') && tx.includes('Kim Le went on a break') && tx.some((t) => /^Linh took Gel polish for Mai T\., a walk-in, given as a turn: 1 turn$/.test(t))
+    && !tx.some((t) => /Later/.test(t)) && tx.includes('Ana Ruiz gave Rosa to Kim; Linh was next') && tx.includes('Kim skipped a walk-in: On a break; keeps their place')
+    && tx.includes('Rae Morgan took off 0.5 turns for Kim: Counted twice') && tx.includes('Rae Morgan changed the turn rules: counted by the ticket') && !tx.some((t) => t.includes('$')), tx);
+  check('the rules in words, the skip rule included', T.rulesWords({ ...R, skip: 0.5 }) === 'counted by the ticket; asked for by name uses no turn; a skip counts as half a turn' && T.rulesOf({ skip: 3 }).skip === 0 && T.rulesOf({ skip: 1 }).skip === 1);
+  await db.doc('tenants/t1').set({ turns: { ...R, on: true, skip: 0.5 } }, { merge: true });
+  await db.doc('tenants/t1/walkIns/wk1').set({ status: 'notified', staffId: 'kim', assignedStaffId: 'kim', clientName: 'Rosa Lee', checkInTime: at(12) });
+  await db.doc('tenants/t1/appointments/apt-walkin-wk1').set({ id: 'apt-walkin-wk1', staffId: 'kim', status: 'confirmed', isWalkIn: true, startTime: at(12) });
+  const kimV = { staffId: 'kim', name: 'Kim', role: 'staff', isManager: false, caps: [] };
+  const badWhy: any = await S.skipTurn(db, 't1', { walkInId: 'wk1', reason: 'x' }, kimV, NOW);
+  const notHers: any = await S.skipTurn(db, 't1', { walkInId: 'wk1', reason: 'On a break' }, { staffId: 'vy', name: 'Vy', role: 'staff', isManager: false, caps: [] }, NOW);
+  const sk: any = await S.skipTurn(db, 't1', { walkInId: 'wk1', reason: 'Not trained for this service' }, kimV, NOW);
+  const wrow: any = (await db.doc('tenants/t1/walkIns/wk1').get()).data(); const wapt: any = (await db.doc('tenants/t1/appointments/apt-walkin-wk1').get()).data();
+  const dd: any = (await db.doc('tenants/t1/private/turns_2026-12-12').get()).data();
+  check('a skip: the guest goes back in line unassigned, marked so they aren’t offered to Kim again; kept with why and who; under a half-turn rule it counts as half a turn; a reason is needed; someone else’s guest can’t be skipped',
+    !badWhy.ok && !notHers.ok && sk.ok && sk.counted === 0.5 && wrow.status === 'waiting' && wrow.staffId === null && wrow.skippedBy.includes('kim') && wapt.staffId === null && wapt.status === 'waiting'
+    && dd.events.some((e: any) => e.type === 'skip' && e.staffId === 'kim' && e.reason === 'Not trained for this service' && e.guest === 'Rosa')
+    && dd.adjustments.some((x: any) => x.staffId === 'kim' && x.delta === 0.5 && /^Skip: Not trained/.test(x.reason)), { sk, wrow, events: dd.events?.length });
+  await db.doc('tenants/t1/walkIns/wk3').set({ status: 'notified', staffId: 'kim', clientName: 'Ana Ruiz', requestedStaffId: 'kim', waitingForRequested: true, waitForPreferred: true, guestNotifiedAt: at(12), checkInTime: at(12) });
+  await db.doc('tenants/t1/appointments/apt-walkin-wk3').set({ id: 'apt-walkin-wk3', staffId: 'kim', status: 'confirmed', stage: 'arrived', isWalkIn: true, startTime: at(12), timeline: [] });
+  const sk3: any = await S.skipTurn(db, 't1', { walkInId: 'wk3', reason: 'Finishing a client' }, kimV, NOW);
+  const w3: any = (await db.doc('tenants/t1/walkIns/wk3').get()).data(); const a3: any = (await db.doc('tenants/t1/appointments/apt-walkin-wk3').get()).data();
+  check('a guest who asked for the person skipping isn’t left waiting for them: they go to whoever’s next, the ask stays on record; the visit says why and the guest can be told again',
+    sk3.ok && w3.waitingForRequested === false && w3.waitForPreferred === false && w3.requestedStaffId === 'kim' && w3.guestNotifiedAt === null && a3.stage === 'waiting'
+    && /^Kim couldn’t take them \(Finishing a client\)\. Back in line for whoever’s next\.$/.test(a3.timeline[0]?.text || ''), { w3, tl: a3.timeline });
+  await db.doc('tenants/t1/walkIns/wk4').set({ status: 'held', staffId: 'kim', clientName: 'Mia', checkInTime: at(12) });
+  await db.doc('tenants/t1/walkIns/wk5').set({ status: 'notified', staffId: 'kim', clientName: 'Rosa Lee', checkInTime: at(12) });
+  await db.doc('tenants/t1/appointments/apt-walkin-wk5').set({ id: 'apt-walkin-wk5', staffId: 'kim', status: 'confirmed', isWalkIn: true, startTime: at(12), timeline: [] });
+  await S.skipTurn(db, 't1', { walkInId: 'wk5', reason: 'Finishing a client' }, { staffId: 'fd', name: 'Ana Ruiz', role: 'front_desk', isManager: false, caps: ['bookings.all'] }, NOW);
+  const a5: any = (await db.doc('tenants/t1/appointments/apt-walkin-wk5').get()).data();
+  check('a skip the desk marks names the provider in the visit’s history, not the desk', /^Kim couldn’t take them/.test(a5.timeline[0]?.text || '') && a5.timeline[0]?.by === 'Ana Ruiz', a5.timeline);
+  const held: any = await S.skipTurn(db, 't1', { walkInId: 'wk4', reason: 'On a break' }, kimV, NOW);
+  check('a held place in line isn’t a guest waiting for a provider', !held.ok && /isn’t waiting for a provider/.test(held.error));
+  const techGv: any = await S.recordGiven(db, 't1', { staffId: 'vy' }, kimV, NOW);
+  check('only the front desk or a manager records giving out a walk-in', !techGv.ok);
+  const plain = T.activityOf([], [{ id: 'g2', at: at(10), type: 'given', by: 'Ana Ruiz', staffId: 'vy', guest: 'Mia' }, { id: 's3', at: at(10, 1), type: 'skip', by: 'Kim', byId: 'kim', staffId: 'kim', reason: 'On a break', guest: 'Ana', asked: true }], [], { vy: 'Vy', kim: 'Kim' }, at(12)).map((l) => l.text);
+  check('a desk record with nobody passed over says only who gave whom; a skip by the person asked for says so; the rules without dollar amounts for the activity',
+    plain.includes('Ana Ruiz gave Mia to Vy') && plain.includes('Kim skipped Ana, who asked for Kim: On a break; keeps their place')
+    && T.rulesWords({ ...R, method: 'dollar', dollarPerTurn: 50 }, false).startsWith('counted by the dollar;') && T.rulesWords({ ...R, method: 'dollar', dollarPerTurn: 50 }).startsWith('$50 makes a turn;'), plain);
+  const again: any = await S.skipTurn(db, 't1', { walkInId: 'wk1', reason: 'On a break' }, kimV, NOW);
+  await db.doc('tenants/t1/walkIns/wk2').set({ status: 'in_service', staffId: 'vy', clientName: 'Mia', checkInTime: at(12) });
+  const started: any = await S.skipTurn(db, 't1', { walkInId: 'wk2', reason: 'On a break' }, { staffId: 'fd', name: 'Ana Ruiz', role: 'front_desk', isManager: false, caps: ['bookings.all'] }, NOW);
+  check('nobody can skip a guest nobody has, nor one whose service has started; the front desk may mark a skip for someone', !again.ok && !started.ok && /started/.test(started.error));
+  const gv: any = await S.recordGiven(db, 't1', { staffId: 'vy', nextId: 'linh', guest: 'Rosa', service: 'Gel manicure' }, { staffId: 'fd', name: 'Ana Ruiz', role: 'front_desk', isManager: false, caps: ['bookings.all'] }, NOW);
+  const gvR: any = await S.recordGiven(db, 't1', { staffId: 'vy' }, { staffId: 'ren2', name: 'Renter Rae', role: 'staff', isManager: false, caps: [] }, NOW);
+  const act: any = await S.readTurnDay(db, 't1', '2026-12-12', owner, NOW);
+  check('the desk’s record of who it gave a walk-in to (and who was next) is kept; never from a renter; the day’s sheet carries the activity',
+    gv.ok && !gvR.ok && act.activity.some((l: any) => l.text === 'Ana Ruiz gave Rosa (Gel manicure) to Vy; Linh was next') && act.activity.some((l: any) => /^Kim skipped Rosa: Not trained for this service; counted as 0\.5 turns$/.test(l.text)), act.activity?.slice(0, 6));
+  await db.doc('tenants/t1').set({ turns: { ...R, on: true, skip: 0 } }, { merge: true });
+  const engS = src('src/components/pos/usePosEngine.tsx'); const portalS = src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');
+  check('screens: the desk records who it gave each walk-in to and who was next, and never offers a guest to someone who skipped them; the staff board’s Can’t take asks why; the rules say what a skip does; the page shows and prints the activity',
+    /void turnsPost\(tenantId, \{ action: 'given', staffId, nextId: nextByTurns\?\.id \|\| null/.test(engS) && /qualified = qualified\.filter\(\(s: any\) => !g\.skippedBy/.test(engS)
+    && /!skipped\.includes\(String\(s\.id\)\)/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /turnsOn \? 'Can’t take' : 'Pass'/.test(portalS) && /action: 'skip', walkInId: walkIn\.id, reason/.test(portalS)
+    && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/app/(app)/turns/page.tsx')) && /<ActivityList d=\{d\} \/>/.test(src('src/app/(app)/turns/page.tsx'))
+    && /className="log"><h2>Activity<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));
+
   console.log('Screens');
   const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
   check('Turns go with Front desk and walk-ins, for a business that takes bookings: opened from the desk’s Tools and found by the search', /kiosk: \{ label: 'Front desk & walk-ins', pages: \['\/walk-in', '\/lobby', '\/turns'\]/.test(src('src/lib/modules.ts'))

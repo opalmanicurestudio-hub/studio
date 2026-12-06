@@ -4,9 +4,9 @@
 // the server (lib/turns), on the real sheet (components/turns/TurnSheet). ?cell=1 opens a turn.
 import * as React from 'react';
 import { SettingsStyle } from '@/components/settings/settings-style';
-import { TurnSheet, CellDetail, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
+import { TurnSheet, CellDetail, ActivityList, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
 import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
-import { DEFAULT_TURN_RULES, cellOf, nextUp, sheetOf } from '@/lib/turns';
+import { DEFAULT_TURN_RULES, activityOf, cellOf, nextUp, sheetOf, type TurnEvent } from '@/lib/turns';
 
 const R = { ...DEFAULT_TURN_RULES, on: true };
 const at = (h: number, m = 0) => new Date(`2026-12-12T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00-06:00`).toISOString();
@@ -31,7 +31,16 @@ const cells = visits.map((x) => cellOf(x, {}, R)).filter(Boolean) as any[];
 const people = [{ id: 'linh', name: 'Linh' }, { id: 'thu', name: 'Thu' }, { id: 'kim', name: 'Kim' }, { id: 'vy', name: 'Vy' }, { id: 'tam', name: 'Tâm' }];
 const rows = sheetOf(people, cells, [], at(12, 20));
 const working = [{ id: 'linh', since: at(9, 2) }, { id: 'thu', since: at(9, 5) }, { id: 'kim', since: at(9, 10) }, { id: 'vy', since: at(9, 30) }, { id: 'tam', since: at(10) }];
-const day: TurnDay = { day: '2026-12-12', today: '2026-12-12', zone: 'America/Chicago', rules: R, money: true, canManage: true, timeClock: true, rows, next: nextUp(rows, working), working: working.map((w) => w.id) };
+const names: Record<string, string> = { linh: 'Linh', thu: 'Thu', kim: 'Kim', vy: 'Vy', tam: 'Tâm' };
+const events: TurnEvent[] = [
+  { id: 'e1', at: at(10, 19), type: 'given', by: 'Ana Ruiz', staffId: 'linh', nextId: 'linh', guest: 'Mai', service: 'Structured gel manicure' },
+  { id: 'e2', at: at(11, 18), type: 'skip', by: 'Kim', byId: 'kim', staffId: 'kim', reason: 'Not trained for this service', guest: 'Rosa', service: 'Gel manicure', delta: 0 },
+  { id: 'e3', at: at(11, 19), type: 'given', by: 'Ana Ruiz', staffId: 'vy', nextId: 'thu', guest: 'Rosa', service: 'Gel manicure' },
+  { id: 'e4', at: at(12, 2), type: 'adjust', by: 'Rae Morgan', staffId: 'kim', delta: 0.5, reason: 'Added a repair at checkout' },
+];
+const logs = [...working.map((w) => ({ staffId: w.id, type: 'clock_in', timestamp: w.since! })), { staffId: 'kim', type: 'break_start', timestamp: at(11, 50) }, { staffId: 'kim', type: 'break_end', timestamp: at(12, 5) }];
+const day: TurnDay = { day: '2026-12-12', today: '2026-12-12', zone: 'America/Chicago', rules: R, money: true, canManage: true, timeClock: true, rows, next: nextUp(rows, working), working: working.map((w) => w.id),
+  activity: activityOf(rows, events, logs, names, at(12, 20)) };
 
 export function PreviewTurns() {
   const [cell, setCell] = React.useState<any>(null);
@@ -45,6 +54,7 @@ export function PreviewTurns() {
       <div className="mx-auto w-full max-w-[1400px] p-4 md:p-6">
         <TurnSheet d={day} canManage onDay={() => {}} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={() => {}} onRules={() => {}} onPrint={() => setJob({ kind: 'day' })} />
       </div>
+      <div className="mx-auto w-full max-w-[1400px] px-4 pb-6 md:px-6"><ActivityList d={day} /></div>
       <TurnPrint job={job} d={day} business="Juniper Nails" />
       {cell && <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" style={{ background: 'rgba(22,23,26,.38)' }} onClick={() => setCell(null)}>
         <div className="w-full max-w-md rounded-t-[28px] p-5 sm:rounded-[28px]" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>

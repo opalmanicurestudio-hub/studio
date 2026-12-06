@@ -5,10 +5,10 @@
 // its ticket and why it counted what it did; a manager can change someone's turns by hand, with a reason. Every figure
 // comes from the server (lib/turns-server) and the rules (lib/turns); money only for those who see it.
 import * as React from 'react';
-import { bandWords, turnWords, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
+import { bandWords, turnWords, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
 export type TurnDay = { day: string; today: string; zone: string; rules: TurnRules; money: boolean; canManage: boolean; timeClock: boolean; rows: TurnRow[];
-  next: { staffId: string; turns: number; busy: boolean; why: string }[]; working: string[] };
+  next: { staffId: string; turns: number; busy: boolean; why: string }[]; working: string[]; activity?: ActivityLine[] };
 
 export const TURNS_CSS = `.cf-turns{--blue:#3d5a99;--blue-bg:#eef2fa;--ok-bg:#eaf6ef;--warn-bg:#fff7ed}
 .dark .cf-turns{--blue:#a9bce6;--blue-bg:#1d2740;--ok-bg:#173324;--warn-bg:#3a2a14}`;
@@ -122,4 +122,36 @@ export function CellDetail({ c, rules, money, name, zone, onPrint }: { c: TurnCe
       </p>
       {onPrint && <button type="button" onClick={onPrint} className="inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Print ticket</button>}
     </div>);
+}
+
+const FILTERS: [string, string, (k: ActivityLine['kind']) => boolean][] = [
+  ['all', 'Everything', () => true], ['turns', 'Turns given', (k) => k === 'turn' || k === 'given'],
+  ['skips', 'Skips', (k) => k === 'skip'], ['changes', 'Changes', (k) => k === 'change'], ['clock', 'Clocking in and out', (k) => k === 'clock']];
+
+/** The day's activity (lib/turns activityOf): what happened and who did it, newest first, filtered by kind or person. */
+export function ActivityList({ d }: { d: TurnDay }) {
+  const [f, setF] = React.useState('all'); const [who, setWho] = React.useState('');
+  const lines = (d.activity || []).filter((l) => FILTERS.find((x) => x[0] === f)![2](l.kind) && (!who || l.staffId === who));
+  const people = d.rows.map((r) => ({ id: r.staffId, name: r.name }));
+  const dot: Record<ActivityLine['kind'], string> = { clock: 'var(--muted)', turn: 'var(--ok)', given: 'var(--blue)', skip: 'var(--warn)', change: 'var(--ink)' };
+  return (
+    <section aria-label="Activity" className="flex flex-col gap-3 rounded-2xl p-4" style={{ border: '1px solid var(--line)' }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto text-[18px] font-semibold tracking-[-0.01em]">Activity</h2>
+        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Whose activity" className="min-h-[44px] rounded-full px-4 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--ink)' }}>
+          <option value="">Everyone</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </div>
+      <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-1.5">
+        {FILTERS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f === k} onClick={() => setF(k)} className="min-h-[44px] rounded-full px-4 text-[14px] font-medium"
+          style={f === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
+      </div>
+      {lines.length === 0 ? <p className="py-3 text-[14px]" style={muted}>{(d.activity || []).length ? (d.day === d.today ? 'Nothing like that yet today.' : 'Nothing like that on this day.') : d.day === d.today ? 'Nothing yet. As the day goes, who was given each client, skips, changes and clocking in show here, with who did them.' : 'Nothing was kept for this day.'}</p>
+        : <ol className="flex flex-col">{lines.map((l) => (
+          <li key={l.id} className="flex items-start gap-3 py-2.5" style={{ borderTop: '1px solid var(--line)' }}>
+            <span className="w-[72px] shrink-0 text-[13px] tabular-nums" style={muted}>{timeOf(l.at, d.zone)}</span>
+            <span aria-hidden className="mt-[7px] h-2 w-2 shrink-0 rounded-full" style={{ background: dot[l.kind] }} />
+            <span className="min-w-0 flex-1 text-[14px] leading-snug">{l.text}</span>
+          </li>))}</ol>}
+    </section>);
 }

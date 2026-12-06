@@ -164,8 +164,8 @@ import { curbsideOn, moduleEnabled } from '@/lib/modules';
 import { HereForYou } from '@/components/visit/HereForYou';
 import { isFoodBusiness } from '@/lib/food-setup';
 import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
-import { byRank, rulesOf } from '@/lib/turns';
-import { useTurnStanding } from '@/components/turns/useTurnStanding';
+import { byRank, rulesOf, SKIP_REASONS } from '@/lib/turns';
+import { turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
 // sign-in may read (the renter view of the business, not the team's record). That includes someone made a renter from
@@ -2105,6 +2105,8 @@ function WalkInLeaderboard({
   const [view, setView]             = useState<'floor' | 'queue'>('queue');
   const [processing, setProcessing] = useState<string | null>(null);
   const [actionSheet, setActionSheet] = useState<{ walkIn: any; type: 'cancel' | 'noshow' | 'skip' } | null>(null);
+  // Turns (lib/turns): with them on, passing on a guest is a skip with a reason, kept in the day's activity.
+  const [skipFor, setSkipFor] = useState<any>(null); const [skipOther, setSkipOther] = useState('');
   const [cancelReason, setCancelReason] = useState('');
   const [customReason, setCustomReason] = useState('');
   const today = bizNow();
@@ -2183,7 +2185,17 @@ function WalkInLeaderboard({
     finally { setProcessing(null); }
   };
 
+  const skipWith = async (reason: string) => {
+    const walkIn = skipFor; if (!walkIn || !tenantId) return;
+    setProcessing(`pass-${walkIn.id}`);
+    const r = await turnsPost(tenantId, { action: 'skip', walkInId: walkIn.id, reason });
+    setProcessing(null);
+    if (!r?.ok) { toast({ variant: 'destructive', title: 'Couldn’t skip', description: r?.error || 'Try again.' }); return; }
+    setSkipFor(null); setSkipOther('');
+    toast({ title: 'Skipped', description: r.counted ? `Back in line for the next person. It counts as ${r.counted === 1 ? 'a turn' : 'half a turn'}.` : 'Back in line for the next person. You keep your place.' });
+  };
   const passWalkIn = async (walkIn: any) => {
+    if (turnsOn) { setSkipFor(walkIn); return; }
     if (!firestore || !tenantId) return;
     setProcessing(`pass-${walkIn.id}`);
     try {
@@ -2288,6 +2300,22 @@ function WalkInLeaderboard({
 
   return (
     <>
+      {skipFor && (
+        <div className="fixed inset-0 z-[9999] flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setSkipFor(null)}>
+          <div role="dialog" aria-label="Can’t take this guest" className="w-full max-w-md rounded-t-[28px] bg-card p-5 sm:rounded-[28px]" onClick={(e) => e.stopPropagation()}>
+            <p className="text-[20px] font-semibold tracking-[-0.01em]">Can’t take {String(skipFor.clientName || skipFor.customerName || 'this guest').split(' ')[0]}?</p>
+            <p className="mt-1 text-[14px] text-muted-foreground">They go back to the front of the line for whoever’s next. Say why, so the day’s record shows it.</p>
+            <div className="mt-4 flex flex-col gap-2">
+              {SKIP_REASONS.map((r) => (
+                <button key={r} type="button" disabled={!!processing} onClick={() => void skipWith(r)} className="min-h-[48px] rounded-2xl border border-[#ececee] px-4 text-left text-[15px] font-medium disabled:opacity-50">{r}</button>))}
+              <div className="flex gap-2">
+                <input value={skipOther} onChange={(e) => setSkipOther(e.target.value)} placeholder="Something else" maxLength={120} className="min-h-[48px] min-w-0 flex-1 rounded-2xl border border-[#ececee] bg-transparent px-4 text-[15px] outline-none" />
+                <button type="button" disabled={!!processing || skipOther.trim().length < 3} onClick={() => void skipWith(skipOther.trim())} className="min-h-[48px] rounded-2xl bg-[#16171a] px-4 text-[15px] font-semibold text-white disabled:opacity-40">Skip</button>
+              </div>
+              <button type="button" onClick={() => setSkipFor(null)} className="min-h-[48px] rounded-2xl text-[15px] font-semibold text-muted-foreground">Keep this guest</button>
+            </div>
+          </div>
+        </div>)}
       <AnimatePresence>
         {actionSheet && (
           <div className="fixed inset-0 z-[9999] bg-black/60 flex items-end" onClick={() => setActionSheet(null)}>
@@ -2488,7 +2516,7 @@ function WalkInLeaderboard({
                             )}
                             <button onClick={() => passWalkIn(w)} disabled={!!processing}
                               className="h-7 px-3 rounded-xl border border-[#ececee] text-[#6d7075] font-semibold text-[11px] active:scale-95 disabled:opacity-50">
-                              Pass
+                              {turnsOn ? 'Can’t take' : 'Pass'}
                             </button>
                             <button onClick={() => setActionSheet({ walkIn: w, type: 'cancel' })}
                               className="h-7 px-2 rounded-xl text-destructive/60 font-semibold text-[6px] active:scale-95">
