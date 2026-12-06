@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert, type App } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { nanoid } from 'nanoid';
+import { applyDueAll } from '@/lib/what-if-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -123,7 +124,7 @@ export async function GET(req: NextRequest) {
   }
 
   const db = getFirestore(getAdminApp());
-  const now = new Date();
+  const now = new Date(); const startedAt = Date.now();
   const summary: any[] = [];
   const errors: any[] = [];
 
@@ -304,5 +305,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ checkedAt: now.toISOString(), appointmentsUpdated: summary.length, summary, errors });
+  // What ifs made real for a day that has just come where the business is (lib/what-if-server), within the hour. After
+  // the visits, and only while the run has time left (it ends at 60 seconds): any left switch on the next hour.
+  const whatIfs = await applyDueAll(db, now, startedAt + 50_000).catch((e: any) => { errors.push({ whatIf: e?.message || String(e) }); return null; });
+  return NextResponse.json({ checkedAt: now.toISOString(), appointmentsUpdated: summary.length, summary, errors, whatIfs });
 }

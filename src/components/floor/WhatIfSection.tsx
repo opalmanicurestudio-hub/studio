@@ -14,7 +14,8 @@ import { whenWords, type Change, type Numbers, type When } from '@/lib/what-if';
 
 export type PlanView = { id: string; name: string; when: When; realOn?: string | null; numbers: Numbers; changes: Change[];
   takes: { moreHours: number; morePricePct: number } | null; year: number[] | null;
-  putAside: { shortMonthly: number; monthsShort: number; before: number; perMonth: number; underway?: boolean } | null };
+  putAside: { shortMonthly: number; monthsShort: number; before: number; perMonth: number; underway?: boolean } | null;
+  /** Switches costs, home or the days open, so it can be made real on a day. */ realizable?: boolean };
 export type ServiceRow = { id: string; name: string; price: number; minutes: number };
 
 const usd = (v: number, cents = false) => `${v < 0 ? '−' : ''}$${Math.abs(Math.round(v * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
@@ -104,16 +105,26 @@ function YearChart({ months, series }: { months: string[]; series: { name: strin
   );
 }
 
-export function WhatIfSection({ now, months, plans, services = [], onTry, onEdit, onRemove, busy = '' }: {
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** "January 1, 2027". */
+export const dayWords = (d: string) => { const [y, m, dd] = d.split('-').map(Number); return `${MONTHS_LONG[m - 1] || ''} ${dd}, ${y}`; };
+const localToday = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+const fieldCls = 'h-11 w-full rounded-xl border border-border bg-background px-3 text-[15px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground';
+
+export function WhatIfSection({ now, months, plans, services = [], onTry, onEdit, onRemove, onMakeReal, onTakeBack, busy = '', today: bizToday }: {
   now: { numbers: Numbers; year: number[] | null }; months: string[]; plans: PlanView[]; services?: ServiceRow[];
-  onTry: () => void; onEdit: (id: string) => void; onRemove: (id: string) => void; busy?: string;
+  /** The business's today, in its own time zone (the browser's when not given). */ today?: string;
+  onTry: () => void; onEdit: (id: string) => void; onRemove: (id: string) => void;
+  onMakeReal?: (id: string, on: string) => void; onTakeBack?: (id: string) => void; busy?: string;
 }) {
   const [open, setOpen] = React.useState<string>(plans[0]?.id || '');
   const [second, setSecond] = React.useState<string>('');
   const [sure, setSure] = React.useState('');
+  const [realFor, setRealFor] = React.useState(''); const [realOn, setRealOn] = React.useState('');
   React.useEffect(() => { if (!plans.some((p) => p.id === open)) setOpen(plans[0]?.id || ''); if (second && !plans.some((p) => p.id === second)) setSecond(''); }, [plans, open, second]);
   const sel = plans.find((p) => p.id === open) || null; const two = plans.find((p) => p.id === second && p.id !== open) || null;
   const n = now.numbers;
+  const today = bizToday || localToday(); const isNow = realOn === today;
   const svc = sel ? services.map((s) => ({ ...s, cost: (s.minutes / 60) * sel.numbers.floor })).sort((a, b) => (a.price - a.cost) - (b.price - b.cost)).slice(0, 4) : [];
   const series = [{ name: 'Now', values: now.year || [], color: LINE_COLORS[0] }, ...(sel?.year ? [{ name: sel.name, values: sel.year, color: LINE_COLORS[1] }] : []),
     ...(two?.year ? [{ name: two.name, values: two.year, color: LINE_COLORS[2], dash: true }] : [])].filter((s) => s.values.length);
@@ -131,7 +142,7 @@ export function WhatIfSection({ now, months, plans, services = [], onTry, onEdit
         {plans.map((p) => (
           <button key={p.id} type="button" role="radio" aria-checked={p.id === open} onClick={() => setOpen(p.id)}
             className={cn('-mx-4 flex min-h-[60px] w-[calc(100%+2rem)] items-center gap-3 border-t border-border px-4 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground', p.id === open && 'bg-muted/50')}>
-            <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{p.name}</span><span className="block truncate text-[13px] text-muted-foreground">{p.realOn ? `Made real from ${p.realOn}` : whenWords(p.when)}</span></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{p.name}</span><span className="block truncate text-[13px] text-muted-foreground">{p.realOn ? `Made real from ${dayWords(p.realOn)}` : whenWords(p.when)}</span></span>
             <span className="flex flex-col items-end"><span className="text-[15px] font-semibold tabular-nums">{usd(p.numbers.floor, true)}</span><Diff a={n.floor} b={p.numbers.floor} unit="" /></span>
           </button>
         ))}
@@ -192,7 +203,30 @@ export function WhatIfSection({ now, months, plans, services = [], onTry, onEdit
             <YearChart months={months} series={series} />
           </div>}
 
+          {sel.realOn && <div className="space-y-2 rounded-2xl bg-muted/60 p-3 text-[14px]">
+            <p className="font-semibold">Made real from {dayWords(sel.realOn)}</p>
+            <p className="text-muted-foreground">On that day only what it changes switches, Bills follow, and your floor becomes about {usd(sel.numbers.floor, true)}. Anything else, and anything you add before then, stays as it is. Until then nothing changes.</p>
+            {onTakeBack && <button type="button" onClick={() => onTakeBack(sel.id)} disabled={busy === `back:${sel.id}`} className={cn(btn, 'border border-border')}>{busy === `back:${sel.id}` ? 'Taking it back' : 'Take it back'}</button>}
+          </div>}
+          {!sel.realOn && sel.realizable && onMakeReal && realFor === sel.id && <div className="space-y-3 rounded-2xl border border-border p-3 text-[14px]">
+            <p className="text-[15px] font-semibold">Make it real</p>
+            <label className="block space-y-1.5"><span className="text-[13px] text-muted-foreground">From</span>
+              <input type="date" value={realOn} min={today} onChange={(e) => setRealOn(e.target.value)} className={fieldCls} /></label>
+            <ul className="space-y-1.5">
+              {sel.changes.some((c) => c.side === 'business') && <li><span className="font-medium">Business costs and Bills:</span> {sel.changes.filter((c) => c.side === 'business').slice(0, 3).map((c) => (c.after === 'Taken out' ? `${c.what} stops` : `${c.what}, ${c.after}`)).join('; ')}{sel.changes.filter((c) => c.side === 'business').length > 3 ? ', and more' : ''}.</li>}
+              {sel.changes.some((c) => c.side === 'home') && <li><span className="font-medium">Home:</span> your household bills and budgets in Family change the same way.</li>}
+              {sel.changes.some((c) => c.what === 'Hours open') && <li><span className="font-medium">Days open:</span> your opening hours change too. Visits already booked on days you close stay booked.</li>}
+              <li><span className="font-medium">Your floor:</span> {usd(sel.numbers.floor, true)} {isNow ? 'from today' : 'from then'}. Your services are checked against it, and deposits and fees set from your floor follow it too.</li>
+              <li className="text-muted-foreground">Only what it changes switches. {isNow ? 'This switches now. How things are now is kept as a what if, so you can switch back.' : 'How things are now is kept as a what if, to compare later. Until that day nothing changes, and you can take it back.'}</li>
+            </ul>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => onMakeReal(sel.id, realOn)} disabled={!realOn || busy === `real:${sel.id}`} className={cn(btn, 'bg-foreground text-background')}>{busy === `real:${sel.id}` ? (isNow ? 'Switching' : 'Saving') : !realOn ? 'Pick a day' : isNow ? 'Make it real now' : `Make it real on ${dayWords(realOn)}`}</button>
+              <button type="button" onClick={() => setRealFor('')} className={cn(btn, 'border border-border')}>Not yet</button>
+            </div>
+          </div>}
+
           <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+            {!sel.realOn && sel.realizable && onMakeReal && realFor !== sel.id && <button type="button" onClick={() => { setRealFor(sel.id); setRealOn(sel.when.kind === 'date' && sel.when.from && sel.when.from > today ? sel.when.from : today); }} className={cn(btn, 'bg-foreground text-background')}>Make it real</button>}
             <button type="button" onClick={() => onEdit(sel.id)} className={cn(btn, 'border border-border')}>Change it</button>
             {sure === sel.id ? <>
               <span className="self-center text-[14px]">Take out {sel.name}? It can’t be brought back.</span>

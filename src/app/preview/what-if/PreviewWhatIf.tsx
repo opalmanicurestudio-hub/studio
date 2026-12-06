@@ -20,21 +20,25 @@ const plans: WhatIf[] = [
   { id: 'car', name: 'New car payment', business: null, home: add(home, 'Transportation', { id: 'car', title: 'Car payment', amount: 450, cadence: 'monthly', dueDay: 25 }), hours: null, bookedShare: null, when: { kind: 'looking' }, createdAt: T, updatedAt: T },
 ];
 const today = '2026-12-06'; const months = nextTwelve(today); const seasons = plans.filter((p) => p.when.kind === 'season');
-const views = plans.map((w) => ({ id: w.id, name: w.name, when: w.when, numbers: numbersOf(base, w), changes: changesOf(base, w), takes: whatItTakes(base, w), year: yearAhead(base, months, w, seasons), putAside: putAside(base, w, today) }));
+const views = plans.map((w) => ({ id: w.id, name: w.name, when: w.when, numbers: numbersOf(base, w), changes: changesOf(base, w), takes: whatItTakes(base, w), year: yearAhead(base, months, w, seasons), putAside: putAside(base, w, today),
+  realizable: w.when.kind !== 'season' && !!(w.business || w.home || w.hours) }));
 const services = [{ id: 'g', name: 'Gel manicure', price: 65, minutes: 60 }, { id: 'p', name: 'Pedicure', price: 95, minutes: 75 }, { id: 'b', name: 'Builder gel set', price: 120, minutes: 90 }];
 
 export function PreviewWhatIf() {
   const [editor, setEditor] = React.useState(false);
+  const [real, setReal] = React.useState(false);
   React.useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     document.documentElement.classList.toggle('dark', q.get('theme') === 'dark');
     if (q.get('editor') === '1') setEditor(true);
+    if (q.get('real') === '1') setReal(true);
   }, []);
+  const shown = real ? views.map((v) => (v.id === 'up' ? { ...v, realOn: '2027-01-01' } : v)) : views;
   return (
     <div className="min-h-screen bg-background text-foreground">
       <main className="mx-auto w-full max-w-2xl space-y-8 p-4 md:p-8">
-        <WhatIfSection now={{ numbers: numbersOf(base), year: yearAhead(base, months, null, seasons) }} months={months} plans={views} services={services}
-          onTry={() => setEditor(true)} onEdit={() => setEditor(true)} onRemove={() => {}} />
+        <WhatIfSection now={{ numbers: numbersOf(base), year: yearAhead(base, months, null, seasons) }} months={months} plans={shown} services={services}
+          onTry={() => setEditor(true)} onEdit={() => setEditor(true)} onRemove={() => {}} onMakeReal={() => {}} onTakeBack={() => {}} />
       </main>
       <WhatIfEditor open={editor} onOpenChange={setEditor} base={base} start={null} onSave={() => setEditor(false)} />
     </div>

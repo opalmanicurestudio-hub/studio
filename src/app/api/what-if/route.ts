@@ -2,10 +2,12 @@
 //   { tenantId, action: 'read' }                 now, each what if beside it, what it takes, the year ahead, seasons
 //   { tenantId, action: 'save', whatIf }          a what if kept, or changed (with its id)
 //   { tenantId, action: 'remove', id }            one taken out
+//   { tenantId, action: 'real', id, on }          made real on a day (today: at once; later: each night, lib/what-if-server)
+//   { tenantId, action: 'takeBack', id }          not made real after all, before its day
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
-import { readWhatIfs, saveWhatIf, removeWhatIf } from '@/lib/what-if-server';
+import { readWhatIfs, saveWhatIf, removeWhatIf, makeReal, takeBack } from '@/lib/what-if-server';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -23,6 +25,8 @@ export async function POST(req: NextRequest) {
   const r = action === 'read' ? await readWhatIfs(db, tenantId, uid)
     : action === 'save' ? await saveWhatIf(db, tenantId, uid, b.whatIf)
     : action === 'remove' ? await removeWhatIf(db, tenantId, uid, b.id)
+    : action === 'real' ? await makeReal(db, tenantId, uid, b.id, b.on)
+    : action === 'takeBack' ? await takeBack(db, tenantId, uid, b.id)
     : { ok: false as const, error: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : 400 });
 }

@@ -32,6 +32,7 @@ import { generateBillInstances } from '@/lib/bills-recurrence';
 import { joinBills } from '@/lib/bills-join';
 import { movePersonalLines } from '@/lib/personal-lines';
 import { recomputeFloor } from '@/lib/hourly-floor-server';
+import { applyDue } from '@/lib/what-if-server';
 import { logAuditAdmin } from '@/lib/audit';
 import { runReminderSweep } from '@/lib/reminders';
 import { brandedEmailHtml } from '@/lib/email-template';
@@ -723,6 +724,8 @@ export async function GET(req: NextRequest) {
       if (!(tDoc.data() as any)?.billsJoinedAt) await joinBills(db, tDoc.id);
       // (Personal lines that reached the books go to the owner's private Family spending: lib/personal-lines.)
       await movePersonalLines(db, tDoc.id).catch((e: any) => console.error('[nightly] personal lines', tDoc.id, e?.message));
+      // (What ifs the owner chose to make real on a day that's come switch now: lib/what-if-server.)
+      await applyDue(db, tDoc.id).catch((e: any) => console.error('[nightly] what if', tDoc.id, e?.message));
       // (A floor counted at the hours booked follows how full the owner's calendar has been: lib/hourly-floor-server.)
       if ((tDoc.data() as any)?.floorBooked?.on === true) await recomputeFloor(db, tDoc.id).catch((e: any) => console.error('[nightly] floor', tDoc.id, e?.message));
       const created = await generateBillInstances(db, tDoc.id);

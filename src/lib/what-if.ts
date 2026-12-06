@@ -25,6 +25,8 @@ export type WhatIf = {
   when: When;
   /** Made real on this day (lib/what-if-server applies it then). */
   realOn?: string | null;
+  /** What it was made from (startOf, hoursStartOf), each side it changes: only what differs from this is its change. */
+  start?: { business?: { categories: any[] } | null; home?: { categories: any[] } | null; hours?: { week: any; timeOff?: any } | null } | null;
   createdAt: string; updatedAt: string;
 };
 /** How things are now, and today's pace. */
@@ -157,8 +159,87 @@ export function putAside(base: Base, w: WhatIf, today: string): { shortMonthly: 
   return { shortMonthly: r2(-n.leftOver), monthsShort: (w.when.months || []).length, before, perMonth: before ? r2(total / before) : r2(total), underway: inNow };
 }
 
-// ── Checking what's typed ──────────────────────────────────────────────────────────────────────────────────────────
+// ── Only what it changes ───────────────────────────────────────────────────────────────────────────────────────────
+// A what if holds its own list, but its change is only what differs from the list it was made from (start). Against
+// how things are now, item by item: what it changed is changed (the item keeps everything else, like its pay link and
+// late fee), what it took out is taken out, what it added is added. Anything added since, and items at $0 (never in a
+// what if), stay. So two plans set for different days both stick, and an edit made since isn't undone.
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const normWords = (v: unknown) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const keyOf = (cat: unknown, b: any) => (ID.test(String(b?.id || '')) ? `i:${b.id}` : `n:${normWords(cat) || 'other'}|${normWords(b?.title || b?.name)}`);
+const FIELDS = ['title', 'amount', 'cadence', 'dueDay', 'kind'] as const;
+const fieldOf = (b: any, f: typeof FIELDS[number]) => (f === 'amount' ? Math.round((Number(b?.amount) || 0) * 100) / 100 : f === 'cadence' ? normalizeCadence(String(b?.cadence || 'monthly'))
+  : f === 'dueDay' ? (Number.isFinite(Number(b?.dueDay)) ? Math.round(Number(b.dueDay)) : 1) : f === 'kind' ? (b?.kind === 'budget' || b?.kind === 'bill' ? b.kind : '') : String(b?.title || '').trim());
+const itemsKeyed = (p: any) => {
+  const m = new Map<string, { cat: string; b: any }>();
+  for (const c of Array.isArray(p?.categories) ? p.categories : []) for (const b of Array.isArray(c?.bills) ? c.bills : []) {
+    if (!(Number(b?.amount) > 0) || !String(b?.title || '').trim()) continue;
+    const k = keyOf(c?.name, b); if (!m.has(k)) m.set(k, { cat: String(c?.name || 'Other'), b });
+  }
+  return m;
+};
+/** One side as a what if starts from it: the items with an amount, as the editor shows them. */
+export function startOf(p: any): { categories: any[] } {
+  return cleanProfile({ categories: (Array.isArray(p?.categories) ? p.categories : []).map((c: any) => ({ name: c?.name, bills: (Array.isArray(c?.bills) ? c.bills : []).filter((b: any) => Number(b?.amount) > 0) })) }) || { categories: [] };
+}
+/** How things are now, with only what a plan changes from its start. Items keep everything else they hold. */
+export function mergeSide(now: any, start: any, plan: any): { categories: any[] } {
+  const S = itemsKeyed(start); const P = itemsKeyed(plan); const cats: { name: string; bills: any[]; [k: string]: any }[] = [];
+  const catOf = (name: string) => { let c = cats.find((x) => normWords(x.name) === normWords(name)); if (!c) { c = { name, bills: [] }; cats.push(c); } return c; };
+  const here = new Set<string>(); const moves: { to: string; b: any }[] = [];
+  for (const c of Array.isArray(now?.categories) ? now.categories : []) {
+    const out = { ...JSON.parse(JSON.stringify(c || {})), name: String(c?.name || 'Other'), bills: [] as any[] }; cats.push(out);
+    for (const b0 of Array.isArray(c?.bills) ? c.bills : []) {
+      const b = JSON.parse(JSON.stringify(b0 || {})); const k = keyOf(c?.name, b); here.add(k);
+      const s = S.get(k); const p = P.get(k);
+      if (s && !p) continue;
+      if (s && p) {
+        for (const f of FIELDS) if (fieldOf(p.b, f) !== fieldOf(s.b, f)) { const v = fieldOf(p.b, f); if (f === 'kind' && !v) delete b.kind; else b[f] = v; }
+        if (normWords(p.cat) !== normWords(s.cat)) { moves.push({ to: p.cat, b }); continue; }
+      } else if (p) {
+        // (The plan adds one already here by that name, at $0 or added since: this row takes what the plan says.)
+        for (const f of FIELDS) { const v = fieldOf(p.b, f); if (f === 'kind' && !v) delete b.kind; else b[f] = v; }
+        if (normWords(p.cat) !== normWords(c?.name)) { moves.push({ to: p.cat, b }); continue; }
+      }
+      out.bills.push(b);
+    }
+  }
+  for (const m of moves) catOf(m.to).bills.push(m.b);
+  for (const [k, p] of P) {
+    if (S.has(k) || here.has(k)) continue;
+    // (A $0 item already here by that name, in that group, gets the amount: never a second row of the same name.)
+    const zero = cats.find((c) => normWords(c.name) === normWords(p.cat))?.bills.find((b) => !(Number(b?.amount) > 0) && normWords(b?.title || b?.name) === normWords(p.b?.title));
+    // (Added back by a "Before": everything it held comes back with it, pay link and late fee too.)
+    const b: any = zero || JSON.parse(JSON.stringify(p.b || {}));
+    for (const f of FIELDS) { const v = fieldOf(p.b, f); if (f !== 'kind' || v) b[f] = v; else if (!zero) delete b.kind; }
+    if (!zero) { if (ID.test(String(p.b?.id || ''))) b.id = String(p.b.id); else delete b.id; catOf(p.cat).bills.push(b); }
+  }
+  return { categories: cats };
+}
+const dayOf = (v: any) => ({ enabled: v?.enabled === true, start: String(v?.start || '9:00 AM').slice(0, 10), end: String(v?.end || '5:00 PM').slice(0, 10) });
+const offOf = (t: any) => ({ vacationDays: Math.max(0, Math.min(200, Math.round(Number(t?.vacationDays) || 0))), holidays: Math.max(0, Math.min(60, Math.round(Number(t?.holidays) || 0))) });
+const WEEK = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+/** The days open as a what if starts from them. */
+export function hoursStartOf(schedule: any): { week: any; timeOff: any } {
+  return { week: Object.fromEntries(WEEK.map((d) => [d, dayOf(schedule?.week?.[d])])), timeOff: offOf(schedule?.timeOff) };
+}
+/** The days open now, with only the days (and time off) a plan changes from its start. */
+export function mergeHours(now: any, start: any, plan: any): { week: any; timeOff: any } {
+  const week: any = JSON.parse(JSON.stringify(now?.week || {})); const timeOff: any = { ...(now?.timeOff || {}) };
+  for (const d of WEEK) if (plan?.week?.[d] && JSON.stringify(dayOf(plan.week[d])) !== JSON.stringify(dayOf(start?.week?.[d]))) week[d] = { ...(week[d] || {}), ...dayOf(plan.week[d]) };
+  if (plan?.timeOff) { const a = offOf(plan.timeOff); const b = offOf(start?.timeOff); for (const f of ['vacationDays', 'holidays'] as const) if (a[f] !== b[f]) timeOff[f] = a[f]; }
+  return { week, timeOff };
+}
+/** A plan as it would be today: its changes over how things are now (one kept before starts were, its own list). */
+export function effectiveOf(base: Base, w: WhatIf): WhatIf {
+  const st = w.start || {};
+  return { ...w,
+    business: w.business ? (st.business ? mergeSide(base.business, st.business, w.business) : w.business) : null,
+    home: w.home ? (st.home ? mergeSide(base.home, st.home, w.home) : w.home) : null,
+    hours: w.hours ? (st.hours ? mergeHours(base.schedule, st.hours, w.hours) : w.hours) : null };
+}
+
+// ── Checking what's typed ──────────────────────────────────────────────────────────────────────────────────────────
 const cleanProfile = (p: any) => {
   if (!p || !Array.isArray(p.categories)) return null;
   const cats = p.categories.slice(0, 30).map((c: any) => ({ name: String(c?.name || 'Other').trim().slice(0, 60) || 'Other',
