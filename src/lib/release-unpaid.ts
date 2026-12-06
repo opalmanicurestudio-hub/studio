@@ -19,11 +19,12 @@ import { logAuditAdmin } from '@/lib/audit';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { recordWaitingReaderDeposit } from '@/lib/reader-deposit';
 import { accessLockOf } from '@/lib/tenant-access';
+import { holdMinutesOf } from '@/lib/deposit-policy';
 
 export async function releaseUnpaidHolds(db: any, tenantId: string, opts: { origin?: string; now?: number } = {}): Promise<{ released: number }> {
   const T = `tenants/${tenantId}`; const now = opts.now ?? Date.now();
   const t: any = ((await db.doc(T).get()).data()) || {};
-  const holdMin = Number(t?.bookingMode?.holdMinutes) > 0 ? Number(t.bookingMode.holdMinutes) : 30;
+  const holdMin = holdMinutesOf(t);
   // Paused: the pay link and the booking page are closed, so the client can neither pay nor book again, and nothing is
   // let go. Once it's open again, an accepted request still waiting has its time to pay again (reopenHolds, below).
   if (accessLockOf(t, now).locked) return { released: 0 };

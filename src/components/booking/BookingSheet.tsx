@@ -461,7 +461,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
       if (bookingPreview.chargeTiming === 'on_approval') out.push(`The ${money} deposit is taken only once your request is accepted.`);
       else if (bookingPreview.chargeTiming === 'on_penalty') out.push(`Nothing is taken now. ${money} applies only if you miss the visit or cancel late.`);
     }
-    if (bookingPreview.requiresCardOnFile && bookingPreview.chargeTiming !== 'at_booking') out.push('You’ll add a card when you book. Nothing is charged to it today.');
+    if (bookingPreview.requiresCardOnFile && bookingPreview.chargeTiming !== 'at_booking') out.push(bookingPreview.cardOnlyIfNew ? 'If it’s your first visit, you’ll add a card when you book. Nothing is charged to it today.' : 'You’ll add a card when you book. Nothing is charged to it today.');
     return out;
   }, [bookingPreview, tenant]);
 

@@ -31,7 +31,7 @@ export async function rebookStart(db: any, ctx: RebookCtx, via: 'client_screen' 
   let others = false;
   if (!slots.length && rs.otherProviders) { slots = suggestSlots(e, { serviceId: plan.serviceId, staffId: null, addOnIds, fromWeeks: plan.minWeeks, toWeeks: plan.maxWeeks, usual, count: rs.suggestCount }); others = slots.length > 0; }
   const target = e.services.find((x: any) => x.id === plan.serviceId) || svcToday;
-  const bp = resolveBookingPlan({ tenant: t, service: target, price: Number(target?.price) || 0, client, byStaff: true } as any);
+  const bp = resolveBookingPlan({ tenant: t, service: target, price: Number(target?.price) || 0, client, byStaff: true, isNewClient: false } as any);   // (rebooking at the end of a visit: they've been in)
   const depositCents = resolveRebookDeposit(t).mode === 'never' ? 0 : Math.max(0, Number(bp.depositCents) || 0);
   const card = client.cardOnFile?.paymentMethodId ? `${String(client.cardOnFile.brand || 'Card').replace(/^./, (c: string) => c.toUpperCase())} ending ${client.cardOnFile.last4 || '••••'}` : null;
   return { ok: true, rebook: {

@@ -4,6 +4,7 @@
 // the hold ran out (lib/release-unpaid), every one of them is closed with Stripe. Nothing can then be paid for a time
 // that has gone to someone else.
 import Stripe from 'stripe';
+import { holdMinutesOf } from '@/lib/deposit-policy';
 
 export type CloseResult = 'paid' | 'closed' | 'unknown';
 
@@ -36,7 +37,7 @@ export async function closePayments(sessions: string[]): Promise<CloseResult> {
  *  paymentDueAt, else when its hold runs out), kept within what Stripe allows (at least 30 minutes after it's opened,
  *  at most 24 hours). In seconds, as Stripe takes it. */
 export function depositFormExpiry(ap: any, tenant: any, now = Date.now()): number {
-  const holdMin = Number(tenant?.bookingMode?.holdMinutes) > 0 ? Number(tenant.bookingMode.holdMinutes) : 30;
+  const holdMin = holdMinutesOf(tenant);
   const created = Date.parse(String(ap?.createdAt || '')) || now;
   const due = Date.parse(String(ap?.paymentDueAt || '')) || created + holdMin * 60000;
   const at = Math.min(Math.max(due, now + 31 * 60000), now + 23.5 * 3600000);

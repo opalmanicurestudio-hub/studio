@@ -7,7 +7,7 @@ import { settingsOf, clientPolicyLine } from '@/lib/making-it-right';
 // where they wrote one (their voice), with the numbers from settings otherwise.
 // Pure functions: safe on the server and in the browser.
 
-import { resolveDepositPolicy } from '@/lib/deposit-policy';
+import { resolveDepositPolicy, holdMinutesOf } from '@/lib/deposit-policy';
 import { resolvePolicy, unpaidFeeLine, unpaidFeeRuleOf } from '@/lib/booking-policies';
 import { graceLines } from '@/lib/grace';
 import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
@@ -177,7 +177,7 @@ export function pagePolicies(tenant: any, services: any[] = []): { title: string
 /** How long an unpaid booking is held, in words. */
 export function holdLine(tenant: any, until?: Date | null): string {
   const t = tenant || {};
-  const due = until || new Date(Date.now() + (Number(t.bookingMode?.holdMinutes) > 0 ? Number(t.bookingMode.holdMinutes) : 30) * 60000);
+  const due = until || new Date(Date.now() + holdMinutesOf(t) * 60000);
   return `We're holding this time for you until ${due.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: t.timezone || undefined })}. After that, it will be released so other clients can book it.`;
 }
 

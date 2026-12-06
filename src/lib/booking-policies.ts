@@ -9,7 +9,7 @@
 // new rules live under tenant.bookingPolicies with the defaults below.
 // Pure — safe on the server and in the browser.
 
-import { resolveDepositPolicy, type DepositPolicy } from '@/lib/deposit-policy';
+import { resolveDepositPolicy, DEFAULT_HOLD_MINUTES, type DepositPolicy } from '@/lib/deposit-policy';
 
 export type Source = 'default' | 'business' | 'service' | 'provider' | 'member';
 export type Ruled<T> = { value: T; source: Source };
@@ -95,7 +95,7 @@ export function resolvePolicy(tenant: any, service?: any, opts: { isMember?: boo
       membersOnly: pick<boolean>([s.membersOnly === true ? true : undefined, 'service'], [false, 'default']),
     },
     holds: {
-      holdMinutes: pick<number>([num(bm.holdMinutes) || undefined, 'business'], [30, 'default']),
+      holdMinutes: pick<number>([num(bm.holdMinutes) || undefined, 'business'], [DEFAULT_HOLD_MINUTES, 'default']),
       paymentGraceHours: pick<number>([has(bm.paymentGraceHours) ? num(bm.paymentGraceHours) : undefined, 'business'], [24, 'default']),
     },
     renterDesk: {

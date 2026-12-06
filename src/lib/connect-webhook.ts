@@ -11,6 +11,7 @@ import { nanoid } from 'nanoid';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { depositCreditId } from '@/lib/deposit-record';
 import { hasRealCard } from '@/lib/card-on-file';
+import { holdMinutesOf } from '@/lib/deposit-policy';
 
 // ─── src/lib/connect-webhook.ts ───────────────────────────────────────────────
 // CONNECTED ACCOUNTS webhook — events on the businesses' Stripe accounts. ONE handler, served at both addresses a
@@ -419,7 +420,7 @@ export async function handleConnectWebhook(req: NextRequest) {
                   appointmentId: payApptId, clientId: ap.clientId || null, clientName: ap.clientName || null } as any);
               }
               if (lateAfterRelease && (biz.notificationEmail || biz.email)) {
-                const holdMin = Number(biz?.bookingMode?.holdMinutes) > 0 ? Number(biz.bookingMode.holdMinutes) : 30;
+                const holdMin = holdMinutesOf(biz);
                 await sendNotification(db, { tenantId: tenant.id, channel: 'email', to: String(biz.notificationEmail || biz.email), kind: 'staff_new_request',
                   subject: `Action needed: Deposit received after the hold expired for ${ap.clientName || 'a client'}`,
                   html: brandedEmailHtml({ studioName, title: 'A deposit needs your attention', bodyLines: [`${ap.clientName || 'A client'} paid a $${(cents / 100).toFixed(2)} deposit for ${ap.serviceName || 'an appointment'}${when ? ` on ${when}` : ''}, but their ${holdMin}-minute hold had already run out and the time was let go.`, renterDeposit ? 'It was paid to the renter. Please open the appointment to re-confirm it if the time is still free, or ask the renter to refund the deposit.' : 'Please open the appointment to re-confirm it if the time is still available, or refund the deposit.'] }),

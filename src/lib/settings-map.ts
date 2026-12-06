@@ -106,12 +106,13 @@ export const SETTINGS_MAP: SettingEntry[] = [
     },
     summarise: (t) => {
       const m = t?.bookingMode?.mode || 'instant';
-      const card = t?.bookingMode?.requireCardOnFile === true;
+      const cardFor = t?.bookingMode?.cardFor === 'new' || t?.bookingMode?.cardFor === 'everyone' || t?.bookingMode?.cardFor === 'off' ? t.bookingMode.cardFor : t?.bookingMode?.requireCardOnFile === true ? 'everyone' : 'off';
+      const card = cardFor === 'everyone';
       const base = m === 'approval' ? 'Requests wait for you to accept or decline'
         : m === 'deposit_required' ? 'The slot is held until the deposit is paid'
           : m === 'card_on_file' ? 'Booked immediately, card saved, nothing charged'
             : 'Booked instantly when someone taps';
-      return card && m !== 'card_on_file' ? `${base} — and a card is saved either way.` : `${base}.`;
+      return card && m !== 'card_on_file' ? `${base} — and a card is saved either way.` : cardFor === 'new' && m !== 'card_on_file' ? `${base}, and new clients leave a card.` : `${base}.`;
     },
   },
   {

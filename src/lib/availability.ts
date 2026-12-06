@@ -75,7 +75,7 @@
 //      the other without either lease changing.
 //   4. STUDIO SCHEDULE PROFILE (scheduleProfiles, isActive) — the house hours.
 //   5. APPOINTMENTS — padded on both sides. Everything blocks except
-//      cancellations and payment holds older than 30 minutes.
+//      cancellations and payment holds older than the Hold time (10 minutes unless the business sets one).
 //   6. CALENDAR EVENTS (events) — 'blocked', 'personal' AND 'business' all
 //      occupy the person. v1 only honored 'blocked', so a staff meeting on the
 //      calendar was invisible to booking. allDay events take the whole day.
@@ -104,6 +104,7 @@ import { readOffered, dayOffered, timeRange, fitsTimes, rangeWords, timesWords }
 import { linensNeeded, linenKey } from '@/lib/linens';
 import { onTeam, goneForToday } from '@/lib/team-member';
 import { byTurns, type TurnStanding } from '@/lib/turns';
+import { DEFAULT_HOLD_MINUTES, holdMinutesOf } from '@/lib/deposit-policy';
 import {
   addMinutes,
   areIntervalsOverlapping,
@@ -306,8 +307,8 @@ type DayContext = {
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-/** Matches PENDING_HOLD_MS in /api/appointments/book. Keep them equal. */
-const PENDING_HOLD_MS = 30 * 60 * 1000;
+/** An online checkout's hold when the business hasn't set one (lib/deposit-policy, the same everywhere). */
+const PENDING_HOLD_MS = DEFAULT_HOLD_MINUTES * 60 * 1000;
 const DEFAULT_INTERVAL = 15;
 const DEFAULT_FALLBACK_HOURS = { start: '09:00', end: '17:00' };
 /** How recent a cancellation has to be to mark its slot "hot". */
@@ -650,8 +651,8 @@ export function isCertified(service: any, staffId: string): boolean {
  * sides. The previous hook whitelisted only three statuses, which meant a
  * completed or no-showed appointment stopped blocking its own slot.
  */
-/** The checkout hold from Settings → Booking policies (Hold time), else 30 minutes. */
-const holdMsOf = (input: any) => { const m = Number(input?.tenant?.bookingMode?.holdMinutes); return Number.isFinite(m) && m > 0 ? m * 60000 : PENDING_HOLD_MS; };
+/** The checkout hold from Settings → Booking policies (Hold time), else 10 minutes (lib/deposit-policy). */
+const holdMsOf = (input: any) => holdMinutesOf(input?.tenant) * 60000;
 function blocksTime(apt: any, now: Date, holdMs: number = PENDING_HOLD_MS): boolean {
   const status = apt?.status;
   if (status === 'cancelled') return false;

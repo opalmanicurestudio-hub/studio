@@ -35,7 +35,7 @@
 //   (lastBookingAssignedAt), so all surfaces share one rotation queue.
 // - holdOnly creates a 'pending_payment' appointment that HOLDS the slot;
 //   the caller confirms after payment (or a cleanup pass releases stale
-//   holds after 30 min — see PENDING_HOLD_MS).
+//   holds after the business's Hold time, 10 minutes unless set — lib/deposit-policy holdMinutesOf).
 
 // ─── v17 — THE AVAILABILITY CHECK NOW COMES FROM THE SHARED ENGINE ──────────
 //
@@ -142,7 +142,6 @@ import { heardFromOk } from '@/lib/referrals';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const PENDING_HOLD_MS = 30 * 60 * 1000;
 const MAX_FIELD = 300;
 
 /**
@@ -902,6 +901,9 @@ export async function POST(req: NextRequest) {
         ...(pendingCode ? { pendingDiscountCode: pendingCode } : {}),
         client: clientRecord,
         byStaff: staffSide,
+        // A card from new clients only (RX-01 S3a): a record made now is new; one known to have been in isn't; anyone
+        // else is checked once the visit is booked (below).
+        isNewClient: !clientRecord || clientNew ? true : clientRecord.beenBefore === true ? false : null,
       });
       // ONLINE GROUPS AND MULTI-SERVICE VISITS ARRIVE AS ONE REQUEST: each part holds its slot (requests do), the studio
       // accepts the group together, and accepting is when the money is asked for. Only ever makes a public booking
@@ -915,6 +917,8 @@ export async function POST(req: NextRequest) {
       if (body.holdOnly === true && plan.status === 'confirmed') {
         plan = { ...plan, status: 'pending_payment', reason: 'Caller requested a payment hold' };
       }
+      // What a returning client is told when the card was asked for only in case they were new (RX-01 S3a, below).
+      const noticeIfReturning = plan.cardOnlyIfNew ? resolveBookingPlan({ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false }).clientNotice : null;
 
       // ── Write the appointment + scoped check-in (legacy mirror) ──
       const aptId = nanoid();
@@ -1053,7 +1057,7 @@ export async function POST(req: NextRequest) {
       if (requestedStaffId === 'any') {
         tx.set(db.doc(`tenants/${tenantId}/staff/${staffId}`), { lastBookingAssignedAt: nowIso }, { merge: true });
       }
-      return { aptId, token, shortCode, staffId, clientId, clientName, clientNew, plan, balanceCollectCents: Number(payload.balanceCollectCents) || 0, placedStartIso: placedStart.toISOString(), placedEndIso: placedEnd.toISOString() };
+      return { aptId, token, shortCode, staffId, clientId, clientName, clientNew, plan, noticeIfReturning, balanceCollectCents: Number(payload.balanceCollectCents) || 0, placedStartIso: placedStart.toISOString(), placedEndIso: placedEnd.toISOString() };
     });
 
     if ((result as any).conflict) {
@@ -1063,6 +1067,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: (result as any).conflict }, { status: 409 });
     }
     const r: any = result;
+    // A card from new clients only (RX-01 S3a): asked when it wasn't known whether they'd been in. Someone who has is let
+    // off it before anything (the online sheet, the confirmation) asks for the card.
+    if (r.plan?.cardOnlyIfNew && r.clientId && !r.clientNew) {
+      try { const { isFirstVisit } = await import('@/lib/forms-server');
+        if (!(await isFirstVisit(db, tenantId, String(r.clientId), { id: r.aptId, startTime: r.placedStartIso }))) {
+          r.plan = { ...r.plan, requiresCardOnFile: false, cardOnlyIfNew: false, ...(r.noticeIfReturning ? { clientNotice: r.noticeIfReturning } : {}) };
+          await db.doc(`tenants/${tenantId}/appointments/${r.aptId}`).set({ requiresCardOnFile: false }, { merge: true });
+        }
+      } catch (e) { console.error('[book] card for new clients', e); }   // asked for, as for anyone new
+    }
     // An answer that needs someone (safety, the provider's review, a consultation first): the provider is told, and the
     // owner and managers too when no one's on the visit yet. Never a client's words, only what to do.
     // (A visit moved with its answers was told about when it was booked.)

@@ -44,6 +44,15 @@ export type OnlineDepositResult =
   | { already: false; cents: number; balanceCents: number; twice: boolean; released: boolean; status: string; booking: any };
 
 /** Records a deposit paid online, once. null when the booking doesn't exist. */
+/** Its hold ran out before this payment, and the time is someone else's now (lib/deposit-release, RX-01 S3a). */
+async function takenSince(tx: any, db: any, tenantId: string, id: string, ap: any): Promise<boolean> {
+  const { holdRanOut, nearbyQuery, takenBy } = await import('@/lib/deposit-release');
+  const tenant: any = ((await tx.get(db.doc(`tenants/${tenantId}`)))?.data?.() || {}); const now = Date.now();
+  if (!holdRanOut(ap, tenant, now)) return false;
+  const near = await tx.get(nearbyQuery(db, tenantId, ap));
+  return !!takenBy({ id, ...ap }, (near?.docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) })), tenant, now);
+}
+
 export async function recordOnlineDeposit(db: any, tenantId: string, d: OnlineDeposit): Promise<OnlineDepositResult | null> {
   if (d.renter) return recordRenterDeposit(db, tenantId, d);
   const T = `tenants/${tenantId}`;
@@ -60,19 +69,21 @@ export async function recordOnlineDeposit(db: any, tenantId: string, d: OnlineDe
     const ap: any = as.data() || {};
     const now = new Date().toISOString();
     const twice = ap.depositStatus === 'paid';
+    const taken = twice ? false : await takenSince(tx, db, tenantId, d.appointmentId, ap);
     // Without a client to clear a balance on, all of it is the deposit (kept as credit, never lost from the books).
     const split = twice || !ap.clientId ? { balanceCents: 0, depositCents: c0(d.paidCents) } : splitPaid(ap, c0(d.paidCents));
     const cents = c0(split.depositCents); const balanceCents = c0(split.balanceCents);
     const clientRef = balanceCents > 0 ? db.doc(`${T}/clients/${String(ap.clientId)}`) : null;
     const cl: any = clientRef ? ((await tx.get(clientRef))?.data?.() || {}) : null;
-    // Paid after the hold ran out and the time was released: not revived (someone else may have the time), flagged.
-    const released = ap.status === 'cancelled' || ap.status === 'canceled';
+    // Paid after the hold ran out and the time was released, or taken by someone else since: not revived, flagged.
+    const released = ap.status === 'cancelled' || ap.status === 'canceled' || taken;
     const waiting = (d.confirmFrom || ['pending_payment', 'deposit_pending']).includes(String(ap.status || ''));
-    const status = released ? String(ap.status) : waiting ? 'confirmed' : String(ap.status || 'confirmed');
+    const status = taken ? 'cancelled' : released ? String(ap.status) : waiting ? 'confirmed' : String(ap.status || 'confirmed');
     if (twice) {
       tx.set(aRef, { needsAttention: 'deposit_paid_twice', needsAttentionAt: now, depositSecondSessionId: String(d.sessionId) }, { merge: true });
     } else {
       tx.set(aRef, {
+        ...(taken ? { cancellationReason: 'payment_not_received', cancelledAt: now, releasedAt: now, cancelledBy: 'system' } : {}),
         status, depositStatus: 'paid', depositPaidAt: now, depositAmountCents: cents, depositPaidVia: d.via, paymentDueAt: null,
         stripeCheckoutSessionId: String(d.sessionId), stripeChargeId: d.chargeId || null,
         ...(d.paymentIntentId ? { depositStripePaymentIntentId: String(d.paymentIntentId) } : {}),
@@ -121,13 +132,15 @@ async function recordRenterDeposit(db: any, tenantId: string, d: OnlineDeposit):
     const now = new Date().toISOString();
     const cents = c0(d.paidCents);
     const twice = ap.depositStatus === 'paid';
-    const released = ap.status === 'cancelled' || ap.status === 'canceled';
+    const taken = twice ? false : await takenSince(tx, db, tenantId, d.appointmentId, ap);
+    const released = ap.status === 'cancelled' || ap.status === 'canceled' || taken;
     const waiting = (d.confirmFrom || ['pending_payment', 'deposit_pending']).includes(String(ap.status || ''));
-    const status = released ? String(ap.status) : waiting ? 'confirmed' : String(ap.status || 'confirmed');
+    const status = taken ? 'cancelled' : released ? String(ap.status) : waiting ? 'confirmed' : String(ap.status || 'confirmed');
     if (twice) {
       tx.set(aRef, { needsAttention: 'deposit_paid_twice', needsAttentionAt: now, depositSecondSessionId: sid }, { merge: true });
     } else {
       tx.set(aRef, {
+        ...(taken ? { cancellationReason: 'payment_not_received', cancelledAt: now, releasedAt: now, cancelledBy: 'system' } : {}),
         status, depositStatus: 'paid', depositPaidAt: now, depositAmountCents: cents, depositPaidVia: d.via, depositPaidTo: 'renter', paymentDueAt: null,
         stripeCheckoutSessionId: sid, stripeChargeId: d.chargeId || null,
         ...(d.paymentIntentId ? { depositStripePaymentIntentId: String(d.paymentIntentId) } : {}),

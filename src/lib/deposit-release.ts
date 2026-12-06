@@ -13,6 +13,7 @@
 //     decides
 //   • the one exception: an online checkout someone walked away from in the last couple of hours — they never had the
 //     booking, so letting it go is right
+import { holdMinutesOf } from '@/lib/deposit-policy';
 export type ReleaseCall = 'wait' | 'chase' | 'release' | 'desk';
 const H = 3600e3;
 const ms = (v: any) => (typeof v === 'string' ? Date.parse(v) || 0 : v?.toDate ? v.toDate().getTime() : Number(v) || 0);
@@ -20,7 +21,7 @@ const ms = (v: any) => (typeof v === 'string' ? Date.parse(v) || 0 : v?.toDate ?
 export function protectHoursOf(tenant: any): number {
   const v = Number(tenant?.bookingMode?.depositProtectHours); return Number.isFinite(v) && v >= 0 && v <= 72 ? v : 18;
 }
-export function releaseCall(a: any, now: number, tenant: any, holdMin = 30): ReleaseCall {
+export function releaseCall(a: any, now: number, tenant: any, holdMin: number = holdMinutesOf(tenant)): ReleaseCall {
   if (a?.status !== 'pending_payment' || a?.depositStatus === 'paid') return 'wait';
   if (a.depositDeskHold === true) return 'wait';                                   // the desk has it
   // An accepted request with no deadline: the shop set the payment grace to 0 ("no limit") — never released by a clock.
@@ -124,3 +125,28 @@ export async function tellClientDepositDue(db: any, tenantId: string, a: any) {
     text: `Hi ${first}, we haven't received ${theDeposit} for your ${svc} on ${when} yet. To keep your appointment time, please pay here: ${link}. Thank you.`,
     recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null, appointmentId: a.id || null } as any).catch(() => null);
 }
+
+// ── A HOLD THAT RAN OUT BEFORE IT WAS PAID (RX-01 S3a) ─────────────────────────────────────────────────────────────────
+// Once an online checkout's hold time has passed, the calendar offers that time to others (lib/availability), though
+// the hold is only let go by the release job a little later. A payment that arrives in between is never confirmed onto
+// a time someone else has taken since: it's flagged like a payment after release (re-confirm or refund), and the pay
+// page doesn't open for it. A time still free is simply confirmed.
+const DEAD = ['cancelled', 'canceled', 'declined', 'expired'];
+/** An online checkout's hold whose time has passed (never one with its own deadline, or one the desk is holding). */
+export function holdRanOut(a: any, tenant: any, now: number): boolean {
+  if (a?.status !== 'pending_payment' || a.paymentDueAt || a.depositDeskHold === true) return false;
+  const made = ms(a.createdAt); return made > 0 && now - made > holdMinutesOf(tenant) * 60000;
+}
+/** The visits that could overlap this one (starting up to 12 hours before it, until it ends). */
+export function nearbyQuery(db: any, tenantId: string, a: any) {
+  const s = ms(a.startTime); const e = ms(a.endTime) || s + H;
+  return db.collection(`tenants/${tenantId}/appointments`).where('startTime', '>=', new Date(s - 12 * H).toISOString()).where('startTime', '<', new Date(e).toISOString());
+}
+/** Another live booking with the same provider over this time, if there is one. */
+export function takenBy(a: any, others: any[], tenant: any, now: number): any | null {
+  const s = ms(a.startTime); const e = ms(a.endTime) || s + H; if (!s || !a?.staffId) return null;
+  return (others || []).find((o: any) => o && o.id !== a.id && String(o.staffId || '') === String(a.staffId) && !DEAD.includes(String(o.status || ''))
+    && !holdRanOut(o, tenant, now) && !(o.status === 'pending_payment' && o.paymentDueAt && ms(o.paymentDueAt) < now)
+    && ms(o.startTime) < e && (ms(o.endTime) || ms(o.startTime) + H) > s) || null;
+}
+

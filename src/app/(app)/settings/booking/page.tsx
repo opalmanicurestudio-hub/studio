@@ -48,7 +48,7 @@ const MODES: {
   },
   {
     id: 'deposit_required', label: 'They pay to hold it', icon: CreditCard,
-    clientSees: '"Your slot is held for 30 minutes" — it becomes a real booking once they pay.',
+    clientSees: 'They’re told how long their time is held: your Hold time, 10 minutes unless you change it. It becomes a real booking once they pay.',
     youDo: 'Nothing. If they never pay, the time goes back on sale by itself.',
     money: 'The deposit is taken straight away. It comes off their total on the day.',
     goodFor: 'Long or expensive services where an empty chair really hurts.',
@@ -108,6 +108,15 @@ export default function BookingSettingsPage() {
     } catch (e: any) {
       toast({ variant: 'destructive', title: `Could not save ${label.toLowerCase()}`, description: e?.message });
     } finally { setBusy(null); }
+  };
+
+  // Who's asked for a card (RX-01 S3a): kept with the older on/off switch, which still means everyone.
+  const saveCardFor = async (v: 'everyone' | 'new' | 'off') => {
+    if (!firestore || !tenantId || !isMgr || busy) return;
+    setBusy('card');
+    try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { 'bookingMode.cardFor': v, 'bookingMode.requireCardOnFile': v === 'everyone' }); toast({ title: 'Card on file saved' }); }
+    catch (e: any) { toast({ variant: 'destructive', title: 'Could not save card on file', description: e?.message }); }
+    finally { setBusy(null); }
   };
 
   const NumRow = ({ k, field, unit, label, note, zeroMeans, transform }: {
@@ -187,22 +196,21 @@ export default function BookingSettingsPage() {
               );
             })}
             {bm.mode !== 'card_on_file' && (
-              <div className="flex items-start justify-between gap-3 rounded-2xl border-2 border-dashed p-3.5">
+              <div className="space-y-2.5 rounded-2xl border p-3.5" style={{ borderColor: 'var(--line, #ececee)' }}>
                 <div className="min-w-0">
-                  <p className="text-sm font-black">Also keep a card on file</p>
-                  <p className="mt-0.5 text-[11px] font-bold leading-relaxed text-muted-foreground">
-                    Whatever you picked above, ask for a card too. Nothing extra is charged at booking — it is there so a
-                    no-show or a late cancellation is not free. Individual services can require one even if you leave this off.
+                  <p id="card-for-label" className="text-[15px] font-semibold">A card on file, for incidentals</p>
+                  <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
+                    Asked for whatever you picked above, even when a deposit is paid. Nothing is charged when they book; it’s only used for what your
+                    policies name, like a no-show or a late cancellation. A service can ask for one even when this is off.
                   </p>
                 </div>
-                <button type="button" role="switch" aria-checked={bm.requireCardOnFile} aria-label="Require a card on file"
-                  disabled={!isMgr || busy === 'card'}
-                  onClick={() => void save('card', 'bookingMode.requireCardOnFile', !bm.requireCardOnFile, 'Card on file')}
-                  className={cn('relative h-7 w-12 shrink-0 rounded-full border-2 transition-all disabled:opacity-40',
-                    bm.requireCardOnFile ? 'border-green-600 bg-green-500/20' : 'border-muted-foreground/30 bg-muted/40')}>
-                  <span className={cn('absolute top-0.5 h-5 w-5 rounded-full transition-all',
-                    bm.requireCardOnFile ? 'right-0.5 bg-green-600' : 'left-0.5 bg-muted-foreground/50')} />
-                </button>
+                <div role="radiogroup" aria-labelledby="card-for-label" className="flex flex-wrap gap-2">
+                  {([['everyone', 'Everyone'], ['new', 'New clients only'], ['off', 'Off']] as const).map(([k, l]) => (
+                    <button key={k} type="button" role="radio" aria-checked={bm.cardFor === k} disabled={!isMgr || busy === 'card'}
+                      onClick={() => void saveCardFor(k)} className="min-h-[44px] rounded-full px-4 text-[14px] font-medium disabled:opacity-40"
+                      style={bm.cardFor === k ? { background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' } : { background: 'var(--soft, #f5f5f7)', color: 'var(--ink, #16171a)' }}>{l}</button>))}
+                </div>
+                {bm.cardFor === 'new' && <p className="text-[13px] text-muted-foreground">Someone who’s been in before isn’t asked; a client the booking can’t place yet is asked, as anyone new is.</p>}
               </div>
             )}
 

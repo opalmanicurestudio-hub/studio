@@ -313,6 +313,19 @@ function toDate(val: any): Date {
 // Pure and dependency-free like everything above it.
 
 export type BookingMode = 'instant' | 'deposit_required' | 'card_on_file' | 'approval';
+/** A card on file for incidentals (RX-01 S3a): asked of everyone, of new clients only, or off (Settings › Booking).
+ *  Asked even when a deposit is paid (paying one saves the card); a renter's clients use the renter's own payments. */
+export type CardFor = 'everyone' | 'new' | 'off';
+export function cardForOf(tenant: any): CardFor {
+  const b = (tenant && tenant.bookingMode) || {};
+  if (b.cardFor === 'everyone' || b.cardFor === 'new' || b.cardFor === 'off') return b.cardFor;
+  return b.requireCardOnFile === true ? 'everyone' : 'off';
+}
+/** How long an online booking's time is held while they pay (Settings › Booking policies, Hold time; RX-01 S3a). */
+export const DEFAULT_HOLD_MINUTES = 10;
+export function holdMinutesOf(tenant: any): number {
+  const m = Number(tenant?.bookingMode?.holdMinutes); return Number.isFinite(m) && m > 0 ? m : DEFAULT_HOLD_MINUTES;
+}
 
 /** When money may be taken. The approval trap this closes: charging at
  *  REQUEST time means refunding every decline, which is both work and a bad
@@ -328,6 +341,8 @@ export interface BookingModeConfig {
    *  'card_on_file' MODE is just the case where the card is the ONLY
    *  requirement; this flag is what makes it composable with the rest. */
   requireCardOnFile: boolean;
+  /** Who's asked for that card: everyone, new clients only, or off (requireCardOnFile is 'everyone'). */
+  cardFor: CardFor;
   /** Minutes an unpaid/unanswered hold survives before the slot is released. */
   holdMinutes: number;
   /** Hours an unanswered REQUEST survives before it auto-declines. 0 = never. */
@@ -340,7 +355,8 @@ export interface BookingModeConfig {
 export const DEFAULT_BOOKING_MODE: BookingModeConfig = {
   mode: 'instant',
   requireCardOnFile: false,
-  holdMinutes: 30,          // matches PENDING_HOLD_MS in availability.ts
+  cardFor: 'off',
+  holdMinutes: DEFAULT_HOLD_MINUTES,   // availability.ts and the booking route read the same (holdMinutesOf)
   approvalExpiryHours: 24,
   autoApproveAfterVisits: 0,
 };
@@ -353,8 +369,9 @@ export function resolveBookingMode(tenant: any): BookingModeConfig {
   return {
     mode,
     // The dedicated mode implies the requirement; the flag can also stand alone.
-    requireCardOnFile: b.requireCardOnFile === true || mode === 'card_on_file',
-    holdMinutes: numOr(b.holdMinutes, DEFAULT_BOOKING_MODE.holdMinutes),
+    requireCardOnFile: cardForOf(tenant) === 'everyone' || mode === 'card_on_file',
+    cardFor: mode === 'card_on_file' ? 'everyone' : cardForOf(tenant),
+    holdMinutes: holdMinutesOf(tenant),
     approvalExpiryHours: numOr(b.approvalExpiryHours, DEFAULT_BOOKING_MODE.approvalExpiryHours),
     autoApproveAfterVisits: numOr(b.autoApproveAfterVisits, DEFAULT_BOOKING_MODE.autoApproveAfterVisits),
   };
@@ -368,6 +385,9 @@ export interface BookingPlanInput {
   client?: any;
   /** Staff booking on someone's behalf skip approval — they ARE the approval. */
   byStaff?: boolean;
+  /** For "a card from new clients only": false for someone who's been in before; unknown counts as new (the booking
+   *  route checks their visits afterwards and lets the card go for a returning client). */
+  isNewClient?: boolean | null;
 }
 
 export interface BookingPlan {
@@ -380,6 +400,8 @@ export interface BookingPlan {
   paymentBlocksConfirmation: boolean;
   /** True when a card must be vaulted (no charge now). */
   requiresCardOnFile: boolean;
+  /** The card is asked for only because they may be new (cardFor 'new', not yet known to have been in). */
+  cardOnlyIfNew?: boolean;
   holdMinutes: number;
   approvalExpiryHours: number;
   /** Plain-language line shown to the CLIENT at the point of decision. */
@@ -408,7 +430,10 @@ export function remotePaidInFull(tenant: any, service: any, byStaff?: boolean): 
 }
 
 export function resolveBookingPlan(input: BookingPlanInput): BookingPlan {
-  const plan = resolveBookingPlanInner(input);
+  const plan0 = resolveBookingPlanInner(input);
+  const cfg0 = resolveBookingMode(input.tenant);
+  const onlyNew = plan0.requiresCardOnFile && !input.service?.collectsOwnPayment && cfg0.cardFor === 'new' && !cfg0.requireCardOnFile && input.service?.requireCardOnFile !== true && plan0.mode !== 'card_on_file';
+  const plan = onlyNew ? { ...plan0, cardOnlyIfNew: true } : plan0;
   if (!remotePaidInFull(input.tenant, input.service, input.byStaff) || !(plan.depositCents > 0)) return plan;
   // Say "payment", not "deposit" — it's the whole price, and nothing is due later.
   return { ...plan, fullPayment: true, clientNotice: plan.clientNotice.replace(/\bdeposit\b/g, 'payment') };
@@ -520,10 +545,10 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
   /* A service may demand a card even when the shop does not (a $400 full set
    * in a walk-in-friendly shop), and a trusted client is never let out of it
    * — the card is the shop's protection, not a punishment to be waived. */
-  const cardRequired = cfg.requireCardOnFile
-    || service?.requireCardOnFile === true
-    || mode === 'card_on_file';
-  const cardLine = ' A card is saved on file to hold the appointment — nothing extra is charged today.';
+  const cardAlways = cfg.requireCardOnFile || service?.requireCardOnFile === true || mode === 'card_on_file';
+  const cardNew = !cardAlways && cfg.cardFor === 'new' && input.isNewClient !== false;
+  const cardRequired = cardAlways || cardNew;
+  const cardLine = ' A card is saved on file to hold the appointment; nothing extra is charged today.';
 
   switch (mode) {
     case 'approval':
