@@ -1117,7 +1117,7 @@ export async function POST(req: NextRequest) {
     }
     if (staffSet && typeof body.callbackDraftId === 'string' && body.callbackDraftId) {
       // Booked from a saved call-back → close it as booked.
-      await db.doc(`tenants/${tenantId}/callBackDrafts/${body.callbackDraftId}`).set({ status: 'resolved', outcome: 'booked', outcomeNote: 'Booked from the call-back', resolvedAt: new Date().toISOString(), resolvedBy: (body as any).__staffActor?.name || 'Staff', bookedAppointmentId: r.aptId }, { merge: true }).catch(() => {});
+      await db.doc(`tenants/${tenantId}/callBackDrafts/${body.callbackDraftId}`).set({ status: 'resolved', outcome: 'booked', outcomeNote: 'Booked from the call-back', snapshot: null, resolvedAt: new Date().toISOString(), resolvedBy: (body as any).__staffActor?.name || 'Staff', bookedAppointmentId: r.aptId }, { merge: true }).catch(() => {});
     }
 
     // ── What the visit still needs from the client (lib/forms) ──────────────────────────────────────────────────

@@ -126,6 +126,8 @@ export type Slot = {
   staffName: string;
   /** Free minutes between this booking's protected end and the next thing. */
   gapMinutesAfter: number;
+  /** How many bookings this provider has that day (a booking for anyone goes to the lighter day on a tie). */
+  load?: number;
   available: boolean;
   /** True when a recent cancellation freed this exact slot (flash yield). */
   isHotSlot: boolean;
@@ -1507,6 +1509,7 @@ export function computeAvailability(input: AvailabilityInput): AvailabilityResul
           staffId: day.staff.id,
           staffName: day.staff.name ?? day.staff.id,
           gapMinutesAfter: gapAfter(day, cursor, day.minutes, ctx.padAfter),
+          load: day.load,
           available,
           isHotSlot: hot,
           reason,
@@ -1646,7 +1649,7 @@ export function pickStaffForSlot(input: AvailabilityInput & { time: string }): S
 }
 
 /** Reads either rotation field. 0 means "never assigned", which sorts first. */
-function rotationStamp(staffMember: any): number {
+export function rotationStamp(staffMember: any): number {
   const v = staffMember?.lastBookingAssignedAt ?? staffMember?.lastServedTimestamp;
   const d = safeDate(v);
   return d ? d.getTime() : 0;

@@ -5,6 +5,8 @@
 // provider, a few minutes late, a little earlier or later), each with why, and a sentence to read out. Uses the desk's
 // open-times route (the same booking engine as online booking: hours, days off, blocks, other bookings, rooms, when a
 // service is offered). Tap a time → the booking dialog opens on it. A group is booked together, each with a provider.
+// For anyone, today, while the business uses turns (RX-01 S2c): each time is with whoever's next by turns of those free
+// then (the same order a booking for anyone goes by), and the day says who's next and why.
 import * as React from 'react';
 import { format } from 'date-fns';
 import { qualifiedFor, minutesWith } from '@/lib/availability';
@@ -47,14 +49,15 @@ export function FindATime({ tenantId, services, staff, from, isMobile, onBook, o
   // who, when and done by are sorted here (lib/find-a-time), so trying a chip never waits on the server.
   const [span, setSpan] = React.useState<Day[] | null>(null); const [sel, setSel] = React.useState<string | null>(null); const [more, setMore] = React.useState(false);
   const [busy, setBusy] = React.useState(false); const [error, setError] = React.useState<string | null>(null);
+  const [turns, setTurns] = React.useState<{ day: string; next: { staffId: string; name: string; turns: number; why: string }[] } | null>(null);
   React.useEffect(() => { if (who !== 'one' || !serviceId) return; let live = true; setBusy(true); setError(null); setSpan(null);
     void ask({ tenantId, serviceId, staffId: 'any', addOnIds: adds, date: start, spanDays: 42 }).then((r: any) => {
       if (!live) return; setBusy(false);
       if (!r?.ok) { setError(r?.error || 'Couldn’t look that up. Try again.'); return; }
-      setSpan(r.days || []);
+      setSpan(r.days || []); setTurns(r.turns && typeof r.turns.day === 'string' ? { day: r.turns.day, next: Array.isArray(r.turns.next) ? r.turns.next : [] } : null);
     }); return () => { live = false; }; }, [who, serviceId, adds.join('|'), start]); // eslint-disable-line react-hooks/exhaustive-deps
-  const days: Ranked[] | null = React.useMemo(() => (span ? span.map((d) => ({ date: d.date, open: d.times.length, ...rankOptions(d.times, { staffId, startFrom: w[2], startBefore: w[3], doneBy: dn[2], length: baseLength }, names) })) : null),
-    [span, staffId, when, done, baseLength, names]); // eslint-disable-line react-hooks/exhaustive-deps
+  const days: Ranked[] | null = React.useMemo(() => (span ? span.map((d) => ({ date: d.date, open: d.times.length, ...rankOptions(d.times, { staffId, startFrom: w[2], startBefore: w[3], doneBy: dn[2], length: baseLength, byTurns: !!turns && turns.day === d.date }, names) })) : null),
+    [span, staffId, when, done, baseLength, names, turns]); // eslint-disable-line react-hooks/exhaustive-deps
   // Keep the picked day while it has anything to offer; otherwise the first that fits, or the first that's close.
   React.useEffect(() => { if (!days) return; setMore(false);
     setSel((cur) => (cur && days.some((d) => d.date === cur && (d.fits.length || d.close.length)) ? cur : days.find((d) => d.fits.length)?.date || days.find((d) => d.close.length)?.date || null)); }, [days]);
@@ -114,6 +117,9 @@ export function FindATime({ tenantId, services, staff, from, isMobile, onBook, o
 
             {sel && <div className="space-y-3 rounded-2xl p-3" style={{ background: 'hsl(var(--secondary))' }}>
               <p className="text-[15px] font-semibold">{format(asDate(sel), 'EEEE, MMMM d')}</p>
+              {staffId === 'any' && turns && turns.day === sel && <p className="text-[13.5px] leading-snug" role="note">{turns.next[0]
+                ? <>Today goes by turns. <b>{String(turns.next[0].name).split(' ')[0]}</b> is next: {turns.next[0].why.charAt(0).toLowerCase() + turns.next[0].why.slice(1)}{turns.next[1] ? `, then ${String(turns.next[1].name).split(' ')[0]}` : ''}. Each time is with whoever’s next of those free then.</>
+                : <>Today goes by turns. No one is free right now; each time is with whoever’s next of those free then.</>}</p>}
               {ranked && <>
                 <div className="rounded-xl p-3 text-[14px] leading-relaxed" style={{ background: 'var(--surface-soft)' }}><span className="block text-[12px] font-semibold" style={muted}>What to say</span>{sayLine(asDate(sel), ranked.fits, length)}</div>
                 {ranked.fits.length > 0 && <div className="space-y-2">{(more ? ranked.fits : ranked.fits.slice(0, 6)).map((o) => (

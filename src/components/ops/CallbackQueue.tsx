@@ -73,6 +73,7 @@ export function CallbackQueue({ tenantId, uid }: { tenantId: string; uid?: strin
               {d.confirmationSentAt ? ` · we ${d.confirmationSentBy === 'email' ? 'emailed' : 'texted'} them when to expect us` : ''}
               {d.snapshot ? ' · booking details saved' : ''}
             </p>
+            {(d.autoSaved || (d.phoneOnFile && !tel)) && <p className="text-xs text-muted-foreground">{[d.autoSaved ? 'Saved on its own during a call, in case it dropped.' : '', d.phoneOnFile && !tel ? 'Their number is on their record.' : ''].filter(Boolean).join(' ')}</p>}
             <div className="flex flex-wrap gap-2">
               {tel && <a href={`tel:${tel}`} className="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">Call</a>}
               {tel && <a href={`sms:${tel}`} className="rounded-full border px-3 py-1.5 text-xs font-semibold">Text</a>}

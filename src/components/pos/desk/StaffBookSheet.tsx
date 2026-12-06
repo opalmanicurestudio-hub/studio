@@ -124,6 +124,11 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const [cbOpen, setCbOpen] = React.useState(false);
   const [cb, setCb] = React.useState({ reason: 'book', promise: 'none' as 'none' | 'pick', dueAt: '', contactBy: 'call' as 'call' | 'text' | 'email', ownerId: uid || '', promised: '', note: '', tell: true });
   const [draftId, setDraftId] = React.useState<string | null>(null);
+  // A PHONE CALL SAVES ITSELF (RX-01 S2c, board TM-05): once it's a phone call and there's a number, the sheet is saved as
+  // a call-back on its own and kept up to date, so a dropped call loses nothing. Booking closes it; so does Not needed.
+  const draftRef = React.useRef<string | null>(null); React.useEffect(() => { draftRef.current = draftId; }, [draftId]);
+  const autoP = React.useRef<Promise<string | null> | null>(null);
+  const [autoAt, setAutoAt] = React.useState<string | null>(null); const [autoMade, setAutoMade] = React.useState(false); const [autoOff, setAutoOff] = React.useState(false);
 
   // Client insights (history, habits, suggestions) — from data already loaded, no extra reads.
   const intel = useClientIntelligence(client, appointments || [], services || []);
@@ -133,6 +138,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
     setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
+    draftRef.current = null; autoP.current = null; setAutoAt(null); setAutoMade(false); setAutoOff(false);
   }, []);
 
   // A client chosen by id (prefill, a saved call-back): taken from the screen's list when it has them, else read on its own.
@@ -296,7 +302,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     internalNotes: [privateNotes.trim(), owes > 0 && owesOk && owesReason.trim() ? `Booked with ${money(owes)} owed (manager) — ${owesReason.trim()}` : ''].filter(Boolean).join(' · '),
     ...(promo.trim() ? { promoCode: promo.trim() } : {}), ...(pkg ? { redeemPackageId: pkg } : {}), ...(place ? { place } : {}),
     ...(reminder ? { reminderHoursBefore: Number(reminder) } : {}),
-    ...(draftId ? { callbackDraftId: draftId } : {}),
+    ...(draftRef.current || draftId ? { callbackDraftId: draftRef.current || draftId } : {}),
     ...(hasDeposit && deposit === 'link' ? { holdUntil: new Date(Date.now() + 24 * 3600000).toISOString() } : {}),
     ...(clash && overrideReason.trim() ? { overrideConflict: { reason: overrideReason.trim() } } : {}),
     ...extra,
@@ -305,6 +311,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const book = async () => {
     const v = validate(); if (v) { setError(v); return; }
     setBusy(true); setError(null);
+    if (autoP.current) await autoP.current;   // a call-back saving itself finishes first, so booking closes it
     let out: any;
     if (mode === 'one') out = await staffJson('/api/appointments/book', oneBody());
     else if (mode === 'repeat') {
@@ -328,6 +335,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
         return { source: 'front-desk', serviceId: s.serviceId, staffId: solo ? staffId : s.staffId, startTime: st.toISOString(), client: clientBody() }; })];
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'visit', items });
     }
+    // (A single booking closes its call-back on the server; several at once close it here.)
+    if (out?.ok && mode !== 'one' && draftRef.current) void staffJson('/api/callbacks', { tenantId, id: draftRef.current, action: 'resolve', outcome: 'booked', note: 'Booked from the call-back' });
     if (!out?.ok) {
       setBusy(false);
       // A clash on a named provider → managers may book over it with a reason.
@@ -373,11 +382,39 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     setDone({ waitlist: true, already: !!r.alreadyOn, who: name });
   };
 
+  // (Answers to questions kept on their profile stay out of a call-back, which the whole team can open: resumed, they're
+  //  asked again, or shown as on file to the people who can see care notes.)
+  const keepIds = (askCheck?.questions || []).filter((x) => x.keep).map((x) => x.id);
+  const snapNow = () => ({ clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place,
+    answers: Object.fromEntries(Object.entries(answers).filter(([k]) => !keepIds.includes(k))), askedSvcId, keptChanged, bookBy });
+  // Saved on its own (one save at a time, each after the last, so there's only ever one call-back for the call).
+  const autoSave = () => {
+    const before = autoP.current;
+    const run = (async () => { if (before) await before.catch(() => null);
+      const had = draftRef.current;
+      const r: any = await staffJson('/api/callbacks', { tenantId, action: 'create', auto: true, id: had || undefined, clientId: client?.id || null,
+        callerName: client?.name || nName.trim(), callerPhone: client?.phone || nPhone.trim(), callerEmail: client?.email || nEmail.trim(),
+        reason: 'book', note: 'Saved on its own during the call, in case it dropped.', snapshot: snapNow() }).catch(() => null);
+      if (r && r.ok === false && r.status >= 400 && r.status < 500) { setAutoOff(true); return had; }   // refused (no number on their record): it stops trying
+      if (!r?.ok || !r.id || r.closed) return had;
+      draftRef.current = r.id; setDraftId(r.id); setAutoAt(new Date().toISOString()); if (!had) setAutoMade(true); return r.id as string; })();
+    autoP.current = run; return run;
+  };
+  const hasNumber = client ? digits(client.phone).length >= 7 || !!client.phoneHint || client.contactHidden === true : isNew && digits(nPhone).length >= 10;
+  const autoKey = open && !done && !autoOff && !busy && bookBy === 'phone' && hasNumber ? JSON.stringify(snapNow()) : '';
+  React.useEffect(() => { if (!autoKey) return; const t = setTimeout(() => { void autoSave(); }, 1500); return () => clearTimeout(t); }, [autoKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const notNeeded = async () => {
+    if (autoP.current) await autoP.current; const id = draftRef.current; setAutoOff(true);
+    if (id && autoMade) { await staffJson('/api/callbacks', { tenantId, id, action: 'resolve', outcome: 'other', note: 'Not needed' }); draftRef.current = null; setDraftId(null); }
+    setAutoAt(null);
+  };
+
   const saveCallback = async () => {
     setBusy(true); setError(null);
-    const snapshot = { clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place, answers, askedSvcId, keptChanged, bookBy };
+    if (autoP.current) await autoP.current;   // the call-back it saved on its own is the one this saves
+    const snapshot = snapNow();
     const r: any = await staffJson('/api/callbacks', {
-      tenantId, action: 'create', id: draftId || undefined, clientId: client?.id || null,
+      tenantId, action: 'create', id: draftRef.current || draftId || undefined, clientId: client?.id || null,
       callerName: client?.name || nName.trim(), callerPhone: client?.phone || nPhone.trim(), callerEmail: client?.email || nEmail.trim(),
       reason: cb.reason, timePromised: cb.promise === 'pick', dueAt: cb.promise === 'pick' && cb.dueAt ? new Date(cb.dueAt).toISOString() : undefined,
       contactBy: cb.contactBy, ownerId: cb.ownerId || null, promised: cb.promised, note: cb.note, snapshot,
@@ -435,6 +472,10 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
               <Card>
                 <div className="flex flex-wrap items-center justify-between gap-2"><H>Client</H>
                   <Seg label="How they’re booking" value={bookBy as 'phone' | 'in_person'} onChange={(v) => setBookBy(v)} options={[['phone', 'Phone call'], ['in_person', 'In person']]} /></div>
+                {autoAt && bookBy === 'phone' && <div className="flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2" role="status" style={{ background: 'var(--soft)' }}>
+                  <span className="min-w-0 flex-1 text-[13px]" style={{ color: 'var(--muted)' }}>{autoMade ? `Saved as a call-back at ${new Date(autoAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) })}, in case the call drops. Booking closes it.` : 'This call-back is kept up to date as you go. Booking closes it.'}</span>
+                  {autoMade && <button type="button" onClick={() => void notNeeded()} className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--card, #fff)' }}>Not needed</button>}
+                </div>}
                 {client ? (
                   <div className="flex items-center justify-between gap-2">
                     <div><p className="text-[15px] font-semibold">{client.name}</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{[client.phone, client.email].filter(Boolean).join(' · ')}</p></div>

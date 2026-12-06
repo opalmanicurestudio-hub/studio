@@ -3,11 +3,18 @@
 // off, blocks, other bookings, resources) — with the desk's freedoms: no minimum
 // notice, no booking horizon. For a named provider, or anyone qualified (each
 // time lists who's free). A custom length is checked at that length. Staff only.
+// Who's free at each time is listed in the order a booking for anyone goes by (RX-01 S2c): today, by turns when the
+// business uses them (lib/turns, the same standing the booking route uses), then the usual rotation, then the lighter
+// day (lib/availability's own tie-break); and today's
+// line comes back with who's next and why, for Find a Time to say.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
 import { tenantTimeZone, wallToUtc } from '@/lib/tenant-time';
-import { computeAvailability, minutesWith } from '@/lib/availability';
+import { computeAvailability, minutesWith, rotationStamp } from '@/lib/availability';
+import { byTurns } from '@/lib/turns';
+import { turnLine } from '@/lib/turns-server';
+import { ymdIn } from '@/lib/life';
 import { loadBookingData, engineFrame, FALLBACK_HOURS } from '@/lib/booking-data';
 
 export const dynamic = 'force-dynamic';
@@ -33,6 +40,15 @@ export async function POST(req: NextRequest) {
     services = services.map((s: any) => (s.id === serviceId ? { ...s, duration: Math.max(5, Math.round(len) - addOnMin) } : s));
   }
   const staffId = b.staffId && b.staffId !== 'any' ? String(b.staffId) : undefined;
+  // Today's turns (the team's own, never shown to a renter): who a booking for anyone goes to, and why.
+  const today = ymdIn(new Date(), tz);
+  const renter = String(auth.actor?.role || '').toLowerCase() === 'renter';
+  const line = !staffId && !renter ? await turnLine(db, tenantId, data.t, today).catch(() => null) : null;
+  const staffDocs: any[] = raw(data.st);
+  const stamp = (id: string) => rotationStamp(staffDocs.find((m: any) => m.id === id));
+  const inOrder = (day: string, list: { id: string; name: string; load?: number }[]) => [...list].sort((a, b) => (day === today && line ? byTurns(line.standing, String(a.id), String(b.id)) : 0)
+    || stamp(String(a.id)) - stamp(String(b.id)) || (Number(a.load) || 0) - (Number(b.load) || 0) || String(a.name || '').localeCompare(String(b.name || ''))).map(({ load, ...x }) => x);
+  const turnsOut = line ? { day: today, next: line.next.filter((n) => !n.busy).slice(0, 4).map((n) => ({ staffId: n.staffId, name: n.name, turns: n.turns, why: n.why })) } : null;
   // One day's open times (the same engine and rules as online booking, with the desk's freedoms).
   const openOn = (day: string, sid: string = serviceId) => { const f = engineFrame({ appointments: raw(data.ap), events: raw(data.ce), staffBlocks: raw(data.sb), tickets: raw(data.tk) }, tz, day);
     const r: any = computeAvailability({
@@ -40,7 +56,7 @@ export async function POST(req: NextRequest) {
       appointments: f.appointments, events: f.events, staffBlocks: f.staffBlocks, tickets: f.tickets, now: f.now,
       scheduleProfiles: raw(data.sp), tenant: data.t, shifts: raw(data.sh), dayOffBlocks: raw(data.dof), resources: raw(data.rs), maintenancePlans: raw(data.mp),
       fallbackHours: FALLBACK_HOURS, ignoreHeuristics: true, includeUnavailable: false, ...({ minLeadMinutes: 0, maxHorizonDays: 3650 } as any) } as any);
-    return (r?.times || []).map((t: string) => ({ time: t, label: r.byTime?.[t]?.[0]?.label || t, staff: (r.byTime?.[t] || []).map((x: any) => ({ id: x.staffId || x.staff?.id, name: x.staff?.name || x.staffName || '' })) })); };
+    return (r?.times || []).map((t: string) => ({ time: t, label: r.byTime?.[t]?.[0]?.label || t, staff: inOrder(day, (r.byTime?.[t] || []).map((x: any) => ({ id: x.staffId || x.staff?.id, name: x.staff?.name || x.staffName || '', load: x.load }))) })); };
   // FIND A TIME FOR A GROUP: { scanDays, party: [serviceId, …] } — times when every person can start together, each with
   // a DIFFERENT provider (the engine's own free list per service), and enough units of any shared resource free for all
   // of them. Up to 6 openings, at most 2 a day, each with who'd do whom.
@@ -90,7 +106,7 @@ export async function POST(req: NextRequest) {
     try { for (let i = 0; i < spanDays; i++) { const day = new Date(Date.UTC(y, mo - 1, d + i)).toISOString().slice(0, 10);
         days.push({ date: day, times: openOn(day).map((t: any) => ({ ...t, staff: (t.staff || []).map((x: any) => ({ ...x, minutes: own(x.id) })) })) }); } }
     catch (e) { console.error('[open-times span]', e); return NextResponse.json({ ok: false, error: 'Couldn’t work out open times.' }, { status: 500 }); }
-    return NextResponse.json({ ok: true, date, days, length });
+    return NextResponse.json({ ok: true, date, days, length, turns: turnsOut });
   }
   // FIND A TIME: { scanDays } — walk forward from `date` and return the first openings (up to 8, at most 3 per day).
   const scanDays = Math.max(0, Math.min(90, Math.round(Number(b.scanDays) || 0)));
@@ -112,6 +128,6 @@ export async function POST(req: NextRequest) {
       ...({ minLeadMinutes: 0, maxHorizonDays: 3650 } as any),   // the desk can book last-minute or far ahead
     } as any);
   } catch (e) { console.error('[open-times]', e); return NextResponse.json({ ok: false, error: 'Couldn’t work out open times.' }, { status: 500 }); }
-  const times = (res?.times || []).map((t: string) => ({ time: t, label: res.byTime?.[t]?.[0]?.label || t, staff: (res.byTime?.[t] || []).map((x: any) => ({ id: x.staffId || x.staff?.id, name: x.staffName || x.staff?.name || '' })) }));
-  return NextResponse.json({ ok: true, date, times });
+  const times = (res?.times || []).map((t: string) => ({ time: t, label: res.byTime?.[t]?.[0]?.label || t, staff: inOrder(date, (res.byTime?.[t] || []).map((x: any) => ({ id: x.staffId || x.staff?.id, name: x.staffName || x.staff?.name || '', load: x.load }))) }));
+  return NextResponse.json({ ok: true, date, times, turns: date === today ? turnsOut : null });
 }

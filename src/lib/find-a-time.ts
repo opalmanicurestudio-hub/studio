@@ -8,7 +8,8 @@
 
 /** One open time and everyone free at it; `minutes` is that provider's own length for this visit, when known. */
 export type DayTime = { time: string; label: string; staff: { id: string; name: string; minutes?: number }[] };
-export type Want = { staffId: string; startFrom: number | null; startBefore: number | null; doneBy: number | null; length: number };
+export type Want = { staffId: string; startFrom: number | null; startBefore: number | null; doneBy: number | null; length: number;
+  /** Today, by turns (RX-01 S2c): each time's people come in turn order, so the first free is whoever's next. */ byTurns?: boolean };
 export type Option = { time: string; label: string; end: string; staffId: string; staffName: string; others: number; kind: 'fits' | 'other' | 'late' | 'early' | 'later'; why: string };
 
 /** Parts of the day the caller can ask for: [key, label, starts from, starts before] in minutes after midnight. */
@@ -43,7 +44,7 @@ export function rankOptions(times: DayTime[], want: Want, staffNames: Record<str
       ({ time: t.time, label: t.label || clockOf(s), end: clockOf(s + lenOf(x)), staffId: x.id, staffName: x.name, others, kind, why });
     if (startIn && inTime.length) {
       const x = inTime[0];
-      fits.push(opt(x, named ? 0 : inTime.length - 1, 'fits', `With ${first(x.name)}, done at ${clockOf(s + lenOf(x))}`));
+      fits.push(opt(x, named ? 0 : inTime.length - 1, 'fits', !named && want.byTurns ? `With ${first(x.name)}, next by turns of those free, done at ${clockOf(s + lenOf(x))}` : `With ${first(x.name)}, done at ${clockOf(s + lenOf(x))}`));
       continue;
     }
     if (named && startIn && !asked.length) {

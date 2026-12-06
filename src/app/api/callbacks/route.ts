@@ -8,6 +8,9 @@
 //   attempt — log a try ("no answer — left a voicemail")
 //   resolve — close it with an outcome (required) and a note
 //   reopen  — back to the queue
+// create with { auto: true } — the desk's booking sheet saving a phone call on its own once there's a number (RX-01
+// S2c), so a dropped call loses nothing: the first save makes it; later ones only refresh who's calling and where the
+// booking had got to, never what someone chose for it, and never bring back one that's been closed (booked, say).
 // Staff only.
 import { linkOrigin } from '@/lib/app-origin';
 import { NextRequest, NextResponse } from 'next/server';
@@ -33,12 +36,24 @@ export async function POST(req: NextRequest) {
     const reason = String(b.reason || 'other'); const promised = b.timePromised === true && Number.isFinite(Date.parse(String(b.dueAt || '')));
     const contactBy = CONTACT.includes(b.contactBy) ? b.contactBy : 'call';
     const phone = String(b.callerPhone || '').trim().slice(0, 40), email = String(b.callerEmail || '').trim().toLowerCase().slice(0, 160);
-    if (contactBy === 'email' ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) : phone.replace(/\D/g, '').length < 7)
+    // A client whose details this person can't see: their record has the number (checked here, never copied onto the
+    // call-back, which more people can see; whoever calls back looks it up on their record).
+    let onFile = false;
+    if (b.clientId && phone.replace(/\D/g, '').length < 7 && contactBy !== 'email') { const c: any = ((await db.doc(`${T}/clients/${String(b.clientId).slice(0, 120)}`).get()).data() as any) || {};
+      onFile = String(c.phone || c.mobile || c.phoneNumber || '').replace(/\D/g, '').length >= 7; }
+    if (!onFile && (contactBy === 'email' ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) : phone.replace(/\D/g, '').length < 7))
       return NextResponse.json({ ok: false, error: contactBy === 'email' ? 'This caller prefers email. Please add their email address.' : 'Please add their phone number.' }, { status: 400 });
     if (promised && Date.parse(String(b.dueAt)) <= Date.now()) return NextResponse.json({ ok: false, error: 'The promised time needs to be later than now.' }, { status: 400 });
     const owner: any = b.ownerId ? (b.ownerId === auth.actor.uid ? { name: auth.actor.name } : ((await db.doc(`${T}/staff/${String(b.ownerId)}`).get()).data() as any)) : null;
     const ref0 = id ? db.doc(`${T}/callBackDrafts/${id}`) : db.collection(`${T}/callBackDrafts`).doc();
     const prev: any = id ? ((await ref0.get()).data() || {}) : {};
+    if (b.auto === true && prev.id) {
+      if (prev.status !== 'pending') return NextResponse.json({ ok: true, id: ref0.id, closed: true });
+      await ref0.set({ updatedAt: nowIso0, callerName: String(b.callerName || '').trim().slice(0, 80) || prev.callerName || 'Unknown caller', callerPhone: phone, callerEmail: email || prev.callerEmail || null,
+        clientId: b.clientId ? String(b.clientId) : (prev.clientId || null), clientName: String(b.callerName || '').trim().slice(0, 80) || prev.clientName || '',
+        ...(b.snapshot && typeof b.snapshot === 'object' && JSON.stringify(b.snapshot).length <= 20000 ? { snapshot: b.snapshot } : {}) }, { merge: true });
+      return NextResponse.json({ ok: true, id: ref0.id });
+    }
     await ref0.set({
       id: ref0.id, tenantId, createdAt: prev.createdAt || nowIso0, updatedAt: nowIso0, createdByStaffId: prev.createdByStaffId || auth.actor.uid,
       callerName: String(b.callerName || '').trim().slice(0, 80) || 'Unknown caller', callerPhone: phone, callerEmail: email || null,
@@ -48,7 +63,7 @@ export async function POST(req: NextRequest) {
       timePromised: promised, dueAt: promised ? new Date(Date.parse(String(b.dueAt))).toISOString() : callbackTargetIso(reason),
       contactBy, ownerId: owner ? String(b.ownerId) : null, ownerName: owner?.name || null,
       snapshot: b.snapshot && typeof b.snapshot === 'object' && JSON.stringify(b.snapshot).length <= 20000 ? b.snapshot : (prev.snapshot || null),
-      snapshotKind: 'staff_book_sheet', status: 'pending', source: 'desk',
+      snapshotKind: 'staff_book_sheet', status: 'pending', source: 'desk', phoneOnFile: onFile, ...(b.auto === true ? { autoSaved: true } : prev.autoSaved ? { autoSaved: false } : {}),
     }, { merge: true });
     return NextResponse.json({ ok: true, id: ref0.id });
   }
@@ -137,7 +152,9 @@ export async function POST(req: NextRequest) {
     if (!OUTCOMES.includes(b.outcome)) return NextResponse.json({ ok: false, error: 'Please choose what happened.' }, { status: 400 });
     const note = String(b.note || '').trim().slice(0, 500) || null;
     if (b.outcome === 'other' && !note) return NextResponse.json({ ok: false, error: 'Please add a short note about what happened.' }, { status: 400 });
-    await ref.set({ status: 'resolved', outcome: b.outcome, outcomeNote: note, resolvedAt: nowIso, resolvedBy: me.name, resolvedById: me.id, updatedAt: nowIso }, { merge: true });
+    // (Booked, or one saved on its own and not needed: the booking's details it was holding go; the visit has them, or
+    //  nothing was booked.)
+    await ref.set({ status: 'resolved', outcome: b.outcome, outcomeNote: note, resolvedAt: nowIso, resolvedBy: me.name, resolvedById: me.id, updatedAt: nowIso, ...(b.outcome === 'booked' || (d.autoSaved && b.outcome === 'other') ? { snapshot: null } : {}) }, { merge: true });
     await logAuditAdmin(db, tenantId, { action: 'callback.resolved', targetType: d.clientId ? 'client' : 'callback', targetId: d.clientId || id,
       summary: `Call-back to ${who} — ${String(b.outcome).replace('_', ' ')}${note ? `: ${note}` : ''}`, actor }).catch(() => {});
     return NextResponse.json({ ok: true });
