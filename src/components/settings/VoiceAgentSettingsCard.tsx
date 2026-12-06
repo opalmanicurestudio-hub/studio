@@ -146,6 +146,8 @@ export function VoiceAgentSettingsCard({
 
   const [services, setServices] = React.useState<any[]>([]);
   const [forms, setForms] = React.useState<any[]>([]);
+  // Whether the forms list has arrived: until it has, a chosen form is never taken for gone.
+  const [formsLoaded, setFormsLoaded] = React.useState(false);
 
   React.useEffect(() => {
     if (!firestore || !tenantId) return;
@@ -178,7 +180,7 @@ export function VoiceAgentSettingsCard({
           if (aI !== bI) return aI - bI;
           return (a.title || '').localeCompare(b.title || '');
         });
-        setForms(list);
+        setForms(list); setFormsLoaded(true);
       },
       () => { /* non-fatal */ },
     );
@@ -197,8 +199,8 @@ export function VoiceAgentSettingsCard({
   // ── Resolve the effective consultation script (zero-config defaults) ──
   const bestIntakeForm = forms[0] || null; // intake, consultation and service questions sorted first
   // A saved form that's now private (or gone) isn't used: its own questions are, so what's shown is what's saved and asked.
-  const savedFormOk = !!consultationFormId && forms.some((f) => f.id === consultationFormId);
-  const savedFormGone = consultationSource === 'form' && !!consultationFormId && !savedFormOk;
+  const savedFormOk = !!consultationFormId && (!formsLoaded || forms.some((f) => f.id === consultationFormId));
+  const savedFormGone = formsLoaded && consultationSource === 'form' && !!consultationFormId && !savedFormOk;
   const effectiveSource: 'form' | 'custom' =
     consultationSource === 'form' && savedFormOk
       ? 'form'

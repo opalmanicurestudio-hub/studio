@@ -178,6 +178,11 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
       </div>
       {ba && <div className="space-y-2 rounded-[18px] p-4" style={{ boxShadow: `0 0 0 1px ${ba.safety ? '#f5d9b8' : LINE}`, background: '#fff' }}>
         <p className="text-[14px] font-semibold" style={{ color: INK }}>Their answers when booking</p>
+        {(() => { const where = ba.channel === 'phone' ? 'by phone' : ba.channel === 'in_person' ? 'in person' : ba.channel === 'portal' ? 'in their portal' : ba.channel === 'desk' ? 'at the desk' : ba.channel === 'renter' ? 'with their provider' : 'online';
+          const at = ba.at && !Number.isNaN(Date.parse(String(ba.at))) ? new Date(String(ba.at)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) }) : '';
+          const who = String(ba.collectedBy?.name || '').split(' ')[0];
+          const said = ba.channel === 'renter' ? 'Told to their provider' : ba.channel === 'system' ? 'Added by the team' : ba.how === 'spoken' ? `Told to ${who || 'the team'} ${where}` : `Typed by the client ${where}`;
+          return <p className="text-[13px]" style={{ color: MUTED }}>{said}{at ? `, ${at}` : ''}</p>; })()}
         {(ba.safety || ba.review || ba.consult) && <p className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#fff7ed', color: WARN }}>
           {ba.safety ? 'A safety answer: call them, and don’t start until you’ve spoken.' : ba.review ? 'Their answers need your look before the visit.' : 'They may need a consultation first.'}</p>}
         {canSeeHealth ? ba.lines.slice(0, 10).map((l: any, i: number) => (

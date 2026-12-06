@@ -160,6 +160,36 @@ const src = (p: string) => fs.readFileSync(p, 'utf8');
   ok(/\.filter\(\(q\) => !q\.showIf\)\.length;/.test(pcs) && /!a\.prep && a\.bookingAnswers \? 'From their answers when booking'/.test(src('src/components/pos/CheckoutHub.tsx')),
     'the before-the-visit message counts only the questions that always show; checkout heads answer add-ons as from their answers when booking');
 
+  // ── the desk asks the same questions (RX-01 S2), and every answer keeps who collected it and how
+  const { DeskQuestions } = await import('../../src/components/pos/desk/DeskQuestions');
+  const dq = renderToStaticMarkup(<DeskQuestions asked={questionsFor(check, 'booking', { now: 'other' })} answers={{ now: 'other', reps: 2, skin: 'yes' }} setAnswer={() => {}} quote={qa} catalog={services} missingId="extras" first="Rosa" switchTo={{ id: 'set', name: 'Acrylic set' }} onSwitch={() => {}} />);
+  ok(/Ask Rosa these; they’re the same questions as online/.test(dq) && /Which salon\?/.test(dq) && /Adds Removal for \$10 and about 15 more minutes\./.test(dq) && /A safety answer: their provider is told to talk with them before starting\./.test(dq)
+    && /Ask this before booking\./.test(dq) && /Book an Acrylic set instead/.test(dq) && /Added from their answers: about 55 more minutes/.test(dq) && /The photo question isn’t asked here\./.test(dq) && !/min-h-\[36px\]|\bmin\b/.test(dq.replace(/class="[^"]*"/g, '')),
+    'the desk sees the same questions, what each answer does, follow-ups, a safety answer, one still to ask, and a switch it can offer');
+  const sb = src('src/components/pos/desk/StaffBookSheet.tsx');
+  ok(/source: 'front-desk', \.\.\.\(bookBy \? \{ channel: bookBy \} : \{\}\),/.test(sb) && /useState<'phone' \| 'in_person' \| ''>\(''\)/.test(sb) && /\{ answers: answersOut\(\), answersFor: askedSvc\.id, answersHow: 'spoken' \}/.test(sb) && /lenAdj \|\| answerMin \? \{ durationMinutes: fullLen \} : \{\}\) \}\)/.test(sb) && /\.\.\.\(lenAdj \? \{ durationMinutes: Math\.min\(600, fullLen\) \} : \{\}\)/.test(sb)
+    && /if \(i > 0\) \{ delete b\.answers; delete b\.answersFor; delete b\.answersHow;/.test(sb) && /Math\.min\(600 - baseLen - answerMin, x \+ 15\)/.test(sb)
+    && /if \(answerMissing\) return `Ask \$\{first\}: “\$\{answerMissing\.label\}”`;/.test(sb) && /Book that instead, or change the answer\./.test(sb) && /options=\{\[\['phone', 'Phone call'\], \['in_person', 'In person'\]\]\}/.test(sb)
+    && /promo, place, answers, askedSvcId, bookBy \};/.test(sb) && /setAskedSvcId\(askedSvc\.id\); setServiceId\(switchTo\.id\)/.test(sb) && /if \(answerMinWas\.current !== answerMin\)/.test(sb),
+    'the desk books with their answers (and the length they add, a changed length sent whole), says phone call or in person only when chosen, keeps answers in a saved call-back, puts answers on a series’ first visit only, and offers a switch an answer calls for');
+  ok(/!\(Number\(body\?\.seriesIndex\) > 0\) && \(bookingAnswers\.safety/.test(br) && !/body\?\.quiet !== true && \(bookingAnswers/.test(br), 'a later visit of a series never alerts the team again; a group’s or a visit’s main part still does');
+  ok(/channel: channelOf, how: \(trust === 'staff' \|\| trust === 'renter'\) && body\?\.answersHow !== 'typed' \? 'spoken' : 'typed',/.test(br) && /collectedBy: trust === 'staff' && actor \? \{ id:/.test(br)
+    && /trust === 'staff' \? \(ch === 'phone' \? 'phone' : ch === 'in_person' \? 'in_person' : 'desk'\)/.test(br) && /\/portal\/i\.test\(String\(source \|\| ''\)\) \? 'portal' : 'online'/.test(br),
+    'each set of answers records the channel (phone, in person, the desk, online, their portal), spoken or typed, and who wrote it down');
+  const { BeforeVisit } = await import('../../src/components/planner/BeforeVisit');
+  const bvh = renderToStaticMarkup(<BeforeVisit tenantId="t1" tenant={{ timezone: 'America/New_York' }} appointment={{ id: 'a1', startTime: '2026-12-12T18:00:00.000Z', bookingAnswers: { lines: [{ question: 'What’s on your nails now?', answer: 'Gel done somewhere else' }], how: 'spoken', channel: 'phone', collectedBy: { id: 's1', name: 'Jo Park' }, at: '2026-12-12T16:43:00.000Z' } }} client={{ id: 'c1' }} services={services} forms={[]} signedConsents={[]} canSeeHealth />);
+  const bvt = renderToStaticMarkup(<BeforeVisit tenantId="t1" tenant={{ timezone: 'America/New_York' }} appointment={{ id: 'a2', startTime: '2026-12-12T18:00:00.000Z', bookingAnswers: { lines: [{ question: 'Q', answer: 'A' }], how: 'typed', channel: 'online', at: '2026-12-12T16:43:00.000Z' } }} client={{ id: 'c1' }} services={services} forms={[]} signedConsents={[]} canSeeHealth />);
+  const bvr = renderToStaticMarkup(<BeforeVisit tenantId="t1" tenant={{ timezone: 'America/New_York' }} appointment={{ id: 'a3', startTime: '2026-12-12T18:00:00.000Z', bookingAnswers: { lines: [{ question: 'Q', answer: 'A' }], how: 'spoken', channel: 'renter', at: '2026-12-12T16:43:00.000Z' } }} client={{ id: 'c1' }} services={services} forms={[]} signedConsents={[]} canSeeHealth />);
+  ok(/Told to Jo by phone, Dec 12, 11:43 AM/.test(bvh) && /Typed by the client online, Dec 12, 11:43 AM/.test(bvt) && /Told to their provider, Dec 12/.test(bvr), 'the visit says where the answers came from: told to Jo by phone, or typed by the client online');
+  const VC = await import('../../src/lib/visit-clock'); const TM = await import('../../src/lib/timing');
+  const gelSvc = { id: 'gel', duration: 60 }; const all = [gelSvc, { id: 'art', duration: 30 }, { id: 'rep', duration: 5 }];
+  ok(VC.expectedMinutes({ customLength: true, durationMinutes: 95 }, gelSvc, all) === 95 && VC.expectedMinutes({ addOnIds: ['art', 'rep'], addOnIdsBeforePrep: ['art'], bookingAnswers: { addMinutes: 10 } }, gelSvc, all) === 100
+    && TM.visitTiming({ serviceId: 'gel', addOnIds: ['art', 'rep'], addOnIdsBeforePrep: ['art'], bookingAnswers: { addMinutes: 10 } }, all).bookedMinutes === 100
+    && VC.plannedExtraMinutes({ prep: { status: 'moved', quote: { addMinutes: 15 } }, dayChanges: [{ outcome: 'applied', oldMinutes: 75, newMinutes: 95 }, { outcome: 'applied', oldMinutes: 60, newMinutes: 90, switchedTo: 'Gel set' }, { outcome: 'kept', oldMinutes: 60, newMinutes: 80 }] }) === 35,
+    'the visit clock and timing count a set length as the whole visit, their own add-ons, the minutes their answers added (never an answer add-on twice), a change taken with a new time, and changes put on the booking on the day');
+  const vc2 = src('src/components/settings/VoiceAgentSettingsCard.tsx');
+  ok(/setForms\(list\); setFormsLoaded\(true\);/.test(vc2) && /const savedFormGone = formsLoaded && consultationSource === 'form'/.test(vc2), 'the assistant’s chosen form is never dropped before its forms have loaded');
+
   // ── the editor
   const { CheckEditor } = await import('../../src/components/prep/CheckEditor');
   const ed = renderToStaticMarkup(<CheckEditor service={{ id: 'gel', name: 'Gel manicure', prepCheck: check }} services={services} tenant={{}} S={{ quote: 'upto', topUp: { mode: 'off', overCents: 0, pct: 0 }, autoMinutes: 15, onDay: 'fit_rebook', onDayFeeCents: 0 }} canEdit onSave={async () => {}} />);

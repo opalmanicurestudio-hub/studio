@@ -7,6 +7,7 @@
 // Every visit is graded so the numbers stay honest: only 'ok' visits count toward anyone's typical times.
 //   no_start / no_end — a tap was missed · auto_closed — finished by the system, not a person · late_tap — "done"
 //   tapped well after they'd paid · outlier — under half or over twice the booked time (a mistake, not a pace).
+import { plannedAddOnIds, plannedExtraMinutes } from '@/lib/visit-clock';
 export type TimingQuality = 'ok' | 'no_start' | 'no_end' | 'auto_closed' | 'late_tap' | 'outlier' | 'not_timed';
 export type TimedBy = 'provider' | 'booking' | 'none';
 export const OVER_REASONS: { code: string; label: string; clientCaused: boolean }[] = [
@@ -34,11 +35,12 @@ export function serviceKey(a: any): string { const add = (Array.isArray(a?.addOn
 
 export function visitTiming(a: any, services: any[] = [], tenant?: any) {
   const svc = (id: string) => services.find((s: any) => s.id === id);
-  const addOns: string[] = Array.isArray(a?.addOnIds) ? a.addOnIds : [];
-  const setLen = num(svc(a?.serviceId)?.duration) + addOns.reduce((n, id) => n + num(svc(id)?.duration), 0);
+  // Their own add-ons' lengths; what their answers or an agreed change added counts as the minutes it gave (lib/visit-clock).
+  const addOns: string[] = plannedAddOnIds(a); const planned = plannedExtraMinutes(a);
+  const setLen = num(svc(a?.serviceId)?.duration) + addOns.reduce((n, id) => n + num(svc(id)?.duration), 0) + planned;
   const bookedLen = (() => { const s = ms(a?.startTime), e = ms(a?.endTime); return s && e && e > s ? Math.round((e - s) / 60000) : 0; })();
-  // A length staff set on purpose (customLength) or a client's usual extra time booked online counts as planned — a client
-  // booked for 80 minutes who takes 80 is on time, not 20 minutes over.
+  // A length staff set on purpose (customLength), a client's usual extra time, or minutes their answers added counts as
+  // planned — a client booked for 80 minutes who takes 80 is on time, not 20 minutes over.
   const customLen = a?.customLength && num(a?.durationMinutes) > 0 ? num(a.durationMinutes) : 0;
   const bookedMinutes = customLen || (setLen > 0 ? setLen + Math.max(0, num(a?.clientExtraMinutes)) : bookedLen || 60);
   const timedBy: TimedBy = (['provider', 'booking', 'none'] as const).includes(svc(a?.serviceId)?.timedBy) ? svc(a?.serviceId).timedBy : 'provider';

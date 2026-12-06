@@ -429,7 +429,13 @@ export async function POST(req: NextRequest) {
         if (Object.keys(answers).length) {
           answerMinutes = Math.max(0, Math.round(quote.addMinutes));
           answerAddOns = quote.addOns.map((a) => ({ id: a.id, qty: a.qty, priceEach: a.priceEach }));
+          // Who collected them and how (RX-01 S2): the desk (on the phone or in person, as told to them, by whom), the
+          // client's own online booking or portal, a renter, or the system. Spoken answers say who wrote them down.
+          const actor: any = (body as any).__staffActor || null; const ch = String(body?.channel || '');
+          const channelOf = trust === 'staff' ? (ch === 'phone' ? 'phone' : ch === 'in_person' ? 'in_person' : 'desk') : trust === 'renter' ? 'renter' : trust === 'internal' ? 'system' : /portal/i.test(String(source || '')) ? 'portal' : 'online';
           bookingAnswers = { answers, lines: answerLines(check, answers), serviceId: String(asked.id), version: check.version || 1, at: new Date().toISOString(), by: trust ? 'desk' : 'client',
+            channel: channelOf, how: (trust === 'staff' || trust === 'renter') && body?.answersHow !== 'typed' ? 'spoken' : 'typed',
+            collectedBy: trust === 'staff' && actor ? { id: String(actor.uid || '') || null, name: String(actor.name || '').slice(0, 60) || null } : null,
             addMinutes: answerMinutes, addOns: answerAddOns, ...(quote.safety ? { safety: true } : {}), ...(quote.review ? { review: true } : {}), ...(quote.consult ? { consult: true } : {}), ...(quote.photo ? { photo: true } : {}) };
         }
       }
@@ -1049,7 +1055,8 @@ export async function POST(req: NextRequest) {
     // An answer that needs someone (safety, the provider's review, a consultation first): the provider is told, and the
     // owner and managers too when no one's on the visit yet. Never a client's words, only what to do.
     // (A visit moved with its answers was told about when it was booked.)
-    if (bookingAnswers && !answersCarried && (bookingAnswers.safety || bookingAnswers.review || bookingAnswers.consult)) {
+    // (A later visit of a series is never told about again; the series' first visit, a group's or a visit's main part is.)
+    if (bookingAnswers && !answersCarried && !(Number(body?.seriesIndex) > 0) && (bookingAnswers.safety || bookingAnswers.review || bookingAnswers.consult)) {
       try {
         const who = String(r.clientName || body?.client?.name || 'A client').split(' ')[0] || 'A client';
         const whenTxt = new Date(r.placedStartIso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) });

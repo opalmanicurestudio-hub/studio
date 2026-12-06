@@ -3,7 +3,8 @@
 // Everything the old quick-book form did that mattered, saved by the shared
 // booking engine (never written from the browser):
 //   client search · add a client (duplicate warning) · owes-money stop (charge, or book anyway with a reason)
-//   service · add-ons · custom length · price · real open times · any time (managers may book over a clash, with a reason)
+//   service · add-ons · the service's questions, asked as online (RX-01 S2) · custom length · price · real open times ·
+//   any time (managers may book over a clash, with a reason) · on the phone or in person
 //   repeat · group · several providers · deposit (link / charge / paid / waive) · package · promo · how to meet · notes
 //   save for a call-back at any point · resume one · confirmation: copy link, resend, share, print
 // ONE BOOK BUTTON (canvas PL-07): nothing is picked first. Add someone makes it a group, Add a service makes it several
@@ -28,6 +29,8 @@ import { NewTabs } from '@/components/planner/NewTabs';
 import { byRank, rulesOf } from '@/lib/turns';
 import { useTurnStanding } from '@/components/turns/useTurnStanding';
 import { moduleEnabled } from '@/lib/modules';
+import { checkOf, stageCheck, questionsFor, quoteFor, type Answers } from '@/lib/prep-questions';
+import { DeskQuestions } from '@/components/pos/desk/DeskQuestions';
 
 export type Mode = 'one' | 'repeat' | 'group' | 'steps';
 type Guest = { name: string; phone: string; serviceId: string; staffId: string };
@@ -83,6 +86,10 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // ── service ──
   const [serviceId, setServiceId] = React.useState(''); const [addOnIds, setAddOnIds] = React.useState<string[]>([]);
   const [lenAdj, setLenAdj] = React.useState(0); const [price, setPrice] = React.useState('');
+  // The service's questions (RX-01 S2): their answers, and the service they were asked for (an answer can make it another).
+  const [answers, setAnswers] = React.useState<Answers>({}); const [askedSvcId, setAskedSvcId] = React.useState<string | null>(null);
+  // How they're booking: a phone call or in person (saved with the booking and its answers).
+  const [bookBy, setBookBy] = React.useState<'phone' | 'in_person' | ''>('');   // not chosen: “at the desk”
   // ── when ──
   const [staffId, setStaffId] = React.useState('any'); const [date, setDate] = React.useState(todayStr()); const [time, setTime] = React.useState('');
   const [times, setTimes] = React.useState<any[] | null>(null); const [timesErr, setTimesErr] = React.useState<string | null>(null); const [ownTime, setOwnTime] = React.useState(false);
@@ -117,7 +124,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
-    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
+    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
     setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
   }, []);
@@ -145,6 +152,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       setStaffId(s.staffId || 'any'); if (s.date && s.date >= todayStr()) setDate(s.date); setTime(s.time || '');
       setMode(s.mode || 'one'); setEvery(s.every || '2'); setCount(s.count || '4'); setGuests(s.guests || []); setSteps(s.steps || []); setGroupName(s.groupName || '');
       setNotes(s.notes || ''); setPrivateNotes(s.privateNotes || ''); setPromo(s.promo || ''); setPlace(s.place || '');
+      if (s.answers && typeof s.answers === 'object') setAnswers(s.answers); if (s.askedSvcId) setAskedSvcId(String(s.askedSvcId)); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
     } else {
       // The old quick-book form's snapshot — carry over what maps.
       if (resume.clientId) pickClientById(resume.clientId); else { setIsNew(true); setNName(resume.callerName && resume.callerName !== 'Unknown caller' ? resume.callerName : (s.newClientName || '')); setNPhone(resume.callerPhone || s.newClientPhone || ''); setNEmail(resume.callerEmail || s.newClientEmail || ''); }
@@ -164,6 +172,22 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   }, [services, svc]);
   const baseLen = (Number(svc?.duration) || 60) + addOnIds.reduce((m, id) => m + (Number((services || []).find((s: any) => s.id === id)?.duration) || 0), 0);
   const length = Math.max(5, baseLen + lenAdj);
+  // The questions: the service they were asked for (the one chosen, or the one before an answer switched it).
+  const askedSvc: any = askedSvcId ? (services || []).find((s: any) => s.id === askedSvcId) || null : svc;
+  const askCheck = askedSvc ? stageCheck(checkOf(askedSvc), 'booking') : null;
+  const asked = askCheck ? questionsFor(askCheck, 'booking', answers) : [];
+  const quote = askCheck ? quoteFor(askCheck, askedSvc, services || [], answers, { price: Number(askedSvc?.price) || 0, duration: Number(askedSvc?.duration) || 0 }) : null;
+  // An answer that makes it another service: offered (Book a … instead), never done on its own.
+  const switchTo: any = quote?.switched && quote.serviceId !== serviceId ? (services || []).find((s: any) => s.id === quote.serviceId) || null : null;
+  // The minutes their answers add, kept in the length the sheet books and looks for times with.
+  const answerMin = quote && !switchTo ? Math.max(0, Math.round(quote.addMinutes)) : 0;
+  const fullLen = length + answerMin;
+  const answerMissing = asked.find((x) => x.kind !== 'photo' && x.kind !== 'number' && x.required !== false && (answers[x.id] === undefined || answers[x.id] === '' || (Array.isArray(answers[x.id]) && !(answers[x.id] as any[]).length))) || null;
+  // When their answers change the length, the time is chosen again (an answer that changes nothing keeps it).
+  const answerMinWas = React.useRef(answerMin);
+  React.useEffect(() => { if (answerMinWas.current !== answerMin) { answerMinWas.current = answerMin; setTime(''); } }, [answerMin]);
+  // A number left at 0 is its answer (what the stepper shows).
+  const answersOut = (): Answers => { const o: Answers = { ...answers }; for (const x of asked) if (x.kind === 'number' && o[x.id] === undefined) o[x.id] = 0; return o; };
   // THE CLIENT'S OWN TIME NEEDS: with a client and service chosen, reserve their usual length (and the extra-time charge, if
   // the business charges for it). Shown as a note, and one tap goes back to the standard length.
   const clientExtra = client?.id && serviceId ? extraMinutesFor(client, serviceId) : 0;
@@ -216,10 +240,10 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   React.useEffect(() => {
     if (!open || !serviceId || !date) { setTimes(null); return; }
     let live = true; setTimesErr(null); setTimes(null);
-    staffJson('/api/appointments/open-times', { tenantId, serviceId, staffId, date, addOnIds, ...(lenAdj ? { durationMinutes: length } : {}) })
+    staffJson('/api/appointments/open-times', { tenantId, serviceId, staffId, date, addOnIds, ...(lenAdj || answerMin ? { durationMinutes: fullLen } : {}) })
       .then((r: any) => { if (!live) return; if (r.ok) setTimes(r.times || []); else setTimesErr(r.error || 'Couldn’t load open times.'); });
     return () => { live = false; };
-  }, [open, tenantId, serviceId, staffId, date, addOnIds.join(','), lenAdj]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, tenantId, serviceId, staffId, date, addOnIds.join(','), lenAdj, answerMin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clientBody = () => (client ? { id: client.id } : { name: nName.trim(), phone: nPhone.trim(), email: nEmail.trim() });
   const first = String(client?.name || nName || '').trim().split(' ')[0] || 'them';
@@ -232,6 +256,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     if (!client && isNew && digits(nPhone).length < 7 && !/@/.test(nEmail)) return 'Add a phone number or email for the new client.';
     if (owesBlocks) return `${client?.name?.split(' ')[0] || 'They'} owe ${money(owes)}, and your policy is to take it before booking again. Take the payment${isManager ? ', or book anyway with a reason' : ', or ask a manager'}.`;
     if (!svc) return 'Choose a service.';
+    if (answerMissing) return `Ask ${first}: “${answerMissing.label}”`;
+    if (switchTo) return `Their answer makes this ${/^[aeiou]/i.test(String(switchTo.name)) ? 'an' : 'a'} ${switchTo.name}. Book that instead, or change the answer.`;
     if (!time) return 'Choose a time.';
     if (mode === 'group' && !guests.length) return 'Add someone, or remove the group.';
     if (mode === 'group' && guests.some((g) => !g.name.trim() || !g.serviceId)) return 'Each person needs a name and a service.';
@@ -240,9 +266,12 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     return null;
   };
   const oneBody = (extra: any = {}) => ({
-    tenantId, source: 'front-desk', serviceId, staffId, startTime: new Date(`${date}T${time}:00`).toISOString(), client: clientBody(), addOnIds,
+    tenantId, source: 'front-desk', ...(bookBy ? { channel: bookBy } : {}), serviceId, staffId, startTime: new Date(`${date}T${time}:00`).toISOString(), client: clientBody(), addOnIds,
+    // Their answers, as told to the desk, with the service they were asked for (the engine works the effects out again).
+    ...(askCheck && askedSvc ? { answers: answersOut(), answersFor: askedSvc.id, answersHow: 'spoken' } : {}),
     ...(turnsOn && staffId !== 'any' ? { askedFor } : {}),
-    ...(lenAdj ? { durationMinutes: length } : {}), ...(price.trim() && Number(price) >= 0 ? { price: Number(price) } : {}),
+    // A length the desk changed is sent whole (their answers' minutes in it); otherwise the engine adds those minutes itself.
+    ...(lenAdj ? { durationMinutes: Math.min(600, fullLen) } : {}), ...(price.trim() && Number(price) >= 0 ? { price: Number(price) } : {}),
     ...(notes.trim() ? { notes: notes.trim() } : {}),
     internalNotes: [privateNotes.trim(), owes > 0 && owesOk && owesReason.trim() ? `Booked with ${money(owes)} owed (manager) — ${owesReason.trim()}` : ''].filter(Boolean).join(' · '),
     ...(promo.trim() ? { promoCode: promo.trim() } : {}), ...(pkg ? { redeemPackageId: pkg } : {}), ...(place ? { place } : {}),
@@ -260,19 +289,21 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     if (mode === 'one') out = await staffJson('/api/appointments/book', oneBody());
     else if (mode === 'repeat') {
       const n = Math.max(2, Math.min(26, Number(count) || 2)), w = Math.max(1, Math.min(12, Number(every) || 1));
-      const items = Array.from({ length: n }, (_, i) => { const st = new Date(new Date(`${date}T${time}:00`).getTime() + i * w * 7 * 864e5); const b = oneBody({ startTime: st.toISOString() }); delete (b as any).tenantId; return b; });
+      // Their answers describe how things are now, so they go on the first visit only (later visits keep their own length).
+      const items = Array.from({ length: n }, (_, i) => { const st = new Date(new Date(`${date}T${time}:00`).getTime() + i * w * 7 * 864e5); const b: any = oneBody({ startTime: st.toISOString() }); delete b.tenantId;
+        if (i > 0) { delete b.answers; delete b.answersFor; delete b.answersHow; if (lenAdj) b.durationMinutes = Math.min(600, length); else delete b.durationMinutes; } return b; });
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'series', items, ...(allNow ? { seriesDeposit: 'all_now' } : {}) });
       if (!out?.ok && out?.needsCard) { setBusy(false); setError(out.error); return; }
     } else if (mode === 'group') {
       const main = oneBody(); delete (main as any).tenantId;
       // Together: everyone at the same time. One after another (always, on the solo plan): each starts when the last ends.
-      let at = new Date(main.startTime).getTime() + length * 60000;
+      let at = new Date(main.startTime).getTime() + fullLen * 60000;
       const items = [main, ...guests.map((g) => { const sv = (services || []).find((x: any) => x.id === g.serviceId); const st = after ? new Date(at).toISOString() : main.startTime; if (after) at += (Number(sv?.duration) || 60) * 60000;
         return { source: 'front-desk', serviceId: g.serviceId, staffId: solo ? staffId : (g.staffId || 'any'), startTime: st, client: { name: g.name.trim(), phone: g.phone.trim() } }; })];
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'group', items, groupName: groupName.trim() || null });
     } else {
       const main = oneBody(); delete (main as any).tenantId;
-      let at = new Date(main.startTime).getTime() + length * 60000;
+      let at = new Date(main.startTime).getTime() + fullLen * 60000;
       const items = [main, ...steps.map((s) => { const sv = (services || []).find((x: any) => x.id === s.serviceId); const st = new Date(at); at += (Number(sv?.duration) || 60) * 60000;
         return { source: 'front-desk', serviceId: s.serviceId, staffId: solo ? staffId : s.staffId, startTime: st.toISOString(), client: clientBody() }; })];
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'visit', items });
@@ -324,7 +355,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
   const saveCallback = async () => {
     setBusy(true); setError(null);
-    const snapshot = { clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place };
+    const snapshot = { clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place, answers, askedSvcId, bookBy };
     const r: any = await staffJson('/api/callbacks', {
       tenantId, action: 'create', id: draftId || undefined, clientId: client?.id || null,
       callerName: client?.name || nName.trim(), callerPhone: client?.phone || nPhone.trim(), callerEmail: client?.email || nEmail.trim(),
@@ -382,7 +413,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
           <>
             <div className="flex-1 space-y-4 overflow-y-auto px-5 pb-4">
               <Card>
-                <H>Client</H>
+                <div className="flex flex-wrap items-center justify-between gap-2"><H>Client</H>
+                  <Seg label="How they’re booking" value={bookBy as 'phone' | 'in_person'} onChange={(v) => setBookBy(v)} options={[['phone', 'Phone call'], ['in_person', 'In person']]} /></div>
                 {client ? (
                   <div className="flex items-center justify-between gap-2">
                     <div><p className="text-[15px] font-semibold">{client.name}</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{[client.phone, client.email].filter(Boolean).join(' · ')}</p></div>
@@ -443,21 +475,28 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
               <Card>
                 <H>Service</H>
-                <select value={serviceId} onChange={(e) => { setServiceId(e.target.value); setAddOnIds([]); setLenAdj(0); setTime(''); setPlace(''); }} className={inp} style={inpS}>
+                <select value={serviceId} onChange={(e) => { setServiceId(e.target.value); setAddOnIds([]); setLenAdj(0); setTime(''); setPlace(''); setAnswers({}); setAskedSvcId(null); }} className={inp} style={inpS}>
                   <option value="">Choose a service</option>
                   {bookable.map((s: any) => <option key={s.id} value={s.id}>{s.name}{Number(s.price) ? ` · $${Number(s.price).toFixed(0)}` : ''}</option>)}
                 </select>
                 {addOnChoices.length > 0 && <div className="flex flex-wrap gap-1.5">{addOnChoices.map((a: any) => <Chip key={a.id} on={addOnIds.includes(a.id)} onClick={() => setAddOnIds((x) => (x.includes(a.id) ? x.filter((y) => y !== a.id) : [...x, a.id]))}>+ {a.name}</Chip>)}</div>}
                 {svc && <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[14px]">Length <b>{length} minutes</b>{lenAdj ? <span style={{ color: 'var(--muted)' }}> (usually {baseLen})</span> : null}</span>
+                  <span className="text-[14px]">Length <b>{fullLen} minutes</b>{lenAdj ? <span style={{ color: 'var(--muted)' }}> (usually {baseLen + answerMin})</span> : null}{answerMin ? <span style={{ color: 'var(--muted)' }}>, with about {answerMin} from their answers</span> : null}</span>
                   <Btn quiet onClick={() => setLenAdj((x) => Math.max(5 - baseLen, x - 15))} label="15 minutes shorter">−15</Btn>
-                  <Btn quiet onClick={() => setLenAdj((x) => Math.min(600 - baseLen, x + 15))} label="15 minutes longer">+15</Btn>
+                  <Btn quiet onClick={() => setLenAdj((x) => Math.min(600 - baseLen - answerMin, x + 15))} label="15 minutes longer">+15</Btn>
                   {timingApplied?.endsWith('|off') && clientExtra !== 0 && <span className="basis-full text-[13px]" style={{ color: 'var(--muted)' }}>Standard length. <button type="button" onClick={() => { setLenAdj(clientExtra); if (clientExtraCents > 0) setPrice(String(((Number(svc?.price) || 0) + clientExtraCents / 100).toFixed(2))); setTimingApplied(`${client?.id}|${serviceId}`); }} className="font-semibold underline underline-offset-2">Apply {String(client?.name || 'their').split(' ')[0]}’s usual {minutesLabel(clientExtra)}</button></span>}
                   {timingApplied && !timingApplied.endsWith('|off') && <span className="basis-full text-[13px]" style={{ color: 'var(--muted)' }}>Includes {String(client?.name || 'their').split(' ')[0]}’s usual {minutesLabel(clientExtra)}{clientExtraCents > 0 ? ` (+$${(clientExtraCents / 100).toFixed(2)})` : ''}. <button type="button" onClick={() => { setLenAdj(0); setPrice(''); setTimingApplied(`${client?.id}|${serviceId}|off`); }} className="font-semibold underline underline-offset-2">Use the standard length</button></span>}
                   <input value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, ''))} placeholder={`Price (${Number(svc.price) ? `$${Number(svc.price).toFixed(0)}` : 'usual'})`} inputMode="decimal" className="h-9 w-32 rounded-xl px-3 text-[14px] outline-none" style={inpS} />
                 </div>}
                 {placeOpts.length > 1 && <div className="space-y-1.5"><p className="text-[13px]" style={{ color: 'var(--muted)' }}>How they’ll meet</p><div className="flex flex-wrap gap-1.5">{placeOpts.map((k) => <Chip key={k} on={(place || placeOpts[0]) === k} onClick={() => setPlace(k)}>{PLACE_LABEL[k]}</Chip>)}</div></div>}
               </Card>
+
+              {askCheck && asked.some((x) => x.kind !== 'photo') && <Card>
+                <H>Questions for {askedSvc?.name || 'this service'}</H>
+                <DeskQuestions asked={asked} answers={answers} setAnswer={(id, v) => setAnswers((x) => ({ ...x, [id]: v }))} quote={quote} catalog={services || []} missingId={error && answerMissing ? answerMissing.id : null}
+                  first={first} switchTo={switchTo ? { id: switchTo.id, name: String(switchTo.name) } : null}
+                  onSwitch={switchTo ? () => { setAskedSvcId(askedSvc.id); setServiceId(switchTo.id); setAddOnIds([]); setLenAdj(0); setTime(''); setPlace(''); } : undefined} />
+              </Card>}
 
               {svc && <Card>
                 <H>When</H>
