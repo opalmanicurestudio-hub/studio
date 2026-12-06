@@ -182,8 +182,9 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
         {(() => { const where = ba.channel === 'phone' ? 'by phone' : ba.channel === 'in_person' ? 'in person' : ba.channel === 'portal' ? 'in their portal' : ba.channel === 'desk' ? 'at the desk' : ba.channel === 'renter' ? 'with their provider' : 'online';
           const at = ba.at && !Number.isNaN(Date.parse(String(ba.at))) ? new Date(String(ba.at)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) }) : '';
           const who = String(ba.collectedBy?.name || '').split(' ')[0];
-          const said = ba.channel === 'renter' ? 'Told to their provider' : ba.channel === 'system' ? 'Added by the team' : ba.how === 'spoken' ? `Told to ${who || 'the team'} ${where}` : `Typed by the client ${where}`;
-          return <p className="text-[13px]" style={{ color: MUTED }}>{said}{at ? `, ${at}` : ''}</p>; })()}
+          const said = ba.channel === 'renter' ? 'Told to their provider' : ba.channel === 'system' ? 'Added by the team' : ba.assistant ? `Told to the phone assistant${ba.collectedBy?.bookedBy ? `, booked by ${String(ba.collectedBy.bookedBy).split(' ')[0]}` : ''}` : ba.how === 'spoken' ? `Told to ${who || 'the team'} ${where}` : `Typed by the client ${where}`;
+          const some = !ba.assistant && Array.isArray(ba.assistantIds) && ba.assistantIds.length ? `. ${ba.assistantIds.length === 1 ? 'One was' : `${ba.assistantIds.length} were`} told to the phone assistant on the call` : '';
+          return <p className="text-[13px]" style={{ color: MUTED }}>{said}{at ? `, ${at}` : ''}{some}</p>; })()}
         {(ba.safety || ba.review || ba.consult) && <p className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#fff7ed', color: WARN }}>
           {ba.safety ? 'A safety answer: call them, and don’t start until you’ve spoken.' : ba.review ? 'Their answers need your look before the visit.' : 'They may need a consultation first.'}</p>}
         {canSeeHealth ? (() => {

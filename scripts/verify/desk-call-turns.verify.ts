@@ -73,7 +73,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the desk sends it only for a new client, the friend by their record or by first name and mobile, and only on a series’ first visit',
     /\.\.\.\(isNew && !client && heard \? \{ heardFrom: heard \} : \{\}\),/.test(sb) && /\.\.\.\(isNew && !client && heard === 'client-referral' && friend \? \{ referrerClientId: friend\.id \} : \{\}\),/.test(sb)
     && /heard === 'client-referral' && !friend && fFirst\.trim\(\) && digits\(fPhone\)\.length >= 10 \? \{ referredBy: \{ firstName: fFirst\.trim\(\)\.slice\(0, 40\), phone: fPhone\.trim\(\) \} \}/.test(sb)
-    && /delete b\.heardFrom; delete b\.referrerClientId; delete b\.referredBy;/.test(sb) && /heard, friend, fFirst, fPhone \}\);/.test(sb));
+    && /delete b\.heardFrom; delete b\.referrerClientId; delete b\.referredBy;/.test(sb) && /heard, friend, fFirst, fPhone, fromAssistant \}\);/.test(sb));
   check('the desk asks with 44px choices, finds the friend on the list (never the client themselves), and takes a name only when referrals are on',
     /<p id="heard-label" className="text-\[13\.5px\] font-semibold">How did they hear about you\?<\/p>/.test(sb) && /role="radio" aria-checked=\{heard === k\}/.test(sb) && /if \(c\?\.id && c\.id !== client\?\.id\) m\.set\(c\.id, c\)/.test(sb)
     && /\{referralSettingsOf\(tenant\)\.on && <button type="button" className="min-h-\[44px\] text-\[13px\] underline" onClick=\{\(\) => setFByName\(true\)\}>Not on your list\? Take their first name and mobile<\/button>\}/.test(sb)

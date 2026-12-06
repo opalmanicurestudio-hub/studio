@@ -32,6 +32,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { noShowWords } from '@/lib/booth-no-show';
 import { onTeam } from '@/lib/team-member';
+import { checkOf, stageCheck, spokenGuide } from '@/lib/prep-questions';
 
 // ── Pure helpers (safe for client import) ────────────────────────────────────
 
@@ -194,6 +195,20 @@ export async function compileKnowledgeBase(
   // POLICIES — written text wins, numbers fill gaps
   const policyLines = derivePolicyLines(tenant);
   if (policyLines.length > 0) sections.push(`POLICIES:\n${policyLines.join('\n')}`);
+
+  // BOOKING QUESTIONS — each service's own (RX-01 S2e), asked when someone books it and saved with the booking request
+  // as "question: answer" lines, which the desk's sheet reads back (lib/prep-questions answersFromSpoken). Never a photo,
+  // never a private form: those go by the caller's own link.
+  const asks = services
+    .filter((s: any) => s.type !== 'addon' && !s.isAddon && s.name && s.isActive !== false && s.status !== 'archived')
+    .map((s: any) => { const g = spokenGuide(stageCheck(checkOf(s), 'booking')); return g.length ? `${s.name}:\n${g.join('\n')}` : ''; })
+    .filter(Boolean);
+  if (asks.length > 0) {
+    sections.push(`BOOKING QUESTIONS (when someone books one of these, ask its questions once the time is agreed and before you save the booking request; skip any they've already answered):\n${asks.join('\n')}\n`
+      + 'When you save the booking request, put each question and their answer in the notes, one per line: the question, a colon, then their answer. '
+      + 'The questions listed for each service are fine to ask, including any about redness, pain or allergies; beyond them, never ask for a photo or for private health details, the team sends a secure link for those. '
+      + 'If they aren’t sure of an answer, write that down as said. If an answer sounds like a health concern, don’t give advice: say the team will be in touch before the visit.');
+  }
 
   // FAQ — enabled, answered entries only
   const faqLines = faqs

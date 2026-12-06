@@ -437,10 +437,14 @@ export async function POST(req: NextRequest) {
           const actor: any = (body as any).__staffActor || null; const ch = String(body?.channel || '');
           const channelOf = trust === 'staff' ? (ch === 'phone' ? 'phone' : ch === 'in_person' ? 'in_person' : 'desk') : trust === 'renter' ? 'renter' : trust === 'internal' ? 'system' : /portal/i.test(String(source || '')) ? 'portal' : 'online';
           const howOf = (trust === 'staff' || trust === 'renter') && body?.answersHow !== 'typed' ? 'spoken' : 'typed';
+          // Taken on the call by the phone assistant and booked by the desk unchanged (RX-01 S2e), by question: all of them
+          // told to the assistant, or some (the rest told to the desk). Kept-on-profile questions are never asked by voice.
+          const viaAssistant: string[] = trust === 'staff' && Array.isArray(body?.answersFromAssistant) ? body.answersFromAssistant.map(String).filter((id: string) => answers[id] !== undefined).slice(0, 20) : [];
+          const byAssistant = viaAssistant.length > 0 && viaAssistant.length === Object.keys(answers).length;
           keepPlan = { serviceId: String(asked.id), entries: keptNow(check, answers), channel: channelOf, how: howOf, by: trust === 'staff' && actor ? String(actor.name || '').slice(0, 60) || null : null };
           bookingAnswers = { answers, lines: answerLines(check, answers), serviceId: String(asked.id), version: check.version || 1, at: new Date().toISOString(), by: trust ? 'desk' : 'client',
-            channel: channelOf, how: howOf,
-            collectedBy: trust === 'staff' && actor ? { id: String(actor.uid || '') || null, name: String(actor.name || '').slice(0, 60) || null } : null,
+            channel: byAssistant ? 'phone' : channelOf, how: howOf, ...(byAssistant ? { assistant: true } : viaAssistant.length ? { assistantIds: viaAssistant } : {}),
+            collectedBy: byAssistant ? { id: null, name: 'the phone assistant', bookedBy: actor ? String(actor.name || '').slice(0, 60) || null : null } : trust === 'staff' && actor ? { id: String(actor.uid || '') || null, name: String(actor.name || '').slice(0, 60) || null } : null,
             addMinutes: answerMinutes, addOns: answerAddOns, ...(quote.safety ? { safety: true } : {}), ...(quote.review ? { review: true } : {}), ...(quote.consult ? { consult: true } : {}), ...(quote.photo ? { photo: true } : {}) };
         }
       }

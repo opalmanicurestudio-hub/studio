@@ -179,6 +179,83 @@ export function keptNow(check: PrepCheck | null, answers: Answers): Record<strin
   }
   return out;
 }
+// ── THE PHONE ASSISTANT ASKS THEM TOO (RX-01 S2e) ──
+// The assistant is given each service's questions to ask when someone books it (never a photo; private forms are never
+// read out, they go by the caller's own link), and saves what it heard with the booking request as "question: answer"
+// lines. Each line is matched back to the question by its wording and to one of its answers; anything that doesn't
+// match plainly is left for the desk to ask. A question kept on the client's profile (an allergy) isn't asked by voice:
+// the desk asks it, or "anything changed?", where only the people who can see care notes see the answer.
+const said = (v: any) => String(v ?? '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const WORD_NUMBERS: Record<string, number> = { zero: 0, none: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+// (Unclear means left out: a hedge, a negation, a range or two answers in one is never turned into an answer.)
+const HEDGED = /\b(not sure|unsure|no idea|dont know|do not know|maybe|i think|i guess|probably|might|possibly|either|depends|not certain)\b/;
+const NEGATED = /\b(not|no|never|without|dont|doesnt|isnt|arent|wasnt|none of)\b/;
+const YES_SAID = /^(yes|yeah|yep|yup|sure|correct|i do|we do|they do|yes i do|yes please)$/;
+const NO_SAID = /^(no|nope|nah|none|i dont|we dont|they dont|no i dont|not at all)$/;
+/** The service's booking questions as the assistant reads them, one line each. */
+export function spokenGuide(check: PrepCheck | null): string[] {
+  const qs = (check?.questions || []).filter((q) => (q.when === 'booking' || q.when === 'both') && q.kind !== 'photo' && !q.keep);
+  return qs.map((q) => {
+    const how = q.kind === 'multi' ? ` (one or more of: ${q.options.map((o) => o.label).join(', ')})` : q.kind === 'choice' || q.kind === 'yesno' ? ` (one of: ${q.options.map((o) => o.label).join(', ')})`
+      : q.kind === 'number' ? ` (a number${q.unit ? ` of ${q.unit}` : ''}, up to ${Number(q.max) || 10})` : ' (in their own words)';
+    const src = q.showIf ? qs.find((x) => x.id === q.showIf!.questionId) : null;
+    const only = src ? ` Only ask this if their answer to “${src.label}” was ${src.options.filter((o) => q.showIf!.optionIds.includes(o.id)).map((o) => o.label).join(' or ')}.` : '';
+    return `- ${q.label}${how}${only}`;
+  });
+}
+/** What the assistant heard, as answers: from [{ question, answer }] or "question: answer" lines. Each line answers one
+ *  question: its own wording first, then a shortened one only when it points to a single question. */
+export function answersFromSpoken(check: PrepCheck | null, input: any): Answers {
+  const pairs: { q: string; a: string; used?: boolean }[] = [];
+  if (Array.isArray(input)) { for (const x of input.slice(0, 20)) if (x && typeof x === 'object') pairs.push({ q: String(x.question ?? ''), a: String(x.answer ?? '') }); }
+  else if (typeof input === 'string') { for (const ln of input.split(/\r?\n/).slice(0, 40)) { const i = ln.indexOf(':'); if (i > 0) pairs.push({ q: ln.slice(0, i), a: ln.slice(i + 1) }); } }
+  const asked = (check?.questions || []).filter((q) => q.kind !== 'photo' && !q.keep && said(q.label));
+  const labels = new Set(asked.map((q) => said(q.label)));
+  const line: Record<string, string> = {};
+  for (const q of asked) { const p = pairs.find((x) => !x.used && said(x.q) === said(q.label)); if (p) { p.used = true; line[q.id] = p.a; } }
+  const near = (n: string, l: string) => n.length >= 8 && (l.startsWith(n) || n.startsWith(l));
+  for (const q of asked) {
+    if (line[q.id] !== undefined) continue;
+    const p = pairs.find((x) => { const n = said(x.q); if (x.used || !n || labels.has(n) || !near(n, said(q.label))) return false;
+      return asked.filter((o) => line[o.id] === undefined && near(n, said(o.label))).length === 1; });
+    if (p) { p.used = true; line[q.id] = p.a; }
+  }
+  const out: Answers = {};
+  for (const q of asked) {
+    if (line[q.id] === undefined || !questionsFor({ ...check!, questions: [q] }, 'booking', out).length) continue;
+    const a = String(line[q.id]).trim().slice(0, 500); const na = said(a); if (!na) continue;
+    const pick = (text: string): string | null => {
+      const n = said(text); if (!n || HEDGED.test(n)) return null;
+      const exact = q.options.filter((o) => said(o.label) === n); if (exact.length === 1) return exact[0].id;
+      if (q.kind === 'yesno') {
+        if (YES_SAID.test(n)) return (q.options.find((o) => o.id === 'yes' || said(o.label) === 'yes') || null)?.id || null;
+        if (NO_SAID.test(n)) return (q.options.find((o) => o.id === 'no' || said(o.label) === 'no') || null)?.id || null;
+        return null;
+      }
+      if (NEGATED.test(n) || n.split(' ').length > 6) return null;
+      const inside = q.options.filter((o) => { const l = said(o.label); return !!l && (` ${n} `).includes(` ${l} `); });
+      return inside.length === 1 ? inside[0].id : null;
+    };
+    let v: any;
+    if (q.kind === 'choice' || q.kind === 'yesno') v = pick(a);
+    else if (q.kind === 'multi') { if (!HEDGED.test(na)) { const parts = a.split(/,|\band\b|\//i).map((x) => x.trim()).filter(Boolean); const ids = parts.map((x) => pick(x));
+      v = ids.length && ids.every(Boolean) ? [...new Set(ids as string[])] : parts.length === 1 && pick(a) ? [pick(a)] : undefined; } }
+    else if (q.kind === 'number') {
+      const tokens = na.split(' ').filter((w) => /^\d+$/.test(w) || WORD_NUMBERS[w] !== undefined);
+      if (tokens.length === 1 && !HEDGED.test(na) && !/\b(or|to|and|about|around|maybe|between)\b/.test(na) && !/\d\s*-\s*\d/.test(a)) v = /^\d+$/.test(tokens[0]) ? Number(tokens[0]) : WORD_NUMBERS[tokens[0]];
+    }
+    else if (q.kind === 'text') v = a;
+    const clean = oneAnswer(q, v); if (clean !== undefined) out[q.id] = clean;
+  }
+  return out;
+}
+/** Notes with any "question: answer" line for a question kept on the client's profile taken out (and whether one was). */
+export function withoutKept(check: PrepCheck | null, text: any): { text: string; removed: boolean } {
+  const keep = (check?.questions || []).filter((q) => q.keep).map((q) => said(q.label)).filter(Boolean);
+  const lines = String(text ?? '').split(/\r?\n/); if (!keep.length) return { text: lines.join('\n'), removed: false };
+  const kept = lines.filter((ln) => { const i = ln.indexOf(':'); if (i <= 0) return true; const n = said(ln.slice(0, i)); return !keep.some((k) => !!n && (n === k || (n.length >= 8 && (k.startsWith(n) || n.startsWith(k))))); });
+  return { text: kept.join('\n'), removed: kept.length !== lines.length };
+}
 /** "Dec 12", or "Dec 12, 2025" in another year, in the business's time zone. */
 export function keptDate(iso: any, tz?: string | null): string {
   const t = Date.parse(String(iso || '')); if (!Number.isFinite(t)) return '';

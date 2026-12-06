@@ -37,8 +37,14 @@
  *     "providerId": "prov_jessica"           // optional
  *   },
  *   "notes": "Prefers Jessica, asked about nail art pricing",
+ *                                            // + the service's booking questions as "question: answer" lines
+ *   "answers": [{ "question": "...", "answer": "..." }],   // optional, the same answers as a list
  *   "callSummary": "..."                     // platform transcript summary
  * }
+ *
+ * The service's booking questions (RX-01 S2e): what the assistant heard is matched to the questions and their answers
+ * (lib/prep-questions answersFromSpoken) and kept with the snapshot, so the desk's sheet resumes with them filled in,
+ * recorded as told to the phone assistant. Anything that didn't match plainly is left for the desk to ask.
  *
  * Response: { "created": true, "draftId": "..." } — or
  *           { "created": false, "error": "...", "spokenSummary": "..." }
@@ -137,10 +143,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+
+
     const step: 1 | 2 | 3 = service && aptDate && aptTime ? 3 : service ? 2 : 1;
+    // What the assistant heard to the service's booking questions (from the list, else the notes' lines). A question kept
+    // on the client's profile isn't asked by voice; any line for one that comes anyway stays out of the call-back, which
+    // the whole team can open (the desk asks it).
+    const { checkOf, stageCheck, answersFromSpoken, withoutKept } = await import('@/lib/prep-questions');
+    const askCheck = service ? stageCheck(checkOf(service), 'booking') : null;
+    const notesIn = withoutKept(askCheck, String(body.notes || '').slice(0, 4000));
+    const heard = askCheck ? answersFromSpoken(askCheck, Array.isArray(body.answers) && body.answers.length ? body.answers : notesIn.text) : {};
 
     const noteParts: string[] = [];
-    if (body.notes?.trim()) noteParts.push(String(body.notes).trim());
+    if (notesIn.text.trim()) noteParts.push(notesIn.text.trim());
+    if (notesIn.removed) noteParts.push('An answer kept on their profile came up on the call: ask it at the desk.');
     if (requestedServiceRaw && !service) {
       noteParts.push(`Asked for: "${requestedServiceRaw}" (no service match — confirm)`);
     }
@@ -176,6 +192,7 @@ export async function POST(req: NextRequest) {
       newClientName: clientId ? '' : callerName,
       newClientPhone: clientId ? '' : callerPhone,
       newClientEmail: '',
+      ...(service && Object.keys(heard).length ? { answers: heard, answersFor: service.id, answersFrom: 'assistant' } : {}),
     };
 
     await db.doc(`tenants/${tenantId}/callBackDrafts/${draftId}`).set(
