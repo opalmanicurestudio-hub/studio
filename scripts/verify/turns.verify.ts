@@ -233,7 +233,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const tp = src('src/components/turns/TurnPrint.tsx');
   check('printing: a tapped turn prints its ticket, the sheet prints the day; only the printout shows on paper; dollars only for who sees money',
     /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /onPrint=\{\(\) => printTicket\(cell\.c\)\}/.test(src('src/app/(app)/turns/page.tsx'))
-    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <span className="n">\{W\.services\}/.test(tp) && /\{d\.money && <div className="n">\{usd\(r\.services\)\}/.test(tp) && /\.sheet \.done\{background:#eaf6ef\}/.test(tp) && /width:72mm/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
+    && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <span className="n">\{W\.services\}/.test(tp) && /\{d\.money && <div className="n">\{usd\(r\.services\)\}/.test(tp) && /\.sheet \.done\{background:#eaf6ef\}/.test(tp) && /@page\{margin:0\}/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
   check('groups, the waitlist, a recovered request, follow-ups and rebooking say whether the client asked for that person',
     /askedFor: \(restDetails as any\)\.askedFor === true, startTime/.test(src('src/app/(booking)/book/[tenantId]/page.tsx')) && /askedFor: p\.askedFor === true/.test(src('src/app/api/appointments/book-group/route.ts'))
     && (src('src/lib/waitlist-server.ts').match(/askedFor: (i === 0 && )?askedOn\(/g) || []).length === 4
@@ -306,7 +306,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   check('screens: the desk records who it gave each walk-in to and who was next, and never offers a guest to someone who skipped them; the staff board’s Can’t take asks why; the rules say what a skip does; the page shows and prints the activity',
     /void turnsPost\(tenantId, \{ action: 'given', staffId, nextId: nextByTurns\?\.id \|\| null/.test(engS) && /qualified = qualified\.filter\(\(s: any\) => !g\.skippedBy/.test(engS)
     && /!skipped\.includes\(String\(s\.id\)\)/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /turnsOn \? 'Can’t take' : 'Pass'/.test(portalS) && /action: 'skip', walkInId: walkIn\.id, reason/.test(portalS)
-    && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/app/(app)/turns/page.tsx')) && /<ActivityList d=\{d\} \/>/.test(src('src/app/(app)/turns/page.tsx'))
+    && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/app/(app)/turns/page.tsx')) && /<ActivityFeed d=\{d\} updatedAt=\{updatedAt\}/.test(src('src/app/(app)/turns/page.tsx'))
     && /className="log"><h2>\{W\.activity\}<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));
 
   console.log('Roll call, the board, closing the day, statements, rules by day');
@@ -398,9 +398,9 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const sl = P2.slipStyles('body{a:1}@media print{@page{margin:0.45in}}@page receipt{margin:3mm}@page studio{margin:3mm}body.studio .stub-wrap{display:none}', 'studio');
   const sneaky = AT.appointmentTicketHtml(tkApt, { ...tkCtx, turn: { person: '<b>Linh</b>', n: 1, turns: 1, asked: false } });
   check('the studio copy says whose turn it is, in the team’s language: which of theirs, what it counts as, given or asked for, who gave it and who was next; the barcode is the visit’s one code',
-    /class="team"/.test(viStudio) && /<div class="ticket" lang="vi">/.test(viStudio) && /Linh, lượt 2/.test(viStudio) && /1 giờ/.test(viStudio) && /1,5 lượt/.test(viStudio) && /Tính theo lượt/.test(viStudio)
-    && /Người giao: Ana/.test(viStudio) && /Vy là người kế tiếp/.test(viStudio) && /Quét để mở phiếu này/.test(viStudio) && /aria-label="Barcode JNL27"/.test(viStudio)
-    && !/class="toolbar"/.test(viStudio) && /class="toolbar"/.test(tkPlain) && /@page team \{ margin:3mm; \}/.test(viStudio)
+    /<body class="team">/.test(viStudio) && /<html lang="vi">/.test(viStudio) && /Linh, lượt 2/.test(viStudio) && /1 giờ/.test(viStudio) && /1,5 lượt/.test(viStudio) && /Tính theo lượt/.test(viStudio)
+    && /Người giao: Ana/.test(viStudio) && /Vy là người kế tiếp/.test(viStudio) && /Quét ở quầy để mở lượt khách này\./.test(viStudio) && /aria-label="Barcode JNL27"/.test(viStudio)
+    && !/class="toolbar"/.test(viStudio) && /class="toolbar"/.test(tkPlain)
     && /class="turn asked"/.test(enLetter) && /Linh, turn 3/.test(enLetter) && /Asked for by name/.test(enLetter) && /No turn/.test(enLetter)
     && !/class="turn/.test(tkPlain.replace(/\.turn[^{]*\{[^}]*\}/g, '')) && /&lt;b&gt;Linh&lt;\/b&gt;, turn 1/.test(sneaky));
   check('the team copy printed alone carries no guest stub and no check-in link (an older visit with only a check-in token prints no code), and the guest stub alone carries no team copy; who gave the turn and who was next only on the team copy alone; on a phone the slip keeps its size',
@@ -411,6 +411,57 @@ const src = (f: string) => readFileSync(f, 'utf8');
   check('the guest’s half stays in English, and the paper has no dots between words, no “min”, no dashes for pauses',
     /Tear here for the guest’s copy/.test(enLetter) && /Scan the code to follow your visit/.test(AT.appointmentTicketHtml(tkApt, { ...tkCtx, lang: 'ko' }))
     && /1 hour/.test(tkPlain) && ![viStudio, enLetter, tkPlain].some((h) => / · |\b\d+ min\b| — /.test(h.replace(/<style>[\s\S]*?<\/style>/, ''))));
+  console.log('Any receipt printer, everything a provider needs, and the day as a live feed');
+  const fullD = { lines: [{ name: 'Structured gel manicure', minutes: 60, priceCents: 7500, by: null, addOn: false }, { name: 'Gel removal', minutes: 15, priceCents: 1500, by: null, addOn: true }, { name: 'Nail art', minutes: 10, priceCents: 1500, by: 'Kim', addOn: true }],
+    totalMinutes: 85, totalCents: 10500, depositPaidCents: 2000, partySize: 2, stations: ['Table 3'], visitNumber: 1, lastVisit: null, teamNotes: [{ text: 'Prefers a softer file', by: 'Ana', at: at(12) }], safety: true, zone: 'America/Chicago' };
+  const team80 = AT.appointmentTicketHtml(tkApt, { ...tkCtx, size: 'studio', details: fullD, turn: { person: 'Linh', n: 2, turns: 1.5, asked: false } });
+  const team4 = AT.appointmentTicketHtml(tkApt, { ...tkCtx, size: 'studio', details: { ...fullD, visitNumber: 4, partySize: null, safety: false, teamNotes: [], lastVisit: { service: 'Gel manicure', staff: 'Kim', at: '2026-11-14T16:00:00.000Z' } } });
+  const letterD = AT.appointmentTicketHtml(tkApt, { ...tkCtx, details: fullD });
+  const teamBody = team80.replace(/<style>[\s\S]*?<\/style>/, '');
+  check('the team copy fits any receipt printer: the roll’s own width, no page margins, no fixed width, black on white, and a barcode drawn a quarter millimetre a bar',
+    /@page \{ margin:0; \}/.test(team80) && !/72mm|max-width:300px/.test(team80.replace(/max-width:80mm/, '')) && /\.t \{ width:100%; max-width:80mm;/.test(team80) && !/#6d7075|#9a9ca1|color-mix/.test(team80.split('</style>')[0].replace(/\.toolbar[^}]*\}/g, ''))
+    && /width="\d+\.\d{2}mm" height="11mm" preserveAspectRatio="none"/.test(team80) && /\.turn \{ background:#000; color:#fff;/.test(team80));
+  check('…with everything a provider needs: each service and add-on with its time, price and who does it, the total time and amount, the deposit paid, station, party, first visit or what they had last, the team’s notes, a safety flag (never the answers)',
+    /Structured gel manicure/.test(teamBody) && /\+ Gel removal/.test(teamBody) && /10 minutes, by Kim/.test(teamBody) && /Total, 1 hour 25 minutes/.test(teamBody) && /\$105/.test(teamBody) && /Deposit paid<\/span><span>\$20/.test(teamBody)
+    && /Table 3/.test(teamBody) && /First visit, Party of 2/.test(teamBody) && /Prefers a softer file/.test(teamBody) && /Notes for the team/.test(teamBody) && /A safety answer came in before this visit/.test(teamBody)
+    && /Visit 4/.test(team4) && /Last time: Gel manicure with Kim, Nov 14/.test(team4) && !/Notes for the team|safety answer/.test(team4.replace(/<style>[\s\S]*?<\/style>/, ''))
+    && /<h2>Services<\/h2>/.test(letterD) && /\+ Gel removal/.test(letterD) && !/Prefers a softer file/.test(letterD));
+  await db.doc('tenants/t1/services/svA').set({ name: 'Structured gel manicure', duration: 60, price: 75 }); await db.doc('tenants/t1/services/svB').set({ name: 'Gel removal', duration: 15, price: 15 });
+  await db.doc('tenants/t1/services/svC').set({ name: 'Nail art', duration: 10, price: 15 }); await db.doc('tenants/t1/resources/rs1').set({ name: 'Table 3' });
+  await db.doc('tenants/t1/appointments/tkd0').set({ clientId: 'cl9', status: 'completed', startTime: '2026-11-14T16:00:00.000Z', serviceName: 'Gel manicure', staffId: 'kim' });
+  await db.doc('tenants/t1/appointments/tkd00').set({ clientId: 'cl9', status: 'cancelled', startTime: '2026-11-28T16:00:00.000Z', serviceName: 'Pedicure', staffId: 'vy' });
+  await db.doc('tenants/t1/appointments/tkd1').set({ clientId: 'cl9', clientName: 'Mia', serviceId: 'svA', addOnIds: ['svB', 'svC'], staffId: 'vy', checkoutState: { serviceStaffOverrides: { svC: 'kim' } }, startTime: '2026-12-13T19:00:00.000Z', endTime: '2026-12-13T20:25:00.000Z',
+    status: 'confirmed', depositAmountCents: 2000, depositStatus: 'paid', requiredResourceIds: ['rs1'], partySize: 2, prep: { status: 'safety', answers: { meds: 'private' } }, notes: 'Short and square', internalNotes: 'never on paper',
+    timeline: [{ kind: 'note', text: 'Prefers a softer file', by: 'Ana Ruiz', at: at(12) }, { kind: 'note', text: 'For the client to see', forClient: true, by: 'Ana Ruiz', at: at(12, 5) }], shortCode: 'qq7', checkInToken: 'privatetokenqq7xyz' });
+  const VT: any = await import('../../src/lib/visit-ticket-server');
+  const td: any = await VT.ticketDetails(db, 't1', 'tkd1'); const tdBad: any = await VT.ticketDetails(db, 't1', '../tkd1');
+  check('what a visit’s ticket carries, from the server: the service and add-ons with times, prices and who does each; total, deposit, station, party; visit number and last time; staff-only notes; the safety flag without the answers; never the private notes',
+    !!td && td.details.lines.length === 3 && td.details.lines[0].name === 'Structured gel manicure' && td.details.lines[0].minutes === 60 && td.details.lines[1].addOn && td.details.lines[1].by === null && td.details.lines[2].by === 'Kim'
+    && td.details.totalMinutes === 85 && td.details.totalCents === 10500 && td.details.depositPaidCents === 2000 && td.details.partySize === 2 && JSON.stringify(td.details.stations) === '["Table 3"]'
+    && td.details.visitNumber === 2 && td.details.lastVisit?.service === 'Gel manicure' && td.details.lastVisit?.staff === 'Kim' && td.details.teamNotes.length === 1 && td.details.teamNotes[0].by === 'Ana'
+    && td.details.safety === true && !/private|never on paper/.test(JSON.stringify(td.details)) && !/never on paper|meds/.test(JSON.stringify(td.visit)) && tdBad === null
+    && /action === 'ticket'/.test(src('src/app/api/visits/route.ts')) && /if \(!maySeeTicket\(auth\.actor, \[auth\.actor\.uid, sid\], a0\.staffId\)\) return bad\(/.test(src('src/app/api/visits/route.ts'))
+    && VT.maySeeTicket({ isManager: true }, [], 'vy') && VT.maySeeTicket({ caps: ['bookings.all'] }, [], 'vy') && VT.maySeeTicket({ caps: [] }, ['vy'], 'vy') && !VT.maySeeTicket({ caps: [] }, ['kim'], 'vy')
+    && !VT.maySeeTicket({ caps: [] }, [null, ''], '') && /mine\.select\('status', 'startTime'/.test(src('src/lib/visit-ticket-server.ts')) && /action: 'ticket', appointmentId \}\),\n    post\('\/api\/turns'/.test(src('src/lib/visit-ticket-print.ts')), td?.details);
+  for (const x of ['svA', 'svB', 'svC']) await db.doc(`tenants/t1/services/${x}`).delete(); for (const x of ['tkd0', 'tkd00', 'tkd1']) await db.doc(`tenants/t1/appointments/${x}`).delete();
+  const actL = T.activityOf([{ staffId: 'kim', name: 'Kim Tran', turns: 1, finished: 1, going: 0, services: 45, askedFor: 0, lastAt: null, busy: false, adjustments: [], cells: [{ id: 'a9', staffId: 'kim', at: at(10), kind: 'done', source: 'walk-in', asked: false, ticket: 45, estimated: false, turns: 1, service: 'Gel manicure', client: 'Mia', addOn: false }] }] as any,
+    [{ id: 'g1', at: at(9, 58), type: 'given', by: 'Ana Ruiz', staffId: 'kim', nextId: 'vy', guest: 'Mia', service: 'Gel manicure', appointmentId: 'a9' }, { id: 's1', at: at(11), type: 'skip', by: 'Kim Tran', byId: 'kim', staffId: 'kim', reason: 'On a break', delta: 0.5, guest: 'Rosa' }] as any,
+    [], { kim: 'Kim Tran', vy: 'Vy Le' }, at(12));
+  const lt: any = actL.find((l: any) => l.kind === 'turn'); const lg: any = actL.find((l: any) => l.kind === 'given'); const lk: any = actL.find((l: any) => l.kind === 'skip');
+  check('each line of the activity says it in a headline, what else, and small tags, and the visit it’s about (so the feed can open it)',
+    lt.head === 'Kim took Gel manicure' && lt.sub === 'for Mia, a walk-in, given as a turn' && lt.chips[0] === '1 turn' && lt.cellId === 'a9' && lt.who === 'Kim Tran'
+    && lg.head === 'Ana gave Mia to Kim' && lg.chips[0] === 'Vy was next' && lg.cellId === 'a9' && lk.head === 'Kim skipped Rosa' && lk.chips[0] === 'Counts as 0.5 turns' && lk.sub === 'On a break'
+    && /^Ana Ruiz gave Mia \(Gel manicure\) to Kim; Vy was next$/.test(lg.text), actL);
+  const shS = src('src/components/turns/TurnSheet.tsx'); const pgF = src('src/app/(app)/turns/page.tsx'); const tpF = src('src/components/turns/TurnPrint.tsx');
+  check('the feed sits beside the chart: live, grouped by the hour, new lines glow and new turns are ringed (not for anyone who asked for less motion), pointing at a line marks that person or turn, a line about a visit opens it; skips show on each person',
+    /xl:grid-cols-\[minmax\(0,1fr\)_340px\]/.test(pgF) && /onPoint=\{setHi\}/.test(pgF) && /hi=\{hi\}/.test(pgF) && /export function ActivityFeed\(/.test(shS) && /cf-live-dot/.test(shS) && /cf-fresh/.test(shS) && /cf-cell-new/.test(shS)
+    && /prefers-reduced-motion:reduce\)\{\.cf-turns \.cf-live-dot,\.cf-turns \.cf-fresh,\.cf-turns \.cf-cell-new\{animation:none\}/.test(shS) && /'Just now' : `\$\{m\} \$\{m === 1 \? 'minute' : 'minutes'\} ago`/.test(shS)
+    && /hi === c\.id \? 'cf-cell-hi'/.test(shS) && /hi === r\.staffId \? 'cf-row-hi'/.test(shS) && /skipsOf\(r\.staffId\) === 1 \? 'skip' : 'skips'/.test(shS) && /onOpenCell!\(l\.cellId!\)/.test(shS) && /<p role="status" className="sr-only">\{said\}<\/p>/.test(shS) && !/aria-live/.test(shS) && /<span aria-hidden="true">\{whenOf\(l\.at, d, now\)\}<\/span><span className="sr-only">\{timeOf\(l\.at, d\.zone\)\}<\/span>/.test(shS)
+    && !/\buppercase\b|font-black| · |\{\/\*/.test(shS));
+  check('the day and each statement print on any receipt printer too: the roll’s width, no margins, black on white, each visit with its code',
+    /function DaySlip\(/.test(tpF) && /dayslip: '@media print\{@page\{margin:0\}\}'/.test(tpF) && /person: '@media print\{@page\{margin:0\}\}'/.test(tpF) && !/max-width:72mm/.test(tpF) && /\.slip \.muted\{color:#000\}/.test(tpF)
+    && /\.slip\{width:100%;padding:1\.5mm 3\.5mm 3mm;/.test(tpF) && /\.t \{ max-width:none; margin:0; padding:1\.5mm 3\.5mm 3mm; \}/.test(team80)
+    && /setPrintJob\(\{ kind: 'dayslip', lang \}\)/.test(pgF) && /On a receipt printer/.test(shS) && /c\.code && !c\.addOn \? c\.code : ''/.test(tpF));
   await db.doc('tenants/t1/appointments/tk1').set({ staffId: 'vy', startTime: at(11, 5), status: 'completed', revenue: 45, isWalkIn: true, serviceName: 'Gel manicure', clientName: 'Mia', shortCode: 'jnq4' });
   await S.recordGiven(db, 't1', { staffId: 'vy', nextId: 'kim', appointmentId: 'tk1', guest: 'Mia' }, deskV, NOW);
   await db.doc('tenants/t1/staff/kim').set({ chatLanguage: 'vi' }, { merge: true }); await db.doc('tenants/t1/staff/vy').set({ chatLanguage: 'fr' }, { merge: true });
@@ -431,7 +482,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /parseScan\(raw\)/.test(pgS) && /data-scan-field placeholder="Ticket code"/.test(pgS) && /setDeviceStaffLang\(l\)/.test(pgS) && /lang: dd\.langs\?\.\[row\.staffId\] \|\| lang/.test(pgS)
     && /<VisitTicket tenantId=\{tenantId\} appointmentId=\{visit\.id\}/.test(pgS) && /setPrintJob\(\{ kind: 'day', lang \}\)/.test(pgS)
     && !/kind: 'turn'|TurnSlip/.test(tpS) && /dangerouslySetInnerHTML=\{\{ __html: tileCode\(c\.code\) \}\}/.test(tpS) && /W=\{staffWords\(shot\.job\.lang\)\}/.test(tpS)
-    && /printVisitTicket\(tenantId, v\.id, \{ size, visit: v \}\)/.test(vtS) && !/printAppointmentTicket/.test(vtS) && /\['letter', 'studio', 'receipt'\]/.test(vtS)
+    && /printVisitTicket\(tenantId, v\.id, \{ size \}\)/.test(vtS) && !/printAppointmentTicket/.test(vtS) && /\['letter', 'studio', 'receipt'\]/.test(vtS)
     && /const slot = printSlot\('Ticket'\);\n  const \[vr, tr\] = await Promise\.all/.test(vpS) && /action: 'ticket', appointmentId/.test(vpS)
     && ![tpS, pgS, vpS, src('src/app/(app)/turns/board/page.tsx')].some((x) => /\buppercase\b|font-black| · |\{\/\*/.test(x)));
 

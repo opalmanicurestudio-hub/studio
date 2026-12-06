@@ -4,6 +4,8 @@
 //          the legacy status fields kept in step, and the client's copies updated.
 //   note  { tenantId, appointmentId, text, forClient? } — a handoff note ("prefers a softer file"), staff-only unless forClient
 //   get   { tenantId, appointmentId } — the whole ticket: stage, flags, payment status, timeline, receipts, signed approvals
+//   ticket { tenantId, appointmentId } — what its printed ticket carries (lib/visit-ticket-server): the service and add-ons with
+//          times, prices and who does each, the visit's total, station, first visit or what they had last, the team's notes
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
@@ -86,6 +88,18 @@ export async function POST(req: NextRequest) {
     await ref.set(upd, { merge: true });
     if (entry.forClient) await syncVisitCopies(db, tenantId, { ...a, ...upd }, t);
     return NextResponse.json({ ok: true, entry });
+  }
+  if (action === 'ticket') {
+    const { ticketDetails, maySeeTicket } = await import('@/lib/visit-ticket-server');
+    // (Its history, notes and prices: for a manager, the desk, or whoever has the visit; nobody else's.)
+    const tid = String(b.appointmentId || ''); const a0: any = tid && !tid.includes('/') ? (await db.doc(`${T}/appointments/${tid}`).get()).data() : null;
+    if (!a0) return bad('That visit isn’t here.', 404);
+    if (!maySeeTicket(auth.actor, [auth.actor.uid], a0.staffId)) {
+      const { staffIdForLogin } = await import('@/lib/owner-staff'); const sid = await staffIdForLogin(db, tenantId, auth.actor.authUid || auth.actor.uid).catch(() => null);
+      if (!maySeeTicket(auth.actor, [auth.actor.uid, sid], a0.staffId)) return bad('A visit’s ticket is for the desk, a manager, or whoever has the visit.', 403);
+    }
+    const r = await ticketDetails(db, tenantId, tid);
+    return r ? NextResponse.json({ ok: true, visit: r.visit, details: r.details }) : bad('That visit isn’t here.', 404);
   }
   if (action === 'get') {
     { const { missingStageEntry } = await import('@/lib/visit'); const miss = missingStageEntry(a, t);   // self-repair: a step an older screen didn't log

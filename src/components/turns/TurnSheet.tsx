@@ -3,7 +3,8 @@
 // as a screen. A row for each person working, a cell for each visit they were given today with its ticket, the turns it
 // counted, when and how it came in (walk-in, online or booked by the team), and totals; who's next above. Tap a cell for
 // its ticket and why it counted what it did; a manager can change someone's turns by hand, with a reason. Every figure
-// comes from the server (lib/turns-server) and the rules (lib/turns); money only for those who see it.
+// comes from the server (lib/turns-server) and the rules (lib/turns); money only for those who see it. Beside it, the
+// day's activity as a live feed (ActivityFeed), pointing back at the chart.
 import * as React from 'react';
 import { bandWords, turnWords, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
@@ -11,7 +12,16 @@ export type TurnDay = { day: string; today: string; zone: string; rules: TurnRul
   next: { staffId: string; turns: number; busy: boolean; why: string; name?: string }[]; working: string[]; activity?: ActivityLine[] };
 
 export const TURNS_CSS = `.cf-turns{--blue:#3d5a99;--blue-bg:#eef2fa;--ok-bg:#eaf6ef;--warn-bg:#fff7ed}
-.dark .cf-turns{--blue:#a9bce6;--blue-bg:#1d2740;--ok-bg:#173324;--warn-bg:#3a2a14}`;
+.dark .cf-turns{--blue:#a9bce6;--blue-bg:#1d2740;--ok-bg:#173324;--warn-bg:#3a2a14}
+@keyframes cfLive{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 45%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.cf-turns .cf-live-dot{animation:cfLive 2.4s infinite}
+@keyframes cfFresh{0%{background:var(--ok-bg);transform:translateY(-4px);opacity:.4}12%{transform:none;opacity:1}100%{background:transparent}}
+.cf-turns .cf-fresh{animation:cfFresh 6s ease-out}
+@keyframes cfCellNew{0%,60%{outline-color:var(--ok)}100%{outline-color:transparent}}
+.cf-turns .cf-cell-new{outline:2px solid transparent;outline-offset:2px;animation:cfCellNew 6s ease-out}
+.cf-turns .cf-cell-hi{outline:2px solid var(--ink);outline-offset:2px}
+.cf-turns .cf-row-hi{background:var(--soft)}
+@media (prefers-reduced-motion:reduce){.cf-turns .cf-live-dot,.cf-turns .cf-fresh,.cf-turns .cf-cell-new{animation:none}}`;
 const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const t2 = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 /** The time where the business is, not where the screen is. */
@@ -21,13 +31,13 @@ const SOURCE: Record<TurnCell['source'], string> = { 'walk-in': 'walk-in', onlin
 const KIND: Record<TurnCell['kind'], string> = { done: 'Done', with: 'With a client', held: 'Booked' };
 const muted = { color: 'var(--muted)' } as React.CSSProperties;
 
-function Cell({ c, money, zone, onOpen }: { c: TurnCell; money: boolean; zone: string; onOpen: () => void }) {
+function Cell({ c, money, zone, onOpen, mark = '' }: { c: TurnCell; money: boolean; zone: string; onOpen: () => void; mark?: string }) {
   const tone = c.asked ? { background: 'var(--card)', border: '1.5px solid var(--ink)', color: 'var(--ink)' }
     : c.kind === 'done' ? { background: 'var(--ok-bg)', border: '1px solid transparent', color: 'var(--ok)' }
     : c.kind === 'with' ? { background: 'var(--blue-bg)', border: '1px solid transparent', color: 'var(--blue)' }
     : { background: 'var(--soft)', border: '1px solid transparent', color: 'var(--muted)' };
   return (
-    <button type="button" onClick={onOpen} className="flex min-h-[78px] w-[118px] shrink-0 flex-col items-start rounded-xl px-2.5 py-2 text-left" style={{ background: tone.background, border: tone.border }}
+    <button type="button" onClick={onOpen} className={`flex min-h-[78px] w-[118px] shrink-0 flex-col items-start rounded-xl px-2.5 py-2 text-left ${mark}`} style={{ background: tone.background, border: tone.border }}
       aria-label={`${timeOf(c.at, zone)}, ${c.service || 'a visit'}${money ? `, ${usd(c.ticket)}` : ''}, ${turnWords(c.turns)}, ${c.asked ? 'asked for by name' : KIND[c.kind]}, ${SOURCE[c.source]}`}>
       <span className="text-[15px] font-semibold leading-tight" style={{ color: 'var(--ink)' }}>{money ? usd(c.ticket) : (c.service || 'Visit')}</span>
       <span className="text-[12px] font-semibold" style={{ color: tone.color }}>{turnWords(c.turns)}</span>
@@ -36,9 +46,19 @@ function Cell({ c, money, zone, onOpen }: { c: TurnCell; money: boolean; zone: s
     </button>);
 }
 
-export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, canManage }: {
-  d: TurnDay; onDay: (day: string) => void; onOpenCell: (row: TurnRow, c: TurnCell) => void; onOpenRow: (row: TurnRow) => void; onRules?: () => void; onPrint?: () => void; canManage: boolean;
+export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, onPrintSlip, canManage, hi = null }: {
+  d: TurnDay; onDay: (day: string) => void; onOpenCell: (row: TurnRow, c: TurnCell) => void; onOpenRow: (row: TurnRow) => void; onRules?: () => void; onPrint?: () => void; onPrintSlip?: () => void; canManage: boolean;
+  /** A person or a turn the activity feed is pointing at, marked on the chart. */ hi?: string | null;
 }) {
+  // (A turn that's new since the last refresh is ringed for a few seconds, the way the feed's new lines glow.)
+  const seenCells = React.useRef<{ day: string; ids: Set<string> } | null>(null); const [newCells, setNewCells] = React.useState<Set<string>>(() => new Set());
+  React.useEffect(() => {
+    const ids = d.rows.flatMap((r) => r.cells.map((c) => c.id));
+    if (seenCells.current && seenCells.current.day === d.day) { const n = ids.filter((x) => !seenCells.current!.ids.has(x)); seenCells.current = { day: d.day, ids: new Set(ids) };
+      if (n.length) { setNewCells(new Set(n)); const t = window.setTimeout(() => setNewCells(new Set()), 6500); return () => window.clearTimeout(t); } return; }
+    seenCells.current = { day: d.day, ids: new Set(ids) }; setNewCells(new Set());
+  }, [d.rows, d.day]);
+  const skipsOf = (id: string) => (d.activity || []).filter((l) => l.kind === 'skip' && l.staffId === id).length;
   const shift = (n: number) => { const x = new Date(`${d.day}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); onDay(x.toISOString().slice(0, 10)); };
   const label = new Date(`${d.day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
   const name = (id: string) => d.rows.find((r) => r.staffId === id)?.name || d.next.find((n) => n.staffId === id)?.name || 'Team member';
@@ -52,6 +72,7 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, c
         {d.day !== d.today && <button type="button" onClick={() => onDay(d.today)} className={btn} style={{ background: 'var(--soft)' }}>Today</button>}
         <button type="button" aria-label="The day after" onClick={() => shift(1)} disabled={d.day >= d.today} className={`${btn} min-w-[44px] disabled:opacity-40`} style={{ background: 'var(--soft)' }}>›</button>
         {onPrint && d.rows.length > 0 && <button type="button" onClick={onPrint} className={btn} style={{ background: 'var(--soft)' }}>Print the day</button>}
+        {onPrintSlip && d.rows.length > 0 && <button type="button" onClick={onPrintSlip} className={btn} style={{ background: 'var(--soft)' }}>On a receipt printer</button>}
         {onRules && <button type="button" onClick={onRules} className={btn} style={{ background: 'var(--soft)' }}>Turn rules</button>}
       </div>
 
@@ -77,13 +98,13 @@ export function TurnSheet({ d, onDay, onOpenCell, onOpenRow, onRules, onPrint, c
               {d.money && <><span className="w-[92px] shrink-0 text-right">Services</span><span className="w-[92px] shrink-0 text-right">Asked for</span></>}
             </div>
             {d.rows.map((r) => (
-              <div key={r.staffId} className="flex items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--line)' }}>
+              <div key={r.staffId} className={`flex items-center gap-2 px-3 py-2 ${hi === r.staffId ? 'cf-row-hi' : ''}`} style={{ borderBottom: '1px solid var(--line)' }}>
                 <button type="button" onClick={() => onOpenRow(r)} className="sticky left-0 z-10 flex min-h-[56px] w-[124px] shrink-0 flex-col items-start justify-center pl-1 text-left md:w-[150px]" style={{ background: 'var(--card)' }}>
                   <span className="text-[15px] font-semibold">{r.name}</span>
                   <span className="text-[12.5px] font-semibold" style={{ color: r.busy ? 'var(--blue)' : d.working.includes(r.staffId) ? 'var(--ok)' : 'var(--muted)' }}>{r.busy ? 'With a client' : d.working.includes(r.staffId) ? 'Working' : 'Not in now'}</span>
-                  <span className="text-[12.5px] tabular-nums" style={muted}>{t2(r.turns)} {r.turns === 1 ? 'turn' : 'turns'}</span>
+                  <span className="text-[12.5px] tabular-nums" style={muted}>{t2(r.turns)} {r.turns === 1 ? 'turn' : 'turns'}{skipsOf(r.staffId) ? <span style={{ color: 'var(--warn)' }}>, {skipsOf(r.staffId)} {skipsOf(r.staffId) === 1 ? 'skip' : 'skips'}</span> : null}</span>
                 </button>
-                {r.cells.map((c) => <Cell key={c.id} c={c} money={d.money} zone={d.zone} onOpen={() => onOpenCell(r, c)} />)}
+                {r.cells.map((c) => <Cell key={c.id} c={c} money={d.money} zone={d.zone} onOpen={() => onOpenCell(r, c)} mark={hi === c.id ? 'cf-cell-hi' : newCells.has(c.id) ? 'cf-cell-new' : ''} />)}
                 {Array.from({ length: maxCells - r.cells.length }, (_, i) => <span key={`e${i}`} aria-hidden="true" className="min-h-[78px] w-[118px] shrink-0 rounded-xl" style={{ border: '1.5px dashed var(--line)' }} />)}
                 <span className="flex w-[84px] shrink-0 flex-col items-end"><span className="text-[17px] font-semibold tabular-nums">{t2(r.turns)}</span>
                   <span className="text-[12px]" style={muted}>{r.going ? `${t2(r.going)} going` : 'finished'}{r.adjustments.length ? ', changed' : ''}</span></span>
@@ -129,33 +150,86 @@ export function CellDetail({ c, rules, money, name, zone, onPrint, onOpen }: { c
 }
 
 const FILTERS: [string, string, (k: ActivityLine['kind']) => boolean][] = [
-  ['all', 'Everything', () => true], ['turns', 'Turns given', (k) => k === 'turn' || k === 'given'],
-  ['skips', 'Skips', (k) => k === 'skip'], ['changes', 'Changes', (k) => k === 'change'], ['clock', 'Clocking in and out', (k) => k === 'clock']];
+  ['all', 'Everything', () => true], ['turns', 'Turns', (k) => k === 'turn' || k === 'given'],
+  ['skips', 'Skips', (k) => k === 'skip'], ['changes', 'Changes', (k) => k === 'change'], ['clock', 'Team', (k) => k === 'clock']];
+const TONE: Record<ActivityLine['kind'], { bg: string; fg: string }> = {
+  turn: { bg: 'var(--ok-bg)', fg: 'var(--ok)' }, given: { bg: 'var(--blue-bg)', fg: 'var(--blue)' }, skip: { bg: 'var(--warn-bg)', fg: 'var(--warn)' },
+  change: { bg: 'var(--soft)', fg: 'var(--ink)' }, clock: { bg: 'var(--soft)', fg: 'var(--muted)' } };
+const initials = (name?: string) => String(name || '').trim().split(/\s+/).slice(0, 2).map((w) => w.charAt(0)).join('') || '·';
+/** "Just now", "4 minutes ago" within the hour today; the time otherwise. */
+const whenOf = (iso: string, d: TurnDay, now: number) => {
+  const ms = now - new Date(iso).getTime();
+  if (d.day === d.today && ms >= 0 && ms < 3600000) { const m = Math.floor(ms / 60000); return m < 1 ? 'Just now' : `${m} ${m === 1 ? 'minute' : 'minutes'} ago`; }
+  return timeOf(iso, d.zone);
+};
+const hourOf = (iso: string, zone: string) => { const x = new Date(iso); if (isNaN(x.getTime())) return '';
+  try { return x.toLocaleTimeString('en-US', { hour: 'numeric', timeZone: zone }); } catch { return x.toLocaleTimeString('en-US', { hour: 'numeric' }); } };
 
-/** The day's activity (lib/turns activityOf): what happened and who did it, newest first, filtered by kind or person. */
-export function ActivityList({ d }: { d: TurnDay }) {
-  const [f, setF] = React.useState('all'); const [who, setWho] = React.useState('');
+/** THE DAY AS IT HAPPENS, beside the turn chart (lib/turns activityOf): who was given each client, who took what,
+ *  skips, changes by hand, clocking in and roll call, newest first and grouped by the hour; anything new since the last
+ *  refresh slides in and glows for a moment. Pointing at a line marks that person (or that turn) on the chart, and a
+ *  line about a visit opens its turn. Filter by kind or person. */
+export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = '' }: { d: TurnDay; updatedAt?: Date | null; onOpenCell?: (cellId: string) => void; onPoint?: (key: string | null) => void; className?: string }) {
+  const [f, setF] = React.useState('all'); const [who, setWho] = React.useState(''); const [all, setAll] = React.useState(false);
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(t); }, []);
+  // (What's new since the last refresh, on this day: it glows for a few seconds. The first load of a day shows as is.)
+  const seen = React.useRef<{ day: string; ids: Set<string> } | null>(null); const [fresh, setFresh] = React.useState<Set<string>>(() => new Set());
+  React.useEffect(() => {
+    const ids = (d.activity || []).map((l) => l.id); setNow(Date.now());
+    if (seen.current && seen.current.day === d.day) { const n = ids.filter((x) => !seen.current!.ids.has(x)); seen.current = { day: d.day, ids: new Set(ids) };
+      if (n.length) { setFresh(new Set(n)); const t = window.setTimeout(() => setFresh(new Set()), 6000); return () => window.clearTimeout(t); } return; }
+    seen.current = { day: d.day, ids: new Set(ids) }; setFresh(new Set());
+  }, [d.activity, d.day]);
+  const live = d.day === d.today && !(d as any).closed;
+  // (For screen readers: only what's new is announced, once, never the times as they tick on.)
+  const said = live && fresh.size ? `${fresh.size} new: ${(d.activity || []).filter((l) => fresh.has(l.id)).slice(0, 3).map((l) => l.head || l.text).join('; ')}` : '';
+  const count = (k: string) => (d.activity || []).filter((l) => FILTERS.find((x) => x[0] === k)![2](l.kind) && (!who || l.staffId === who)).length;
   const lines = (d.activity || []).filter((l) => FILTERS.find((x) => x[0] === f)![2](l.kind) && (!who || l.staffId === who));
+  const shown = all ? lines : lines.slice(0, 12);
   const people = d.rows.map((r) => ({ id: r.staffId, name: r.name }));
-  const dot: Record<ActivityLine['kind'], string> = { clock: 'var(--muted)', turn: 'var(--ok)', given: 'var(--blue)', skip: 'var(--warn)', change: 'var(--ink)' };
+  const cellIds = new Set(d.rows.flatMap((r) => r.cells.map((c) => c.id)));
+  let lastHour = '';
   return (
-    <section aria-label="Activity" className="flex flex-col gap-3 rounded-2xl p-4" style={{ border: '1px solid var(--line)' }}>
+    <section aria-label="Activity" className={`flex min-w-0 flex-col gap-3 rounded-2xl p-4 ${className}`} style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-[18px] font-semibold tracking-[-0.01em]">Activity</h2>
-        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Whose activity" className="min-h-[44px] rounded-full px-4 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--ink)' }}>
+        {live ? <span className="inline-flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--ok)' }}><span aria-hidden="true" className="cf-live-dot h-2 w-2 rounded-full" style={{ background: 'var(--ok)' }} />Live{updatedAt ? <span className="font-normal" style={muted}>Updated {updatedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span> : null}</span>
+          : <span className="text-[12.5px]" style={muted}>{(d as any).closed ? 'Closed' : 'Kept for this day'}</span>}
+      </div>
+      <p role="status" className="sr-only">{said}</p>
+      <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Show">
+        {FILTERS.map(([k, l]) => { const n = count(k); return <button key={k} type="button" role="radio" aria-checked={f === k} onClick={() => { setF(k); setAll(false); }} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3.5 text-[13.5px] font-medium"
+          style={f === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}{k !== 'all' && n > 0 ? <span className="tabular-nums" style={{ opacity: 0.7 }}>{n}</span> : null}</button>; })}
+        <select value={who} onChange={(e) => { setWho(e.target.value); setAll(false); }} aria-label="Whose activity" className="ml-auto min-h-[44px] rounded-full px-3 text-[13.5px]" style={{ background: 'var(--soft)', color: 'var(--ink)' }}>
           <option value="">Everyone</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </div>
-      <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-1.5">
-        {FILTERS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f === k} onClick={() => setF(k)} className="min-h-[44px] rounded-full px-4 text-[14px] font-medium"
-          style={f === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
-      </div>
-      {lines.length === 0 ? <p className="py-3 text-[14px]" style={muted}>{(d.activity || []).length ? (d.day === d.today ? 'Nothing like that yet today.' : 'Nothing like that on this day.') : d.day === d.today ? 'Nothing yet. As the day goes, who was given each client, skips, changes and clocking in show here, with who did them.' : 'Nothing was kept for this day.'}</p>
-        : <ol className="flex flex-col">{lines.map((l) => (
-          <li key={l.id} className="flex items-start gap-3 py-2.5" style={{ borderTop: '1px solid var(--line)' }}>
-            <span className="w-[72px] shrink-0 text-[13px] tabular-nums" style={muted}>{timeOf(l.at, d.zone)}</span>
-            <span aria-hidden className="mt-[7px] h-2 w-2 shrink-0 rounded-full" style={{ background: dot[l.kind] }} />
-            <span className="min-w-0 flex-1 text-[14px] leading-snug">{l.text}</span>
-          </li>))}</ol>}
+      {lines.length === 0 ? <p className="rounded-2xl px-4 py-5 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{(d.activity || []).length ? (d.day === d.today ? 'Nothing like that yet today.' : 'Nothing like that on this day.') : d.day === d.today ? 'Nothing yet. As the day goes, each client given out, each turn taken, skips, changes and clocking in show here as they happen, with who did them.' : 'Nothing was kept for this day.'}</p>
+        : <ol className="flex flex-col xl:max-h-[calc(100vh-260px)] xl:overflow-y-auto">
+          {shown.map((l) => {
+            const h = hourOf(l.at, d.zone); const head = h !== lastHour; lastHour = h;
+            const tone = TONE[l.kind]; const compact = l.kind === 'clock'; const opens = !!(l.cellId && cellIds.has(l.cellId) && onOpenCell);
+            const body = (
+              <span className="flex min-w-0 flex-1 items-start gap-3">
+                <span aria-hidden="true" className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${compact ? 'mt-0.5 h-7 w-7 text-[11px]' : 'h-9 w-9 text-[12.5px]'}`} style={{ background: tone.bg, color: tone.fg }}>{initials(l.who)}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className={`leading-snug ${compact ? 'text-[13.5px]' : 'text-[14.5px] font-semibold'}`}>{l.head || l.text}</span>
+                  {l.sub && <span className="text-[13px] leading-snug" style={muted}>{l.sub}</span>}
+                  {!!l.chips?.length && <span className="mt-1 flex flex-wrap gap-1">{l.chips.map((c) => <span key={c} className="inline-flex min-h-[24px] items-center rounded-full px-2.5 text-[12px] font-semibold" style={{ background: tone.bg, color: tone.fg }}>{c}</span>)}</span>}
+                </span>
+                <span className="shrink-0 pt-0.5 text-[12px] tabular-nums" style={muted}><span aria-hidden="true">{whenOf(l.at, d, now)}</span><span className="sr-only">{timeOf(l.at, d.zone)}</span></span>
+              </span>);
+            return (
+              <React.Fragment key={l.id}>
+                {head && <li aria-hidden="true" className="flex items-center gap-2 pb-1 pt-3 text-[12px] font-semibold" style={muted}><span>{h}</span><span className="h-px flex-1" style={{ background: 'var(--line)' }} /></li>}
+                <li className={`rounded-xl ${fresh.has(l.id) ? 'cf-fresh' : ''}`} onMouseEnter={() => onPoint?.(l.cellId && cellIds.has(l.cellId) ? l.cellId : l.staffId || null)} onMouseLeave={() => onPoint?.(null)}>
+                  {opens ? <button type="button" onClick={() => onOpenCell!(l.cellId!)} onFocus={() => onPoint?.(l.cellId!)} onBlur={() => onPoint?.(null)} className="flex min-h-[44px] w-full rounded-xl px-2 py-2 text-left" aria-label={`${l.text}. Open this turn.`}>{body}</button>
+                    : <div className="flex min-h-[44px] px-2 py-2">{body}</div>}
+                </li>
+              </React.Fragment>);
+          })}
+        </ol>}
+      {lines.length > shown.length && <button type="button" onClick={() => setAll(true)} className="min-h-[44px] rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>Show all {lines.length}</button>}
     </section>);
 }

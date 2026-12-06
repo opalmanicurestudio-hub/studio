@@ -129,7 +129,7 @@ export function VisitTicket({ tenantId, appointmentId, onClose, hideProducts, ta
       </section>}
       {show('more') && <section className={card} style={cardStyle} aria-label="More">
         {(v.shortCode || v.checkInToken) && <div className="flex flex-wrap gap-1.5">
-          {(['letter', 'studio', 'receipt'] as const).map((size) => <button key={size} type="button" onClick={() => { void printVisitTicket(tenantId, v.id, { size, visit: v }).then((e) => { if (e) setMsg(e); }); }}
+          {(['letter', 'studio', 'receipt'] as const).map((size) => <button key={size} type="button" onClick={() => { void printVisitTicket(tenantId, v.id, { size }).then((e) => { if (e) setMsg(e); }); }}
             className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={size === 'letter' ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : soft}>{size === 'letter' ? 'Print ticket' : size === 'studio' ? 'Team copy, receipt size' : 'Guest stub, receipt size'}</button>)}
         </div>}
         {link && <div className="flex flex-wrap gap-1.5">

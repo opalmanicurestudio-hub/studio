@@ -8,7 +8,7 @@ import { getAuth } from 'firebase/auth';
 import { useTenant } from '@/context/TenantContext';
 import { useToast } from '@/hooks/use-toast';
 import { SettingsStyle } from '@/components/settings/settings-style';
-import { TurnSheet, CellDetail, ActivityList, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
+import { TurnSheet, CellDetail, ActivityFeed, TURNS_CSS, type TurnDay } from '@/components/turns/TurnSheet';
 import { TurnPrint, type TurnPrintJob } from '@/components/turns/TurnPrint';
 import { VisitTicket } from '@/components/visit/VisitTicket';
 import { printVisitTicket } from '@/lib/visit-ticket-print';
@@ -153,6 +153,7 @@ export default function TurnsPage() {
   // (The language this device prints tickets and the day in, kept on the device; a statement prints in its person's.)
   const [lang, setLang] = React.useState<StaffLang>('en'); React.useEffect(() => { setLang(deviceStaffLang()); }, []);
   const [visit, setVisit] = React.useState<{ id: string; row: TurnRow; c: TurnCell } | null>(null); const [code, setCode] = React.useState('');
+  const [hi, setHi] = React.useState<string | null>(null); const [updatedAt, setUpdatedAt] = React.useState<Date | null>(null);
   const call = React.useCallback(async (body: any) => {
     const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
     return fetch('/api/turns', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, ...body }) })
@@ -160,7 +161,7 @@ export default function TurnsPage() {
   }, [tenantId]);
   const load = React.useCallback(async () => {
     if (!tenantId) return; const r = await call({ action: 'day', date: day || undefined });
-    if (r?.ok) { setD(r); setErr(''); if (!day) setDay(r.day); } else setErr(r?.error || 'The turn sheet didn’t load. Try again.');
+    if (r?.ok) { setD(r); setErr(''); setUpdatedAt(new Date()); if (!day) setDay(r.day); } else setErr(r?.error || 'The turn sheet didn’t load. Try again.');
   }, [tenantId, day, call]);
   React.useEffect(() => { void load(); const t = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 30000);
     const v = () => { if (document.visibilityState === 'visible') void load(); }; document.addEventListener('visibilitychange', v);
@@ -205,7 +206,7 @@ export default function TurnsPage() {
   return (
     <div className="cf-settings cf-turns min-h-full w-full" style={{ background: 'var(--paper)' }}>
       <SettingsStyle /><style>{TURNS_CSS}</style>
-      <div className="mx-auto w-full max-w-[1400px] p-4 md:p-6">
+      <div className="mx-auto w-full max-w-[1800px] p-4 md:p-6">
         {err && !d && <p role="alert" className="rounded-2xl px-4 py-4 text-[14px]" style={{ background: 'var(--warn-bg)', color: 'var(--warn)' }}>{err}</p>}
         {!d && !err && <p className="text-[14px]" style={muted}>Opening the turn sheet…</p>}
         {d && !d.rules.on && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3" style={soft}>
@@ -213,8 +214,12 @@ export default function TurnsPage() {
           {canManage && <button type="button" onClick={() => setRules(true)} className={btn} style={solid}>Set up turns</button>}
         </div>}
         {deskTools}
-        {d && <TurnSheet d={d} canManage={canManage} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined} onPrint={() => setPrintJob({ kind: 'day', lang })} />}
-        {d && <div className="mt-4"><ActivityList d={d} /></div>}
+        {d && <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="min-w-0"><TurnSheet d={d} canManage={canManage} hi={hi} onDay={(x) => { setDay(x); setD(null); }} onOpenCell={(r, c) => setCell({ row: r, c })} onOpenRow={(r) => setRow(r)} onRules={canManage ? () => setRules(true) : undefined}
+            onPrint={() => setPrintJob({ kind: 'day', lang })} onPrintSlip={() => setPrintJob({ kind: 'dayslip', lang })} /></div>
+          <ActivityFeed d={d} updatedAt={updatedAt} className="xl:sticky xl:top-4" onPoint={setHi}
+            onOpenCell={(id) => { const r = d.rows.find((x) => x.cells.some((c) => c.id === id)); const c = r?.cells.find((x) => x.id === id); if (r && c) setCell({ row: r, c }); }} />
+        </div>}
       </div>
       {cell && d && <Sheet label="Turn" onClose={() => setCell(null)}><CellDetail c={cell.c} rules={d.rules} money={d.money} name={cell.row.name} zone={d.zone} onPrint={() => printTicket(cell.c)} onOpen={() => { setVisit({ id: visitId(cell.c), row: cell.row, c: cell.c }); setCell(null); }} /></Sheet>}
       {visit && d && tenantId && <Sheet label={visit.c.client || 'Visit'} onClose={() => setVisit(null)}>

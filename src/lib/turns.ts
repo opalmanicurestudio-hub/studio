@@ -254,7 +254,10 @@ export type TurnEvent = { id: string; at: string; type: 'given' | 'skip' | 'adju
   staffId?: string; nextId?: string | null; guest?: string; service?: string; reason?: string; delta?: number; summary?: string; appointmentId?: string;
   /** A skip by the person the guest asked for (the guest then goes to whoever's next). */ asked?: boolean };
 export type ActivityKind = 'clock' | 'turn' | 'given' | 'skip' | 'change';
-export type ActivityLine = { id: string; at: string; kind: ActivityKind; text: string; staffId?: string };
+export type ActivityLine = { id: string; at: string; kind: ActivityKind; text: string; staffId?: string;
+  /** For the live feed (components/turns/TurnSheet ActivityFeed): whose line it is, a short headline, what else to say,
+   *  small tags, and the visit it's about (opens that turn). `text` is the whole line, for paper and older days. */
+  who?: string; head?: string; sub?: string; chips?: string[]; cellId?: string };
 /** Why someone can't take a client they were given. */
 export const SKIP_REASONS = ['Finishing a client', 'On a break', 'Not trained for this service', 'Stepped out'] as const;
 
@@ -272,26 +275,38 @@ export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId
   const first = (id?: string | null) => nm(id).split(' ')[0];
   const out: ActivityLine[] = [];
   const CLOCK: Record<string, string> = { clock_in: 'clocked in', clock_out: 'clocked out', break_start: 'went on a break', break_end: 'came back from a break' };
-  logs.forEach((l, i) => { const w = CLOCK[String(l.type || '')]; if (w && l.staffId && l.timestamp) out.push({ id: `c${i}`, at: String(l.timestamp), kind: 'clock', text: `${nm(l.staffId)} ${w}`, staffId: String(l.staffId) }); });
+  const join = (xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(', ');
+  logs.forEach((l, i) => { const w = CLOCK[String(l.type || '')]; if (w && l.staffId && l.timestamp) out.push({ id: `c${i}`, at: String(l.timestamp), kind: 'clock', text: `${nm(l.staffId)} ${w}`, staffId: String(l.staffId),
+    who: nm(l.staffId), head: `${first(l.staffId)} ${w}` }); });
   for (const r of rows) for (const c of r.cells) {
     if (!c.at || c.at > now) continue;
     const how = c.addOn ? 'did an add-on' : c.kind === 'held' ? (c.source === 'walk-in' ? 'was given' : 'was booked for') : 'took';
     const src = c.addOn ? '' : c.source === 'walk-in' ? ', a walk-in' : c.source === 'online' ? ', booked online' : ', booked by the team';
     const why = c.addOn ? '' : c.asked ? ', asked for by name' : ', given as a turn';
-    out.push({ id: `v${c.id}`, at: c.at, kind: 'turn', text: `${first(r.staffId)} ${how} ${c.service || 'a visit'}${c.client ? ` for ${c.client}` : ''}${src}${why}: ${turnWords(c.turns).toLowerCase()}`, staffId: r.staffId });
+    out.push({ id: `v${c.id}`, at: c.at, kind: 'turn', text: `${first(r.staffId)} ${how} ${c.service || 'a visit'}${c.client ? ` for ${c.client}` : ''}${src}${why}: ${turnWords(c.turns).toLowerCase()}`, staffId: r.staffId,
+      who: nm(r.staffId), head: `${first(r.staffId)} ${how} ${c.service || 'a visit'}`, sub: join([c.client && `for ${c.client}`, src.replace(/^, /, ''), why.replace(/^, /, '')]),
+      chips: [turnWords(c.turns)], cellId: c.id });
   }
   for (const e of events) {
     const who = e.guest ? e.guest : 'a walk-in';
+    const byFirst = String(e.by || 'Someone').split(' ')[0];
     if (e.type === 'given') out.push({ id: e.id, at: e.at, kind: 'given', staffId: e.staffId,
-      text: `${e.by} gave ${who}${e.service ? ` (${e.service})` : ''} to ${first(e.staffId)}${e.nextId ? (e.nextId !== e.staffId ? `; ${first(e.nextId)} was next` : ', next in turns') : ''}` });
+      text: `${e.by} gave ${who}${e.service ? ` (${e.service})` : ''} to ${first(e.staffId)}${e.nextId ? (e.nextId !== e.staffId ? `; ${first(e.nextId)} was next` : ', next in turns') : ''}`,
+      who: nm(e.staffId), head: `${byFirst} gave ${who} to ${first(e.staffId)}`, sub: e.service || undefined,
+      chips: e.nextId ? [e.nextId !== e.staffId ? `${first(e.nextId)} was next` : 'Next in turns'] : [], cellId: e.appointmentId || undefined });
     else if (e.type === 'skip') out.push({ id: e.id, at: e.at, kind: 'skip', staffId: e.staffId,
-      text: `${first(e.staffId)} skipped ${who}${e.service ? ` (${e.service})` : ''}${e.asked ? `, who asked for ${first(e.staffId)}` : ''}: ${e.reason || 'no reason given'}${e.byId && e.byId !== e.staffId ? `, marked by ${e.by}` : ''}${e.delta ? `; counted as ${turnWords(e.delta).toLowerCase()}` : '; keeps their place'}` });
+      text: `${first(e.staffId)} skipped ${who}${e.service ? ` (${e.service})` : ''}${e.asked ? `, who asked for ${first(e.staffId)}` : ''}: ${e.reason || 'no reason given'}${e.byId && e.byId !== e.staffId ? `, marked by ${e.by}` : ''}${e.delta ? `; counted as ${turnWords(e.delta).toLowerCase()}` : '; keeps their place'}`,
+      who: nm(e.staffId), head: `${first(e.staffId)} skipped ${who}`, sub: join([e.reason || 'No reason given', e.service, e.byId && e.byId !== e.staffId && `marked by ${byFirst}`]),
+      chips: [e.delta ? `Counts as ${turnWords(e.delta).toLowerCase()}` : 'Keeps their place', ...(e.asked ? [`Asked for ${first(e.staffId)}`] : [])] });
     else if (e.type === 'adjust') { const d = Number(e.delta) || 0; out.push({ id: e.id, at: e.at, kind: 'change', staffId: e.staffId,
-      text: `${e.by} ${d > 0 ? 'added' : 'took off'} ${Math.abs(d)} ${Math.abs(d) === 1 ? 'turn' : 'turns'} for ${first(e.staffId)}: ${e.reason || ''}`.trim() }); }
-    else if (e.type === 'rules') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} changed the turn rules: ${e.summary || ''}`.trim() });
-    else if (e.type === 'roll') out.push({ id: e.id, at: e.at, kind: 'clock', staffId: e.staffId, text: `${e.by} marked ${first(e.staffId)} ${e.here ? 'here' : 'out today'} at roll call` });
-    else if (e.type === 'close') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} closed the day${e.summary ? `: ${e.summary}` : ''}` });
-    else if (e.type === 'reopen') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} reopened the day${e.reason ? `: ${e.reason}` : ''}` });
+      text: `${e.by} ${d > 0 ? 'added' : 'took off'} ${Math.abs(d)} ${Math.abs(d) === 1 ? 'turn' : 'turns'} for ${first(e.staffId)}: ${e.reason || ''}`.trim(),
+      who: nm(e.staffId), head: `${byFirst} ${d > 0 ? 'added' : 'took off'} ${Math.abs(d)} ${Math.abs(d) === 1 ? 'turn' : 'turns'} for ${first(e.staffId)}`, sub: e.reason || undefined,
+      chips: [`${d > 0 ? '+' : '−'}${Math.abs(d)}`] }); }
+    else if (e.type === 'rules') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} changed the turn rules: ${e.summary || ''}`.trim(), who: e.by, head: `${byFirst} changed the turn rules`, sub: e.summary || undefined });
+    else if (e.type === 'roll') out.push({ id: e.id, at: e.at, kind: 'clock', staffId: e.staffId, text: `${e.by} marked ${first(e.staffId)} ${e.here ? 'here' : 'out today'} at roll call`,
+      who: nm(e.staffId), head: `${first(e.staffId)} ${e.here ? 'is here' : 'is out today'}`, sub: `Roll call by ${byFirst}` });
+    else if (e.type === 'close') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} closed the day${e.summary ? `: ${e.summary}` : ''}`, who: e.by, head: `${byFirst} closed the day`, sub: e.summary || undefined });
+    else if (e.type === 'reopen') out.push({ id: e.id, at: e.at, kind: 'change', text: `${e.by} reopened the day${e.reason ? `: ${e.reason}` : ''}`, who: e.by, head: `${byFirst} reopened the day`, sub: e.reason || undefined });
   }
   return out.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }

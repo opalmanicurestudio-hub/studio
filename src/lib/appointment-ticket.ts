@@ -42,7 +42,8 @@
 import { qrSvg, code128Svg } from '@/lib/scan-codes';
 import { openPrintable } from '@/lib/tour-printouts';
 import { PRINT_FONT_HREF, PRINT_FONT_STACK } from '@/lib/print-style';
-import { staffWords, type StaffLang } from '@/lib/staff-words';
+import { staffWords, type StaffLang, type StaffWords } from '@/lib/staff-words';
+import type { TicketDetails } from '@/lib/visit-ticket-server';
 
 /* ── The shapes this file reads ──────────────────────────────────────────── */
 
@@ -138,6 +139,9 @@ export interface TicketContext {
   turn?: TicketTurn | null;
   /** Printing straight from the app (lib/visit-ticket-print): no Print and Close buttons on the page. */
   bare?: boolean;
+  /** What the ticket carries beyond the visit itself (lib/visit-ticket-server): the service and add-ons with times,
+   *  prices and who does each, totals, station, party, first visit or last time, the team's notes, a safety flag. */
+  details?: TicketDetails | null;
   /** Hide the "Powered by ClarityFlow" line. */
   hideBranding?: boolean;
 
@@ -228,6 +232,9 @@ const money = (cents?: number | null): string => {
   }
 };
 
+/** Money on a ticket line, from cents: "$105" or "$12.50". Empty for none. */
+const cash = (cents: number): string => { const n = Math.round(Number(cents) || 0); if (n <= 0) return ''; return `$${(n / 100).toLocaleString('en-US', { minimumFractionDigits: n % 100 ? 2 : 0, maximumFractionDigits: 2 })}`; };
+
 const titleCase = (v: any): string =>
   String(v ?? '')
     .replace(/_/g, ' ')
@@ -316,11 +323,11 @@ function codeBlock(svg: string, human: string, caption: string, note: string): s
  * from @/lib/tour-printouts.
  */
 export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext = {}): string {
+  if (ctx.size === 'studio') return teamTicketHtml(apt, ctx);
   const studioName = String(ctx.studioName ?? '').trim() || 'Studio';
   const accent = /^#[0-9a-fA-F]{3,8}$|^(rgb|hsl)a?\([^)]*\)$/.test(String(ctx.accent || '').trim()) ? String(ctx.accent).trim() : '#1c1917';   // only a real color reaches the CSS
   const logo = /^https:\/\//.test(String(ctx.logoUrl || '')) ? String(ctx.logoUrl) : '';
   const receipt = ctx.size === 'receipt';
-  const studioOnly = ctx.size === 'studio';
   // (The studio copy's own words in the team's language; what the business or client wrote prints as written.)
   const W = staffWords(ctx.lang);
   const clientName =
@@ -353,10 +360,7 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   const qrPayload = checkInUrl || String(apt.checkInToken ?? '').trim() || codeForScanner;
 
   const qr = qrPayload ? qrSvg(qrPayload, 118) : '';
-  // (The studio copy alone carries a short code only: an older visit's check-in token is the guest's key to their
-  //  visit, so it never goes on paper that stays with the team, and it's too long to scan well from a narrow roll.)
-  const teamScan = !studioOnly || isShortCode;
-  const barcode = codeForScanner && teamScan ? code128Svg(codeForScanner, 46, 2) : '';
+  const barcode = codeForScanner ? code128Svg(codeForScanner, 46, 2) : '';
 
   const addOns = (ctx.addOnNames ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
   const stations = (ctx.resourceNames ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
@@ -407,8 +411,7 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
     ? `<div class="turn${tr.asked ? ' asked' : ''}">
           <div class="k">${esc(W.turn)}</div>
           <div class="tn">${esc(Number(tr.n) > 0 ? W.turnN(String(tr.person).trim(), Math.round(Number(tr.n))) : String(tr.person).trim())}</div>
-          <div class="tm">${pills([W.turns(Math.max(0, Number(tr.turns) || 0)), tr.asked ? W.askedForByName : W.givenAsTurn,
-            studioOnly && tr.givenBy ? W.givenBy(String(tr.givenBy)) : '', studioOnly && tr.wasNext ? W.wasNext(String(tr.wasNext)) : ''])}</div>
+          <div class="tm">${pills([W.turns(Math.max(0, Number(tr.turns) || 0)), tr.asked ? W.askedForByName : W.givenAsTurn])}</div>
         </div>`
     : '';
 
@@ -421,13 +424,10 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
     .map(esc)
     .join('<br />');
 
-  // (The studio copy alone is all the team's: its footer is in their language too.)
   const footBits = [
     esc(studioName),
     ctx.footerNote ? esc(String(ctx.footerNote).trim()) : '',
-    studioOnly
-      ? `${esc(W.printed)} ${esc(fmt(new Date(), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }, W.locale))}`
-      : `Printed ${esc(fmt(new Date(), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}`,
+    `Printed ${esc(fmt(new Date(), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}`,
     ctx.hideBranding ? '' : 'Powered by ClarityFlow',
   ]
     .filter(Boolean)
@@ -532,14 +532,6 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
   body.receipt .stub .meta { justify-content:center; }
   body.receipt .band-mini { display:flex !important; }
   body.receipt .stub .eyebrow { display:none; }   /* the business name is already at the top */
-  /* THE STUDIO COPY ALONE (80 mm, or any paper): the ticket that clips to the station, one narrow column, black ink,
-     outlines in place of tints. */
-  body.team .sheet { max-width:340px; margin:12px auto; }
-  body.team .stub-wrap, body.team .tear { display:none; }
-  body.team .ticket { box-shadow:none; }
-  body.team .fields { grid-template-columns:1fr; }
-  body.team .code { flex-direction:column; align-items:flex-start; }
-  body.team .art svg { max-width:100%; height:auto; }
 
   @media print {
     body { background:#fff; } .toolbar { display:none; }
@@ -551,24 +543,17 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
     .when { padding:11px 15px; margin:13px 0 0; } .fields { margin-top:8px; } .f { padding:6px 0; } .note { padding:9px 12px; }
     ul.amen li { padding:4px 0; } .code { margin-top:6px; } .foot { margin-top:8px; }
     @page { margin:0.45in; }
-    body.receipt .sheet { max-width:none; width:72mm; margin:0 auto; }
+    body.receipt .sheet { max-width:none; width:auto; margin:0; padding:1.5mm 3.5mm 3mm; }   /* the roll's own width: 58 mm or 80 mm */
+    body.receipt .stub .art svg { max-width:100%; height:auto; }
     body.receipt .stub { border:0; border-radius:0; padding:2mm 0; }
     body.receipt .band-mini { background:none !important; }
-    body.team .sheet { max-width:none; width:72mm; margin:0 auto; --ink:#000; --body:#000; --muted:#000; --soft:#000; }
-    body.team .ticket { border:0; border-radius:0; }
-    body.team .band { background:none; padding:0 0 2mm; border-bottom:1px solid #000; }
-    body.team .body { padding:2mm 0 0; }
-    body.team .when, body.team .turn, body.team .note, body.team .pill, body.team .tag { background:none !important; border:1px solid #000; }
-    body.team .turn.asked { border-width:2px; }
   }
-  @page team { margin:3mm; }
-  body.team { page:team; }
-  @page receipt { margin:3mm; }
+  @page receipt { margin:0; }
   body.receipt { page:receipt; }
   .band-mini { display:none; flex-direction:column; align-items:center; gap:6px; margin-bottom:6px; font-size:14px; font-weight:600; }
   .band-mini img { max-height:34px; max-width:180px; object-fit:contain; }
 </style></head>
-<body class="${receipt ? 'receipt' : studioOnly ? 'team' : ''}">
+<body class="${receipt ? 'receipt' : ''}">
   ${ctx.bare ? '' : `<div class="toolbar">
     <button onclick="window.print()">Print ticket</button>
     <button class="secondary" onclick="window.close()">Close</button>
@@ -615,17 +600,18 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
           ${field(W.confirmation, codeForHumans)}
         </div>
 
-        ${addOns.length ? `<h2>${esc(W.addOns)}</h2><div>${pills(addOns)}</div>` : ''}
+        ${ctx.details?.safety ? `<p class="note" style="margin-top:14px;font-weight:600;color:var(--ink)">${esc(W.safety)}</p>` : ''}
+        ${ctx.details?.lines?.length ? `<h2>${esc(W.servicesList)}</h2><ul class="amen">${ctx.details.lines.map((l) => `<li><span>${l.addOn ? '+ ' : ''}${esc(l.name)}${[W.duration(l.minutes), l.by ? W.byWho(l.by) : ''].filter(Boolean).length ? `<span class="tag" style="margin-left:8px">${esc([W.duration(l.minutes), l.by ? W.byWho(l.by) : ''].filter(Boolean).join(', '))}</span>` : ''}</span>${cash(l.priceCents) ? `<span>${esc(cash(l.priceCents))}</span>` : ''}</li>`).join('')}</ul>`
+          : addOns.length ? `<h2>${esc(W.addOns)}</h2><div>${pills(addOns)}</div>` : ''}
         ${bookingNote ? `<h2>${esc(W.clientRequest)}</h2><p class="note">${esc(bookingNote)}</p>` : ''}
         ${serviceNote ? `<h2>${esc(W.serviceNote)}</h2><p class="note">${esc(serviceNote)}</p>` : ''}
         ${amenities ? `<h2>${esc(W.loungeOrders)}</h2><ul class="amen">${amenities}</ul>` : ''}
 
-        ${teamScan ? `<h2>${esc(W.scanTitle)}</h2>
-        ${codeBlock(barcode, codeForHumans, W.scanner, W.scanHint)}` : ''}
+        <h2>${esc(W.scanTitle)}</h2>
+        ${codeBlock(barcode, codeForHumans, W.scanner, W.scanHint)}
       </div>
     </div>`}
 
-    ${studioOnly ? '' : `
     <div class="stub-wrap">
       <div class="tear"><span class="ln"></span> Tear here for the guest’s copy <span class="ln"></span></div>
       <div class="stub">
@@ -647,9 +633,143 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
         </div>
         ${qr ? `<div class="right"><div class="art">${qr}</div></div>` : ''}
       </div>
-    </div>`}
+    </div>
 
     <div class="foot">${footBits}</div>
+  </div>
+  ${ctx.bare ? '' : '<script>try{window.focus();}catch(e){}</script>'}
+</body></html>`;
+}
+
+/* ── The team copy, for any receipt printer ──────────────────────────────── */
+
+
+/** A Code 128 barcode drawn at a quarter millimetre a bar width (two dots on a 203 dpi printer, three on 300 dpi, so
+ *  every bar prints the same width), 11 mm tall. A short code is about 30 mm wide: it fits a 58 mm roll. */
+function receiptBarcode(value: string): string {
+  const svg = code128Svg(value, 46, 1); if (!svg) return '';
+  const m = svg.match(/<svg[^>]*\swidth="(\d+(?:\.\d+)?)"\s+height="(\d+(?:\.\d+)?)"/); if (!m) return svg;
+  return svg.replace(`width="${m[1]}" height="${m[2]}"`, `width="${(Number(m[1]) * 0.25).toFixed(2)}mm" height="11mm" preserveAspectRatio="none"`);
+}
+
+/**
+ * THE TEAM COPY, ON ITS OWN (size 'studio'): the ticket that stays with the provider, made for any receipt printer.
+ * It fills whatever roll it's on (58 mm or 80 mm) and is fine on plain paper too: solid black on white, no greys or
+ * tints (a thermal head can't print them), bold enough to read at arm's length, and nothing that only fits one width.
+ * It never carries the guest's half or their check-in link, nor an older visit's check-in token: only the short code.
+ */
+function teamTicketHtml(apt: TicketAppointment, ctx: TicketContext): string {
+  const W: StaffWords = staffWords(ctx.lang);
+  const D = ctx.details || null;
+  const zone = D?.zone || undefined;
+  const inZone = (d: Date | null, o: Intl.DateTimeFormatOptions) => { if (!d) return ''; try { return d.toLocaleString(W.locale, { ...o, ...(zone ? { timeZone: zone } : {}) }); } catch { return fmt(d, o, W.locale); } };
+  const studioName = String(ctx.studioName ?? '').trim() || 'Studio';
+  const clientName = String(ctx.clientName ?? '').trim() || String(apt.clientName ?? '').trim() || 'Guest';
+  const isWalkIn = String(ctx.kind ?? '') === 'walkin';
+  const start = toDate(apt.startTime); const end = toDate(apt.endTime);
+  const dayW = inZone(start, { weekday: 'short', month: 'short', day: 'numeric' });
+  const fromW = inZone(start, { hour: 'numeric', minute: '2-digit' }); const toW = inZone(end, { hour: 'numeric', minute: '2-digit' });
+  const code = String(apt.shortCode ?? '').trim().toUpperCase();
+  const stationList = D?.stations?.length ? D.stations : (ctx.resourceNames ?? []).map((x) => String(x ?? '').trim()).filter(Boolean);
+  const staffName = String(ctx.staffName ?? '').trim();
+  const lines = D?.lines?.length ? D.lines
+    : [{ name: String(ctx.serviceName ?? '').trim() || 'Appointment', minutes: 0, priceCents: Math.round(Number(ctx.priceCents) || 0), by: null, addOn: false },
+      ...(ctx.addOnNames ?? []).map((x) => ({ name: String(x ?? '').trim(), minutes: 0, priceCents: 0, by: null, addOn: true })).filter((l) => l.name)];
+  const totalMinutes = D?.totalMinutes || minutesBetween(start, end);
+  const totalCents = D?.totalCents ?? lines.reduce((n, l) => n + l.priceCents, 0);
+  const bookingNote = String(apt.notes ?? '').trim(); const serviceNote = String(apt.serviceNotes ?? '').trim();
+  const tr = ctx.turn && String(ctx.turn.person || '').trim() ? ctx.turn : null;
+  const visitLine = D?.visitNumber ? (D.visitNumber === 1 ? W.firstVisit : W.nthVisit(D.visitNumber)) : '';
+  const lastLine = D?.lastVisit ? W.lastVisit(D.lastVisit.service, D.lastVisit.staff, inZone(toDate(D.lastVisit.at), { month: 'short', day: 'numeric' })) : '';
+  const barcode = code ? receiptBarcode(code) : '';
+  const kv = (k: string, v: string) => (v ? `<div class="kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>` : '');
+
+  const linesHtml = lines.map((l) => `
+      <div class="ln${l.addOn ? ' add' : ''}">
+        <div class="row"><span class="n">${l.addOn ? '+ ' : ''}${esc(l.name)}</span>${cash(l.priceCents) ? `<span class="p">${esc(cash(l.priceCents))}</span>` : ''}</div>
+        ${[W.duration(l.minutes), l.by ? W.byWho(l.by) : ''].filter(Boolean).length ? `<div class="sub">${esc([W.duration(l.minutes), l.by ? W.byWho(l.by) : ''].filter(Boolean).join(', '))}</div>` : ''}
+      </div>`).join('');
+
+  return `<!DOCTYPE html><html lang="${esc(W.lang)}"><head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="stylesheet" href="${PRINT_FONT_HREF}" />
+<title>${esc(`${W.teamCopy}: ${clientName}`)}</title>
+<style>
+  /* Any receipt printer: the roll's own width, black on white, no tints. */
+  @page { margin:0; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; padding:0; background:#fff; color:#000; font-family:${PRINT_FONT_STACK}; font-weight:500;
+    font-variant-numeric:tabular-nums; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .toolbar { display:flex; gap:8px; justify-content:center; padding:12px; border-bottom:1px solid #ececee; }
+  .toolbar button { font:inherit; font-weight:600; font-size:14px; min-height:44px; padding:0 20px; border-radius:999px; border:1px solid #16171a; background:#16171a; color:#fff; cursor:pointer; }
+  .toolbar button.secondary { background:#fff; color:#16171a; border-color:#ececee; }
+  .t { width:100%; max-width:80mm; margin:0 auto; padding:3mm 2.5mm 4mm; font-size:10pt; line-height:1.3; }
+  @media screen { body { background:#f5f5f7; } .t { background:#fff; margin:16px auto; border:1px solid #ececee; border-radius:8px; } }
+  .biz { font-size:11pt; font-weight:700; overflow-wrap:anywhere; }
+  .kind { font-size:8.5pt; display:flex; justify-content:space-between; gap:2mm; }
+  .rule { border:0; border-top:1px dashed #000; margin:2mm 0; }
+  .rule.solid { border-top:1.5px solid #000; }
+  .name { font-size:17pt; font-weight:700; line-height:1.1; letter-spacing:-.01em; margin:1mm 0 .5mm; overflow-wrap:anywhere; }
+  .who { font-size:9pt; }
+  .when { font-size:11pt; font-weight:700; margin-top:1.5mm; }
+  .sm { font-size:8.5pt; }
+  .turn { background:#000; color:#fff; border-radius:2mm; padding:2mm 2.5mm; margin:2.5mm 0 0; }
+  .turn.asked { background:#fff; color:#000; border:2px solid #000; }
+  .turn .tn { font-size:13pt; font-weight:700; line-height:1.15; overflow-wrap:anywhere; }
+  .turn .tm { font-size:9pt; margin-top:.8mm; }
+  .h { font-size:9pt; font-weight:700; margin:0 0 1mm; }
+  .ln { padding:.8mm 0; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; gap:2mm; }
+  .row .n { min-width:0; font-weight:700; overflow-wrap:anywhere; }
+  .ln.add .row .n { font-weight:600; }
+  .row .p { white-space:nowrap; font-weight:700; }
+  .sub { font-size:8.5pt; }
+  .tot { border-top:1.5px solid #000; margin-top:1mm; padding-top:1mm; }
+  .tot .row .n, .tot .row .p { font-size:10.5pt; }
+  .kv { display:flex; justify-content:space-between; gap:2mm; padding:.4mm 0; }
+  .kv span:last-child { font-weight:700; text-align:right; overflow-wrap:anywhere; }
+  .note { border:1px solid #000; border-radius:1.5mm; padding:1.4mm 2mm; margin:0 0 2mm; font-size:9.5pt; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .note .by { font-size:8pt; margin-top:.5mm; }
+  .alert { background:#000; color:#fff; font-weight:700; border-radius:1.5mm; padding:1.6mm 2mm; margin:2mm 0; font-size:9.5pt; }
+  .code { text-align:center; margin-top:1mm; }
+  .code svg { display:block; margin:0 auto; max-width:100%; }
+  .big { font-size:15pt; font-weight:700; letter-spacing:.14em; margin-top:1mm; }
+  .foot { font-size:8pt; text-align:center; margin-top:2mm; }
+  @media print { .toolbar { display:none; } .t { max-width:none; margin:0; padding:1.5mm 3.5mm 3mm; } }   /* room for a driver that gives the whole roll, not just what prints */
+</style></head>
+<body class="team">
+  ${ctx.bare ? '' : `<div class="toolbar"><button onclick="window.print()">Print ticket</button><button class="secondary" onclick="window.close()">Close</button></div>`}
+  <div class="t">
+    <div class="biz">${esc(studioName)}</div>
+    <div class="kind"><span>${esc(isWalkIn ? W.walkInTicket : W.appointmentTicket)}</span><span>${esc(W.teamCopy)}</span></div>
+    <hr class="rule solid" />
+    <div class="name">${esc(clientName)}</div>
+    ${[visitLine, D?.partySize ? W.party(D.partySize) : ''].filter(Boolean).length ? `<div class="who">${esc([visitLine, D?.partySize ? W.party(D.partySize) : ''].filter(Boolean).join(', '))}</div>` : ''}
+    ${lastLine ? `<div class="sm">${esc(lastLine)}</div>` : ''}
+    <div class="when">${esc([dayW, fromW ? (toW ? `${fromW} – ${toW}` : fromW) : W.timeTbc].filter(Boolean).join(', '))}</div>
+    ${totalMinutes ? `<div class="sm">${esc(W.duration(totalMinutes))}</div>` : ''}
+    ${tr ? `<div class="turn${tr.asked ? ' asked' : ''}">
+      <div class="tn">${esc(Number(tr.n) > 0 ? W.turnN(String(tr.person).trim(), Math.round(Number(tr.n))) : String(tr.person).trim())}</div>
+      <div class="tm">${esc([W.turns(Math.max(0, Number(tr.turns) || 0)), tr.asked ? W.askedForByName : W.givenAsTurn, tr.givenBy ? W.givenBy(String(tr.givenBy)) : '', tr.wasNext ? W.wasNext(String(tr.wasNext)) : ''].filter(Boolean).join('. '))}</div>
+    </div>` : ''}
+    ${D?.safety ? `<div class="alert">${esc(W.safety)}</div>` : ''}
+    <hr class="rule" />
+    <div class="h">${esc(W.servicesList)}</div>
+    ${linesHtml}
+    <div class="tot"><div class="row"><span class="n">${esc(W.total)}${totalMinutes ? `, ${esc(W.duration(totalMinutes))}` : ''}</span>${cash(totalCents) ? `<span class="p">${esc(cash(totalCents))}</span>` : ''}</div></div>
+    ${D?.depositPaidCents ? kv(W.depositPaid, cash(D.depositPaidCents)) : ''}
+    <hr class="rule" />
+    ${kv(W.provider, staffName)}
+    ${kv(stationList.length > 1 ? W.stations : W.station, stationList.join(', '))}
+    ${kv(W.contact, String(ctx.clientPhone ?? '').trim())}
+    ${bookingNote || serviceNote || D?.teamNotes?.length ? '<hr class="rule" />' : ''}
+    ${bookingNote ? `<div class="h">${esc(W.clientRequest)}</div><div class="note">${esc(bookingNote)}</div>` : ''}
+    ${serviceNote ? `<div class="h">${esc(W.serviceNote)}</div><div class="note">${esc(serviceNote)}</div>` : ''}
+    ${D?.teamNotes?.length ? `<div class="h">${esc(W.teamNotes)}</div>${D.teamNotes.map((n) => `<div class="note">${esc(n.text)}${n.by ? `<div class="by">${esc(n.by)}${n.at ? `, ${esc(inZone(toDate(n.at), { hour: 'numeric', minute: '2-digit' }))}` : ''}</div>` : ''}</div>`).join('')}` : ''}
+    ${code ? `<hr class="rule" />
+    <div class="code">${barcode || ''}<div class="big">${esc(code)}</div><div class="sm">${esc(W.scanDesk)}</div></div>` : ''}
+    <div class="foot">${esc(W.printed)} ${esc(inZone(new Date(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>
   </div>
   ${ctx.bare ? '' : '<script>try{window.focus();}catch(e){}</script>'}
 </body></html>`;
