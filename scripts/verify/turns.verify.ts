@@ -525,6 +525,28 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /if \(!reduced && typeof \(els\[0\] as any\)\?\.animate === 'function'\)/.test(tlS) && /style=\{reduced \? undefined : \{ transition: 'stroke-dashoffset 1s linear, stroke \.4s' \}\}/.test(tlS)
     && ![shL, bdL, tlS].some((x) => /\buppercase\b|font-black| · |\{\/\*/.test(x)));
 
+  {
+    const C = (id: string, staffId: string, at: string, kind: string, addOn = false, givenAt = '') => ({ id, staffId, at, kind, addOn, source: 'walk-in', asked: false, ticket: 0, estimated: false, turns: 1, service: '', client: '', ...(givenAt ? { givenAt } : {}) });
+    const rows: any = [
+      { staffId: 'linh', name: 'Linh', cells: [C('a', 'linh', '2026-12-12T15:00:00.000Z', 'done'), C('b:linh', 'linh', '2026-12-12T15:40:00.000Z', 'done', true), C('e', 'linh', '2026-12-12T16:10:00.000Z', 'held'), C('f', 'linh', '2026-12-12T19:00:00.000Z', 'held')] },
+      { staffId: 'kim', name: 'Kim', cells: [C('b', 'kim', '2026-12-12T15:20:00.000Z', 'done'), C('c', 'kim', '2026-12-12T15:50:00.000Z', 'with', false, '2026-12-12T15:10:00.000Z')] },
+    ];
+    const o = T.dayOrderOf(rows, '2026-12-12T16:30:00.000Z'); const atClose = T.dayOrderOf(rows, '2026-12-12T16:00:00.000Z');
+    const started = T.cellsOf({ id: 'z', staffId: 'linh', status: 'servicing', isWalkIn: true, startTime: '2026-12-12T16:00:00.000Z', serviceStartedAt: '2026-12-12T16:25:00.000Z', serviceId: 'gel' }, prices, R)[0];
+    const waiting = T.cellsOf({ id: 'y', staffId: 'linh', status: 'confirmed', startTime: '2026-12-12T16:00:00.000Z', serviceId: 'gel' }, prices, R)[0];
+    const sheetO = src('src/components/turns/TurnSheet.tsx'); const printO = src('src/components/turns/TurnPrint.tsx');
+    check('each turn on the sheet says whose turn it is (Turn 2 is that person’s second) and its place in the day’s order across the team (#4 is the fourth visit given out today), by when each was given so a number doesn’t move when the service starts; a walk-in handed to someone counts from then, a later booking and a helper’s add-on get no number; a closed day keeps its numbers; the printed day says the same; screen readers hear both',
+      o.get('a') === 1 && o.get('c') === 2 && o.get('b') === 3 && o.get('e') === 4 && !o.has('f') && !o.has('b:linh') && o.size === 4
+      && atClose.size === 3 && !atClose.has('e') && started?.givenAt === '2026-12-12T16:00:00.000Z' && started?.at === '2026-12-12T16:25:00.000Z' && waiting && !('givenAt' in waiting)
+      && /export function dayOrderOf\(rows: TurnRow\[\], now: string = new Date\(\)\.toISOString\(\)\)/.test(src('src/lib/turns.ts'))
+      && /const order = React\.useMemo\(\(\) => dayOrderOf\(d\.rows, closedAt \|\| d\.now \|\| undefined\), \[d\.rows, d\.now, closedAt\]\);/.test(sheetO)
+      && (sheetO.match(/r\.cells\.map\(\(c, i\) => <Cell key=\{c\.id\} c=\{c\} n=\{i \+ 1\} order=\{order\.get\(c\.id\) \|\| 0\}/g) || []).length === 2
+      && /<span>\{n > 0 \? `Turn \$\{n\}` : ''\}<\/span>\{order > 0 && <span className="tabular-nums">#\{order\}<\/span>\}/.test(sheetO)
+      && /aria-label=\{`\$\{n \? `Turn \$\{n\}, ` : ''\}\$\{order \? `number \$\{order\} today, ` : ''\}/.test(sheetO) && /min-h-\[92px\] w-\[118px\]/.test(sheetO) && !/min-h-\[78px\]/.test(sheetO)
+      && /const order = dayOrderOf\(d\.rows, d\.closed\?\.at \|\| d\.now \|\| undefined\);/.test(printO) && /\{order\.get\(c\.id\) \? ` \(#\$\{order\.get\(c\.id\)\}\)` : ''\}/.test(printO)
+      && !/from '@\/components\/turns\/TurnSheet'/.test(printO), [...o.entries()]);
+  }
+
   console.log('Screens');
   const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
   check('Turns go with Front desk and walk-ins, for a business that takes bookings: opened from the desk’s Tools and found by the search', /kiosk: \{ label: 'Front desk & walk-ins', pages: \['\/walk-in', '\/lobby', '\/turns'\]/.test(src('src/lib/modules.ts'))

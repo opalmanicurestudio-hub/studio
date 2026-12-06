@@ -97,7 +97,9 @@ export type TurnCell = { id: string; staffId: string; at: string; kind: TurnKind
   /** An add-on this person did on someone else's visit. */ addOn: boolean;
   /** The visit's ticket code (its short code), the one its printed ticket's barcode carries. */ code?: string;
   /** When it ends: when it finished, once done; else when it's due to (its booked length from when it started). */ endAt?: string;
-  /** When the service actually started (the desk, the staff board or the visit screen), once it has. */ startedAt?: string };
+  /** When the service actually started (the desk, the staff board or the visit screen), once it has. */ startedAt?: string;
+  /** When it was given out (its booked time, or when the walk-in joined), only when that isn't `at`: the day's order
+   *  (dayOrderOf) goes by this, so a number doesn't move when the service starts. */ givenAt?: string };
 
 const DONE = ['completed', 'ready_for_checkout', 'paid', 'checked_out'];
 const WITH = ['servicing', 'in_service', 'in-service', 'started', 'in_progress'];
@@ -147,7 +149,8 @@ export function cellsOf(a: any, prices: Record<string, number>, rules: TurnRules
   const otherSum = [...others.values()].reduce((n, o) => n + o.amount, 0);
   const scale = otherSum > ticket && otherSum > 0 ? ticket / otherSum : 1;
   const at = String(a.serviceStartedAt || a.startTime || a.createdAt || '');
-  const base = { at, kind, source, estimated, client: String(a.clientName || '').slice(0, 80) };
+  const givenAt = String(a.startTime || a.createdAt || '');
+  const base = { at, kind, source, estimated, client: String(a.clientName || '').slice(0, 80), ...(givenAt && givenAt !== at ? { givenAt } : {}) };
   const asked = askedOf({ ...a, staffId: mainBy });
   const mainTicket = c2(Math.max(0, ticket - otherSum * scale));
   const code = String(a.shortCode || '').trim().toUpperCase().slice(0, 24);
@@ -362,6 +365,17 @@ export type TurnLive = {
 /** Each person's state now, for live timers and "free about" (the Turns page, the wall board, their own day): with a
  *  client (since it started, until it's due to end), on a break (since it started), free (since their last visit
  *  ended or they started work), or not in. Their next booked visit too. */
+/** The order visits were given out across the whole team today, 1 for the day's first, by when each was given (its
+ *  booked time, or when the walk-in joined; never when the service started, so numbers stay put). A walk-in handed to
+ *  someone counts from then, as its turn does; a booking later than `now` and an add-on on someone else's visit get no
+ *  number. On a closed day, `now` is when it closed, so the kept sheet's numbers never change. */
+export function dayOrderOf(rows: TurnRow[], now: string = new Date().toISOString()): Map<string, number> {
+  const given = (c: TurnCell) => c.givenAt || c.at;
+  const all = rows.flatMap((r) => r.cells).filter((c) => !c.addOn && !!c.at && (c.kind !== 'held' || c.at <= now))
+    .sort((a, b) => given(a).localeCompare(given(b)) || a.id.localeCompare(b.id));
+  return new Map(all.map((c, i) => [c.id, i + 1]));
+}
+
 export function liveOf(rows: TurnRow[], working: { id: string; since: string | null }[], breaks: Record<string, string | null>, now: string): Record<string, TurnLive> {
   const out: Record<string, TurnLive> = {};
   const w = new Map(working.map((x) => [x.id, x.since]));

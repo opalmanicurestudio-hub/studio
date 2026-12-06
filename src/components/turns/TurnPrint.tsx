@@ -12,10 +12,10 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { code128Svg } from '@/lib/scan-codes';
 import { staffWords, type StaffLang, type StaffWords } from '@/lib/staff-words';
-import type { ActivityLine, TurnCell, TurnRow, TurnRules } from '@/lib/turns';
+import { dayOrderOf, type ActivityLine, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
 
 export type TurnPrintJob = { kind: 'day'; lang?: StaffLang } | { kind: 'dayslip'; lang?: StaffLang } | { kind: 'person'; row: TurnRow; skips: { at: string; reason: string }[]; lang?: StaffLang };
-type Day = { day: string; zone: string; rules: TurnRules; money: boolean; rows: TurnRow[]; activity?: ActivityLine[] };
+type Day = { day: string; zone: string; rules: TurnRules; money: boolean; rows: TurnRow[]; activity?: ActivityLine[]; now?: string; closed?: { at?: string } | null };
 
 const usd = (n: number) => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const inZone = (iso: string, zone: string, o: Intl.DateTimeFormatOptions, locale: string) => { const d = new Date(iso); if (isNaN(d.getTime())) return '';
@@ -148,6 +148,7 @@ function DaySheet({ business, d, W }: { business: string; d: Day; W: StaffWords 
   const total = d.rows.reduce((s, r) => s + r.turns, 0); const svc = d.rows.reduce((s, r) => s + r.services, 0);
   const kind = (c: TurnCell) => (c.asked ? 'asked' : c.kind);
   const cols = d.money ? undefined : { gridTemplateColumns: '30mm 1fr 18mm' };
+  const order = dayOrderOf(d.rows, d.closed?.at || d.now || undefined);
   return (
     <div className="sheet" lang={W.lang}>
       <div className="top">
@@ -168,7 +169,7 @@ function DaySheet({ business, d, W }: { business: string; d: Day; W: StaffWords 
                 <div key={c.id} className={`tile ${kind(c)}`}>
                   <b>{d.money ? usd(c.ticket) : (c.service || W.visits)}</b>
                   <div className="t">{W.turns(c.turns)}</div>
-                  <div className="s">{i + 1}. {timeOf(c.at, d.zone, W)}, {sourceOf(c, W)}</div>
+                  <div className="s">{i + 1}. {timeOf(c.at, d.zone, W)}, {sourceOf(c, W)}{order.get(c.id) ? ` (#${order.get(c.id)})` : ''}</div>
                   {d.money && c.service && <div className="s">{c.service}</div>}
                   <div className="s k">{c.asked ? W.askedFor : c.kind === 'done' ? W.done : c.kind === 'with' ? W.withClient : W.booked}</div>
                   {c.code && !c.addOn && <><div className="bc" dangerouslySetInnerHTML={{ __html: tileCode(c.code) }} /><div className="cd">{c.code}</div></>}
