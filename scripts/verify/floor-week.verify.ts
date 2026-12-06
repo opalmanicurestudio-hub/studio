@@ -17,6 +17,7 @@ M._load = function (request: string, ...rest: any[]) {
   return load.call(this, request, ...rest);
 };
 const src = (f: string) => readFileSync(f, 'utf8');
+const near = (a: number, b: number, d = 1e-9) => Math.abs(a - b) <= d;
 
 (async () => {
   const F = await import('../../src/lib/floor-week');
@@ -71,6 +72,38 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const no = await call({ weekStart: '2027-01-03' });
   check('a manager can’t: her pay is in it', no.status === 403 && !no.body.cover);
   who = { ok: true, actor: { isOwner: true, portal: false, staffId: 'own1' } };
+
+  console.log('Steady pay on Payday');
+  check('a pay period’s share of the month: a week, two weeks, a calendar half month or month; other picked dates by their days', near(F.periodShare('2027-01-04', '2027-01-10'), 12 / 52) && near(F.periodShare('2027-01-04', '2027-01-17'), 24 / 52)
+    && near(F.periodShare('2027-01-01', '2027-01-15'), 0.5) && near(F.periodShare('2027-01-16', '2027-01-31'), 0.5) && near(F.periodShare('2027-02-01', '2027-02-28'), 1) && F.periodShare('2027-01-10', '2027-01-04') === 0
+    && near(F.periodShare('2027-01-05', '2027-02-01'), 28 * 12 / 365) && near(F.periodShare('2027-01-03', '2027-01-17'), 15 * 12 / 365));
+  const sp = F.steadyPay(base, '2027-01-04', '2027-01-10')!;
+  check('her steady pay: $923.08 a week from the $4,000 home needs, with 25% for taxes', sp.pay === 923.08 && sp.weekly === 923.08 && sp.monthly === 4000 && sp.taxPct === 25, sp);
+  check('every two weeks, twice that', F.steadyPay(base, '2027-01-04', '2027-01-17')!.pay === 1846.15);
+  const split = F.steadySplit(1298, sp); const short = F.steadySplit(1000, sp);
+  check('payday read like a statement: $1,640 in, less $342 of costs, is $1,298; taxes $324.50, her pay $923.08, $50.42 left as a cushion', split.tax === 324.5 && split.pay === 923.08 && split.cushion === 50.42, split);
+  check('a short week: her pay stays the same, and the cushion goes below zero', short.pay === 923.08 && short.tax === 250 && short.cushion === -173.08, short);
+  check('with nothing at home yet, no steady pay', F.steadyPay({ ...base, home: null }, '2027-01-04', '2027-01-10') === null);
+  const p1 = await call({ period: { from: '2027-01-04', to: '2027-01-10' } });
+  check('read for a pay period: her steady pay and the floor’s taxes', p1.status === 200 && p1.body.steady?.pay === 923.08 && p1.body.steady.taxPct === 25 && !p1.body.steady.seasons.length, p1.body);
+  const pj = await call({ period: { from: '2027-06-14', to: '2027-06-27' } });
+  check('in June, her summer season is in it: camp adds to what home needs', pj.body.steady?.pay === 2123.08 && pj.body.steady.seasons[0] === 'Summer, kids home', pj.body.steady);
+  const long = await call({ period: { from: '2027-01-01', to: '2027-04-30' } });
+  check('a pay period is at most two months', long.status === 400);
+  who = { ok: true, actor: { isOwner: false, isManager: true, portal: false, staffId: 'mgr' } };
+  const np = await call({ period: { from: '2027-01-04', to: '2027-01-10' } });
+  check('a manager running payday can’t see it: her pay is in it', np.status === 403 && !np.body.steady);
+  who = { ok: true, actor: { isOwner: true, portal: false, staffId: 'own1' } };
+  const money = src('src/app/(app)/money/page.tsx'); const pd = src('src/components/money/PaydayScreen.tsx');
+  check('nothing typed yet: nothing set aside and nothing booked for her pay; the choice is kept on the business, steady unless she picked percentages',
+    /if \(!\(amt > 0\)\) return \[\{ key: 'tax' as const, label: 'Taxes', pct: steadyNow\.taxPct, amount: 0 \}, \{ key: 'owner' as const, label: 'Your pay', pct: 0, amount: 0 \}/.test(money)
+    && /const steadyOn = \(selectedTenant as any\)\?\.payroll\?\.steadyPay !== false;/.test(money) && /'payroll\.steadyPay': on/.test(money) && /steadyOn && !\(p\.setAside > 0\)/.test(pd));
+  check('until her steady pay for these dates is back, payday isn’t recorded (it could go by the wrong split)', /const steadyWaiting = isAccountOwner && steadyOn && steadyFor !== `\$\{dayFrom\}_\$\{dayTo\}`;/.test(money) && /steadyWaiting \? 'Getting your steady pay for these dates\./.test(money) && /setSteadyFor\(`\$\{dayFrom\}_\$\{dayTo\}`\)/.test(money));
+  check('in steady, the state picker says it’s for the team’s payroll taxes, and her own follow the floor', /Your team’s payroll taxes are figured for/.test(pd) && /Your own taxes follow your floor’s \{p\.steady!\.taxPct\}%, set on What you need to earn\./.test(pd));
+  check('on Payday, asked for only by the account owner, for the pay period on screen; the cushion is never booked', /if \(!isAccountOwner \|\| !tenantId\) \{ setSteady\(null\); return; \}/.test(money)
+    && /steady\.from === dayFrom && steady\.to === dayTo/.test(money) && /const sp = steadySplit\(amt, steadyNow\);/.test(money) && /b\.key !== 'opex'/.test(money) && /key: 'opex' as const, label: 'Left as a cushion'/.test(money));
+  check('the screen: steady pay or by percentages, her pay the same every payday, and a short week said plainly', /\[true, 'Steady pay'\], \[false, 'By percentages'\]/.test(pd) && /The same every payday: \$\{usd\(p\.steady!\.weekly\)\} a week, from what home needs/.test(pd)
+    && /Your pay stays the same; it comes out of the cushion from other paydays\./.test(pd) && /min-h-\[44px\] rounded-full px-4/.test(pd));
 
   console.log('Screens');
   const page = src('src/app/(app)/planner/page.tsx'); const card = src('src/components/planner/WeekToCover.tsx'); const sheet = src('src/components/planner/ThisWeekSheet.tsx'); const phone = src('src/components/planner/PhonePlanner.tsx'); const head = src('src/components/planner/PlannerHeader.tsx');

@@ -226,6 +226,9 @@ export type PaydayScreenProps = {
   autoDraft: boolean; onAutoDraft: (on: boolean) => void;
   draft: { from: Date; to: Date; people: number; gross: number; taxes: number } | null; onOpenDraft: () => void;
   setAside: number; onSetAside: (n: number) => void; parts: SetAsidePart[];
+  /** Steady pay (canvas PL-15), for the account owner with a floor set up: on, the parts are the floor's taxes, the
+   *  owner's pay (the same every payday, from what home needs) and what's left as a cushion. */
+  steady?: { on: boolean; onChange: (on: boolean) => void; weekly: number; pay: number; taxPct: number; seasons: string[] } | null;
   onRecord: () => void; recording: boolean;
   /** When payday for these dates went into the books (it's recorded once), and the dates it was for when they're not
    *  quite these (a payday that overlaps them). */
@@ -297,6 +300,7 @@ export function PaydayScreen(p: PaydayScreenProps) {
   const later = self ? Math.round((self.employeeTaxes + self.employerTaxes) * 100) / 100 : 0;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const parts = PART_ORDER.map((k) => p.parts.find((x) => x.key === k)).filter(Boolean) as SetAsidePart[];
+  const steadyOn = !!p.steady?.on && parts.some((x) => x.key === 'owner');
   // (Payroll run here: recording waits for the agreement, and for the tick when the tables are another year's.)
   const waits = runBy === 'clarityflow' && p.terms ? 'Agree to how payroll works here first, at the top of Payday.'
     : self?.stale && !self.stale.ok && employees.length > 0 ? 'Tick to use these tables first, under Your team.' : null;
@@ -457,7 +461,12 @@ export function PaydayScreen(p: PaydayScreenProps) {
   const aside = (
     <section aria-label="Set aside from what’s left" className={card} style={{ border: `1px solid ${LINE}` }}>
       <h3 className="text-[17px] font-semibold">Set aside from what’s left</h3>
-      <p className="text-[14px]" style={{ color: MUTED }}>A split, so taxes and your own pay are there when you need them.</p>
+      <p className="text-[14px]" style={{ color: MUTED }}>{steadyOn ? 'Your pay is the same every payday, from what home needs. Taxes come out of what’s left, and the rest stays as a cushion for a slow week.' : 'A split, so taxes and your own pay are there when you need them.'}</p>
+      {p.steady && <div role="radiogroup" aria-label="How it’s split" className="mt-3 inline-flex gap-1 rounded-full p-1" style={{ background: SOFT }}>
+        {([[true, 'Steady pay'], [false, 'By percentages']] as const).map(([v, l]) => (
+          <button key={l} type="button" role="radio" aria-checked={p.steady!.on === v} onClick={() => p.steady!.onChange(v)} className={`min-h-[44px] rounded-full px-4 text-[14px] font-semibold ${RING}`}
+            style={p.steady!.on === v ? { background: '#fff', color: INK } : { color: MUTED }}>{l}</button>))}
+      </div>}
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <label className="min-w-[150px] flex-1 text-[14px]" style={{ color: MUTED }}>Amount to split
           <span className="mt-1 flex h-11 items-center rounded-xl bg-[#fff] px-3 focus-within:ring-2 focus-within:ring-[#16171a]" style={{ border: `1px solid ${LINE}`, color: INK }}>
@@ -469,13 +478,23 @@ export function PaydayScreen(p: PaydayScreenProps) {
         <button type="button" onClick={() => p.onSetAside(Math.max(0, left))} disabled={left <= 0} className={btn} style={plain}>Use what’s left{left > 0 ? `, ${usd(left)}` : ''}</button>
       </div>
       <div className="mt-3">
-        {parts.map((x) => (
+        {steadyOn && !(p.setAside > 0)
+          ? <p className="py-2 text-[14px]" style={{ color: MUTED }}>Put in the amount to split, or use what’s left, and your pay ({usd(p.steady!.pay)} this payday), the taxes and the cushion show here.</p>
+          : steadyOn ? parts.map((x) => x.key === 'tax'
+            ? <Row key={x.key} label="Taxes" value={usd(x.amount)} sub={`${x.pct}% of what’s left, as your floor sets aside`} />
+            : x.key === 'owner'
+            ? <Row key={x.key} label="Your pay" value={usd(x.amount)} sub={`The same every payday: ${usd(p.steady!.weekly)} a week, from what home needs${p.steady!.seasons.length ? `, with ${p.steady!.seasons.join(' and ')} this month` : ''}`} />
+            : x.amount < 0
+            ? <Row key={x.key} label="Left as a cushion" value={`−${usd(x.amount)}`} tone="short" sub={`Short by ${usd(x.amount)} this payday. Your pay stays the same; it comes out of the cushion from other paydays.`} />
+            : <Row key={x.key} label="Left as a cushion" value={usd(x.amount)} sub="Stays in the business account for a slow week" />)
+          : parts.map((x) => (
           <Row key={x.key} label={PART_NAMES[x.key]} value={usd(x.amount)}
             sub={x.key === 'tax' ? `${x.pct}%, ${p.tax.hasState ? `an estimate for ${p.tax.stateName}` : 'a federal estimate until your state is picked'}` : x.key === 'opex' ? `${x.pct}%, stays in the business account` : `${x.pct}%`} />
         ))}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2" style={{ borderTop: `1px solid ${LINE}` }}>
-        <label className="mt-3 inline-flex flex-wrap items-center gap-2 text-[14px]" style={{ color: MUTED }}>Taxes are estimated for
+        {steadyOn && <p className="mt-3 w-full text-[13px]" style={{ color: MUTED }}>Your own taxes follow your floor’s {p.steady!.taxPct}%, set on What you need to earn.</p>}
+        <label className="mt-3 inline-flex flex-wrap items-center gap-2 text-[14px]" style={{ color: MUTED }}>{steadyOn ? 'Your team’s payroll taxes are figured for' : 'Taxes are estimated for'}
           <select value={p.tax.state ?? ''} onChange={(e) => e.target.value && p.tax.onState(e.target.value)} disabled={!p.tax.canPickState} className={`${field} max-w-[260px]`} style={{ border: `1px solid ${LINE}`, color: INK }}>
             <option value="" disabled>Pick your {p.tax.regionLabel.toLowerCase()}</option>
             {p.tax.states.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
@@ -485,7 +504,7 @@ export function PaydayScreen(p: PaydayScreenProps) {
             {p.tax.countries.map((c) => <option key={c.code} value={c.code} disabled={!c.enabled}>{c.name}{c.enabled ? '' : ', coming later'}</option>)}
           </select></label>}
       </div>
-      {!p.tax.hasState && <Note warn>Pick your {p.tax.regionLabel.toLowerCase()} so the tax estimate and payroll taxes fit where you are. Until then, a federal-only estimate is used.</Note>}
+      {!p.tax.hasState && <Note warn>{steadyOn ? `Pick your ${p.tax.regionLabel.toLowerCase()} so your team’s payroll taxes fit where you are.` : `Pick your ${p.tax.regionLabel.toLowerCase()} so the tax estimate and payroll taxes fit where you are. Until then, a federal-only estimate is used.`}</Note>}
       {p.tax.hasState && p.tax.note && <p className="mt-2 text-[13px]" style={{ color: MUTED }}>{p.tax.note}</p>}
       {p.tax.stale && <Note warn>{p.tax.stale}</Note>}
       <p className="mt-2 text-[13px]" style={{ color: MUTED }}>Estimates only. Your accountant can confirm the right amounts.</p>

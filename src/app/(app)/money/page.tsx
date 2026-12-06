@@ -2,6 +2,7 @@
 
 import { hourlyRate, planCost, stationMinutes } from '@/lib/product-cost';
 import { getAuth } from 'firebase/auth';
+import { steadySplit } from '@/lib/floor-week';
 import { callLife } from '@/components/planner/family-kit';
 import { payPost } from '@/components/pay/pay-client';
 import { PayStatement } from '@/components/staff/PayStatement';
@@ -546,6 +547,7 @@ const PaydayTab = ({ onNavigate }: { onNavigate?: (tab: HubTab) => void }) => {
   const auditActor = useAuditActor();
   const { firestore } = useFirebase();
   const { selectedTenant, role: payRole } = useTenant() as any;
+  const { user: currentUser } = useUser();
   const { toast } = useToast();
   const tenantId = selectedTenant?.id;
 
@@ -778,11 +780,47 @@ const PaydayTab = ({ onNavigate }: { onNavigate?: (tab: HubTab) => void }) => {
 
   const totalHardObligations = staffTotalOwed + businessBillsTotal + personalBillsTotal;
 
+  // Steady pay (canvas PL-15; api/floor-week): for the account owner with a floor set up, their pay is the same every
+  // payday, from what home needs, the taxes are the floor's own share of what's left, and the rest stays as a cushion.
+  // The owner's alone (home is in it); anyone else who runs payday sees the split by percentages.
+  const isAccountOwner = !!currentUser?.uid && (selectedTenant as any)?.userId === currentUser.uid;
+  const [steady, setSteady] = useState<{ from: string; to: string; pay: number; weekly: number; taxPct: number; seasons: string[] } | null>(null);
+  const [steadyFor, setSteadyFor] = useState('');   // the pay period the answer above is for, whatever it was
+  // (Steady unless the owner chose percentages: kept on the business, payroll.steadyPay, like the draft switch.)
+  const steadyOn = (selectedTenant as any)?.payroll?.steadyPay !== false;
+  const setSteadyOn = (on: boolean) => { if (firestore && tenantId) updateDocumentNonBlocking(doc(firestore, 'tenants', tenantId), { 'payroll.steadyPay': on }); };
+  useEffect(() => {
+      if (!isAccountOwner || !tenantId) { setSteady(null); return; }
+      let off = false;
+      (async () => {
+          const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
+          const r: any = await fetch('/api/floor-week', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, period: { from: dayFrom, to: dayTo } }) })
+              .then((x) => x.json()).catch(() => null);
+          if (!off) { setSteady(r?.ok && r.steady && r.steady.taxPct > 0 ? { from: r.from, to: r.to, ...r.steady } : null); setSteadyFor(`${dayFrom}_${dayTo}`); }
+      })();
+      return () => { off = true; };
+  }, [isAccountOwner, tenantId, dayFrom, dayTo]);
+  // (Only for the pay period on screen.)
+  const steadyNow = steady && steadyOn && steady.from === dayFrom && steady.to === dayTo ? steady : null;
+  // (Until the steady pay for these dates is back, payday isn't recorded: it might go by the wrong split.)
+  const steadyWaiting = isAccountOwner && steadyOn && steadyFor !== `${dayFrom}_${dayTo}`;
+
   // v60 — Tax bucket is no longer a flat 15%: it's driven by the business's
   // state profile (federal + SE base + state effective rate). Owner Comp
   // absorbs the difference so the split always totals 100%.
   const suggestions = useMemo(() => {
       const amt = allocationAmount || 0;
+      if (steadyNow) {
+          // (Nothing to split yet: nothing set aside, and nothing booked for her pay until there's an amount.)
+          if (!(amt > 0)) return [{ key: 'tax' as const, label: 'Taxes', pct: steadyNow.taxPct, amount: 0 }, { key: 'owner' as const, label: 'Your pay', pct: 0, amount: 0 }, { key: 'opex' as const, label: 'Left as a cushion', pct: 0, amount: 0 }];
+          const sp = steadySplit(amt, steadyNow);
+          return [
+              { key: 'tax' as const, label: 'Taxes', pct: steadyNow.taxPct, amount: sp.tax },
+              { key: 'owner' as const, label: 'Your pay', pct: 0, amount: sp.pay },
+              // (What stays in the business account: nothing is booked for it. Short, it's taken from what earlier paydays left.)
+              { key: 'opex' as const, label: 'Left as a cushion', pct: 0, amount: sp.cushion },
+          ];
+      }
       const alloc = suggestedAllocation(stateProfile);
       return [
           { key: 'profit' as const, label: 'Profit', pct: alloc.profit, amount: Number((amt * alloc.profit / 100).toFixed(2)) },
@@ -791,7 +829,7 @@ const PaydayTab = ({ onNavigate }: { onNavigate?: (tab: HubTab) => void }) => {
           // (What stays in the business account: nothing is booked for it.)
           { key: 'opex' as const, label: 'Running the business', pct: alloc.opex, amount: Number((amt * alloc.opex / 100).toFixed(2)) },
       ];
-  }, [allocationAmount, stateProfile]);
+  }, [allocationAmount, stateProfile, steadyNow]);
 
   const handleSetMaxBalance = () => {
       setAllocationAmount(Number(currentBalance.toFixed(2)));
@@ -1123,7 +1161,7 @@ const PaydayTab = ({ onNavigate }: { onNavigate?: (tab: HubTab) => void }) => {
         team={staffObligations} teamTotal={staffTotalOwed} employerTaxes={selfTaxes ? selfTaxes.employerTotal : employerTaxes} cashTipsOut={cashTipsOut}
         runBy={runBy} selfRun={selfRun} owed={owed}
         askRunBy={selectedTenant && !runByChosen(selectedTenant) && !gusto.connected ? { onPick: String(payRole || '').toLowerCase() === 'owner' && firestore && tenantId ? (v) => updateDocumentNonBlocking(doc(firestore, 'tenants', tenantId), { 'payrollTax.runBy': v }) : undefined } : null}
-        blocked={adjustmentsError ? 'Approved pay corrections couldn’t be read with your access, so payday can’t be recorded or sent from here. The owner can do it.' : null}
+        blocked={adjustmentsError ? 'Approved pay corrections couldn’t be read with your access, so payday can’t be recorded or sent from here. The owner can do it.' : steadyWaiting ? 'Getting your steady pay for these dates. Payday can be recorded in a moment.' : null}
         bills={[...upcomingBusiness, ...upcomingPersonal]
           .map(item => ({ id: String(item.instance.id), name: String(item.definition?.name || 'A bill'), amount: Number(item.definition?.amount) || 0, due: safeDate(item.instance.dueDate), personal: item.definition?.context === 'Personal' }))
           .sort((a, b) => a.due.getTime() - b.due.getTime())}
@@ -1149,6 +1187,7 @@ const PaydayTab = ({ onNavigate }: { onNavigate?: (tab: HubTab) => void }) => {
           else { const dp = draftPeriod(pendingDraft); setCustom({ from: dp.from, to: dp.to }); }
         }}
         setAside={allocationAmount} onSetAside={setAllocationAmount} parts={suggestions}
+        steady={steady && steady.from === dayFrom && steady.to === dayTo ? { on: steadyOn, onChange: setSteadyOn, weekly: steady.weekly, pay: steady.pay, taxPct: steady.taxPct, seasons: steady.seasons } : null}
         onRecord={handleConfirmDistributions} recording={isSubmitting} recordedOn={recorded ? safeDate(recorded.on) : null}
         recordedSpan={recorded && (recorded.from !== payFromYmd || recorded.to !== payToYmd) ? spanWords(new Date(`${recorded.from}T00:00:00`), new Date(`${recorded.to}T00:00:00`)) : null}
         statementFor={statementFor} onStatement={setStatementFor}
