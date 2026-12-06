@@ -85,7 +85,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
   // The photo being marked up (if the client has sent new ones meanwhile, it's no longer here: the screen closes).
   const markAt = marking ? photos.findIndex((p) => photoKey(String(p.url)) === marking) : -1;
   React.useEffect(() => { if (marking && markAt < 0) { setMarking(null); setSaid({ text: `${String(appointment?.clientName || 'The client').split(' ')[0]} sent new photos, so that one closed. Anything not saved there is gone; their new photos are below.` }); } }, [marking, markAt]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const replyWords = sentCount ? `${String(reply.by || 'The team')} sent marks on ${sentCount === photos.length && sentCount > 1 ? 'every photo' : `${sentCount} photo${sentCount === 1 ? '' : 's'}`} · ${answer?.kind === 'ok' ? `${String(appointment?.clientName || 'The client').split(' ')[0]} said it looks good` : answer?.kind === 'reply' ? `${String(appointment?.clientName || 'The client').split(' ')[0]} replied: “${String(answer.text || '').slice(0, 200)}”` : 'no answer yet'}` : '';
+  const replyWords = sentCount ? `${String(reply.by || 'The team')} sent marks on ${sentCount === photos.length && sentCount > 1 ? 'every photo' : `${sentCount} photo${sentCount === 1 ? '' : 's'}`}, ${answer?.kind === 'ok' ? `${String(appointment?.clientName || 'The client').split(' ')[0]} said it looks good` : answer?.kind === 'reply' ? `${String(appointment?.clientName || 'The client').split(' ')[0]} replied: “${String(answer.text || '').slice(0, 200)}”` : 'no answer yet'}` : '';
   // The forms haven't loaded yet: say so, rather than showing nothing to sign.
   if (asked.length && (formsLoading ?? !forms.length)) return (
     <section aria-label="Before the visit" aria-busy="true" className="space-y-3">
@@ -184,7 +184,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
                 {todo ? <Ring /> : <Tick />}
                 <div className="min-w-0 flex-1">
                   <p className="text-[15.5px]" style={{ color: INK }}>{a.title}</p>
-                  <p className="text-[13px]" style={{ color: todo ? WARN : MUTED }}>{todo ? `${a.ask === 'sign_again' ? a.why : 'Not signed'}${dueWords ? ` · due ${dueWords}` : ''}` : a.ask === 'confirm' ? `${a.why} · asked if anything changed` : `${a.why}${entry && locked ? ' · health answers are private' : ''}`}</p>
+                  <p className="text-[13px]" style={{ color: todo ? WARN : MUTED }}>{todo ? `${a.ask === 'sign_again' ? a.why : 'Not signed'}${dueWords ? `, due ${dueWords}` : ''}` : a.ask === 'confirm' ? `${a.why}, asked if anything changed` : `${a.why}${entry && locked ? ', health answers are private' : ''}`}</p>
                 </div>
                 {!todo && !isWaived && entry && def && !locked && <button type="button" onClick={() => see(a.formId)} aria-expanded={open === a.formId} className="min-h-11 min-w-11 px-1 text-[14px] font-semibold" style={{ color: INK }}>{open === a.formId ? 'Hide answers' : 'See answers'}</button>}
                 {isWaived && <button type="button" disabled={busy === `u${a.formId}`} onClick={() => void act(`u${a.formId}`, { action: 'unwaive', formId: a.formId }, 'It’s asked for again.')} className="min-h-11 min-w-11 px-1 text-[14px] font-semibold disabled:opacity-50" style={{ color: INK }}>Undo</button>}
@@ -210,7 +210,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
           <div key={d.id} className="flex items-center gap-3 px-4 py-3.5" style={asks.length || i ? { borderTop: `1px solid ${LINE}` } : undefined}>
             {d.done ? <Tick /> : <Ring />}
             <div className="min-w-0 flex-1"><p className="text-[15.5px]" style={{ color: INK }}>{d.label}</p>
-              <p className="text-[13px]" style={{ color: d.done || d.optional ? MUTED : WARN }}>{d.done ? (d.kept ? (d.since ? `On file since ${format(wallDate(new Date(d.since), zone), 'MMM d')}` : 'On file') : 'Sent for this visit') : d.optional ? 'Optional · not sent' : 'Not sent yet'}</p></div>
+              <p className="text-[13px]" style={{ color: d.done || d.optional ? MUTED : WARN }}>{d.done ? (d.kept ? (d.since ? `On file since ${format(wallDate(new Date(d.since), zone), 'MMM d')}` : 'On file') : 'Sent for this visit') : d.optional ? 'Optional, not sent' : 'Not sent yet'}</p></div>
             {d.done && d.files.length > 0 && <div className="flex flex-wrap justify-end gap-x-3">{d.files.slice(0, 4).map((f: any, k: number) => <button key={k} type="button" onClick={() => void openPrivateFile(f.url)} className="min-h-11 min-w-11 px-1 text-[14px] font-semibold" style={{ color: INK }} aria-label={d.files.length > 1 ? `View ${d.label}, file ${k + 1}` : `View ${d.label}`}>{d.files.length > 1 ? `View ${k + 1}` : 'View'}</button>)}</div>}
           </div>))}
         {nowP && <div className="flex items-center gap-3 px-4 py-3.5" style={asks.length || docs.length ? { borderTop: `1px solid ${LINE}` } : undefined}>
@@ -223,7 +223,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
           <div className="flex items-center gap-3">
             <span aria-hidden className="grid h-[26px] w-[26px] flex-none place-items-center rounded-full text-[12px] font-bold" style={{ background: INK, color: '#fff' }}>{photos.length}</span>
             <div className="min-w-0 flex-1"><p className="text-[15.5px]" style={{ color: INK }}>Inspiration photos</p>
-              <p className="text-[13px]" style={{ color: MUTED }}>{photos.length} photo{photos.length === 1 ? '' : 's'}{photos.some((p) => p?.note) ? ' with notes' : ''} · {inspo?.status === 'ok' ? `looked at by ${String(inspo.by || 'the team').split(' ')[0]}` : inspo?.status === 'again' ? `${String(inspo.by || 'the team').split(' ')[0]} asked for different ones${inspo.note ? `: “${String(inspo.note).slice(0, 120)}”` : ''}` : inspo?.status === 'sent' ? 'new ones, waiting for you' : 'waiting for you'}</p></div>
+              <p className="text-[13px]" style={{ color: MUTED }}>{photos.length} photo{photos.length === 1 ? '' : 's'}{photos.some((p) => p?.note) ? ' with notes' : ''}, {inspo?.status === 'ok' ? `looked at by ${String(inspo.by || 'the team').split(' ')[0]}` : inspo?.status === 'again' ? `${String(inspo.by || 'the team').split(' ')[0]} asked for different ones${inspo.note ? `: “${String(inspo.note).slice(0, 120)}”` : ''}` : inspo?.status === 'sent' ? 'new ones, waiting for you' : 'waiting for you'}</p></div>
           </div>
           <div className="mt-3 flex flex-wrap gap-2.5 pl-[38px]">
             {photos.slice(0, 7).map((p, k) => { const t = teamOn[photoKey(String(p.url))]; return (

@@ -39,7 +39,7 @@ const DAY = 864e5; const NOW = Date.parse('2026-10-14T15:00:00-04:00'); const at
   await book('wed', '2026-10-21T14:00:00-04:00', `${cid}.reel`); await book('sat', '2026-10-24T14:00:00-04:00');
   const wedA: any = (await db.doc(`${T}/appointments/a_wed`).get()).data(); const satA: any = (await db.doc(`${T}/appointments/a_sat`).get()).data();
   const refs = (await db.collection(`${T}/referrals`).get()).docs.map((d: any) => d.data());
-  check('Wednesday from the reel: the campaign offer on the visit, and it counts for the reel', wedA.pendingDiscountCode === dz.code && refs.find((r: any) => r.friendClientId === 'wed')?.pieceId === 'reel' && refs.find((r: any) => r.friendClientId === 'wed')?.campaignId === cid);
+  check('Wednesday from the reel: the campaign offer on the visit, and it counts for the reel', wedA.pendingDiscountCode === dz.code && refs.find((r: any) => r.friendClientId === 'wed')?.pieceId === 'reel' && refs.find((r: any) => r.friendClientId === 'wed')?.campaignId === cid, { code: wedA.pendingDiscountCode, dz: dz.code, ref: refs.find((r: any) => r.friendClientId === 'wed') });
   check('Saturday: no offer (outside its days), but it still counts for Maya and the campaign', !satA.pendingDiscountCode && refs.find((r: any) => r.friendClientId === 'sat')?.campaignId === cid);
 
   console.log('Campaigns — the creator hands in, the business reviews');

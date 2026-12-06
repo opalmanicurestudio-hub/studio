@@ -29,6 +29,11 @@ M._load = function (request: string, ...rest: any[]) {
   return load.call(this, request, ...rest);
 };
 
+// (The visit: a Friday at least a month ahead, December to February (standard time all month), so 21:30 UTC is 3:30 PM in Chicago and its forms are due the
+// Thursday before. Counted from today, so the check never goes stale.)
+const VISIT_AT = (() => { const d = new Date(Date.now() + 30 * 864e5);
+  while (!(d.getUTCDay() === 5 && [11, 0, 1].includes(d.getUTCMonth()))) d.setUTCDate(d.getUTCDate() + 1);
+  return `${d.toISOString().slice(0, 10)}T21:30:00Z`; })();
 (async () => {
   const F = await import('../../src/lib/forms');
   const health = { id: 'h1', title: 'Health and allergy questions', category: 'Intake', fields: [{ id: 'q1', type: 'multiple-choice', label: 'Any skin conditions?', options: ['Yes', 'No'] }, { id: 's', type: 'signature', label: 'Signature' }] };
@@ -52,7 +57,7 @@ M._load = function (request: string, ...rest: any[]) {
   await db.doc(T).set({ name: 'Opal Manicure Studio', timezone: 'America/Chicago', publicOrigin: 'https://opal.test' });
   await db.doc(`${T}/consentForms/h1`).set(health); await db.doc(`${T}/consentForms/c1`).set(consent); await db.doc(`${T}/services/s1`).set(svc);
   await db.doc(`${T}/clients/cl1`).set({ name: 'Dana Reyes', phone: '5125550148' });
-  await db.doc(`${T}/appointments/a1`).set({ ...apt, clientId: 'cl1', clientName: 'Dana Reyes', status: 'confirmed', startTime: '2026-11-20T21:30:00Z', createdAt: '2026-11-01T00:00:00Z', checkInToken: 'tok12345' });
+  await db.doc(`${T}/appointments/a1`).set({ ...apt, clientId: 'cl1', clientName: 'Dana Reyes', status: 'confirmed', startTime: VISIT_AT, createdAt: '2026-11-01T00:00:00Z', checkInToken: 'tok12345' });
   const R = await import('../../src/app/api/forms/visit/route');
   await db.doc(`${T}/bookingCompletions/tok12345`).set({ status: 'pending', appointmentId: 'a1', skipCardStep: true, requiredConsentFormIds: ['c1'] });
   const post = async (body: any) => { const res: any = await R.POST({ json: async () => ({ tenantId: 't1', apptId: 'a1', ...body }), headers: new Headers() } as any); return { status: res.status, body: await res.json() }; };
@@ -100,7 +105,7 @@ M._load = function (request: string, ...rest: any[]) {
   await db.doc(T).set({ clientNotify: { enabled: true } }, { merge: true });
   await db.doc(`${T}/appointments/a1`).set({ startTime: '2026-01-01T15:00:00Z' }, { merge: true });
   ok((await post({ action: 'remind' })).status === 409, 'not once the visit has started');
-  await db.doc(`${T}/appointments/a1`).set({ startTime: '2026-11-20T21:30:00Z', status: 'cancelled' }, { merge: true });
+  await db.doc(`${T}/appointments/a1`).set({ startTime: VISIT_AT, status: 'cancelled' }, { merge: true });
   ok((await post({ action: 'waive', formId: 'c1', reason: 'x' })).status === 409, 'nothing to change on a canceled visit');
   await db.doc(`${T}/appointments/a1`).set({ status: 'confirmed' }, { merge: true });
   actorNow = { name: 'Lee Tran', uid: 'u9', role: 'staff', isManager: false, caps: [] };
@@ -112,7 +117,7 @@ M._load = function (request: string, ...rest: any[]) {
   // ── the section on the appointment
   const B = await import('../../src/components/planner/BeforeVisit');
   const S0 = await import('../../src/components/consents/SignedFormRecord');
-  const appt = { ...apt, id: 'a1', clientName: 'Dana Reyes', startTime: '2026-11-20T21:30:00Z', createdAt: '2026-11-01T00:00:00Z', inspirationPhotos: [{ url: 'https://x/1.jpg', note: 'This shape, but shorter' }] };
+  const appt = { ...apt, id: 'a1', clientName: 'Dana Reyes', startTime: VISIT_AT, createdAt: '2026-11-01T00:00:00Z', inspirationPhotos: [{ url: 'https://x/1.jpg', note: 'This shape, but shorter' }] };
   const client = { id: 'cl1', name: 'Dana Reyes', profileDocuments: [{ requirementId: 'photo_id', files: [{ url: 'https://x/id.jpg' }], uploadedAt: '2026-03-12T15:00:00Z' }] };
   const html = renderToStaticMarkup(<B.BeforeVisit tenantId="t1" tenant={{ timezone: 'America/Chicago' }} appointment={appt} client={client} services={[svc]} forms={[health, consent]} signedConsents={[]} canSeeHealth />);
   ok(/Before the visit/.test(html) && /2 of 3 ready/.test(html) && />Signed for this visit</.test(html) && />See answers</.test(html) && !/kept on record/.test(html), 'how much is ready, and the answers one tap away');
@@ -122,7 +127,7 @@ M._load = function (request: string, ...rest: any[]) {
   ok(/Loading this visit’s forms/.test(loading) && /aria-busy="true"/.test(loading), 'while the forms load, it says so (never “nothing to sign”)');
   const many = renderToStaticMarkup(<B.BeforeVisit tenantId="t1" tenant={{}} appointment={{ ...appt, inspirationPhotos: Array.from({ length: 9 }, (_, k) => ({ url: `https://x/${k}.jpg` })) }} client={{ ...client, profileDocuments: [{ requirementId: 'photo_id', files: [{ url: 'https://x/a.jpg' }, { url: 'https://x/b.jpg' }], uploadedAt: '2026-03-12T15:00:00Z' }] }} services={[svc]} forms={[health, consent]} signedConsents={[]} />);
   ok(/>View 1</.test(many) && />View 2</.test(many) && />\+2</.test(many) && (many.match(/Open inspiration photo/g) || []).length === 7, 'each file to view, and every photo one tap away (+2 more)');
-  ok(/Not signed · due Thu at 3:30 PM/.test(html) && />Send a reminder</.test(html) && />Waive, with a reason</.test(html), 'not signed: when it’s due, a reminder, or waive it with a reason');
+  ok(/Not signed, due Thu at 3:30 PM/.test(html) && />Send a reminder</.test(html) && />Waive, with a reason</.test(html), 'not signed: when it’s due, a reminder, or waive it with a reason');
   ok(/Photo ID/.test(html) && /On file since Mar 12/.test(html) && />View</.test(html) && /Inspiration photos/.test(html) && /“This shape, but shorter”/.test(html) && />Looks good</.test(html), 'the photo ID on file, and inspiration photos with their notes');
   ok(/If “Consent and release” isn’t signed by Thu at 3:30 PM, Dana is asked first thing when they check in\. Nothing here is charged or released without you\./.test(html), 'what happens if it isn’t done, in plain words');
   const auto = renderToStaticMarkup(<B.BeforeVisit tenantId="t1" tenant={{ timezone: 'America/Chicago', appointmentAutomations: { consentFormUnsigned: { enabled: true, severity: 'auto_cancel', secondWindowHours: 2 } } }} appointment={appt} client={client} services={[svc]} forms={[health, consent]} signedConsents={[]} />);

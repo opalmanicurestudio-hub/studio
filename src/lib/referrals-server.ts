@@ -253,10 +253,10 @@ export async function matchOnBooking(db: any, t: string, o: { clientId: string; 
   if (offerCents > 0 && !a.pendingDiscountCode) {
     const { offerProblem } = await import('@/lib/offers');
     let dz: any = camp ? (await db.doc(`${T(t)}/discounts/${camp.discountId}`).get()).data() : null;
-    if (camp && dz && dz.isActive !== false && offerProblem(dz, { clientId: friend.id, serviceIds: o.serviceIds || [], weekday })) dz = { isActive: false };   // outside the campaign's days or uses: no offer
+    if (camp && dz && dz.isActive !== false && offerProblem(dz, { clientId: friend.id, serviceIds: o.serviceIds || [], weekday, now })) dz = { isActive: false };   // outside the campaign's days or uses: no offer
     if (!camp && (!dz || dz.isActive === false)) dz = (await db.doc(`${T(t)}/discounts/${welcomeIdFor(offerCents, S.friendCents)}`).get()).data();
     if (!camp && (!dz || dz.isActive === false)) dz = (await db.doc(`${T(t)}/discounts/${WELCOME_ID}`).get()).data();
-    if (dz && dz.isActive !== false && !offerProblem(dz, { clientId: friend.id, serviceIds: o.serviceIds || [], weekday })) { patch.pendingDiscountCode = dz.code || WELCOME_CODE; await ref.set({ offerCents: Math.round((Number(dz.value) || 0) * 100) }, { merge: true }); }
+    if (dz && dz.isActive !== false && !offerProblem(dz, { clientId: friend.id, serviceIds: o.serviceIds || [], weekday, now })) { patch.pendingDiscountCode = dz.code || WELCOME_CODE; await ref.set({ offerCents: Math.round((Number(dz.value) || 0) * 100) }, { merge: true }); }
   }
   await aRef.set(patch, { merge: true });
   // Someone who brought a friend along booked it themselves, so there's nothing to tell them yet; the thank-you comes after the visit.

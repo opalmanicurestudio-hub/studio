@@ -74,7 +74,8 @@ export function makeDb() {
           if (op.kind === 'update' && !exists.has(p)) throw Object.assign(new Error(`5 NOT_FOUND: ${p}`), { code: 5 });
           if (op.kind === 'update' && op.o?.lastUpdateTime && times.get(p)?.u !== op.o.lastUpdateTime.toMillis()) throw Object.assign(new Error(`9 FAILED_PRECONDITION: ${p} changed`), { code: 9 });
           if (op.kind === 'delete') exists.delete(p); else exists.add(p); }
-        for (const op of ops) { if (op.kind === 'set') await op.r.set(op.v, op.o); else if (op.kind === 'update') await op.r.update(op.v); else if (op.kind === 'create') await op.r.create(op.v); else await op.r.delete(); } } }; },
+        // (Every write lands at once, as a real batch does: nothing else runs between the check and the last write.)
+        await Promise.all(ops.map((op) => (op.kind === 'set' ? op.r.set(op.v, op.o) : op.kind === 'update' ? op.r.update(op.v) : op.kind === 'create' ? op.r.create(op.v) : op.r.delete()))); } }; },
     runTransaction: async (fn: any) => fn({ get: (r: any) => (r.get ? r.get() : r), set: (r: any, v: Doc, o?: any) => r.set(v, o), update: (r: any, v: Doc) => r.update(v), create: (r: any, v: Doc) => r.create(v), delete: (r: any) => r.delete() }),
     _store: store };
   return db;

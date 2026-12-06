@@ -43,7 +43,7 @@ export function TrainingTasksPanel({ firestore, tenantId, staff, today, preview 
             <span className="hidden md:block">{kind(x)}</span>
             <span className="hidden md:block" style={{ color: x.status === 'overdue' ? RED : INK }}>{x.kind === 'checklist' && x.status !== 'done' ? 'Today' : nice(x.due)}</span>
             <span className="justify-self-end md:justify-self-start"><Pill x={x} /></span>
-            <span className="col-span-2 text-[12.5px] md:hidden" style={{ color: MUTED }}>{kind(x)}{x.due ? ` · due ${nice(x.due)}` : ''}</span>
+            <span className="col-span-2 text-[12.5px] md:hidden" style={{ color: MUTED }}>{kind(x)}{x.due ? `, due ${nice(x.due)}` : ''}</span>
           </div>)}
         </div>}
       <p className="text-[12.5px]" style={{ color: MUTED }}>Finished items show for 30 days. SOPs count as signed only for their latest version.</p>

@@ -32,11 +32,13 @@ const all = async (p: string) => (await db.collection(p).get()).docs.map((d: any
 const req = (body: any) => ({ json: async () => body, headers: { get: () => null } }) as any;
 const src = (p: string) => readFileSync(p, 'utf8');
 
+// (An event day always ahead: next year's December 5, in winter, so the business's midnight is 5:00 UTC.)
+const EV = `${new Date().getFullYear() + 1}-12-05`;
 (async () => {
   console.log('the inquiry, checked');
   const I = await import('../../src/lib/inquiry-intake');
   const svc = [{ id: 's1', name: 'Group class', price: 40, duration: 90 }, { id: 's2', name: 'Private session', price: 120, duration: 60 }];
-  const base = { firstName: ' Sam ', lastName: 'Lee', email: 'SAM@Example.com', phone: '', agreedToContact: true, eventType: 'celebration', eventDate: '2026-12-05', interestedServiceIds: ['s1', 'nope'], guestCount: '40' };
+  const base = { firstName: ' Sam ', lastName: 'Lee', email: 'SAM@Example.com', phone: '', agreedToContact: true, eventType: 'celebration', eventDate: EV, interestedServiceIds: ['s1', 'nope'], guestCount: '40' };
   let r: any = I.cleanInquiry({ ...base, interestedServices: [{ id: 's1', price: 1 }] }, svc, '2026-11-10', 't1');
   check('tidied, and services named and priced from the business’s own list (an unknown one is dropped)', r.ok && r.data.firstName === 'Sam' && r.data.email === 'sam@example.com' && r.data.interestedServices.length === 1 && r.data.interestedServices[0].price === 40 && r.data.interestedServices[0].name === 'Group class' && r.data.estimatedHours === 1.5, r);
   check('…the kind of event in words that fit any business, and nothing made up about travel', r.ok && r.data.eventTypeLabel === 'Celebration or party' && !('estimatedMiles' in r.data) && !('estimatedTravelCost' in r.data), r.ok && r.data);
@@ -70,7 +72,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   console.log('the client’s quote');
   const { POST: Q } = await import('../../src/app/api/quote/route');
   const KEY = 'k'.repeat(32);
-  const quote = (x: any = {}) => ({ eventName: 'Spring team day', clientId: 'c1', status: 'sent', sentAt: new Date(Date.now() - 2 * 86400000).toISOString(), expiresInDays: 14, clientSecret: KEY, eventDate: '2026-12-05T05:00:00.000Z', totalHours: 3,
+  const quote = (x: any = {}) => ({ eventName: 'Spring team day', clientId: 'c1', status: 'sent', sentAt: new Date(Date.now() - 2 * 86400000).toISOString(), expiresInDays: 14, clientSecret: KEY, eventDate: `${EV}T05:00:00.000Z`, totalHours: 3,
     lineItems: [{ name: 'Group class', price: 40, quantity: 10, cost: 15 }], travelExpenses: 50, projectFee: 10, depositAmount: 100, staffPayouts: [{ staffId: 'st1', name: 'Ana', amount: 200 }], ...x });
   const fresh = async (x: any = {}, t: any = {}) => { db = strictTransactions(makeDb()); await db.doc(T).set({ name: 'North Loft', timezone: 'America/New_York', ...t }); await db.doc(`${T}/quotes/q1`).set(quote(x)); };
   const ask = (action: string, x: any = {}) => Q(req({ tenantId: 't1', id: 'q1', k: KEY, action, ...x })) as any;
@@ -79,7 +81,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the wrong key opens nothing (the same answer as no quote)', res.status === 404 && !res.body.quote);
   const [v1, v2] = await Promise.all([ask('view'), ask('view')]);
   const pq = v1.body.quote;
-  check('what they see: the lines, travel, the fee and the total ($400 + $50 + $40 = $490), the deposit, the day on the business’s clock', pq.total === 490 && pq.fee === 40 && pq.deposit === 100 && pq.eventDay === '2026-12-05' && pq.lines.length === 1 && pq.open === true, pq);
+  check('what they see: the lines, travel, the fee and the total ($400 + $50 + $40 = $490), the deposit, the day on the business’s clock', pq.total === 490 && pq.fee === 40 && pq.deposit === 100 && pq.eventDay === EV && pq.lines.length === 1 && pq.open === true, pq);
   check('…never the team’s pay or the business’s costs', !JSON.stringify(v1.body).includes('staffPayouts') && !JSON.stringify(v1.body).includes('"cost"') && !JSON.stringify(v1.body).includes('Ana') && !JSON.stringify(v1.body).includes(KEY));
   check('the first look marks it viewed and tells the business, once', (await get(`${T}/quotes/q1`)).status === 'viewed' && (await all(`${T}/notifications`)).filter((n: any) => n.type === 'quote_viewed').length === 1 && v2.body.ok);
   await db.doc(`${T}/clients/c1`).set({ name: 'Sam Lee' });
@@ -89,16 +91,16 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const qd = await get(`${T}/quotes/q1`); const block = await get(`${T}/events/quote_q1`);
   check('accepted and locked, once; the business told once, with the deposit to ask for', a1.body.ok && a2.body.ok && qd.status === 'accepted' && qd.locked === true
     && (await all(`${T}/notifications`)).filter((n: any) => n.type === 'quote_accepted').length === 1 && (await all(`${T}/notifications`)).some((n: any) => /\$100\.00 deposit/.test(n.message)), { a1: a1.body, qd });
-  check('…its day held on the calendar for the team on it: the whole day on the business’s clock, with no start time', block && block.allDay === true && block.startTime === '2026-12-05T05:00:00.000Z' && block.staffIds.join() === 'st1' && (await all(`${T}/events`)).length === 1, block);
+  check('…its day held on the calendar for the team on it: the whole day on the business’s clock, with no start time', block && block.allDay === true && block.startTime === `${EV}T05:00:00.000Z` && block.staffIds.join() === 'st1' && (await all(`${T}/events`)).length === 1, block);
   check('…the client’s record marked, and a client that’s gone isn’t made again', (await get(`${T}/clients/c1`)).hasActiveBooking === true);
   await fresh({ clientId: 'gone' }); await ask('accept', { total: 490 });
   check('…(no client made for one that was deleted)', !(await get(`${T}/clients/gone`)) && (await get(`${T}/quotes/q1`)).status === 'accepted');
-  await fresh({ eventDate: '2026-12-05', startTime: '14:00', totalHours: 0 });
+  await fresh({ eventDate: EV, startTime: '14:00', totalHours: 0 });
   await ask('accept', { total: 490 }); const b0 = await get(`${T}/events/quote_q1`);
-  check('…a start time with no length holds the whole day, rather than guessing', b0.allDay === true && b0.startTime === '2026-12-05T05:00:00.000Z', b0);
-  await fresh({ eventDate: '2026-12-05', startTime: '14:00' });
+  check('…a start time with no length holds the whole day, rather than guessing', b0.allDay === true && b0.startTime === `${EV}T05:00:00.000Z`, b0);
+  await fresh({ eventDate: EV, startTime: '14:00' });
   await ask('accept', { total: 490 }); const b2 = await get(`${T}/events/quote_q1`);
-  check('…its hours when it has a start time (2pm New York for 3 hours)', b2.startTime === '2026-12-05T19:00:00.000Z' && b2.endTime === '2026-12-05T22:00:00.000Z' && b2.allDay === false, b2);
+  check('…its hours when it has a start time (2pm New York for 3 hours)', b2.startTime === `${EV}T19:00:00.000Z` && b2.endTime === `${EV}T22:00:00.000Z` && b2.allDay === false, b2);
   await fresh();
   res = await ask('decline', { reason: 'My plans changed', note: 'Moved abroad' });
   check('declined with their reason, for the business to follow up', res.body.ok && (await get(`${T}/quotes/q1`)).declineReason === 'My plans changed' && (await get(`${T}/quotes/q1`)).needsFollowUp === true);

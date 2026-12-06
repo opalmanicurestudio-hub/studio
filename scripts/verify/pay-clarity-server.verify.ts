@@ -9,8 +9,11 @@ import { makeDb, check, failures } from './fake-db';
   await db.doc(`${T}/staff/maya`).set({ name: 'Maya Reyes', role: 'stylist', payStructure: 'commission' });
   await db.doc(`${T}/staffPay/maya`).set({ commissionRate: 40, retailCommissionRate: 10 });
   await db.doc(`${T}/services/gel`).set({ name: 'Gel', price: 100, duration: 60 });
-  // Two weeks back: Mon Oct 5 – Sun Oct 11, 2026. Clock 9–5 Mon–Fri (40 h), $1,000 in services, $100 tips, 6 booked hours a day.
-  const days = ['2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09'];
+  // Two weeks back, Monday to Friday (counted from today, so the check never goes stale). Clock 9–5 (40 h), $1,000 in
+  // services, $100 tips, 6 booked hours a day.
+  const nyToday = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const mon0 = new Date(`${nyToday}T12:00:00Z`); mon0.setUTCDate(mon0.getUTCDate() - ((mon0.getUTCDay() + 6) % 7) - 14);
+  const days = [0, 1, 2, 3, 4].map((i) => new Date(mon0.getTime() + i * 864e5).toISOString().slice(0, 10));
   let n = 0;
   for (const d of days) {
     await db.doc(`${T}/activityLogs/i${n}`).set({ staffId: 'maya', type: 'clock_in', timestamp: `${d}T13:00:00.000Z` });
@@ -22,7 +25,7 @@ import { makeDb, check, failures } from './fake-db';
   }
   const S = await import('../../src/lib/pay-clarity-server');
   const periods = await S.periodsFor(db, 't1', 'maya', 28);
-  const wk = periods.find((p) => p.from === '2026-10-05');
+  const wk = periods.find((p) => p.from === days[0]);
   check('a period built from the real stub: 40 hours, $1,000 in sales, $100 tips', !!wk && wk.hours === 40 && wk.serviceSales === 1000 && wk.tips === 100, wk);
   check('booked hours from the bookings', wk?.bookedHours === 30, wk?.bookedHours);
   // 40% of $1,000 = $400 for 40 hours = $10/h < $15 minimum → $200 top-up.
@@ -51,7 +54,7 @@ import { makeDb, check, failures } from './fake-db';
     await d2.doc(`${T2}/staff/sv`).set({ name: 'Sol', role: 'server', payStructure: 'hourly' }); await d2.doc(`${T2}/staffPay/sv`).set({ hourlyRate: 2.13 });
     let k = 0; for (const d of days) { await d2.doc(`${T2}/activityLogs/i${k}`).set({ staffId: 'sv', type: 'clock_in', timestamp: `${d}T13:00:00.000Z` }); await d2.doc(`${T2}/activityLogs/o${k}`).set({ staffId: 'sv', type: 'clock_out', timestamp: `${d}T21:00:00.000Z` });
       await d2.doc(`${T2}/transactions/t${k}`).set({ type: 'income', category: 'Tips', staffId: 'sv', amount: 60, date: `${d}T18:00:00.000Z` }); k++; }
-    const p2 = (await S.periodsFor(d2, 't2', 'sv', 28)).find((p) => p.from === '2026-10-05');
+    const p2 = (await S.periodsFor(d2, 't2', 'sv', 28)).find((p) => p.from === days[0]);
     check(`tip credit in ${st}: top-up ${want ? 'to the full minimum (no tip credit there)' : 'none, tips cover it'}`, Math.abs((p2?.topUp || 0) - want) < 0.01, p2?.topUp);
   }
   console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed'); process.exit(failures ? 1 : 0);

@@ -189,7 +189,7 @@ const stock = async (id: string) => (await get(`${T}/inventory/${id}`)).totalSto
   await fresh({}); actor = desk;
   const [a4, b4] = await Promise.all([pay({ payment: { method: 'cash', amountTendered: 45 } }), pay({ payment: { method: 'cash', amountTendered: 45 } })]);
   rc = await all(`${T}/receipts`);
-  check('…and two cash saves of one ticket at once: one receipt', rc.length === 1 && (await stock('p1')) === 9, { a: a4.body, b: b4.body, receipts: rc.length });
+  check('…and two cash saves of one ticket at once: one receipt', rc.length === 1 && (await stock('p1')) === 9, { a: a4.body, b: b4.body, receipts: rc.length, stock: await stock('p1') });
 
   console.log('4. Another desk, and a finished ticket');
   await fresh({ status: 'prepared', readerOpen: true, deskId: 'd1', readerPis: { pi_d1: { at: ago(0), cents: 4500, state: 'started' } }, payload: { clientId: 'c1', items: oil } });

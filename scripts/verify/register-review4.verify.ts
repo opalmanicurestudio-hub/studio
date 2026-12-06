@@ -361,8 +361,9 @@ const outcome = (id = 'pc1') => db.doc(`${T}/pendingCheckouts/${id}/outcome/fina
   paidPi('pi_leg', 2000, { metadata: { source: 'pos_embedded' }, created: nowS() - 3600 });
   r = await pay({ action: 'tender', method: 'card', amount: 20, stripePaymentIntentId: 'pi_leg' });
   check('one made before is never taken as a split share', r.status === 409 && !((await ticket()).tenders || []).length, r.body);
-  await fresh({ status: 'paid_waiting', paymentIntentId: 'pi_old3', paidVia: 'card', paidCents: 4500, paidAt: ago(3 * 1440) });
-  paidPi('pi_old3', 4500, { metadata: { source: 'pos_embedded' }, created: nowS() - 3 * 86400 });
+  // (From before payments named their ticket, October 24, 2026: weeks old, and still the ticket's own.)
+  await fresh({ status: 'paid_waiting', paymentIntentId: 'pi_old3', paidVia: 'card', paidCents: 4500, paidAt: '2026-10-20T12:00:00.000Z' });
+  paidPi('pi_old3', 4500, { metadata: { source: 'pos_embedded' }, created: Date.parse('2026-10-20T12:00:00Z') / 1000 });
   actor = boss; r = await pay({ action: 'record' }); rc = await all(`${T}/receipts`);
   check('…but one already on its ticket still records that sale, however long ago it was paid', r.status === 200 && rc[0]?.stripePaymentIntentId === 'pi_old3', r.body);
 
