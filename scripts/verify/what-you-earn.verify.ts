@@ -29,5 +29,15 @@ check('house style: no shouting labels, no heavy type, no dots between words, no
   && (ui.match(/text-destructive/g) || []).length === 1 && /Take it out/.test(ui));
 check('the old jargon is gone', !/Yield Architecture|TMHR|Alpha Metric|Manifest Entry|Studio Standard|Portfolios/.test(page));
 
+const side = readFileSync('src/components/shared/AppSidebar.tsx', 'utf8'); const search = readFileSync('src/components/shared/AppSearch.tsx', 'utf8');
+check('the menu calls it what the page does, in the same place under Money, and the search still finds it by its old name',
+  /\{ href: '\/financials', icon: Landmark, +label: 'What you need to earn', also: 'pricing foundation hourly floor' \}/.test(side) && /\$\{i\.also \|\| ''\}/.test(search)
+  && /'\/money', '\/mileage', '\/financials'/.test(readFileSync('src/lib/nav.ts', 'utf8')));
+check('the old names are gone where people read them: Settings, Services, Spaces, Family',
+  /label: 'Your hourly floor', href: '\/financials', screen: 'What you need to earn'/.test(readFileSync('src/lib/settings-map.ts', 'utf8'))
+  && /See how it’s made/.test(readFileSync('src/app/(app)/services/page.tsx', 'utf8')) && !/Recalculate Foundation|Studio Floor Rate|Efficiency Hub/.test(readFileSync('src/app/(app)/services/page.tsx', 'utf8'))
+  && !/TMHR|Financial Foundation/.test(readFileSync('src/app/(app)/booths/page.tsx', 'utf8').replace(/\/\/.*$/gm, '')) && /One list with What you need to earn/.test(readFileSync('src/components/planner/FamilySpending.tsx', 'utf8')));
+check('Bills sends business bills here and household bills to Family', /\{bills\.some\(\(b\) => b\.personal\) && <Link href="\/planner\?family=spending"[^>]*>Household bills<\/Link>\}/.test(readFileSync('src/components/money/BillsScreen.tsx', 'utf8')));
+
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
 console.log('\nAll passed');

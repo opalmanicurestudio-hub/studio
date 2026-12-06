@@ -95,7 +95,10 @@ export function BillsScreen({ bills, paid, month, onPay, now = new Date() }: {
           <h2 className="text-[24px] font-semibold leading-tight">Bills</h2>
           <p className="text-[14px]" style={{ color: MUTED }}>Every unpaid bill by when it’s due. A business bill marked paid is added to your books; your personal bills show only to you and stay out of them.</p>
         </div>
-        <Link href="/financials" className={btn} style={plain}>Add or change bills</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/financials" className={btn} style={plain}>{bills.some((b) => b.personal) ? 'Business bills' : 'Add or change bills'}</Link>
+          {bills.some((b) => b.personal) && <Link href="/planner?family=spending" className={btn} style={plain}>Household bills</Link>}
+        </div>
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-[1.4fr_1fr]">
         <div className="space-y-4">

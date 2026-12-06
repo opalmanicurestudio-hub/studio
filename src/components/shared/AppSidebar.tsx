@@ -149,7 +149,8 @@ const TEAM_ADMIN = [
 // the tabbed Money Hub at /money. Their old sidebar entries are replaced
 // by a single "Money Hub" link; the hub's internal tabs handle the rest.
 const FINANCIAL_SUITE = [
-  { href: '/financials', icon: Landmark,      label: 'Pricing foundation' },
+  // (What you need to earn: the hourly floor and the costs it comes from. Still found by its old name.)
+  { href: '/financials', icon: Landmark,      label: 'What you need to earn', also: 'pricing foundation hourly floor' },
   { href: '/money',      icon: Wallet,        label: 'Money'         },
   // Business drives, logged as they happen, with the year's log for the accountant (/mileage).
   { href: '/mileage',    icon: Car,           label: 'Mileage'       },
@@ -204,7 +205,7 @@ const NAV_ITEM: Record<string, { href: string; icon: any; label: string }> = Obj
 
 /** Every page in the menu, by area — what the header search looks through. A screen is found by its name and opens the
  *  Screens page on it (/screens?show=kiosk), where it opens here or on a tablet; `gate` is the page its tool goes by. */
-export type NavFind = { href: string; label: string; gate?: string; when?: (t: any) => boolean };
+export type NavFind = { href: string; label: string; gate?: string; when?: (t: any) => boolean; /** Other words it's found by (an old name). */ also?: string };
 const SCREEN_FINDS: NavFind[] = [{ href: '/screens', label: 'Screens' },
   ...SCREEN_AREAS.flatMap((a) => a.screens.map((s) => ({ href: `/screens?show=${s.id}`, label: s.label, gate: s.page, when: (t: any) => screenShown(t, s) })))];
 // (By the menu's sections, lib/nav: the search finds only what the business's menu shows, AppSearch navShown.)

@@ -315,7 +315,7 @@ export function HouseholdEditor({ bills, tenantId, onDone, toast }: { bills: Lif
       {rows.length > 0 && <p className="text-[14px] text-[var(--muted,#6d7075)]">{money(Math.round(monthly * 100))} a month, with each bill at its monthly amount.</p>}
       {others > 0 && <p className="text-[13px] text-[var(--muted,#6d7075)]">{others === 1 ? 'One bill comes' : `${others} bills come`} from another business you own. Change {others === 1 ? 'it' : 'them'} there.</p>}
       {bad && <p className={cn('text-[13px]', AMBER)}>{!bad.name.trim() ? 'Give each bill a name.' : `Check how much ${bad.name} is.`}</p>}
-      <p className="text-[13px] text-[var(--muted,#6d7075)]">One list with Pricing foundation: what home needs, and your hourly floor, follow it. Only you see these.</p>
+      <p className="text-[13px] text-[var(--muted,#6d7075)]">One list with What you need to earn: what home needs, and your hourly floor, follow it. Only you see these.</p>
       <MainButton disabled={!!bad} busy={busy} onClick={save}>Save household bills</MainButton>
     </div>
   );

@@ -261,18 +261,18 @@ export const SETTINGS_MAP: SettingEntry[] = [
 
   // ── What we charge ───────────────────────────────────────────────────────
   {
-    group: 'charge', label: 'Your hourly floor (TMHR)', href: '/financials', screen: 'Foundation',
+    group: 'charge', label: 'Your hourly floor', href: '/financials', screen: 'What you need to earn',
     summarise: (t) => {
       const v = Number(t?.tmhr) || 0;
       return v > 0
-        ? `An hour of your time costs ${money(v)} before anyone is paid. Service pricing and cancellation fees both measure against it.`
+        ? `Each hour you’re open needs to bring in ${money(v)}, with your own pay and the business’s costs in it. Service pricing and cancellation fees both measure against it.`
         : 'Not calculated. Nothing knows what an hour of your time is worth.';
     },
     isUnconfigured: (t) => !(Number(t?.tmhr) > 0),
     unconfiguredWarning: 'Breakeven pricing and matrix-mode cancellation fees have nothing to measure against.',
   },
   {
-    group: 'charge', label: 'Employer tax burden', href: '/financials', screen: 'Foundation',
+    group: 'charge', label: 'Payroll taxes on top of pay', href: '/financials', screen: 'What you need to earn',
     summarise: (t) => {
       const v = Number(t?.employerTaxBurdenPct) || 0;
       return v > 0

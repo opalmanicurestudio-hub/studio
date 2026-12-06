@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   PlusCircle, Clock, Sparkles, Pencil, Search, SlidersHorizontal,
-  Calculator, Check, Link as LinkIcon, BarChart, ArrowRight, BookOpen, Copy } from 'lucide-react';
+  Check, Link as LinkIcon, BarChart, ArrowRight, BookOpen, Copy } from 'lucide-react';
 import {
   Accordion, AccordionContent, AccordionItem, AccordionTrigger,
 } from '@/components/ui/accordion';
@@ -527,26 +527,13 @@ export default function ServicesPage() {
           </div>
 
           <div className="hidden lg:block lg:col-span-1 space-y-6">
-            <Card className="border-4 border-primary/20 bg-primary/5 rounded-[2.5rem] shadow-2xl shadow-primary/5 overflow-hidden relative group">
-              <div className="absolute top-0 right-0 p-6 opacity-5 group-hover:opacity-10 transition-opacity">
-                <Calculator className="w-24 h-24 text-primary" />
-              </div>
-              <CardHeader className="p-8 pb-4">
-                <CardTitle className="text-[10px] font-black uppercase tracking-[0.25em] text-primary flex items-center gap-2">
-                  <Sparkles className="w-3 h-3" />Efficiency Hub
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-8 pt-0 text-left">
-                <p className="text-[10px] font-bold text-foreground/80 uppercase tracking-widest mb-1">Studio Floor Rate</p>
-                <p className="text-5xl font-black text-primary tracking-tighter font-mono leading-none">${tmhr.toFixed(2)}</p>
-                <div className="mt-6 p-4 rounded-2xl bg-card/50 border border-primary/10 shadow-sm">
-                  <p className="text-[9px] font-black uppercase text-muted-foreground tracking-widest mb-2">Base Metric</p>
-                  <p className="text-xs font-medium text-foreground/80 leading-relaxed uppercase tracking-tight">
-                    Every session is evaluated against this hourly breakeven threshold to ensure studio growth.
-                  </p>
-                </div>
-                <Button variant="outline" asChild className="w-full mt-6 h-12 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] bg-card shadow-sm">
-                  <Link href="/financials">Recalculate Foundation</Link>
+            <Card className="overflow-hidden rounded-3xl border border-border bg-card">
+              <CardContent className="space-y-2 p-6 text-left">
+                <p className="text-[13px] font-medium text-muted-foreground">Your hourly floor</p>
+                <p className="text-[40px] font-semibold leading-none tracking-[-0.03em] tabular-nums">${tmhr.toFixed(2)}</p>
+                <p className="text-[13px] text-muted-foreground">Each service’s time is costed at this rate, with your own pay and the business’s costs in it. It moves on its own when they change.</p>
+                <Button variant="outline" asChild className="mt-2 h-11 w-full rounded-full border-border text-[14px] font-semibold">
+                  <Link href="/financials">See how it’s made</Link>
                 </Button>
               </CardContent>
             </Card>

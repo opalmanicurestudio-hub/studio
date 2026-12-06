@@ -5423,7 +5423,7 @@ export default function BoothsPage() {
                 {([['none', 'Full payment'], ['flat', 'Flat $'], ['percent', 'Percent'], ['breakeven', 'Break-even']] as const).map(([v, l]) => (
                   <button key={v} type="button" onClick={() => setForm(prev => {
                     const next = { ...prev, depositType: v };
-                    // Break-even defaults to your studio TMHR from Foundation
+                    // Break-even defaults to the hourly floor (What you need to earn)
                     if (v === 'breakeven' && !prev.depositValue) {
                       const tmhr = Number((selectedTenant as any)?.tmhr) || 0;
                       if (tmhr > 0) next.depositValue = tmhr.toFixed(2);
@@ -5457,9 +5457,9 @@ export default function BoothsPage() {
                 <div className="rounded-xl border-2 border-border p-3 space-y-1.5">
                   <p className="text-[10px] font-bold text-muted-foreground">The deposit covers your cost to hold this space — your break-even for the booked time, so a cancellation never leaves you out of pocket.</p>
                   {tmhr > 0 ? (
-                    <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">✓ Pulled from your Foundation · TMHR ${tmhr.toFixed(2)}/hr</p>
+                    <p className="text-[12px] font-medium text-emerald-700">From your hourly floor, ${tmhr.toFixed(2)} an hour</p>
                   ) : (
-                    <p className="text-[10px] font-black uppercase tracking-widest text-amber-600">Set your TMHR in Financial Foundation to auto-fill this</p>
+                    <p className="text-[12px] font-medium text-amber-700">Set your hourly floor in What you need to earn to fill this in</p>
                   )}
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-bold">$</span>
@@ -5468,11 +5468,11 @@ export default function BoothsPage() {
                   </div>
                   {differs && (
                     <button type="button" onClick={() => setForm(prev => ({ ...prev, depositValue: tmhr.toFixed(2) }))}
-                      className="text-[10px] font-black uppercase tracking-widest text-indigo-600 underline">
-                      Reset to studio TMHR (${tmhr.toFixed(2)})
+                      className="min-h-[44px] text-[13px] font-semibold text-foreground underline underline-offset-2">
+                      Use your hourly floor (${tmhr.toFixed(2)})
                     </button>
                   )}
-                  <p className="text-[9px] font-bold text-muted-foreground">Override above if this specific space costs more or less to hold than your studio average.</p>
+                  <p className="text-[12px] text-muted-foreground">Change it above if this space costs more or less to hold than your hourly floor.</p>
                 </div>
                 );
               })()}
