@@ -1,8 +1,10 @@
 'use client';
 // src/components/consents/FormBuilder.tsx — A FORM, BUILT IN PLAIN PIECES (board FormsBuilder, 16E). Settings › Forms
 // and documents › a form. About it: its name, what kind it is (health questions are private and asked "anything
-// changed?" later; a consent or release; anything else), whether it's asked once until its wording changes or at every
-// visit, and whether a parent or guardian always signs. Then what it says and asks, in order: headings, wording,
+// changed?" later; a consent or release; anything else), and whether a parent or guardian always signs. When it's asked
+// (board BQ-01): at every visit, a first visit only, the first time for one of its services, once, or again every so
+// many months; when it's due; what happens if it isn't done; and the services that ask for it (lib/forms scheduleOf).
+// Then what it says and asks, in order: headings, wording,
 // questions (a short or longer answer, one choice, several choices; each needs an answer or is optional), a photo, and a
 // signature, each moved up or down or removed. Beside it, the form as clients see it, in the business's color (the same
 // form screen the booking sheet and the visit link use). Saving gives changed wording a new version, so clients who
@@ -10,7 +12,7 @@
 // Deleting asks first and takes the form off the services that ask for it; what clients signed stays on their records.
 import * as React from 'react';
 import Link from 'next/link';
-import { collection, doc, setDoc, updateDoc, writeBatch, type Firestore } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, collection, doc, writeBatch, type Firestore } from 'firebase/firestore';
 import { useTenant } from '@/context/TenantContext';
 import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { SettingsPage, Toggle } from '@/components/settings/settings-ui';
@@ -18,7 +20,7 @@ import { FormRunner, type Guardian } from '@/components/booking/FormRunner';
 import { FLOW_CSS } from '@/components/booking/flow-css';
 import { PUBLIC_CSS, moodStyle } from '@/components/public/kit';
 import { studioPage } from '@/lib/studio-page';
-import { formVersion, formMinutes, formRulesOf } from '@/lib/forms';
+import { formVersion, formMinutes, formRulesOf, scheduleOf, schedulePatch, formsRuleOf, FORM_MONTHS, type FormAskWhen, type FormSend, type FormIfLate } from '@/lib/forms';
 
 export type Kind = 'health' | 'consent' | 'other';
 export type Piece = { id: string; type: string; label: string; options?: string[]; required?: boolean };
@@ -33,7 +35,9 @@ const PIECE_NAME: Record<string, string> = { heading: 'Heading', paragraph: 'Wor
  *  a new piece left empty, or a new blank choice, is dropped; anything the form already had stays as it was, so a
  *  re-save of the same words keeps its version (lib/forms formVersion). A legacy plain-text form keeps its wording;
  *  a legacy "requires a signature" stays while a signature is among the pieces. */
-export type Draft = { title: string; kind: Kind; every: boolean; guardian: boolean; pieces: Piece[]; impliedSig: boolean; content?: string | null; contentMoved?: boolean };
+export type Draft = { title: string; kind: Kind; every: boolean; guardian: boolean; pieces: Piece[]; impliedSig: boolean; content?: string | null; contentMoved?: boolean;
+  /** The form's own schedule, once it has one or someone sets it (otherwise the business's rules, and `every`). */
+  schedule?: { ask: FormAskWhen; months?: number; send?: FormSend | null; ifLate?: FormIfLate | null } };
 /** A field as the form had it (an older field without an id is matched by its place, as the builder named it). */
 const originalOf = (orig: any[], id: string) => orig.find((f) => f?.id === id) || (/^field_\d+$/.test(id) && !orig[Number(id.slice(6))]?.id ? orig[Number(id.slice(6))] : undefined);
 export function formPatch(d: Draft, was?: any): Record<string, any> {
@@ -51,9 +55,11 @@ export function formPatch(d: Draft, was?: any): Record<string, any> {
     title: d.title.trim(), category: categoryFor(d.kind, was?.category), fields,
     // "Asks for a signature" stays as it was while a signature is among the pieces (so a re-save asks no one to sign
     // again); with no signature left, it's off.
-    requiresEveryAppointment: d.every, requiresGuardianSignature: d.guardian, requiresSignature: d.impliedSig || (!!was?.requiresSignature && fields.some((f: any) => f.type === 'signature')),
+    requiresEveryAppointment: d.schedule ? d.schedule.ask === 'every' : d.every, requiresGuardianSignature: d.guardian, requiresSignature: d.impliedSig || (!!was?.requiresSignature && fields.some((f: any) => f.type === 'signature')),
     // Wording turned into pieces leaves nothing behind that could come back.
     ...(d.content !== undefined && d.content !== null ? { content: d.content } : d.contentMoved ? { content: '' } : {}),
+    // Its schedule never changes its wording's version (lib/forms formVersion), so no one is asked to sign again for it.
+    ...(d.schedule ? schedulePatch(d.schedule) : {}),
   };
 }
 /** What stops a save, in words (or null). */
@@ -94,22 +100,33 @@ export function FormBuilderPage() {
   const form = found || (want.id && deleting.current ? last.current : null);
   if (keyOf.current === null) keyOf.current = want.id || 'new';
   if (want.id && !form && made.current !== want.id) return <SettingsPage title="Form"><p className="text-[15px] cf-muted">That form isn’t here anymore. <Link href="/settings/forms" className="underline underline-offset-2">Back to Forms and documents</Link></p></SettingsPage>;
-  const usedBy = ((services || []) as any[]).filter((s) => s.status !== 'archived' && form && (s.requiredFormIds || []).map(String).includes(form.id));
-  const save = async (patch: Record<string, any>): Promise<{ ok: boolean; id?: string; changed?: boolean }> => {
+  const live = ((services || []) as any[]).filter((s) => s.status !== 'archived');
+  const usedBy = live.filter((s) => form && (s.requiredFormIds || []).map(String).includes(form.id));
+  // The form and the services that ask for it, saved in one step (all of it, or none).
+  const save = async (patch: Record<string, any>, links: Links = { add: [], remove: [] }): Promise<{ ok: boolean; id?: string; changed?: boolean }> => {
     if (!firestore || !tenantId || !mayEdit) return { ok: false };
     const nowIso = new Date().toISOString();
     try {
+      const b = writeBatch(firestore as Firestore);
       // The form, or one just made here that hasn't arrived back yet (never a second copy).
       const target = form || (made.current ? { id: made.current } : null);
+      let id: string; let changed = false;
       if (target) {
-        const version = formVersion({ ...target, ...patch }); const changed = !!form && version !== (form.version || formVersion(form));
-        await updateDoc(doc(firestore as Firestore, `tenants/${tenantId}/consentForms/${target.id}`), { ...patch, version, ...(changed || !form ? { versionedAt: nowIso } : {}) });
-        return { ok: true, id: target.id, changed };
+        const version = formVersion({ ...target, ...patch }); changed = !!form && version !== (form.version || formVersion(form));
+        b.update(doc(firestore as Firestore, `tenants/${tenantId}/consentForms/${target.id}`), { ...patch, version, ...(changed || !form ? { versionedAt: nowIso } : {}) });
+        id = target.id;
+      } else {
+        id = `form_${Math.random().toString(36).slice(2, 12)}`;
+        b.set(doc(firestore as Firestore, `tenants/${tenantId}/consentForms/${id}`), { ...patch, id, isPasswordProtected: false, notifyOnEdit: false, version: formVersion(patch), versionedAt: nowIso, createdAt: nowIso });
       }
-      const id = `form_${Math.random().toString(36).slice(2, 12)}`;
-      await setDoc(doc(firestore as Firestore, `tenants/${tenantId}/consentForms/${id}`), { ...patch, id, isPasswordProtected: false, notifyOnEdit: false, version: formVersion(patch), versionedAt: nowIso, createdAt: nowIso });
-      made.current = id; window.history.replaceState(null, '', `/settings/forms/form?id=${id}`); setWant({ id, fresh: false });
-      return { ok: true, id, changed: false };
+      // Added or taken off in place, so someone changing the same service's forms at the same time keeps their change.
+      for (const s of live) {
+        if (links.add.includes(s.id)) b.update(doc(firestore as Firestore, `tenants/${tenantId}/services/${s.id}`), { requiredFormIds: arrayUnion(id) });
+        if (links.remove.includes(s.id)) b.update(doc(firestore as Firestore, `tenants/${tenantId}/services/${s.id}`), { requiredFormIds: arrayRemove(id) });
+      }
+      await b.commit();
+      if (!target) { made.current = id; window.history.replaceState(null, '', `/settings/forms/form?id=${id}`); setWant({ id, fresh: false }); }
+      return { ok: true, id, changed };
     } catch { return { ok: false }; }
   };
   // Deleted in one step with taking it off every service that asks for it (all of it happens, or none).
@@ -124,7 +141,55 @@ export function FormBuilderPage() {
       window.location.assign('/settings/forms'); return true;
     } catch { deleting.current = false; return false; }
   };
-  return <FormEditor key={keyOf.current} form={form} usedBy={usedBy} tenant={selectedTenant} tenantId={tenantId} canEdit={mayEdit} onSave={save} onDelete={remove} />;
+  return <FormEditor key={keyOf.current} form={form} usedBy={usedBy} services={live} tenant={selectedTenant} tenantId={tenantId} canEdit={mayEdit} onSave={save} onDelete={remove} />;
+}
+/** Services to start or stop asking for the form, saved with it. */
+export type Links = { add: string[]; remove: string[] };
+
+// ── When it's asked (board BQ-01) ─────────────────────────────────────────────────────────────────────────────────────
+export const ASK_CHOICES: { value: FormAskWhen; title: string; sub: string }[] = [
+  { value: 'every', title: 'Every visit', sub: 'Asked at each booking, even when it’s on file.' },
+  { value: 'first_visit', title: 'First visit only', sub: 'Only a client’s first visit with you. Anyone who’s been before is never asked.' },
+  { value: 'first_service', title: 'First time they book one of these services', sub: 'Asked the first time a client books a service below, then kept.' },
+  { value: 'once', title: 'Once, then keep it on file', sub: 'Asked again only if you change the wording. Clients see when it’s been on file since.' },
+  { value: 'months', title: 'Again every so many months', sub: 'Kept on file, and asked again after the time you choose.' },
+];
+export const SEND_CHOICES: [FormSend | null, string][] = [[null, 'As each service says'], ['booking', 'With the booking'], [48, '2 days before'], [24, 'The day before'], ['checkin', 'At check-in']];
+export const LATE_CHOICES: [FormIfLate | null, string][] = [[null, 'As each service says'], ['checkin', 'Ask at check-in'], ['ask', 'Ask the team'], ['release', 'Let the time go']];
+/** What "when it's due" means, in a line. */
+export function sendNote(send: FormSend | null, ask: FormAskWhen): string {
+  if (send === 'booking' && ask === 'first_visit') return 'A first-visit form is asked on the visit link a day before, once the booking knows it’s their first visit.';
+  return send === 'booking' ? 'Signed before they confirm a booking online. A booking the team makes asks for it on the visit link.'
+    : send === 'checkin' ? 'Asked when they arrive, at the kiosk, the desk or on their visit link. No reminder, and the time is never released for it.'
+    : send === 48 || send === 24 ? `On their visit link, due ${send === 48 ? 'two days' : 'a day'} before the visit.`
+    : 'Each service that asks for it decides, in Forms and documents.';
+}
+
+/** Marks every client with a finished visit as having been before (api/forms/first-visit). Quietly tried again on the
+ *  next save if it doesn't finish. */
+async function markBeenBefore(tenantId: string) {
+  try {
+    const { getAuth } = await import('firebase/auth');
+    const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
+    await fetch('/api/forms/first-visit', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId }) });
+  } catch { /* tried again on the next save */ }
+}
+
+/** One choice from a few, as a row of pills (arrow keys move between them). */
+function Choices<T extends string | number | null>({ label, value, options, onChange, disabled }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const at = Math.max(0, options.findIndex(([v]) => v === value));
+  const key = (e: React.KeyboardEvent) => {
+    const d = /^Arrow(Right|Down)$/.test(e.key) ? 1 : /^Arrow(Left|Up)$/.test(e.key) ? -1 : 0; if (!d) return;
+    e.preventDefault(); const n = (at + d + options.length) % options.length; onChange(options[n][0]);
+    (ref.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[n])?.focus();
+  };
+  return (
+    <div ref={ref} role="radiogroup" aria-label={label} className="flex flex-wrap gap-2" onKeyDown={key}>
+      {options.map(([v, l], i) => (
+        <button key={String(v)} type="button" role="radio" aria-checked={value === v} tabIndex={i === at ? 0 : -1} disabled={disabled} onClick={() => onChange(v)}
+          className="min-h-11 rounded-full px-4 text-[14.5px] font-semibold disabled:opacity-60" style={value === v ? { background: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>))}
+    </div>);
 }
 
 const Label = ({ children }: { children: React.ReactNode }) => <p className="px-4 pb-2 text-[13px] font-semibold cf-muted">{children}</p>;
@@ -134,15 +199,31 @@ const field = 'w-full rounded-[10px] border px-3 text-[15px] outline-none focus:
 const fieldStyle: React.CSSProperties = { background: 'var(--card)', borderColor: 'var(--line)', color: 'var(--ink)' };
 
 /** The editor and the preview, for one form (or a new one). */
-export function FormEditor({ form, usedBy, tenant, tenantId, canEdit, onSave, onDelete }: {
-  form: any | null; usedBy: any[]; tenant: any; tenantId: string; canEdit: boolean;
-  onSave: (patch: Record<string, any>) => Promise<{ ok: boolean; id?: string; changed?: boolean }>; onDelete: () => Promise<boolean>;
+export function FormEditor({ form, usedBy, services = [], tenant, tenantId, canEdit, onSave, onDelete }: {
+  form: any | null; usedBy: any[]; services?: any[]; tenant: any; tenantId: string; canEdit: boolean;
+  onSave: (patch: Record<string, any>, links?: Links) => Promise<{ ok: boolean; id?: string; changed?: boolean }>; onDelete: () => Promise<boolean>;
 }) {
   // Every piece has its own id (an older field without one gets one by its place, so each edits on its own).
   const startFields: Piece[] = Array.isArray(form?.fields) ? form.fields.filter(Boolean).map((f: any, i: number) => ({ ...f, id: f.id || `field_${i}` })) : [];
   const [title, setTitle] = React.useState<string>(form?.title || '');
   const [kind, setKind] = React.useState<Kind>(form ? kindOf(form.category) : 'consent');
-  const [every, setEvery] = React.useState<boolean>(!!form?.requiresEveryAppointment);
+  // Its schedule: its own, or the business's rules until someone sets one here (then it's the form's own).
+  const fRules = formRulesOf(tenant);
+  const sched0 = scheduleOf(form || {}, fRules);
+  const [askWhen, setAskWhen] = React.useState<FormAskWhen>(sched0.ask);
+  const [months, setMonths] = React.useState<number>(sched0.months);
+  const [send, setSend] = React.useState<FormSend | null>(sched0.send);
+  const [ifLate, setIfLate] = React.useState<FormIfLate | null>(sched0.ifLate);
+  const [schedOwn, setSchedOwn] = React.useState<boolean>(sched0.own);
+  // What it does now: its own, or (until it has one) the business's rules, where health questions may be asked at every
+  // visit. Setting any part starts from that, so changing only when it's due never changes how often it's asked.
+  const healthEvery = kind === 'health' && fRules.health === 'every';
+  const shownAsk: FormAskWhen = schedOwn ? askWhen : healthEvery ? 'every' : sched0.ask;
+  const sched = <T,>(f: (v: T) => void) => (v: T) => { if (!schedOwn) setAskWhen(shownAsk); f(v); setSchedOwn(true); setSaid(null); };
+  // Services turned on or off here (saved with the form), on top of the ones that ask for it now.
+  const [linkEdits, setLinkEdits] = React.useState<Record<string, boolean>>({});
+  const linked = (id: string) => (id in linkEdits ? linkEdits[id] : usedBy.some((s) => s.id === id));
+  const every = schedOwn ? askWhen === 'every' : sched0.ask === 'every';
   const [guardian, setGuardian] = React.useState<boolean>(!!form?.requiresGuardianSignature);
   // An older form that asks for a signature without one among its pieces: shown as a signature piece of its own.
   const [impliedSig, setImpliedSig] = React.useState<boolean>(!!form?.requiresSignature && !startFields.some((f) => f.type === 'signature'));
@@ -158,7 +239,10 @@ export function FormEditor({ form, usedBy, tenant, tenantId, canEdit, onSave, on
   // On a phone the preview opens over the page: focus goes into it, and back to Preview when it closes.
   const opened = React.useRef(false);
   React.useEffect(() => { if (preview) { opened.current = true; sheet.current?.focus(); } else if (opened.current) { opened.current = false; previewBtn.current?.focus(); } }, [preview]);
-  const draft: Draft = { title, kind, every, guardian, pieces, impliedSig, content, contentMoved };
+  const draft: Draft = { title, kind, every, guardian, pieces, impliedSig, content, contentMoved, ...(schedOwn ? { schedule: { ask: askWhen, months, send, ifLate } } : {}) };
+  const links: Links = { add: Object.keys(linkEdits).filter((id) => linkEdits[id] && !usedBy.some((s) => s.id === id)), remove: Object.keys(linkEdits).filter((id) => !linkEdits[id] && usedBy.some((s) => s.id === id)) };
+  // What a service says about its forms, when the form leaves it to them (for "As each service says").
+  const svcRules = services.filter((x) => linked(x.id)).map((x) => formsRuleOf(x));
   const patch = formPatch(draft, form);
   const set = (id: string, p: Partial<Piece>) => { setPieces(pieces.map((x) => (x.id === id ? { ...x, ...p } : x))); setSaid(null); };
   const move = (i: number, by: number) => { const j = i + by; if (j < 0 || j >= pieces.length) return; const n = [...pieces]; [n[i], n[j]] = [n[j], n[i]]; setPieces(n); setSaid(null); };
@@ -179,8 +263,12 @@ export function FormEditor({ form, usedBy, tenant, tenantId, canEdit, onSave, on
     if (cleared) { setSaid({ text: `A ${isQuestion(cleared.type) ? 'question' : (PIECE_NAME[cleared.type] || 'piece').toLowerCase()} has no wording now. Add it back, or remove that ${isQuestion(cleared.type) ? 'question' : 'piece'}.` }); return; }
     const out = pending ? formPatch({ ...draft, pieces: ps }, form) : patch; const why = formProblem(out);
     if (why) { setSaid({ text: why }); return; }
-    setBusy(true); const r = await onSave(out); setBusy(false);
-    setSaid(r.ok ? { ok: true, text: r.changed ? `Saved. Clients who signed “${out.title}” before sign the new wording at their next booking.` : form ? 'Saved.' : `Saved. Add “${out.title}” to a service in Forms and documents to ask for it.` } : { text: 'That didn’t save. Check your connection and try again.' });
+    setBusy(true); const r = await onSave(out, links); setBusy(false);
+    if (r.ok) setLinkEdits({});
+    // "First visit only": everyone who's been before is marked once (when a form first asks this way, or until a pass
+    // has finished), so no screen asks a regular for it.
+    if (r.ok && out.schedule?.ask === 'first_visit' && (form?.schedule?.ask !== 'first_visit' || !tenant?.beenBeforeMarkedAt)) void markBeenBefore(tenantId);
+    setSaid(r.ok ? { ok: true, text: r.changed ? `Saved. Clients who signed “${out.title}” before sign the new wording at their next booking.` : form || links.add.length ? 'Saved.' : `Saved. Choose a service above to ask for “${out.title}”.` } : { text: 'That didn’t save. Check your connection and try again.' });
   };
   const previewForm = { id: form?.id || 'preview', ...patch };
   const look = studioPage(tenant || {});
@@ -216,17 +304,53 @@ export function FormEditor({ form, usedBy, tenant, tenantId, canEdit, onSave, on
                       style={kind === v ? { background: 'var(--card)', color: 'var(--ink)', boxShadow: '0 1px 3px rgba(0,0,0,.08)' } : { color: 'var(--muted)' }}>{l}</button>))}
                 </div>
               </div>
-              <label className="flex min-h-14 items-center gap-3 px-4 py-2.5" style={{ borderBottom: '1px solid var(--line)' }}>
-                <span className="flex-1 text-[17px]">Asked</span>
-                <select aria-label="Asked" disabled={!canEdit} value={every ? 'every' : 'once'} onChange={(e) => setEvery(e.target.value === 'every')} className={`${field} h-11 w-auto max-w-[60%]`} style={fieldStyle}>
-                  <option value="once">Once, until its wording changes</option><option value="every">At every visit</option></select>
-              </label>
               <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
                 <div className="min-w-0 flex-1"><p className="text-[17px]">A parent or guardian always signs</p><p className="mt-0.5 text-[13px] cf-muted">{formRulesOf(tenant).guardian ? 'Off: they’re asked only when someone signs for a person under 18' : 'Off: no one is asked about a guardian'}</p></div>
                 <Toggle label="A parent or guardian always signs" disabled={!canEdit} checked={guardian} onChange={setGuardian} />
               </div>
             </div>
             <Foot>{kind === 'health' ? 'Health answers are seen only by people allowed to see health notes, and at later bookings clients are asked “anything changed?”' : 'A signed copy stays on the client’s record, with when and where they signed.'}</Foot>
+          </section>
+
+          <section aria-label="When it’s asked">
+            <Label>When it’s asked</Label>
+            <div role="radiogroup" aria-label="When to ask for it" className="overflow-hidden rounded-2xl" style={{ background: 'var(--soft)' }}
+              onKeyDown={(e) => { const d = /^Arrow(Right|Down)$/.test(e.key) ? 1 : /^Arrow(Left|Up)$/.test(e.key) ? -1 : 0; if (!d || !canEdit) return; e.preventDefault();
+                const i = ASK_CHOICES.findIndex((c) => c.value === shownAsk); const nx = ASK_CHOICES[(i + d + ASK_CHOICES.length) % ASK_CHOICES.length].value; sched(setAskWhen)(nx);
+                ((e.currentTarget.querySelector(`[data-ask="${nx}"]`)) as HTMLElement | null)?.focus(); }}>
+              {ASK_CHOICES.map((c, i) => (
+                <button key={c.value} type="button" role="radio" aria-checked={shownAsk === c.value} tabIndex={shownAsk === c.value ? 0 : -1} disabled={!canEdit} data-ask={c.value} onClick={() => sched(setAskWhen)(c.value)}
+                  className="flex min-h-14 w-full items-start gap-3 px-4 py-3 text-left disabled:opacity-100" style={i ? { borderTop: '1px solid var(--line)' } : undefined}>
+                  <span aria-hidden className="mt-0.5 grid h-[22px] w-[22px] flex-none place-items-center rounded-full" style={{ boxShadow: `inset 0 0 0 2px ${shownAsk === c.value ? 'var(--ink)' : '#c9cacd'}` }}>{shownAsk === c.value && <span className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--ink)' }} />}</span>
+                  <span className="min-w-0 flex-1"><span className="block text-[16px] font-semibold">{c.title}{c.value === 'once' && <span className="ml-2 align-middle text-[12.5px] font-semibold" style={{ color: 'var(--ok)' }}>Recommended</span>}</span>
+                    <span className="mt-0.5 block text-[13px] leading-snug cf-muted">{c.sub}</span></span>
+                </button>))}
+            </div>
+            {shownAsk === 'months' && <div className="mt-3 px-1"><Choices label="Asked again after" value={months} disabled={!canEdit} options={FORM_MONTHS.map((m) => [m as number, `${m} months`] as [number, string])} onChange={sched(setMonths)} /></div>}
+            {!schedOwn && <Foot>{healthEvery ? 'Until you choose here, it’s asked at every visit, as your business asks health questions.' : 'Until you choose here, it follows your business’s rule for how long a signed form lasts.'}</Foot>}
+          </section>
+
+          <section aria-label="When it’s due">
+            <Label>When it’s due</Label>
+            <Choices label="When it’s due" value={send} disabled={!canEdit} options={SEND_CHOICES} onChange={sched(setSend)} />
+            <Foot>{sendNote(send, shownAsk)}{send === null && svcRules.length ? ` Now: ${[...new Set(svcRules.map((r) => (r.due === 'booking' ? 'with the booking' : r.due === 48 ? '2 days before' : 'the day before')))].join(' or ')}.` : ''}</Foot>
+            {send !== 'checkin' && <div className="mt-5">
+              <Label>If it isn’t done in time</Label>
+              <Choices label="If it isn’t done in time" value={ifLate} disabled={!canEdit} options={LATE_CHOICES} onChange={sched(setIfLate)} />
+              <Foot>{ifLate === 'release' ? 'The time is let go with no charge, and they’re told why with a way to book again. Never within 2 hours of the visit.' : ifLate === 'ask' ? 'You, the managers and their provider are asked once what to do. Nothing changes until someone decides.' : ifLate === 'checkin' ? 'It’s asked when they arrive.' : 'Each service that asks for it decides.'} One reminder the evening before it’s due, only if it’s still not done, and never more than one.</Foot>
+            </div>}
+          </section>
+
+          <section aria-label="Services that ask for it">
+            <Label>Services that ask for it</Label>
+            {services.length ? <ul className="overflow-hidden rounded-2xl" style={{ background: 'var(--soft)' }}>
+              {services.map((x, i) => (
+                <li key={x.id} className="flex min-h-14 items-center gap-3 px-4 py-2" style={i ? { borderTop: '1px solid var(--line)' } : undefined}>
+                  <span className="min-w-0 flex-1 truncate text-[16px]">{x.name || 'A service'}</span>
+                  <Toggle label={`${x.name || 'A service'} asks for this form`} disabled={!canEdit} checked={linked(x.id)} onChange={(v) => { setLinkEdits((p) => ({ ...p, [x.id]: v })); setSaid(null); }} />
+                </li>))}
+            </ul> : <p className="px-4 text-[14px] cf-muted">No services yet. Add one in Services, then choose it here.</p>}
+            <Foot>The same as choosing forms on a service in Forms and documents. Saved with the form.</Foot>
           </section>
 
           <section aria-label="What it says and asks">

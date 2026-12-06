@@ -34,7 +34,7 @@ import { type Appointment, type Client, type Service, type Tenant, type Staff, t
 import { useFirebase, useCollection, useMemoFirebase, useDoc } from '@/firebase';
 import { collection, query, where, doc } from 'firebase/firestore';
 import { studioPage } from '@/lib/studio-page';
-import { FormsLeftCard, FormsLeftView, thingsLeft, type VisitFormsView } from '@/components/visit/VisitForms';
+import { FormsLeftCard, FormsLeftView, VisitNextCard, thingsLeft, type VisitFormsView } from '@/components/visit/VisitForms';
 import { PhotosAskCard, PhotosSentCard } from '@/components/visit/PhotosAskCard';
 import { PhotosReplyCard } from '@/components/visit/PhotosReplyCard';
 import { formRulesOf, requestAsksMore } from '@/lib/forms';
@@ -510,6 +510,8 @@ export default function CheckInPage() {
         guardianAsk: formRulesOf(tenant).guardian, businessName: tenant?.name || '', onChanged: () => setFormsNonce((n) => n + 1) } : null;
     if (showForms && formsProps && !isCompletionPending) return withFooter(<FormsLeftView {...formsProps} onBack={() => setShowForms(false)} />);
     const formsCard = formsProps && !isCompletionPending && thingsLeft(visitForms) > 0 ? <FormsLeftCard visit={visitForms!} onOpen={() => setShowForms(true)} /> : null;
+    // Before they arrive: the service's "Before you come" and what happens next.
+    const nextCard = tenantId && visitForms && appointmentData?.checkInStatus !== 'arrived' ? <VisitNextCard visit={visitForms} brand={brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null)} service={(appointmentData as any)?.serviceName || null} /> : null;
     // The team asked for a different inspiration photo: added right here, with the photo tool from booking.
     const photosAsk = (appointmentData as any)?.photosAsk || null;
     const photosCard = photosAsk && tenantId && !isCompletionPending ? <PhotosAskCard ask={photosAsk} niche={chosenNiche(tenant)} token={token} tenantId={tenantId} accent={brandOf(tenant).accent} onSent={(t) => { setPhotosSent(t); setViewNonce((n) => n + 1); }} /> : null;
@@ -562,7 +564,7 @@ export default function CheckInPage() {
     const isArrivedOrServicing = appointmentData?.checkInStatus === 'arrived' || appointmentData?.status === 'servicing';
 
     // Arrived with a form still not done: it's asked first, on their own phone, so the visit isn't held up at the desk.
-    if (appointmentData?.checkInStatus === 'arrived' && appointmentData?.status !== 'servicing' && formsProps && visitForms && visitForms.left > 0 && !formsLater) {
+    if (appointmentData?.checkInStatus === 'arrived' && appointmentData?.status !== 'servicing' && formsProps && visitForms && visitForms.left + (visitForms.atCheckinLeft || 0) > 0 && !formsLater) {
         const who = String((assignedStaff as any)?.name || '').trim().split(/\s+/)[0] || null;
         return withFooter(<FormsLeftView {...formsProps} arriving first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null} provider={who} onBack={() => setFormsLater(true)} />);
     }
@@ -657,7 +659,7 @@ export default function CheckInPage() {
                 onReschedule={() => setShowRescheduleFlow(true)}
                 onCancel={() => setShowCancelFlow(true)}
                 onMessage={() => setShowMessages(true)}
-                notice={<>{confirmCard}{formsCard}{photosCard}{photosThanks}{replyCard}</>}
+                notice={<>{confirmCard}{formsCard}{photosCard}{photosThanks}{replyCard}{nextCard}</>}
                 stillToDo={!!formsCard || !!photosCard}
                 notify={notifySlot}
                 sooner={tenantId && safeDate(appointmentData!.startTime).getTime() - Date.now() > 24 * 3600e3 ? { tenantId, token, on: !!(appointmentData as any)?.soonerOn } : null}
@@ -699,7 +701,7 @@ export default function CheckInPage() {
             onCancel={() => setShowCancelFlow(true)}
             onMessage={() => setShowMessages(true)}
             openLate={openLate}
-            notice={<>{confirmCard}{formsCard}{photosCard}{photosThanks}{replyCard}</>}
+            notice={<>{confirmCard}{formsCard}{photosCard}{photosThanks}{replyCard}{nextCard}</>}
             portalHref={tenantId && clientId ? `/portal/${encodeURIComponent(tenantId)}/${encodeURIComponent(clientId)}` : null}
             onNotifications={tenant?.notificationDefaults?.allowClientOverride !== false ? () => setShowNotificationSettings(true) : undefined}
             trip={tenantId && token && appointmentData?.id ? { tenantId, token, appointmentId: appointmentData.id } : null}

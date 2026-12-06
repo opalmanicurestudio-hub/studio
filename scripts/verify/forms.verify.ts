@@ -13,6 +13,8 @@ const src = (p: string) => fs.readFileSync(p, 'utf8');
 const M: any = Module as any; const load = M._load;
 M._load = function (request: string, ...rest: any[]) {
   if (request === '@/lib/audit' || request === './audit') return { logAuditAdmin: async () => undefined };
+  if (request === '@/lib/firebase-admin') return { getAdminDb: () => (globalThis as any).__fvDb };
+  if (request === '@/lib/staff-auth') return { verifyStaffActor: async () => (globalThis as any).__fvAuth };
   return load.call(this, request, ...rest);
 };
 
@@ -120,7 +122,7 @@ M._load = function (request: string, ...rest: any[]) {
   ok(/ids: ids\.filter\(\(id\) => defs\.some/.test(act) && /catch \{ return \[\] as string\[\]; \}/.test(act) && /ids: ids\.filter\(\(id\) => forms\.some/.test(src('src/app/api/visit-completion/route.ts')) && /const live = ids\.filter\(\(id\) => !!fc\.get\(id\)\);/.test(src('src/app/api/cron/check-automations/route.ts')), 'a deleted form is never required, reminded or held over; a slow moment never refuses a client who signed');
   ok(/asideForms\.length \? \{ formsSetAside: asideForms \}/.test(book) && /label: String\(fr\.label \|\| 'A document'\)/.test(book), 'a form sent unfinished (or without the guardian it needs) is kept aside and asked for on the visit link');
   ok(/made\.clientNew && made\.forms\.length/.test(src('src/lib/connect-webhook.ts')), 'an online booking paid by deposit puts its forms on file the same way');
-  ok(/formStateOf\(form, entry, rules\) !== 'current'/.test(walk) && /sc\?\.revokedAt/.test(walk), 'arriving at the kiosk uses the one rule');
+  ok(/!formOnFileEnough\(formStateOf\(form, entry, rules, new Date\(\), \{ firstVisit \}\)\)/.test(walk) && /sc\?\.revokedAt/.test(walk), 'arriving at the kiosk uses the one rule');
   ok(['src/components/clients/ClientsList.tsx', 'src/components/clients/ClientProfileParts.tsx', 'src/components/clients/ClientSnapshot.tsx'].every((f) => /formsToSign\(/.test(src(f))) && /export function formsToSign[\s\S]{0,400}pendingFormIds\(/.test(src('src/lib/visit-requests.ts')) && /formStateOf\(consentForms\.find/.test(src('src/components/clients/ClientTabs.tsx')), 'the client list and profile use the one rule (a form on file is no longer "due")');
   const st = src('src/app/(app)/settings/page.tsx');
   const fset = fs.readFileSync('src/components/settings/FormsSettings.tsx', 'utf8');
@@ -136,7 +138,88 @@ M._load = function (request: string, ...rest: any[]) {
   ok(!/bg-destructive|uppercase|font-black/.test(toast) && /text-\[#b45309\]/.test(toast) && /h-11 w-11/.test(toast), 'error messages are amber words on white, never red; no all-caps; 44px close');
   const cons = src('src/app/(app)/consents/page.tsx');
   const fb = fs.readFileSync('src/components/consents/FormBuilder.tsx', 'utf8');
-  ok(/version: formVersion\(patch\)/.test(fb) && /const version = formVersion\(\{ \.\.\.target, \.\.\.patch \}\); const changed = /.test(fb) && /Clients who signed “\$\{out\.title\}” before sign the new wording at their next booking\./.test(fb) && !/Protocol|matrix|manifest/.test(fb), 'saving a form stamps its version and says plainly what happens to clients who signed (the form builder)');
+  ok(/version: formVersion\(patch\)/.test(fb) && /const version = formVersion\(\{ \.\.\.target, \.\.\.patch \}\); changed = /.test(fb) && /Clients who signed “\$\{out\.title\}” before sign the new wording at their next booking\./.test(fb) && !/Protocol|matrix|manifest/.test(fb), 'saving a form stamps its version and says plainly what happens to clients who signed (the form builder)');
+
+  // ── each form's own schedule (board BQ-01) ──────────────────────────────────────────────────────────────────────
+  {
+    const R12 = F.FORM_RULES_DEFAULT; const v = F.formVersion(consent); const signed = { signedAt: '2025-06-01T00:00:00Z', version: v };
+    const sch = (x: any) => ({ ...consent, schedule: x });
+    ok(F.scheduleOf(consent, R12).ask === 'months' && F.scheduleOf(consent, R12).months === 12 && !F.scheduleOf(consent, R12).own && F.scheduleOf(consent, { ...R12, lastsMonths: 0 }).ask === 'once'
+      && F.scheduleOf({ ...consent, requiresEveryAppointment: true }, R12).ask === 'every' && F.scheduleOf(sch({ ask: 'first_visit' }), R12).own, 'a form without its own schedule follows the business’s rule; one with its own keeps it');
+    ok(F.formStateOf(sch({ ask: 'once' }), signed, R12, now) === 'current' && F.formStateOf(sch({ ask: 'once' }), { ...signed, version: 'vold' }, R12, now) === 'changed', 'once: kept until the wording changes, whatever the business’s time limit');
+    ok(F.formStateOf(sch({ ask: 'months', months: 6 }), { signedAt: '2026-04-01T00:00:00Z', version: v }, R12, now) === 'expired' && F.formStateOf(sch({ ask: 'months', months: 24 }), signed, R12, now) === 'current', 'again every so many months: the form’s own months');
+    ok(F.formStateOf(sch({ ask: 'every' }), { signedAt: '2026-10-30T00:00:00Z', version: v }, R12, now) === 'every', 'every visit');
+    ok(F.formStateOf(sch({ ask: 'first_service' }), { signedAt: '2020-01-01T00:00:00Z', version: 'vold' }, R12, now) === 'current' && F.formStateOf(sch({ ask: 'first_service' }), null, R12, now) === 'none', 'first time for one of its services: asked once, then kept as it is');
+    ok(F.formStateOf(sch({ ask: 'first_visit' }), null, R12, now, { firstVisit: false }) === 'skip' && F.formStateOf(sch({ ask: 'first_visit' }), null, R12, now, { firstVisit: true }) === 'none'
+      && F.formStateOf(sch({ ask: 'first_visit' }), null, R12, now) === 'none' && F.formOnFileEnough('skip') && !F.formOnFileEnough('none'), 'first visit only: never asked of someone who’s been before (asked when that isn’t known)');
+    const fv = sch({ ask: 'first_visit' }); const cin = { ...consent, id: 'f2', schedule: { ask: 'once', send: 'checkin' } };
+    ok(F.formsStillNeeded({ apt: { firstVisit: false }, ids: ['f1'], client: {}, forms: [fv], rules: R12 }).length === 0 && F.formsStillNeeded({ apt: { firstVisit: true }, ids: ['f1'], client: {}, forms: [fv], rules: R12 }).join() === 'f1'
+      && F.formAsks({ apt: { firstVisit: false }, ids: ['f1', 'f2'], client: {}, forms: [fv, cin], rules: R12 }).map((a) => a.formId).join() === 'f2'
+      && F.formAsks({ apt: {}, ids: ['f2'], client: {}, forms: [cin], rules: R12 })[0].atCheckin === true, 'a first-visit form isn’t shown to a returning client; a check-in form is marked as one');
+    const healthOwn = { id: 'h9', title: 'Health', category: 'Intake', fields: [{ id: 'q', type: 'long-text', label: 'Anything?' }], schedule: { ask: 'once' } };
+    ok(F.formStateOf(healthOwn, { signedAt: '2026-10-01T00:00:00Z', version: F.formVersion(healthOwn) }, { ...R12, health: 'every' }, now) === 'current'
+      && F.formStateOf({ ...healthOwn, schedule: undefined }, { signedAt: '2026-10-01T00:00:00Z', version: F.formVersion(healthOwn) }, { ...R12, health: 'every' }, now) === 'every', 'a health form’s own schedule wins over “health questions at every visit”');
+    // When it's due, and if it isn't done: each form's own, or its service's.
+    const svc = { formsRule: { due: 24, release: 'off' } };
+    const r1 = F.visitFormsRule(svc, [{ id: 'a', schedule: { ask: 'once', send: 48, ifLate: 'release' } }, { id: 'b' }]);
+    const r2 = F.visitFormsRule(svc, [{ id: 'c', schedule: { ask: 'once', send: 'checkin', ifLate: 'release' } }]);
+    const r3 = F.visitFormsRule({ formsRule: { due: 'booking', release: 'ask' } }, [{ id: 'd' }, { id: 'e', schedule: { ask: 'first_visit', send: null } }]);
+    ok(r1.due === 48 && r1.dueHours === 48 && r1.release === 'auto' && r1.own && r1.atCheckin.length === 0 && r2.atCheckin.join() === 'c' && r2.release === 'off' && r2.atBooking.length === 0
+      && r3.atBooking.join() === 'd' && r3.due === 'booking' && r3.release === 'ask' && F.visitFormsRule(svc, []).due === 24, 'the earliest due wins; check-in forms never set a due time or a release; a first-visit form is never needed to book');
+    const RL = await import('../../src/lib/forms-release');
+    const appt = { status: 'confirmed', startTime: '2026-11-10T19:00:00Z', createdAt: '2026-11-01T12:00:00Z' };
+    const own = { id: 's', requiredFormIds: ['a'], formsRule: null };
+    ok(RL.releaseCall({ service: own, appt, formsLeft: ['a'], now: Date.parse('2026-11-09T20:00:00Z'), forms: [{ id: 'a', schedule: { ask: 'once', send: 24, ifLate: 'release' } }] }) === 'release'
+      && RL.releaseCall({ service: own, appt, formsLeft: ['a'], now: Date.parse('2026-11-09T20:00:00Z'), forms: [{ id: 'a', schedule: { ask: 'once', send: 'checkin', ifLate: 'release' } }] }) === null
+      && RL.releaseCall({ service: own, appt, formsLeft: ['a'], now: Date.parse('2026-11-09T20:00:00Z'), forms: [{ id: 'a', schedule: { ask: 'once', send: 24, ifLate: 'ask' } }] }) === 'ask'
+      && RL.releaseCall({ service: own, appt, formsLeft: ['a'], now: Date.parse('2026-11-09T20:00:00Z'), forms: [{ id: 'a' }] }) === null, 'a form’s own “if it isn’t done” lets the time go or asks the team; never for a check-in form; nothing for a form without one on a service without a rule');
+    // Whether this is their first visit: only a finished visit before this one counts.
+    const db: any = makeDb();
+    await db.doc('tenants/t1/appointments/p1').set({ clientId: 'c1', status: 'completed', startTime: '2026-10-01T15:00:00Z' });
+    await db.doc('tenants/t1/appointments/p2').set({ clientId: 'c2', status: 'cancelled', startTime: '2026-10-01T15:00:00Z' });
+    await db.doc('tenants/t1/appointments/now1').set({ clientId: 'c1', status: 'confirmed', startTime: '2026-11-10T15:00:00Z' });
+    await db.doc('tenants/t1/clients/c1').set({ name: 'Mai Tran' });
+    ok(await FS.isFirstVisit(db, 't1', 'c1', { id: 'now1', startTime: '2026-11-10T15:00:00Z' }) === false && await FS.isFirstVisit(db, 't1', 'c2', { startTime: '2026-11-10T15:00:00Z' }) === true
+      && await FS.isFirstVisit(db, 't1', 'c1', { startTime: '2026-09-01T15:00:00Z' }) === true && await FS.isFirstVisit(db, 't1', null, null) === true, 'a first visit: no finished visit before this one (a canceled one doesn’t count)');
+    ok(((await db.doc('tenants/t1/clients/c1').get()).data() || {}).beenBefore === true && !(await db.doc('tenants/t1/clients/c2').get()).exists
+      && F.formsStillNeeded({ apt: {}, ids: ['f1'], client: { beenBefore: true }, forms: [fv], rules: R12 }).length === 0 && F.firstVisitOf({}, { beenBefore: true }) === false && F.firstVisitOf({ firstVisit: true }) === undefined,
+      'once a client is known to have been before, it’s kept on their record, and no screen asks them for a first-visit form');
+    const RM = await import('../../src/lib/forms-remind');
+    ok(await RM.remindReachable({}, { clientEmail: 'a@b.co' }, {}) === true && await RM.remindReachable({}, { clientEmail: 'a@b.co' }, { notificationPreferences: { reminderChannel: 'none' } }) === false
+      && await RM.remindReachable({}, {}, {}) === false, 'the visit link promises a reminder only when one can reach them (not turned off, and an email or a number while texting is on)');
+    const rel = src('src/lib/forms-release.ts'); const remS = src('src/lib/forms-remind.ts');
+    ok(/where\('schedule\.ifLate', 'in', \['release', 'ask'\]\)/.test(rel) && /const ownDefs = \(await Promise\.all\(own\.map\(defOf\)\)\)\.filter\(Boolean\);/.test(rel) && /&& !a\.atCheckin\)\.map\(\(a\) => a\.formId\), state\.defs\)\.left;/.test(rel)
+      && /now\.getTime\(\) < remindAt\(first0, zone\)\.getTime\(\) \|\| now\.getTime\(\) >= toMs\(last0\)\) return;/.test(remS) && /const last0 = formsDueAt\(appt\.startTime, appt\.createdAt \|\| rec\.createdAt, 24\);/.test(remS) && remS.indexOf('first0') < remS.indexOf('const state = await visitForms'), 'the hourly sweeps read a visit’s forms in full only when its time has come, and only forms with their own release rule are looked for');
+    ok(/if \(firstVisit === false\) await db\.doc/.test(src('src/app/api/appointments/book/route.ts')) && /if \(firstVisit === false && appt\?\.id\)/.test(src('src/lib/forms-visit.ts')), 'only “not a first visit” is kept on a visit (a first visit is worked out again)');
+    // A form set to "First visit only": everyone with a finished visit is marked once, by someone who manages services.
+    {
+      const fdb: any = makeDb(); (globalThis as any).__fvDb = fdb;
+      await fdb.doc('tenants/t9/clients/r1').set({ name: 'Rosa Lee' }); await fdb.doc('tenants/t9/clients/r2').set({ name: 'Ana Ruiz' });
+      await fdb.doc('tenants/t9/appointments/a1').set({ clientId: 'r1', status: 'completed' }); await fdb.doc('tenants/t9/appointments/a2').set({ clientId: 'r2', status: 'confirmed' });
+      await fdb.doc('tenants/t9/appointments/a3').set({ clientId: 'gone', status: 'paid' });
+      const { POST } = await import('../../src/app/api/forms/first-visit/route');
+      const call = async (actor: any) => { (globalThis as any).__fvAuth = { ok: true, actor, tenant: {} }; const r: any = await POST({ json: async () => ({ tenantId: 't9' }) } as any); return { status: r.status, body: await r.json() }; };
+      const no = await call({ uid: 'x', name: 'Mia', role: 'front_desk', isManager: false, isTenantOwner: false, caps: [] });
+      const yes = await call({ uid: 'o', name: 'Rae', role: 'owner', isManager: true, isTenantOwner: true });
+      ok(no.status === 403 && yes.body.ok && yes.body.marked === 1 && ((await fdb.doc('tenants/t9/clients/r1').get()).data() || {}).beenBefore === true
+        && !((await fdb.doc('tenants/t9/clients/r2').get()).data() || {}).beenBefore && !(await fdb.doc('tenants/t9/clients/gone').get()).exists && (await call({ uid: 'o', name: 'Rae', role: 'owner', isManager: true, isTenantOwner: true })).body.marked === 0,
+        'setting a form to “First visit only” marks everyone who’s been before, once (only for someone who manages services; a record that’s gone stays gone)', { no, yes });
+      const fbS = src('src/components/consents/FormBuilder.tsx'); const autoS = src('src/app/api/cron/check-automations/route.ts');
+      ok(/if \(r\.ok && out\.schedule\?\.ask === 'first_visit' && \(form\?\.schedule\?\.ask !== 'first_visit' \|\| !tenant\?\.beenBeforeMarkedAt\)\) void markBeenBefore\(tenantId\);/.test(fbS)
+        && typeof ((await fdb.doc('tenants/t9').get()).data() || {}).beenBeforeMarkedAt === 'string' && /firstVisitCache\.set\(key, await isFirstVisit\(db, tenantId, String\(apt\.clientId\), apt\)\)/.test(autoS) && /rules: formRulesOf\(tenant\), firstVisit \}\);/.test(autoS)
+        && /\.update\(\{ beenBefore: true \}\)\.catch/.test(src('src/lib/forms-server.ts')) && /let firstVisit: boolean \| undefined = firstVisitOf\(null, formsCtx\.cDoc\);/.test(src('src/app/api/appointments/book/route.ts')), 'the old forms automation never holds or cancels a regular over a first-visit form; a known regular isn’t looked up again');
+    }
+    // Where each part is read.
+    const book = src('src/app/api/appointments/book/route.ts'); const kiosk = src('src/app/api/walkins/route.ts'); const vis = src('src/lib/forms-visit.ts'); const rem = src('src/lib/forms-remind.ts'); const sheet = src('src/components/booking/BookingSheet.tsx');
+    ok(/const toBook = visitFormsRule\(svc, formsPre\.defs\)\.atBooking;/.test(book) && /firstVisit = await isFirstVisit\(db, tenantId, r\.clientId, \{ id: r\.aptId, startTime: r\.placedStartIso \}\);/.test(book) && /\.filter\(\(id\) => !atCheckin\.has\(id\)\)/.test(book)
+      && /formOnFileEnough\(formStateOf\(defs\.get\(fid\) \|\| null, entry, rules, new Date\(nowMs\), \{ firstVisit \}\)\)/.test(kiosk) && /formOnFileEnough\(formStateOf\(form, entry, rules, new Date\(\), \{ firstVisit \}\)\)/.test(kiosk)
+      && /const toSign = asks\.filter\(\(a\) => \(a\.ask === 'sign' \|\| a\.ask === 'sign_again'\) && !a\.atCheckin\);/.test(vis) && /const rule = visitFormsRule\(main,/.test(vis) && /const due = state\.dueAt; if \(!due\) return;/.test(rem)
+      && /return s\.send !== 'checkin' && s\.ask !== 'first_visit';/.test(sheet) && /formsToBook: toBookIds\.length > 0/.test(sheet) && !/formsRuleOf/.test(sheet), 'booking, the kiosk, the visit link, the reminder and the booking sheet all read each form’s schedule');
+    const page = src('src/app/check-in/[token]/page.tsx'); const vf = src('src/components/visit/VisitForms.tsx'); const rmd = src('src/app/api/cron/reminders/route.ts');
+    ok(/visitForms\.left \+ \(visitForms\.atCheckinLeft \|\| 0\) > 0/.test(page) && /\{replyCard\}\{nextCard\}<\/>\}/.test(page) && (page.match(/\{replyCard\}\{nextCard\}/g) || []).length === 2 && /a\.atCheckin \? 'Asked when you arrive, or do it now'/.test(vf)
+      && /<p className="text-\[15px\] font-semibold">Before you come<\/p>/.test(vf) && /One reminder goes out \$\{evening\} if your \$\{n === 1 \? 'form isn’t' : 'forms aren’t'\} done\./.test(vf) && /'this evening' : day\(at\) === day\(tomorrow\) \? 'tomorrow evening'/.test(vf) && !/ · \$\{a\.minutes\} min/.test(vf)
+      && /Before you come: \$\{beforeLine\}/.test(rmd) && /Before you come: \$\{beforeTxt\}/.test(rmd) && /placeholder=\{prepNoteFor\(nicheOf\(selectedTenant\)\)\}/.test(src('src/components/services/ServiceFormSheet.tsx')), 'check-in forms are asked on arrival; the visit link and the reminder carry the service’s “Before you come” and what happens next');
+  }
 
   console.log(bad ? `${bad} failed` : 'all good'); if (bad) process.exit(1);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -4,7 +4,7 @@
 // business asked for, and when it's all due. The visit link saves one form at a time here (saveVisitForm), so the
 // list ticks off as they go, and once nothing is left the visit's request is closed and, if they were reminded, they
 // get a thank-you. A read that fails is never taken as "nothing there": the caller is told to try again. Server side only.
-import { formsAskedFor, formAsks, formRulesOf, formMinutes, isHealthForm, formsDueAt, formsRuleOf, sentFormDone, fitOnVisit, toMs, fieldsOf, signedOnVisit, requestAsksMore, onFileEntry, CLIENT_WAIVED, type FormAsk } from './forms';
+import { formsAskedFor, formAsks, formRulesOf, formMinutes, isHealthForm, formsDueAt, visitFormsRule, scheduleOf, firstVisitOf, sentFormDone, fitOnVisit, toMs, fieldsOf, signedOnVisit, requestAsksMore, onFileEntry, CLIENT_WAIVED, type FormAsk } from './forms';
 import { tenantTimeZone } from './tenant-time';
 import { answersPath } from './private-records';
 
@@ -19,6 +19,12 @@ export type VisitForms = {
   /** What the visit's own service does if its forms aren't done by then (lib/forms formsRuleOf): said to the client. */
   release: 'off' | 'auto' | 'ask';
   defs: any[];
+  /** The service's "Before you come" (Services › More options): shown on the visit link and with the reminder. */
+  before: string | null;
+  /** When the one reminder would go out, if the forms left aren't done by then (and it's still to come). */
+  remindAt: string | null;
+  /** Aftercare is sent after the visit (Settings › Aftercare, with words for this service). */
+  aftercare: boolean;
 };
 export const ENDED_VISIT = ['declined', 'expired', 'released', 'cancelled', 'canceled', 'no_show', 'completed'];
 
@@ -36,11 +42,20 @@ export async function visitForms(db: any, tenantId: string, appt: any, o: { tena
   const ids = [...new Set<string>([...formsAskedFor(appt, svcs), ...(Array.isArray(o.rec?.requiredConsentFormIds) ? o.rec.requiredConsentFormIds.map(String) : [])])].slice(0, 30);
   const defs = (await Promise.all(ids.map((id) => read(db, `${T(tenantId)}/consentForms/${id}`)))).filter(Boolean) as any[];
   const rules = formRulesOf(tenant);
+  // A form asked only at a first visit needs to know whether this is one: the visit says (set when it was booked), or
+  // it's worked out once here and kept on the visit.
+  // Only "not a first visit" is kept (it can't change); a first visit is worked out again each time, so a second booking
+  // made before the first visit happens isn't taken for a first visit for good.
+  let firstVisit = firstVisitOf(appt, client);
+  if (firstVisit === undefined && appt?.clientId && defs.some((d: any) => scheduleOf(d, rules).ask === 'first_visit')) {
+    try { const { isFirstVisit } = await import('./forms-server'); firstVisit = await isFirstVisit(db, tenantId, String(appt.clientId), appt);
+      if (firstVisit === false && appt?.id) await db.doc(`${T(tenantId)}/appointments/${appt.id}`).set({ firstVisit: false }, { merge: true }).catch(() => {}); } catch { firstVisit = undefined; }
+  }
   // Only forms that still exist (a deleted one can't be opened, so it's never asked for).
   // Dates said on the business's own clock.
   const zone = tenantTimeZone(tenant); const here = signedOnVisit(appt);
   const dayOf = (ms: number) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: zone }).format(new Date(ms));
-  const asks: VisitAsk[] = formAsks({ apt: appt, ids: ids.filter((id) => defs.some((d) => d.id === id)), client, forms: defs, rules }).map((a) => {
+  const asks: VisitAsk[] = formAsks({ apt: appt, ids: ids.filter((id) => defs.some((d) => d.id === id)), client, forms: defs, rules, firstVisit }).map((a) => {
     const def = defs.find((d) => d.id === a.formId);
     const entry = onFileEntry(client, a.formId); const at = toMs(entry?.signedAt);
     // A form the team waived reads as not needed this time: the team's reason stays with the team.
@@ -59,15 +74,32 @@ export async function visitForms(db: any, tenantId: string, appt: any, o: { tena
     const onFile = !!cfg.persistToProfile && prof.some((d) => d?.requirementId === r.id && (d.files || []).length);
     return { id: String(r.id), label: String(cfg.prompt || r.label || 'A document').slice(0, 120), done: here || onFile, onFile: onFile && !here, ...(r.required === false ? { optional: true } : {}) };
   });
-  const left = asks.filter((a) => a.ask === 'sign' || a.ask === 'sign_again').length + files.filter((f) => !f.done && !f.optional).length;
-  // Due as the visit's own service has it (a day before, unless it asks for two).
+  // A form asked at check-in doesn't hold anything up before the visit.
+  const toSign = asks.filter((a) => (a.ask === 'sign' || a.ask === 'sign_again') && !a.atCheckin);
+  const left = toSign.length + files.filter((f) => !f.done && !f.optional).length;
+  // Due as the forms left have it (each form's own timing, or the visit's own service: a day before unless it asks for two).
   const main = svcs.find((x: any) => x.id === String(appt?.serviceId || ''));
-  const rule = formsRuleOf(main);
+  const rule = visitFormsRule(main, defs.filter((d: any) => toSign.some((a) => a.formId === d.id)));
   // Said to the client only when the release would really happen (lib/forms-release): never for a booth renter's visit.
   const { releaseOutlook } = await import('./forms-release');
-  let release = releaseOutlook({ service: main, appt, formsLeft: asks.filter((a) => a.ask === 'sign' || a.ask === 'sign_again').map((a) => a.formId), pending: o.rec?.status === 'pending', rec: o.rec });
+  let release = releaseOutlook({ service: main, appt, formsLeft: toSign.map((a) => a.formId), pending: o.rec?.status === 'pending', rec: o.rec, forms: defs });
   if (release !== 'off') { const { renterVisit } = await import('./prep-ctx'); if ((await renterVisit(db, tenantId, appt)).renter) release = 'off'; }
-  return { asks, files, left, dueAt: formsDueAt(appt?.startTime, appt?.createdAt, rule.dueHours), release, defs };
+  const dueAt = formsDueAt(appt?.startTime, appt?.createdAt, rule.dueHours);
+  // What happens next, said only when it really will: the one reminder (on, not sent yet, still to come, and they booked
+  // before it), and aftercare after the visit.
+  let remindAtIso: string | null = null;
+  if (toSign.length && dueAt && !appt?.formsReminderSentAt && !o.rec?.formsReminderSentAt && o.rec?.status === 'pending') {
+    try { const { automationOn } = await import('./automation-switches');
+      if (automationOn(tenant, 'forms-reminder') && tenant?.clientNotify?.enabled !== false) {
+        const { remindAt, remindReachable } = await import('./forms-remind'); const at = remindAt(dueAt, zone);
+        if (at.getTime() > Date.now() && toMs(appt?.createdAt || o.rec?.createdAt) <= at.getTime() && await remindReachable(tenant, appt, client)) remindAtIso = at.toISOString();
+      } } catch { remindAtIso = null; }
+  }
+  let aftercare = false;
+  try { const { aftercareSettingsOf } = await import('./aftercare'); const { settingsOf, aftercareFor } = await import('./making-it-right');
+    aftercare = aftercareSettingsOf(tenant).on && !!tenant?.makingItRight && !!aftercareFor(settingsOf(tenant), appt?.serviceId ? String(appt.serviceId) : null); } catch { aftercare = false; }
+  const before = String(main?.confirmationMessage || '').trim().slice(0, 400) || null;
+  return { asks, files, left, dueAt, release, defs, before, remindAt: remindAtIso, aftercare };
 }
 
 /** Answers keep only the form's own question ids as keys (never empty, never "__…__", which the database keeps for itself). */

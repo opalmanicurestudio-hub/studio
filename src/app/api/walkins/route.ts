@@ -699,12 +699,17 @@ async function readRequirements(db: any, tenantId: string, service: any, clientI
   // One rule for "still on file" (lib/forms): the wording they signed is the wording now, and it's within the
   // business's time limit. The map on the client record first; the signedConsents copy for anything the map doesn't
   // have (the kiosk used to write only there).
-  const { formStateOf, onFileEntry, formRulesOf } = await import('@/lib/forms');
+  const { formStateOf, onFileEntry, formRulesOf, formOnFileEnough, scheduleOf } = await import('@/lib/forms');
   const tenantDoc: any = ((await db.doc(`tenants/${tenantId}`).get().catch(() => null))?.data?.()) || {};
   const rules = formRulesOf(tenantDoc);
   const defSnaps = await Promise.all(requiredIds.map(fid => db.doc(`tenants/${tenantId}/consentForms/${fid}`).get().catch(() => null)));
   const defs = new Map<string, any>(requiredIds.map((fid, i) => [fid, defSnaps[i]?.exists ? { id: fid, ...((defSnaps[i].data() as any) || {}) } : null]));
   const satisfied = new Set<string>();
+  // A form asked only at a first visit: a guest who's been before isn't asked (a new guest, with no record, always is).
+  let firstVisit: boolean | undefined = clientData?.beenBefore === true ? false : undefined;
+  if (firstVisit === undefined && clientId && [...defs.values()].some((d) => d && scheduleOf(d, rules).ask === 'first_visit')) {
+    try { const { isFirstVisit } = await import('@/lib/forms-server'); firstVisit = await isFirstVisit(db, tenantId, clientId, null); } catch { firstVisit = undefined; }
+  }
   if (clientId) {
     for (const fid of requiredIds) {
       let entry = onFileEntry(clientData, fid);
@@ -713,7 +718,7 @@ async function readRequirements(db: any, tenantId: string, service: any, clientI
           if (d?.signedAt && !d.revokedAt) entry = { signedAt: typeof d.signedAt === 'string' ? d.signedAt : new Date(toMs(d.signedAt)).toISOString(), version: d.version || null, guardian: !!d.guardianName };
         } catch { /* unreadable history means we ask again: asking twice is a small annoyance, skipping a waiver is not */ }
       }
-      if (formStateOf(defs.get(fid) || null, entry, rules, new Date(nowMs)) === 'current') satisfied.add(fid);
+      if (formOnFileEnough(formStateOf(defs.get(fid) || null, entry, rules, new Date(nowMs), { firstVisit }))) satisfied.add(fid);
     }
   }
 
@@ -1407,18 +1412,24 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
     // a copy someone took back, revokedAt, never counts).
     const ids = [a.serviceId, ...(Array.isArray(a.addOnIds) ? a.addOnIds : [])].filter(Boolean);
     const svcs = (await Promise.all(ids.map((sid: string) => db.doc(`tenants/${tenantId}/services/${sid}`).get().catch(() => null)))).map((d: any) => (d?.exists ? d.data() : null)).filter(Boolean);
-    const { formsAskedFor, formStateOf, onFileEntry, formRulesOf, signedOnVisit, waivedOnVisit } = await import('@/lib/forms');
+    const { formsAskedFor, formStateOf, onFileEntry, formRulesOf, signedOnVisit, waivedOnVisit, formOnFileEnough, firstVisitOf, scheduleOf } = await import('@/lib/forms');
     const asked = formsAskedFor(a, svcs);
     const tn: any = ((await db.doc(`tenants/${tenantId}`).get()).data() as any) || {}; const rules = formRulesOf(tn);
     const here = signedOnVisit(a); const waived = waivedOnVisit(a);   // a form the team waived for this visit isn't asked for
+    const defsHere = new Map<string, any>(await Promise.all(asked.map(async (fid: string) => { const d = await db.doc(`tenants/${tenantId}/consentForms/${fid}`).get().catch(() => null); return [fid, d?.exists ? { id: fid, ...(d.data() || {}) } : null] as [string, any]; })));
+    // A first-visit form: whether this is their first visit, as the visit says, or worked out now (a regular is never asked).
+    let firstVisit = firstVisitOf(a, c);
+    if (firstVisit === undefined && cid && [...defsHere.values()].some((d) => d && scheduleOf(d, rules).ask === 'first_visit')) {
+      try { const { isFirstVisit } = await import('@/lib/forms-server'); firstVisit = await isFirstVisit(db, tenantId, cid, { id: a.id, startTime: a.startTime }); } catch { firstVisit = undefined; }
+    }
     let due = 0;
     for (const fid of asked) {
       if (here.has(fid) || waived.has(fid)) continue;
-      const def = await db.doc(`tenants/${tenantId}/consentForms/${fid}`).get().catch(() => null); const form = def?.exists ? { id: fid, ...(def.data() || {}) } : null;
+      const form = defsHere.get(fid) || null;
       let entry = onFileEntry(c, fid);
       if (cid) { const sc: any = (await db.doc(`tenants/${tenantId}/clients/${cid}/signedConsents/${fid}`).get().catch(() => null))?.data?.() || null;
         if (sc?.revokedAt) entry = null; else if (!entry && sc?.signedAt) entry = { signedAt: sc.signedAt, version: sc.version || null, guardian: !!sc.guardianName }; }
-      if (formStateOf(form, entry, rules) !== 'current') due++;
+      if (!formOnFileEnough(formStateOf(form, entry, rules, new Date(), { firstVisit }))) due++;
     }
     formsDue = due;
     if (formsDue > 0 && a.checkInToken) {

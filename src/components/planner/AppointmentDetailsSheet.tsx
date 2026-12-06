@@ -69,7 +69,7 @@ import { type Appointment, type Client, type Service, type Staff, type Appointme
 import Link from 'next/link';
 import { useInventory } from '@/context/InventoryContext';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
-import { formRulesOf, formStateOf, onFileEntry, waivedOnVisit } from '@/lib/forms';
+import { formRulesOf, formStateOf, onFileEntry, waivedOnVisit, formOnFileEnough, firstVisitOf } from '@/lib/forms';
 import { BeforeVisit } from '@/components/planner/BeforeVisit';
 import { canSeeCareNoteContents } from '@/lib/privacy';
 import { useTenant } from '@/context/TenantContext';
@@ -1948,7 +1948,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       if (aptSignedIds.includes(formId) || waived.has(formId)) return true;
       const sc = signedConsents?.find((x: any) => x.formId === formId);
       const entry = onFileEntry(client, formId) || (sc?.signedAt && !sc.revokedAt ? { signedAt: sc.signedAt, version: sc.version || null, guardian: !!sc.guardianName } : null);
-      return formStateOf((consentForms || []).find((f: any) => f.id === formId) || null, entry, rules) === 'current';
+      return formOnFileEnough(formStateOf((consentForms || []).find((f: any) => f.id === formId) || null, entry, rules, new Date(), { firstVisit: firstVisitOf(appointment, client) }));
     };
     const pendingForms = requiredForms.filter(rf => !isFormSatisfied(rf.id));
     const healthPendingForms = pendingForms.filter(f => f.category === 'Intake');

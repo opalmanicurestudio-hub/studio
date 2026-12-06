@@ -16,7 +16,7 @@ import { format, setHours, setMinutes, startOfDay, addMinutes } from 'date-fns';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { formsAskedFor, formRulesOf, formsRuleOf, asksInspirationPhotos } from '@/lib/forms';
+import { formsAskedFor, formRulesOf, visitFormsRule, scheduleOf, asksInspirationPhotos } from '@/lib/forms';
 import { formLeft, guardianSigns, FORM_META, type Guardian } from '@/lib/forms';
 import { StudioFlow, type FlowLook } from './StudioFlow';
 import { DepositGiftCard } from '@/components/gift/DepositGiftCard';
@@ -339,12 +339,18 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     return m;
   }, [availability.hotTimes]);
 
-  // The forms this visit asks for: the service's and any chosen add-on's (lib/forms formsAskedFor).
+  // The forms this visit asks for: the service's and any chosen add-on's (lib/forms formsAskedFor). A form asked at
+  // check-in is asked there, and a first-visit form on the visit link once the booking knows it's their first visit.
   const requiredForms = useMemo(() => {
     if (!service || !consentForms) return [];
     const ids = formsAskedFor({}, [service, ...addOns.filter((a: any) => addOnIds.includes(a.id))]);
-    return ids.map((id) => consentForms.find((f) => f.id === id)).filter(Boolean) as ConsentForm[];
-  }, [service, consentForms, addOns, addOnIds]);
+    const rules = formRulesOf(tenant);
+    return (ids.map((id) => consentForms.find((f) => f.id === id)).filter(Boolean) as ConsentForm[]).filter((f) => { const s = scheduleOf(f, rules); return s.send !== 'checkin' && s.ask !== 'first_visit'; });
+  }, [service, consentForms, addOns, addOnIds, tenant]);
+  /** Forms that must be finished to book online (each form's own schedule, or the service's). */
+  const toBookIds = useMemo(() => (service ? visitFormsRule(service, requiredForms).atBooking : []), [service, requiredForms]);
+  // Forms that load after the sheet opened can turn out to be needed to book: then "Later" isn't a choice.
+  useEffect(() => { if (toBookIds.length && formsWhen === 'later') setFormsWhen('now'); }, [toBookIds.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const guardianAsk = formRulesOf(tenant).guardian;
   const formDone = (form: ConsentForm) => formLeft(form, formAnswers[form.id] || {}, guardians[form.id] || null, guardianAsk) === 0;
 
@@ -447,7 +453,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     setKnown(me ? firstName(me.name) || null : null);
     // A client this device knows starts at "Later": the visit link asks only for what isn't already on file. A service
     // whose forms are due when they book (Settings › Forms and documents) asks for them here, every time.
-    setFormsWhen(me && formsRuleOf(service).due !== 'booking' ? 'later' : 'now');
+    setFormsWhen(me && !visitFormsRule(service, requiredForms).atBooking.length ? 'later' : 'now');
     methods.reset(prefillClient ? { clientName: prefillClient.clientName || '', clientEmail: prefillClient.clientEmail || '', clientPhone: phoneForField(prefillClient.clientPhone) } as any
       : me ? { clientName: me.name, clientEmail: me.email, clientPhone: phoneForField(me.phone) } as any : undefined);   // consent is always theirs to give on this booking
     setFormAnswers({}); setGuardians({}); setBookedStaffId(null); setInspoPhotos([]); setNowPhoto(null); setParty(emptyParty);
@@ -655,9 +661,8 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
         if (!who) { setFlowNote({ tone: 'warn', text: 'That day is kept for returning clients. Please choose another day.' }); return; }
       }
       // Doing them now: every form finished. Later: nothing stops here; the visit link asks.
-      const toBook = formsRuleOf(service).due === 'booking';
-      const unanswered = formsWhen === 'now' || toBook ? requiredForms.find((f) => !formDone(f)) : null;
-      if (unanswered) { setFlowNote({ tone: 'warn', text: toBook ? `Finish ${unanswered.title || 'the form'} to book. It’s needed before booking.` : `Finish ${unanswered.title || 'the form'}, or choose “Later, from my visit link”.`, about: 'forms' }); return; }
+      const unanswered = requiredForms.find((f) => !formDone(f) && (formsWhen === 'now' || toBookIds.includes(f.id)));
+      if (unanswered) { setFlowNote({ tone: 'warn', text: toBookIds.includes(unanswered.id) ? `Finish ${unanswered.title || 'the form'} to book. It’s needed before booking.` : `Finish ${unanswered.title || 'the form'}, or choose “Later, from my visit link”.`, about: 'forms' }); return; }
     }
     if (currentStep === 'review') { void submit(); return; }
     setDirection('fwd');
@@ -719,7 +724,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     clientExtra, party, setParty, groupPol, allServices: services, date, setDate, selectedTime, setSelectedTime, timeSlots, hotSlotMap, availability, addOns, addOnIds, toggleAddOn, addOnMinutes,
     placeOpts, placeChoice, setPlaceChoice, activeDaySchedule,
     methods, smsConsentWording, smsMarketingWording, isResolvingIdentity, bannedClient, existingClientWithBalance, known, forgetMe,
-    requiredForms, formsToBook: formsRuleOf(service).due === 'booking', asksPhotos: asksInspirationPhotos(service), formAnswers, setFormAnswers, inspoPhotos, setInspoPhotos, nowPhoto, setNowPhoto, guardians, setGuardians, guardianAsk, formsWhen, setFormsWhen: (w: 'now' | 'later') => { setFormsWhen(w); setFlowNote(null); }, formDone,
+    requiredForms, formsToBook: toBookIds.length > 0, asksPhotos: asksInspirationPhotos(service), formAnswers, setFormAnswers, inspoPhotos, setInspoPhotos, nowPhoto, setNowPhoto, guardians, setGuardians, guardianAsk, formsWhen, setFormsWhen: (w: 'now' | 'later') => { setFormsWhen(w); setFlowNote(null); }, formDone,
     price, priceRange, previewLines, bookingPreview, chargeDueNow, cardSetupDueNow, confirming, depositAmount, bookingOutcome, flowNote, setFlowNote,
     extraOffer, acceptExtra: () => { if (!extraOffer) return; setAcceptExtraCents(extraOffer.cents); setExtraOffer(null); setRebookTick((t) => t + 1); },
     declineExtra: () => { setExtraOffer(null); setAcceptExtraCents(0); setSelectedTime(null); setDirection('back'); setStepName('dateTime'); },

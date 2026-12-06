@@ -30,9 +30,9 @@ export async function formsReminderSweep(db: any, tenantId: string, tenant: any,
   const snap = await db.collection(`tenants/${tenantId}/bookingCompletions`).where('status', '==', 'pending').limit(1000).get();
   const zone = tenantTimeZone(tenant);
   let sent = 0;
-  // Each service read once a run: when its forms are due (a day before, or two).
-  const svcs = new Map<string, Promise<any>>();
-  const svcOf = (id: string) => { if (!id) return Promise.resolve(null); if (!svcs.has(id)) svcs.set(id, db.doc(`tenants/${tenantId}/services/${id}`).get().then((d: any) => (d.exists ? d.data() : null))); return svcs.get(id)!; };
+  // Each service and form read once a run, so when a visit's forms are due is known before anything else is read.
+  const svcs = new Map<string, Promise<any>>(); const defs = new Map<string, Promise<any>>();
+  const once = (m: Map<string, Promise<any>>, path: string) => { if (!m.has(path)) m.set(path, db.doc(path).get().then((d: any) => (d.exists ? { id: d.id, ...(d.data() || {}) } : null)).catch(() => null)); return m.get(path)!; };
   // A handful at a time, so a busy business doesn't hold up everyone else's reminders.
   const one = async (d: any) => {
     const rec: any = d.data() || {}; const token = d.id;
@@ -47,13 +47,23 @@ export async function formsReminderSweep(db: any, tenantId: string, tenant: any,
       // The team sent one by hand in the last 4 hours: this one waits for a later run, and isn't sent at all if that
       // would be after the forms are due (they were just reminded).
       if (toMs(appt.formsNudgedAt) > now.getTime() - 4 * 3600e3) return;
-      const { formsDueAt, formsRuleOf } = await import('./forms'); const { visitForms } = await import('./forms-visit');
-      const due = formsDueAt(appt.startTime, appt.createdAt || rec.createdAt, formsRuleOf(await svcOf(String(appt.serviceId || ''))).dueHours); if (!due) return;
+      const { formsDueAt, visitFormsRule } = await import('./forms'); const { visitForms } = await import('./forms-visit');
+      // When the request's forms are due (each form's own timing, or its service's: lib/forms visitFormsRule), from the
+      // service and forms read once a run. The visit's full forms are read only inside the evening-to-due window.
+      const ids: string[] = (Array.isArray(rec.requiredConsentFormIds) ? rec.requiredConsentFormIds : []).map(String).slice(0, 30);
+      const [svc, ...fdefs] = await Promise.all([once(svcs, `tenants/${tenantId}/services/${String(appt.serviceId || '_')}`), ...ids.map((id) => once(defs, `tenants/${tenantId}/consentForms/${id}`))]);
+      // A window wide enough for any of them: from the evening before the earliest any could be due (every form on the
+      // request), to the latest any form can be due before the visit (a day before). Then exactly, from what's still
+      // left (a form signed or waived since can make it later).
+      const first0 = formsDueAt(appt.startTime, appt.createdAt || rec.createdAt, visitFormsRule(svc, fdefs.filter(Boolean)).dueHours); if (!first0) return;
+      const last0 = formsDueAt(appt.startTime, appt.createdAt || rec.createdAt, 24);
+      if (now.getTime() < remindAt(first0, zone).getTime() || now.getTime() >= toMs(last0)) return;
+      const state = await visitForms(db, tenantId, { ...appt, id: rec.appointmentId }, { tenant, rec });
+      const due = state.dueAt; if (!due) return;
       const at = remindAt(due, zone);
       if (now.getTime() < at.getTime() || now.getTime() >= toMs(due)) return;
       // Booked after that evening: they were just asked when they booked.
       if (toMs(rec.createdAt || appt.createdAt) > at.getTime()) return;
-      const state = await visitForms(db, tenantId, { ...appt, id: rec.appointmentId }, { tenant, rec });
       // Nothing left (signed at the desk, or a save whose last step didn't finish): the request is closed now instead.
       if (state.left <= 0) { const { closeIfDone } = await import('./forms-visit'); await closeIfDone(db, tenantId, token, { ...appt, id: rec.appointmentId }, rec, state, tenant); return; }
       // Marked first, so two runs at once can't both send it. If nothing could be sent (no way to reach them, or the
@@ -76,6 +86,16 @@ const went = (r: any) => !!r && (r.ok === true || r.held === true);
 /** How this client wants reminders (set on their visit link), when the business lets them choose: 'sms', 'email', 'none'
  *  or both (a phone call isn't how forms are asked for, so it means both here). */
 const prefOf = (tenant: any, cl: any) => { const p = tenant?.notificationDefaults?.allowClientOverride === false ? 'both' : String(cl?.notificationPreferences?.reminderChannel || 'both'); return ['sms', 'email', 'none'].includes(p) ? p : 'both'; };
+/** Can the one reminder reach this client at all: they haven't turned reminders off, and there's an email to send to,
+ *  or a number while texting is on. (The visit link says "one reminder" only when this is true.) */
+export async function remindReachable(tenant: any, appt: any, cl: any): Promise<boolean> {
+  const pref = prefOf(tenant, cl); if (pref === 'none') return false;
+  const email = pref === 'sms' ? '' : String(appt?.clientEmail || cl?.email || '').trim();
+  if (email.includes('@')) return true;
+  const phone = pref === 'email' ? '' : String(appt?.clientPhone || cl?.phone || '').trim();
+  if (!phone) return false;
+  try { const { smsConfigured } = await import('./sms'); return smsConfigured(); } catch { return false; }
+}
 const escHtml = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** The reminder text: a greeting, the visit (service, provider, day and time), what's left, when it's due, what happens

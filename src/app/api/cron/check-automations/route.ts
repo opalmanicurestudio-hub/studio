@@ -132,6 +132,7 @@ export async function GET(req: NextRequest) {
 
   // The forms each business asks for, read once per run (lib/forms needs their wording to know if it changed).
   const formCache = new Map<string, Map<string, any>>();
+  const firstVisitCache = new Map<string, boolean | undefined>();
   for (const tenantDoc of tenantsSnap.docs) {
     const tenant = tenantDoc.data() as any;
     const automations: AppointmentAutomations | undefined = tenant.appointmentAutomations;
@@ -212,7 +213,16 @@ export async function GET(req: NextRequest) {
           if (!unread) {
           // Only forms that still exist: a deleted form never reminds, holds or cancels anyone.
           const live = ids.filter((id) => !!fc.get(id));
-          const need = formsStillNeeded({ apt, ids: live, client, forms: live.map((id) => fc.get(id)), rules: formRulesOf(tenant) });
+          // A first-visit form: whether this is their first visit, worked out once per client a run when the visit and
+          // their record don't say (a regular is never held or canceled over one).
+          const { firstVisitOf, scheduleOf } = await import('@/lib/forms');
+          let firstVisit = firstVisitOf(apt, client);
+          if (firstVisit === undefined && apt?.clientId && live.some((id) => scheduleOf(fc.get(id), formRulesOf(tenant)).ask === 'first_visit')) {
+            const key = `${tenantId}/${apt.clientId}/${apt.startTime || ''}`;
+            if (!firstVisitCache.has(key)) { try { const { isFirstVisit } = await import('@/lib/forms-server'); firstVisitCache.set(key, await isFirstVisit(db, tenantId, String(apt.clientId), apt)); } catch { firstVisitCache.set(key, undefined); } }
+            firstVisit = firstVisitCache.get(key);
+          }
+          const need = formsStillNeeded({ apt, ids: live, client, forms: live.map((id) => fc.get(id)), rules: formRulesOf(tenant), firstVisit });
           const missing = need.length > 0;
           healthMissing = need.some((id) => isHealthForm(fc.get(id)));
           readinessFlags.formGateActive = missing;

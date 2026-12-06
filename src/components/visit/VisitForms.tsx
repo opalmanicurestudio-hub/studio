@@ -17,13 +17,20 @@ import { visitDevice } from '@/components/visit/VerifyCard';
 import { wallDate } from '@/lib/tenant-time';
 import { hasSignature, FORM_META, type Guardian } from '@/lib/forms';
 
-export type VisitAskView = { formId: string; title: string; ask: 'sign' | 'sign_again' | 'confirm' | 'done'; why: string; minutes: number; health: boolean; since?: string | null };
+export type VisitAskView = { formId: string; title: string; ask: 'sign' | 'sign_again' | 'confirm' | 'done'; why: string; minutes: number; health: boolean; since?: string | null;
+  /** Asked when they arrive (the form's schedule): can be done early, and never counted as left before the visit. */ atCheckin?: boolean };
 export type VisitFileView = { id: string; label: string; done: boolean; onFile: boolean; optional?: boolean };
-export type VisitFormsView = { asks: VisitAskView[]; files: VisitFileView[]; left: number; dueAt: string | null; release?: 'off' | 'auto' | 'ask' };
+export type VisitFormsView = { asks: VisitAskView[]; files: VisitFileView[]; left: number; dueAt: string | null; release?: 'off' | 'auto' | 'ask';
+  /** Forms asked when they arrive, still to do: asked on arrival with the rest. */ atCheckinLeft?: number;
+  /** The service's "Before you come". */ before?: string | null;
+  /** When the one reminder goes out if the forms aren't done (still to come). */ remindAt?: string | null;
+  /** Aftercare comes after the visit. */ aftercare?: boolean };
 
 const todo = (a: VisitAskView) => a.ask === 'sign' || a.ask === 'sign_again';
 /** Things still to do, "anything changed?" included (it doesn't hold the visit up, but it's asked). Optional documents aren't. */
-export const thingsLeft = (v: VisitFormsView | null | undefined) => !v ? 0 : v.asks.filter((a) => todo(a) || a.ask === 'confirm').length + v.files.filter((f) => !f.done && !f.optional).length;
+export const thingsLeft = (v: VisitFormsView | null | undefined) => !v ? 0 : v.asks.filter((a) => (todo(a) && !a.atCheckin) || a.ask === 'confirm').length + v.files.filter((f) => !f.done && !f.optional).length;
+/** "about 2 minutes" */
+const aboutMins = (m: number) => { const n = Math.max(1, Math.round(Number(m) || 1)); return `about ${n} minute${n === 1 ? '' : 's'}`; };
 const when = (iso: string, brand: VisitBrand, long = false) => { const d = wallDate(new Date(iso), brand.zone); return `${format(d, long ? 'EEEE' : 'EEE')} at ${format(d, 'h:mm a')}`; };
 const day = (iso: string | null | undefined, brand: VisitBrand) => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? format(wallDate(new Date(t), brand.zone), 'MMMM d') : ''; };
 
@@ -132,7 +139,7 @@ export function FormsLeft({ brand, visit, forms, token, tenantId, guardianAsk, b
       {(asks.some((a) => a.ask !== 'confirm') || files.length > 0) && <div className="v-grp" aria-label="Before your visit">
         {asks.filter((a) => a.ask !== 'confirm').map((a) => {
           const def = defOf(a.formId); const can = !!def && todo(a);
-          const sub = a.ask === 'done' ? a.why : !def ? 'Loading the form…' : a.ask === 'sign_again' ? `${a.why} · ${a.minutes} min` : `${hasSignature(def) ? 'Read and sign' : 'A few questions'} · ${a.minutes} min`;
+          const sub = a.ask === 'done' ? a.why : !def ? 'Loading the form…' : a.atCheckin ? 'Asked when you arrive, or do it now' : a.ask === 'sign_again' ? `${a.why}. It takes ${aboutMins(a.minutes)}` : `${hasSignature(def) ? 'Read and sign' : 'A few questions'}, ${aboutMins(a.minutes)}`;
           const inner = <>
             {a.ask === 'done' ? <Tick /> : <Open />}
             <span className="min-w-0 flex-1 py-2.5"><span className="block text-[15.5px]">{a.title}</span>
@@ -189,7 +196,7 @@ export function FormsLeftCard({ visit, onOpen }: { visit: VisitFormsView; onOpen
     <button type="button" onClick={onOpen} className="pub-card pub-press flex w-full items-center gap-3 p-4 text-left">
       <Ring done={Math.max(0, total - n)} total={total} size={36} />
       <span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold">{n === 1 ? 'One thing left before your visit' : `${n} things left before your visit`}</span>
-        <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{next ? (next.ask === 'confirm' ? `${next.title}: anything changed?` : `${next.title} · ${next.minutes} min`) : 'A document to add'}</span></span>
+        <span className="block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{next ? (next.ask === 'confirm' ? `${next.title}: anything changed?` : `${next.title}, ${aboutMins(next.minutes)}`) : 'A document to add'}</span></span>
       <span className="text-[14px] font-semibold" style={{ color: 'var(--accent-text,var(--accent))' }}>Open</span>
     </button>);
 }
@@ -211,4 +218,32 @@ export function FormsLeftView({ brand, visit, forms, token, tenantId, guardianAs
       <FormsLeft brand={brand} visit={visit} forms={forms} token={token} tenantId={tenantId} guardianAsk={guardianAsk} businessName={businessName} onChanged={onChanged} header={!arriving} heading="h1" provider={provider} />
       <VisitButton quiet onClick={onBack}>{arriving ? 'Not now' : 'Back to my visit'}</VisitButton>
     </VisitShell>);
+}
+
+/** Before the visit: the service's "Before you come" and what happens next (the one reminder if the forms aren't done,
+ *  aftercare after the visit). Nothing when there's neither. */
+export function VisitNextCard({ visit, brand, service }: { visit: VisitFormsView | null | undefined; brand: VisitBrand; service?: string | null }) {
+  if (!visit) return null;
+  const n = visit.asks.filter((a) => todo(a) && !a.atCheckin).length;
+  const svc = String(service || '').trim();
+  const lines: string[] = [];
+  if (visit.remindAt && n > 0) {
+    // "this evening", "tomorrow evening" or "Sunday evening", on the business's clock.
+    const day = (d: Date) => format(wallDate(d, brand.zone), 'yyyy-MM-dd');
+    const at = new Date(visit.remindAt); const today = new Date(); const tomorrow = new Date(today.getTime() + 864e5);
+    const evening = day(at) === day(today) ? 'this evening' : day(at) === day(tomorrow) ? 'tomorrow evening' : `${format(wallDate(at, brand.zone), 'EEEE')} evening`;
+    lines.push(`One reminder goes out ${evening} if your ${n === 1 ? 'form isn’t' : 'forms aren’t'} done.`);
+  }
+  if (visit.aftercare) lines.push(`After your visit: aftercare for ${svc || 'your visit'}.`);
+  if (!visit.before && !lines.length) return null;
+  return (
+    <section className="pub-card space-y-3 p-5" aria-label={visit.before ? 'Before you come' : 'What happens next'}>
+      {visit.before && <div>
+        <p className="text-[15px] font-semibold">Before you come</p>
+        <p className="mt-1 whitespace-pre-line text-[14.5px] leading-relaxed">{visit.before}</p></div>}
+      {lines.length > 0 && <div>
+        <p className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>What happens next</p>
+        <ul className="mt-1.5 space-y-1.5">{lines.map((l) => (
+          <li key={l} className="flex gap-2.5 text-[14px] leading-snug"><span aria-hidden className="mt-[7px] h-1.5 w-1.5 flex-none rounded-full" style={{ background: 'var(--accent)' }} />{l}</li>))}</ul></div>}
+    </section>);
 }

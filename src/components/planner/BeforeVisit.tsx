@@ -9,7 +9,7 @@
 // releases anything: it says what happens if a form isn't done, as the business's Automations have it.
 import * as React from 'react';
 import { format } from 'date-fns';
-import { formAsks, formsAskedFor, formRulesOf, formsDueAt, formsRuleOf, waivedOnVisit, isHealthForm, toMs } from '@/lib/forms';
+import { formAsks, formsAskedFor, formRulesOf, formsDueAt, visitFormsRule, waivedOnVisit, isHealthForm, toMs } from '@/lib/forms';
 import { wallDate, tenantTimeZone } from '@/lib/tenant-time';
 import { readinessRules } from '@/lib/readiness-rules';
 import { staffAuthHeader } from '@/lib/staff-fetch';
@@ -97,7 +97,8 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
   // How it looks now (sent with the inspiration photos, to compare with them).
   const nowP: any = appointment?.nowPhoto?.url ? appointment.nowPhoto : null;
   if (!total && !photos.length && !nowP) return null;
-  const own = formsRuleOf(services[0]);   // the visit's own service: when its forms are due, and what happens if they aren't done
+  // When the forms left are due and what happens if they aren't done: each form's own timing, or the visit's own service's.
+  const own = visitFormsRule(services[0], forms.filter((f: any) => asks.some((a) => a.formId === f.id && (a.ask === 'sign' || a.ask === 'sign_again') && !a.atCheckin)));
   const dueMs = toMs(formsDueAt(appointment?.startTime, appointment?.createdAt, own.dueHours));
   const dueWall = dueMs ? wallDate(new Date(dueMs), zone) : null;
   const dueWords = dueWall ? `${format(dueWall, 'EEE')} at ${format(dueWall, 'h:mm a')}` : '';

@@ -57,6 +57,7 @@ import { nanoid } from 'nanoid';
 import { READY_KEYS, READY_LABEL, type ReadyRule } from '@/lib/visit-readiness';
 import { WhenOffered } from '@/components/services/WhenOffered';
 import { cleanOffered, type Offered } from '@/lib/service-window';
+import { prepNoteFor, nicheOf } from '@/lib/niche';
 
 const schema = z.object({
   id: z.string().optional(),
@@ -1092,11 +1093,12 @@ export const ServiceFormSheet: React.FC<ServiceFormSheetProps> = ({
             </section>
 
             <details className="rounded-3xl p-4" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
-              <summary className="cursor-pointer text-[15px] font-semibold">More options <span className="font-normal cf-muted">— the confirmation note, documents to sign, the return plan</span></summary>
+              <summary className="cursor-pointer text-[15px] font-semibold">More options <span className="font-normal cf-muted">the before-you-come note, documents to sign, the return plan</span></summary>
               <div className="space-y-6 pt-4">
               <div className="space-y-1.5">
-                <Label className="text-[12px] font-semibold text-muted-foreground">Extra note in the confirmation</Label>
-                <Textarea {...register('confirmationMessage')} placeholder="Post-booking instructions for the guest..." className="rounded-2xl border min-h-[80px]" />
+                <Label htmlFor="svc-before" className="text-[12px] font-semibold text-muted-foreground">Before you come</Label>
+                <Textarea id="svc-before" {...register('confirmationMessage')} maxLength={400} placeholder={prepNoteFor(nicheOf(selectedTenant))} className="rounded-2xl border min-h-[80px]" />
+                <p className="text-[12.5px] text-muted-foreground">On their visit link and with their reminder, so they arrive ready. A note written earlier for the confirmation shows here too, so check it reads well before a visit.</p>
               </div>
             <section hidden={!showAll && step !== 4} className="space-y-3">
               <SectionLabel>Documents</SectionLabel>

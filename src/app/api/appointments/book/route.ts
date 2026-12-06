@@ -561,15 +561,14 @@ export async function POST(req: NextRequest) {
       const ok = (f: any) => { const def = formsPre.defs.find((d: any) => d.id === f.formId); return !!def && sentFormDone(def, f, rules); };
       acceptedForms = signedFormsIn.filter(ok); asideForms = signedFormsIn.filter((f: any) => !ok(f));
     } catch (e) { console.error('[book] forms check', e); }
-    // A service whose forms are due when they book (Settings › Forms and documents): online, every one is finished to book.
-    // Not for a guest's part of a group (the guest is asked on their own visit link) or a visit being moved (its forms
-    // were asked for when it was first booked).
+    // Forms due when they book (each form's own schedule, or the service's: Settings › Forms and documents): online,
+    // each of those is finished to book. Not for a guest's part of a group (the guest is asked on their own visit link)
+    // or a visit being moved (its forms were asked for when it was first booked).
     if (trust === null && formsPre.defsRead && !(groupSigned && body?.quiet === true) && !movingOwn) {
-      const { formsRuleOf } = await import('@/lib/forms');
-      if (formsRuleOf(svc).due === 'booking') {
-        const open = formsPre.defs.find((d: any) => !acceptedForms.some((f: any) => f?.formId === d.id));
-        if (open) return NextResponse.json({ ok: false, code: 'forms_needed', error: `Please finish “${String(open.title || 'the form')}” to book. It’s needed before booking.` }, { status: 400 });
-      }
+      const { visitFormsRule } = await import('@/lib/forms');
+      const toBook = visitFormsRule(svc, formsPre.defs).atBooking;
+      const open = formsPre.defs.find((d: any) => toBook.includes(d.id) && !acceptedForms.some((f: any) => f?.formId === d.id));
+      if (open) return NextResponse.json({ ok: false, code: 'forms_needed', error: `Please finish “${String(open.title || 'the form')}” to book. It’s needed before booking.` }, { status: 400 });
     }
 
     // ── The race-proof core: check + write in ONE transaction ──
@@ -1077,11 +1076,21 @@ export async function POST(req: NextRequest) {
     }
     if (formsCtx && r.token && r.clientId && (String(body?.client?.email || formsCtx.cDoc.email || '').includes('@') || String(body?.client?.phone || formsCtx.cDoc.phone || '').trim())) {
       try {
-        const { formsStillNeeded, filesStillNeeded, formRulesOf } = await import('@/lib/forms');
+        const { formsStillNeeded, filesStillNeeded, formRulesOf, scheduleOf, visitFormsRule, firstVisitOf } = await import('@/lib/forms');
+        const rules = formRulesOf(tenant);
+        // A form asked only at a first visit: whether this is one (their record may already say they've been before).
+        let firstVisit: boolean | undefined = firstVisitOf(null, formsCtx.cDoc);
+        if (firstVisit === undefined && formsCtx.defs.some((d: any) => scheduleOf(d, rules).ask === 'first_visit')) {
+          // Only "not a first visit" is kept on the visit: it can't change, while a first visit is worked out again later.
+          try { const { isFirstVisit } = await import('@/lib/forms-server'); firstVisit = await isFirstVisit(db, tenantId, r.clientId, { id: r.aptId, startTime: r.placedStartIso });
+            if (firstVisit === false) await db.doc(`tenants/${tenantId}/appointments/${r.aptId}`).set({ firstVisit: false }, { merge: true }); } catch { firstVisit = undefined; }
+        }
         // Only forms that still exist (a deleted form can't be opened, so it's never asked for). If the forms couldn't all
-        // be read, every one the visit asks for is asked.
+        // be read, every one the visit asks for is asked. A form asked at check-in is asked there, not on the visit link's
+        // request (so it sets no due time, reminder or release).
         const known = new Set<string>(formsCtx.defsRead ? formsCtx.defs.map((d: any) => d.id) : formsCtx.formIds);
-        const formsLeft = formsStillNeeded({ apt: { signedForms: keptForms }, ids: formsCtx.formIds.filter((id) => known.has(id)), client: formsCtx.cDoc, forms: formsCtx.defs, rules: formRulesOf(tenant) });
+        const atCheckin = new Set<string>(visitFormsRule(svc, formsCtx.defs).atCheckin);
+        const formsLeft = formsStillNeeded({ apt: { signedForms: keptForms }, ids: formsCtx.formIds.filter((id) => known.has(id)), client: formsCtx.cDoc, forms: formsCtx.defs, rules, firstVisit }).filter((id) => !atCheckin.has(id));
         const filesLeft = formsCtx.svcs.flatMap((x: any) => filesStillNeeded(x, formsCtx!.cDoc)).filter((f: any, i: number, all: any[]) => all.findIndex((y) => y.id === f.id) === i);
         if (formsLeft.length || filesLeft.length) {
           const nowC = new Date().toISOString();

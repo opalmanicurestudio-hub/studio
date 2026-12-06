@@ -50,6 +50,15 @@ import {
  *  approval) isn't reminded as one (lib/booking-approval approvalChannel and lib/confirm-ask, without browser imports). */
 const awaitingApproval = (a: any) => a?.status === 'requested' || a?.voiceApproval === 'pending' || a?.approvalStatus === 'pending';
 
+/** A service's "Before you come" (Services › More options, its confirmationMessage), on one line, cut to `n`, and
+ *  ending in a full stop. For a text (`plain`): straight quotes and three dots, so it stays in the cheaper text set. */
+const beforeOf = (svc: any, n: number, plain = false) => {
+  let t = String(svc?.confirmationMessage || '').replace(/\s+/g, ' ').trim(); if (!t) return '';
+  if (plain) t = t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/[–—]/g, '-');
+  if (t.length > n) return `${t.slice(0, n - 3).trimEnd()}${plain ? '...' : '…'}`;
+  return /[.!?…"')\]]$/.test(t) ? t : `${t}.`;
+};
+
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
@@ -384,9 +393,12 @@ export async function GET(req: NextRequest) {
             const withWho = first.a.staffName ? ` with ${first.a.staffName}` : '';
             const tRem0: any = tDoc.data() || {};
             const whereLine = placeLine(svcById.get(String(first.a.serviceId || '')), null, first.a, { timeZone: tRem0.timezone || null, clientPhone: b.phone || null, businessPhone: tRem0.phone || tRem0.twilioPhoneNumber || null });   // this booking's own link wins; remote visits say the time zone   // online link / "we'll come to you"
+            // The service's "Before you come" (Services › More options), kept short for a text.
+            const beforeTxt = beforeOf(svcById.get(String(first.a.serviceId || '')), 120, true);
+            const beforePart = beforeTxt ? ` Before you come: ${beforeTxt}` : '';
             msg = daysBefore === 0
-              ? `Hi ${firstNameOf(first.a.clientName)}, we're looking forward to your appointment${withWho} today, ${when}.${whereLine ? ` ${whereLine}` : ''}${manage}`
-              : `Hi ${firstNameOf(first.a.clientName)}, we're looking forward to your appointment${withWho} ${daysBefore === 1 ? `tomorrow, ${when}` : `on ${when}`}.${whereLine ? ` ${whereLine}` : ''}${manage}`;
+              ? `Hi ${firstNameOf(first.a.clientName)}, we're looking forward to your appointment${withWho} today, ${when}.${whereLine ? ` ${whereLine}` : ''}${beforePart}${manage}`
+              : `Hi ${firstNameOf(first.a.clientName)}, we're looking forward to your appointment${withWho} ${daysBefore === 1 ? `tomorrow, ${when}` : `on ${when}`}.${whereLine ? ` ${whereLine}` : ''}${beforePart}${manage}`;
           } else {
             // More than one name in the bucket means this phone is covering
             // other people, so lead each line with who it is for.
@@ -425,6 +437,7 @@ export async function GET(req: NextRequest) {
             const svcOf = (i: any) => svcNames.get(String(i.a.serviceId || '')) || 'Appointment';
             const minsOf = (i: any) => { const e = Date.parse(String(i.a.endTime || '')); return Number.isFinite(e) ? Math.round((e - i.at.getTime()) / 60000) : 0; };
             const whereRem = one ? placeLine(svcById.get(String(first.a.serviceId || '')), null, first.a, { timeZone: tRem.timezone || null, clientPhone: b.phone || null, businessPhone: tRem.phone || tRem.twilioPhoneNumber || null }) : null;
+            const beforeLine = one ? beforeOf(svcById.get(String(first.a.serviceId || '')), 400) : '';
             const needLine = depositDue ? 'We haven’t received your deposit yet. To keep this time, please pay it with the button below.'
               : formsDue ? 'Please complete your forms before you arrive. It only takes a minute.'
               : ask ? 'Please let us know you’re coming. It takes one tap.' : '';
@@ -439,8 +452,8 @@ export async function GET(req: NextRequest) {
               title: one ? `${depositDue ? 'Held for you' : 'See you'} ${dayWord} at` : (daysBefore === 0 ? 'Your visits' : 'Your visits on'),
               titleBold: one ? timeOf(first.at) : (daysBefore === 0 ? 'today' : dayOf(first.at)),
               preheader: one ? `${dayOf(first.at)} at ${timeOf(first.at)}: ${whatLine(svcOf(first), first.a.staffName || null)}` : `${b.items.length} visits, ${dayOf(first.at)}`,
-              bodyLines: ownEmail?.ok ? [...ownEmail.body.split(/\n{2,}/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean), needLine]
-                : [group ? 'Hello, here are your group’s visits.' : `${fn ? `Hi ${fn}, w` : 'W'}e’re looking forward to seeing you.`, needLine],
+              bodyLines: [...(ownEmail?.ok ? [...ownEmail.body.split(/\n{2,}/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean), needLine]
+                : [group ? 'Hello, here are your group’s visits.' : `${fn ? `Hi ${fn}, w` : 'W'}e’re looking forward to seeing you.`, needLine]), ...(beforeLine ? [`Before you come: ${beforeLine}`] : [])],
               details: one
                 ? { big: `${dayOf(first.at)} at ${timeOf(first.at)}`, lines: [whatLine(svcOf(first), first.a.staffName || null, minsOf(first)), whereRem].filter(Boolean) as string[] }
                 : { big: dayOf(first.at), lines: b.items.map((i) => `${timeOf(i.at)}, ${whatLine(svcOf(i), i.a.staffName || null)}${group ? nameOf(i) : ''}`) },

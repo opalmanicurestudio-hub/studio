@@ -7,6 +7,11 @@
 // or the business's time limit passes (Settings: "A signed form lasts", 12 months unless the business chooses), unless
 // the form must be signed at every visit. Health questions on file get one question at the next booking instead of the
 // whole form again: "Anything changed?" (Settings: Health questions). Works in the browser and on the server.
+//
+// Each form can also keep its own schedule (the form's page, board BQ-01): asked at every visit, at a client's first
+// visit only, the first time they book one of its services, once (until its wording changes), or again every so many
+// months; when it's due (with the booking, two days or a day before, or at check-in); and what happens if it isn't
+// done (asked at check-in, the team asked, or the time let go). A form without its own keeps the rules above.
 
 export type FormRules = {
   /** How long a signed form lasts, in months; 0 = until its wording changes. */
@@ -27,6 +32,40 @@ export function formRulesOf(tenant: any): FormRules {
     health: r.health === 'every' ? 'every' : 'changed',
     guardian: r.guardian !== false,
   };
+}
+
+// ── A form's own schedule (board BQ-01) ─────────────────────────────────────────────────────────────────────────────
+/** When it's asked: at every visit; only at a client's first visit with the business (anyone who's been before is never
+ *  asked); the first time they book one of its services, then kept; once, until its wording changes; or again every
+ *  `months` months. */
+export type FormAskWhen = 'every' | 'first_visit' | 'first_service' | 'once' | 'months';
+/** When it's due: signed to book; 48 or 24 hours before; or asked at check-in instead of before the visit. */
+export type FormSend = 'booking' | 48 | 24 | 'checkin';
+/** If it isn't done by then: asked at check-in, the team asked, or the time let go. */
+export type FormIfLate = 'checkin' | 'ask' | 'release';
+export const FORM_MONTHS = [6, 12, 18, 24] as const;
+export type FormSchedule = { ask: FormAskWhen; months: number; send: FormSend | null; ifLate: FormIfLate | null; own: boolean };
+const ASK_WHENS: FormAskWhen[] = ['every', 'first_visit', 'first_service', 'once', 'months'];
+/** A form's schedule: its own, or (before it has one) the business's rules, so nothing changes until someone sets it.
+ *  `send` and `ifLate` are null unless the form sets them: then each service's own rule decides (formsRuleOf). */
+export function scheduleOf(form: any, rules: FormRules = FORM_RULES_DEFAULT): FormSchedule {
+  const s = form?.schedule && typeof form.schedule === 'object' ? form.schedule : null;
+  const m = Number(s?.months);
+  const months = (FORM_MONTHS as readonly number[]).includes(m) ? m : rules.lastsMonths > 0 ? rules.lastsMonths : 12;
+  const send: FormSend | null = s?.send === 'booking' || s?.send === 'checkin' ? s.send : Number(s?.send) === 48 ? 48 : Number(s?.send) === 24 ? 24 : null;
+  const ifLate: FormIfLate | null = s?.ifLate === 'checkin' || s?.ifLate === 'ask' || s?.ifLate === 'release' ? s.ifLate : null;
+  if (s && ASK_WHENS.includes(s.ask)) return { ask: s.ask, months, send, ifLate, own: true };
+  return { ask: form?.requiresEveryAppointment ? 'every' : rules.lastsMonths > 0 ? 'months' : 'once', months, send, ifLate, own: false };
+}
+/** What a form's schedule saves as (the form's page). requiresEveryAppointment follows it, for anything that still reads that. */
+export function schedulePatch(s: { ask: FormAskWhen; months?: number; send?: FormSend | null; ifLate?: FormIfLate | null }): Record<string, any> {
+  const months = (FORM_MONTHS as readonly number[]).includes(Number(s.months)) ? Number(s.months) : 12;
+  return { schedule: { ask: s.ask, ...(s.ask === 'months' ? { months } : {}), send: s.send ?? null, ifLate: s.ifLate ?? null }, requiresEveryAppointment: s.ask === 'every' };
+}
+/** The schedule in a few words, for lists: "Once, kept on file", "Every 12 months"… */
+export function scheduleWords(s: FormSchedule): string {
+  return s.ask === 'every' ? 'Every visit' : s.ask === 'first_visit' ? 'First visit only' : s.ask === 'first_service' ? 'First time for one of its services'
+    : s.ask === 'once' ? 'Once, kept on file' : `Again every ${s.months} months`;
 }
 
 /** The version of a form's wording: changes whenever anything a client reads or answers changes (the title, the
@@ -114,6 +153,28 @@ export function formsRuleOf(service: any): FormsRule {
   const release = r?.release === 'auto' || r?.release === 'ask' ? r.release : 'off';
   return { due, dueHours: due === 48 ? 48 : 24, release, own: !!r };
 }
+/** One visit's forms, timed together: each form's own "when it's due" and "if it isn't done" where it has them, the
+ *  service's rule for the rest. Forms asked at check-in (atCheckin) are left out of the rest: they never set a due
+ *  time, a reminder or a release. atBooking: forms that must be signed to book online. The earliest due wins, and the
+ *  firmest "if it isn't done" among the forms due before the visit: let the time go, then ask the team. */
+export type VisitFormsRule = FormsRule & { atCheckin: string[]; atBooking: string[] };
+export function visitFormsRule(service: any, forms: any[] = []): VisitFormsRule {
+  const base = formsRuleOf(service);
+  const list = (forms || []).filter(Boolean);
+  if (!list.length) return { ...base, atCheckin: [], atBooking: [] };
+  const rel = (l: FormIfLate | null): 'off' | 'auto' | 'ask' => (l === 'release' ? 'auto' : l === 'ask' ? 'ask' : l === 'checkin' ? 'off' : base.release);
+  // A first-visit form is never needed to book: a booking can't know yet whether it's their first visit, so it's asked
+  // on the visit link once the visit does (a day before).
+  const timed = list.map((f) => { const s = scheduleOf(f); const send = (s.send ?? base.due) as FormSend;
+    return { id: String(f.id || ''), send: s.ask === 'first_visit' && send === 'booking' ? 24 : send, release: rel(s.ifLate), own: s.send !== null || s.ifLate !== null }; });
+  const atCheckin = timed.filter((x) => x.send === 'checkin').map((x) => x.id);
+  const before = timed.filter((x) => x.send !== 'checkin');
+  const atBooking = before.filter((x) => x.send === 'booking').map((x) => x.id);
+  const due: FormsDue = atBooking.length ? 'booking' : before.some((x) => x.send === 48) ? 48 : before.length ? 24 : base.due;
+  const release = before.some((x) => x.release === 'auto') ? 'auto' : before.some((x) => x.release === 'ask') ? 'ask' : 'off';
+  return { due, dueHours: due === 48 ? 48 : 24, release, own: base.own || timed.some((x) => x.own), atCheckin, atBooking };
+}
+
 /** Does this service offer inspiration photos when it's booked? Yes unless the business switched them off for it. */
 export const asksInspirationPhotos = (service: any) => service?.inspirationPhotos !== 'off';
 
@@ -163,29 +224,43 @@ export const RULES_BEGAN = Date.parse('2026-11-03T00:00:00Z');
 // Whole months between two moments, by the calendar in UTC (so the server and every browser agree).
 const monthsBetween = (a: Date, b: Date) => (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth()) - (b.getUTCDate() < a.getUTCDate() ? 1 : 0);
 
-export type FormState = 'current' | 'changed' | 'expired' | 'every' | 'none';
+export type FormState = 'current' | 'changed' | 'expired' | 'every' | 'none' | 'skip';
 /** Where one form stands for one client. The form itself (when a screen has it) tells whether its wording changed
- *  since they signed, whether it's signed at every visit, and whether it needs a guardian. */
-export function formStateOf(form: any | null, entry: OnFile | null, rules: FormRules = FORM_RULES_DEFAULT, now = new Date()): FormState {
+ *  since they signed, whether it's signed at every visit, whether it needs a guardian, and its own schedule. 'skip': not
+ *  asked of this client at all (a first-visit form, for someone who's been before). ctx.firstVisit: whether this visit
+ *  is the client's first with the business; unknown, a first-visit form is asked as usual. */
+export function formStateOf(form: any | null, entry: OnFile | null, rules: FormRules = FORM_RULES_DEFAULT, now = new Date(), ctx: { firstVisit?: boolean } = {}): FormState {
+  const sch = form ? scheduleOf(form, rules) : null;
+  // Asked only at a first visit: anyone who's been before is never asked, and never held up by it.
+  if (sch?.ask === 'first_visit' && ctx.firstVisit === false) return 'skip';
   if (!entry) return 'none';
   // Signed at every visit: the form as it is now decides (a flag stored when they signed only counts without it).
-  if (form ? !!form.requiresEveryAppointment : !!entry.everyVisit) return 'every';
-  // Health questions the business asks in full at every booking.
-  if (form && isHealthForm(form) && rules.health === 'every') return 'every';
+  if (sch ? sch.ask === 'every' : !!entry.everyVisit) return 'every';
+  // Health questions the business asks in full at every booking (unless the form has a schedule of its own).
+  if (form && isHealthForm(form) && rules.health === 'every' && !sch?.own) return 'every';
   const versioned = !!entry.version;
+  // Signed the first time they booked one of its services (or at their first visit): kept as it is, wording and all.
+  if (sch && (sch.ask === 'first_service' || sch.ask === 'first_visit')) return form?.requiresGuardianSignature && versioned && !entry.guardian ? 'none' : 'current';
   if (form && versioned && entry.version !== formVersion(form)) return 'changed';   // from the words themselves, never a stored label
   // Signed before versions began, and the wording has changed since (the builder stamps when it does).
   if (form && !versioned && toMs(form.versionedAt) > toMs(entry.signedAt)) return 'changed';
   // A form that needs a guardian, signed (under this rule) without one: not on file.
   if (form?.requiresGuardianSignature && versioned && !entry.guardian) return 'none';
-  if (rules.lastsMonths > 0) {
+  // How long it lasts: the form's own months, kept until its wording changes, or the business's limit for one without.
+  const lasts = sch ? (sch.ask === 'months' ? sch.months : 0) : rules.lastsMonths;
+  if (lasts > 0) {
     let at = toMs(entry.signedAt);
     if (!versioned) at = Math.max(at, RULES_BEGAN);          // signed before this rule: counted from when it began
     if (!at) return 'expired';                               // a date that can't be read is never taken as current
-    if (monthsBetween(new Date(at), now) >= rules.lastsMonths) return 'expired';
+    if (monthsBetween(new Date(at), now) >= lasts) return 'expired';
   }
   return 'current';
 }
+/** Is a form on file enough for this visit (nothing to sign)? Current, or not asked of this client at all. */
+export const formOnFileEnough = (st: FormState) => st === 'current' || st === 'skip';
+/** Whether a visit is the client's first: not, when the visit says so or the client record says they've been before
+ *  (kept once the server has seen a finished visit: it never changes back); otherwise unknown. */
+export const firstVisitOf = (apt: any, client?: any): boolean | undefined => (apt?.firstVisit === false || client?.beenBefore === true ? false : undefined);
 
 /** The forms one visit asks for: its service's, any add-on's, and any the team added to the visit. */
 export function formsAskedFor(apt: any, services: any[] = []): string[] {
@@ -207,21 +282,24 @@ export const CLIENT_WAIVED = 'Not needed this time';
 export const signedOnVisit = (apt: any) => new Set<string>((Array.isArray(apt?.signedForms) ? apt.signedForms : []).map((f: any) => String(typeof f === 'string' ? f : f?.formId || f?.id || '')).filter(Boolean));
 
 /** The forms this visit still needs signed: asked for, not signed on this visit, and not current on file. */
-export function formsStillNeeded(o: { apt?: any; services?: any[]; ids?: string[]; client?: any; forms?: any[]; rules?: FormRules; now?: Date }): string[] {
+export function formsStillNeeded(o: { apt?: any; services?: any[]; ids?: string[]; client?: any; forms?: any[]; rules?: FormRules; now?: Date; firstVisit?: boolean }): string[] {
   const asked = o.ids || formsAskedFor(o.apt, o.services || []);
   const here = signedOnVisit(o.apt); const waived = waivedOnVisit(o.apt);
-  const rules = o.rules || FORM_RULES_DEFAULT;
-  return asked.filter((id) => !here.has(id) && !waived.has(id) && formStateOf((o.forms || []).find((f: any) => f?.id === id) || null, onFileEntry(o.client, id), rules, o.now) !== 'current');
+  const rules = o.rules || FORM_RULES_DEFAULT; const firstVisit = o.firstVisit ?? firstVisitOf(o.apt, o.client);
+  return asked.filter((id) => !here.has(id) && !waived.has(id) && !formOnFileEnough(formStateOf((o.forms || []).find((f: any) => f?.id === id) || null, onFileEntry(o.client, id), rules, o.now, { firstVisit })));
 }
 
-export type FormAsk = { formId: string; title: string; ask: 'sign' | 'sign_again' | 'confirm' | 'done'; why: string; waived?: true };
+export type FormAsk = { formId: string; title: string; ask: 'sign' | 'sign_again' | 'confirm' | 'done'; why: string; waived?: true; atCheckin?: true };
 /** What a client is asked for each form, in plain words: sign it, sign it again (its wording changed, or it's been a
  *  while), confirm nothing's changed (a health form on file), or nothing (on file, or signed for this visit). */
-export function formAsks(o: { apt?: any; services?: any[]; ids?: string[]; client?: any; forms: any[]; rules?: FormRules; now?: Date }): FormAsk[] {
+export function formAsks(o: { apt?: any; services?: any[]; ids?: string[]; client?: any; forms: any[]; rules?: FormRules; now?: Date; firstVisit?: boolean }): FormAsk[] {
   const asked = o.ids || formsAskedFor(o.apt, o.services || []);
   const here = signedOnVisit(o.apt); const rules = o.rules || FORM_RULES_DEFAULT;
   const confirmedHere = new Set<string>(Array.isArray(o.apt?.healthConfirmed) ? o.apt.healthConfirmed.map(String) : []);
-  return asked.map((id) => {
+  const firstVisit = o.firstVisit ?? firstVisitOf(o.apt, o.client);
+  // A first-visit form isn't shown to someone who's been before at all.
+  const shown = asked.filter((id) => here.has(id) || formStateOf(o.forms.find((f: any) => f?.id === id) || null, onFileEntry(o.client, id), rules, o.now, { firstVisit }) !== 'skip');
+  return shown.map((id): FormAsk => {
     const form = o.forms.find((f: any) => f?.id === id) || null;
     const title = String(form?.title || 'Form');
     if (here.has(id)) return { formId: id, title, ask: 'done', why: 'Signed for this visit' };
@@ -229,11 +307,13 @@ export function formAsks(o: { apt?: any; services?: any[]; ids?: string[]; clien
     // The team's reason is for the team: anything the client sees says only that it isn't needed this time (CLIENT_WAIVED).
     if (w) return { formId: id, title, ask: 'done', waived: true, why: `Waived${w.by ? ` by ${String(w.by).split(' ')[0]}` : ''}${w.reason ? `: ${String(w.reason).slice(0, 80)}` : ''}` };
     const entry = onFileEntry(o.client, id);
-    const st = formStateOf(form, entry, rules, o.now);
-    if (st === 'none') return { formId: id, title, ask: 'sign', why: form?.requiresSignature || (form?.fields || []).some((f: any) => f?.type === 'signature') ? 'Read and sign' : 'A few questions' };
-    if (st === 'every') return { formId: id, title, ask: 'sign', why: isHealthForm(form) && rules.health === 'every' && !form?.requiresEveryAppointment ? 'Asked at every visit' : 'Signed at every visit' };
-    if (st === 'changed') return { formId: id, title, ask: 'sign_again', why: 'The wording has changed since you signed' };
-    if (st === 'expired') return { formId: id, title, ask: 'sign_again', why: 'It’s been a while since you signed' };
+    const st = formStateOf(form, entry, rules, o.now, { firstVisit });
+    // A form asked at check-in: still shown (it can be done early), and never holding anything up before the visit.
+    const cin = form && scheduleOf(form, rules).send === 'checkin' ? { atCheckin: true as const } : {};
+    if (st === 'none') return { formId: id, title, ask: 'sign', why: form?.requiresSignature || (form?.fields || []).some((f: any) => f?.type === 'signature') ? 'Read and sign' : 'A few questions', ...cin };
+    if (st === 'every') return { formId: id, title, ask: 'sign', why: isHealthForm(form) && rules.health === 'every' && !form?.requiresEveryAppointment ? 'Asked at every visit' : 'Signed at every visit', ...cin };
+    if (st === 'changed') return { formId: id, title, ask: 'sign_again', why: 'The wording has changed since you signed', ...cin };
+    if (st === 'expired') return { formId: id, title, ask: 'sign_again', why: 'It’s been a while since you signed', ...cin };
     const day = toMs(entry?.signedAt) ? new Date(toMs(entry?.signedAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
     if (isHealthForm(form) && !confirmedHere.has(id)) return { formId: id, title, ask: 'confirm', why: day ? `On file since ${day}` : 'On file' };
     return { formId: id, title, ask: 'done', why: day ? `Signed ${day} · still current` : 'On file' };
