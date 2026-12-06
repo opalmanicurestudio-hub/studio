@@ -42,7 +42,7 @@ const lineDay = (date: any) => { const t = new Date(date); return Number.isFinit
 const btn = (_primary = false) => `inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold disabled:opacity-50 ${RING}`;
 const btnStyle = (primary = false) => primary ? { background: INK, color: '#fff' } : { background: '#fff', color: INK, border: `1px solid ${LINE}` };
 const quiet = `min-h-[44px] rounded-full px-3 text-[14px] ${RING}`;
-const MATCHED = ['payout', 'own_transfer', 'app_payout', 'cash_deposit', 'matched'];
+const MATCHED = ['payout', 'own_transfer', 'app_payout', 'cash_deposit', 'matched', 'family'];
 
 /** Why a matched line needs nothing: what it was matched to. */
 function matchedWhy(bt: any): string {
@@ -51,6 +51,7 @@ function matchedWhy(bt: any): string {
     case 'own_transfer': return bt.matchedTxnId ? 'Between your business and personal accounts, booked once' : 'Between your own accounts';
     case 'app_payout': return 'A delivery app’s payout for orders already in your books';
     case 'cash_deposit': return 'Cash and checks from your drawers';
+    case 'family': return bt.lifeSpendId ? 'In your Family spending, private to you' : 'Personal, taken back';
     default: return bt.matchedBy === 'you' ? 'Matched by you to what’s in your books' : 'Already in your books';
   }
 }

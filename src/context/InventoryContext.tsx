@@ -233,6 +233,18 @@ export const InventoryProvider = ({ children }: { children: ReactNode }) => {
       await fetch('/api/bills', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk}` }, body: JSON.stringify({ tenantId, action: 'join' }) }).catch(() => null);
     })();
   }, [tenantId, selectedTenant, accountOwnerUid, role]);
+  // For the account owner, each time the app opens: personal lines that reached the business's books go to their private
+  // Family spending (lib/personal-lines; the nightly job does it too).
+  const personalAsked = useRef('');
+  useEffect(() => {
+    if (!tenantId || !accountOwnerUid || personalAsked.current === tenantId) return;
+    personalAsked.current = tenantId;
+    (async () => {
+      const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
+      if (!tk) return;
+      await fetch('/api/bills', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk}` }, body: JSON.stringify({ tenantId, action: 'personal' }) }).catch(() => null);
+    })();
+  }, [tenantId, accountOwnerUid]);
 
   const subscriptionInstances = useMemo(() => {
     const existing = rawSubInstances || [];

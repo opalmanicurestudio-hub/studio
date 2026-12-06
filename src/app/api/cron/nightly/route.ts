@@ -30,6 +30,7 @@ import { syncTenantBankFeed, listBankFeedTenants } from '@/lib/plaid-sync';
 import { moduleEnabled } from '@/lib/modules';
 import { generateBillInstances } from '@/lib/bills-recurrence';
 import { joinBills } from '@/lib/bills-join';
+import { movePersonalLines } from '@/lib/personal-lines';
 import { logAuditAdmin } from '@/lib/audit';
 import { runReminderSweep } from '@/lib/reminders';
 import { brandedEmailHtml } from '@/lib/email-template';
@@ -719,6 +720,8 @@ export async function GET(req: NextRequest) {
     try {
       // (Once per business: the bills follow Pricing foundation, personal ones kept private to the owner: lib/bills-join.)
       if (!(tDoc.data() as any)?.billsJoinedAt) await joinBills(db, tDoc.id);
+      // (Personal lines that reached the books go to the owner's private Family spending: lib/personal-lines.)
+      await movePersonalLines(db, tDoc.id).catch((e: any) => console.error('[nightly] personal lines', tDoc.id, e?.message));
       const created = await generateBillInstances(db, tDoc.id);
       if (created > 0) {
         billsScheduled += created;

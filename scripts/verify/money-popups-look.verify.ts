@@ -21,9 +21,9 @@ const src = (f: string) => fs.readFileSync(f, 'utf8');
   const F = await import('../../src/components/money/RefundDialog');
 
   console.log('add a line');
-  check('money in or out, the amount, the day and time, what it was for, a category or one typed in, who, whose books, how it was paid, the receipt',
+  check('money in or out, the amount, the day and time, what it was for, a category or one typed in, who, the business’s books (personal spending goes in Family), how it was paid, the receipt',
     /Money out/.test(add) && /Money in/.test(add) && /What was it for\?/.test(add) && /Something else, typed in/.test(add) && /Who it came from/.test(add) && /Who it was paid to/.test(add)
-    && /Whose books/.test(add) && /How it was paid/.test(add) && /Add a photo of the receipt/.test(add) && /type="date"/.test(add) && /type="time"/.test(add));
+    && /Personal spending goes in <a href="\/planner\?family=spending"/.test(add) && !/\['Personal', 'Personal'\]/.test(add) && /How it was paid/.test(add) && /Add a photo of the receipt/.test(add) && /type="date"/.test(add) && /type="time"/.test(add));
   check('how it was paid is kept as before', A.PAID_WITH.map(([v]) => v).join() === 'Business Checking,Business Credit Card,Personal Checking,Personal Credit Card,Cash,Other');
   check('what’s saved is the line as before, its report group from the category, the date as a moment',
     /taxBucket: bucketFor\(data\.category, data\.type\)/.test(add) && /date: data\.date\.toISOString\(\)/.test(add) && /hasReceipt: !!data\.receiptUrl/.test(add) && /onConfirm\(newTransaction\)/.test(add));

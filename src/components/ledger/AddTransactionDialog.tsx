@@ -171,15 +171,7 @@ const AddTransactionForm = ({ snap = false, readReceipt }: { snap?: boolean; rea
         <input id="vendor" placeholder={txnType === 'income' ? 'A client or a company' : 'A store or a company'} {...register('clientOrVendor')} className={field} style={fieldStyle} />
       </Field>
 
-      <Controller name="context" control={control} render={({ field: f }) => (
-        <Field label="Whose books">
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Whose books">
-            {([['Business', 'The business'], ['Personal', 'Personal']] as const).map(([v, l]) => (
-              <button key={v} type="button" aria-pressed={f.value === v} onClick={() => f.onChange(v)} className={`min-h-[44px] rounded-full px-4 text-[14px] ${RING}`} style={chip(f.value === v)}>{l}</button>
-            ))}
-          </div>
-        </Field>
-      )} />
+      <p className="m-0 text-[13px] text-[var(--muted,#6d7075)]">This goes in the business’s books. Personal spending goes in <a href="/planner?family=spending" className="font-semibold underline underline-offset-2">Family</a>, private to you.</p>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Controller name="paymentMethod" control={control} render={({ field: f }) => (

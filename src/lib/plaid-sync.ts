@@ -371,6 +371,13 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
     else if (p.status === 'cleared') continue;
     const nowCents = Math.round(Math.abs(Number(t.amount) || 0) * 100);
     if (Math.round(Number(p.amountCents) || 0) === nowCents) { clearedFrom.set(String(t.transaction_id), { id: ref.id, ...p }); continue; }
+    // (Sorted to the owner's Family spending while pending, lib/personal-lines: that entry takes the amount that cleared.)
+    if (p.status === 'family') {
+      const owner = String((tenantDoc as any)?.userId || (tenantDoc as any)?.ownerId || '');
+      const fe = owner && p.lifeSpendId && /^[A-Za-z0-9_-]{1,160}$/.test(String(p.lifeSpendId)) ? db.doc(`users/${owner}/lifeSpend/${p.lifeSpendId}`) : null;
+      if (fe && (await fe.get()).exists) await fe.set({ amountCents: nowCents, updatedAt: nowIso }, { merge: true });
+      clearedFrom.set(String(t.transaction_id), { id: ref.id, ...p }); continue;
+    }
     // (At another amount.)
     const linked = [...new Set([p.matchedTxnId, ...(Array.isArray(p.matchedTxnIds) ? p.matchedTxnIds : [])].filter(Boolean).map(String))];
     const booked = (p.status === 'created' || p.status === 'auto_categorized') && linked.length === 1 ? (await db.doc(`tenants/${tenantId}/transactions/${linked[0]}`).get()).data() : null;
@@ -457,7 +464,7 @@ async function syncBody(db: any, tenantId: string): Promise<SyncResult> {
       pendingWrites.push({ ref: btRef, data: { id: btId, tenantId, context: bt.__context || 'Business', name: bt.name, merchant: bt.merchant_name || null,
         amountCents: Math.round(Math.abs(bt.amount) * 100), direction: bt.amount > 0 ? 'out' : 'in', date: bt.date, pending: false, accountId: bt.account_id || null,
         status: was.status, clearedFrom: was.id, createdAt: nowIso,
-        ...Object.fromEntries(['matchedTxnId', 'matchedTxnIds', 'matchedBy', 'appliedRule', 'pairedWith', 'matchedPayoutId', 'matchedAppWeek', 'diffTxnId', 'cashCents'].filter((k) => was[k] !== undefined).map((k) => [k, was[k]])) } });
+        ...Object.fromEntries(['matchedTxnId', 'matchedTxnIds', 'matchedBy', 'appliedRule', 'pairedWith', 'matchedPayoutId', 'matchedAppWeek', 'diffTxnId', 'cashCents', 'lifeSpendId', 'sortedTo'].filter((k) => was[k] !== undefined).map((k) => [k, was[k]])) } });
       await db.doc(`tenants/${tenantId}/bankTransactions/${was.id}`).set({ status: 'cleared', clearedBy: String(btId), statusWas: was.status }, { merge: true });
       // (Its lines in the books now point at the line that cleared, so undoing the match finds them.)
       for (const id of new Set([was.matchedTxnId, ...(Array.isArray(was.matchedTxnIds) ? was.matchedTxnIds : []), was.diffTxnId].filter(Boolean).map(String))) {

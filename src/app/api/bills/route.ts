@@ -1,11 +1,13 @@
 // src/app/api/bills/route.ts — the bill tracker following Pricing foundation (lib/bills-join).
 //   { tenantId, action: 'sync' }   after a save: the business's bills and the owner's personal bills follow it
 //   { tenantId, action: 'join' }   once per business, from the first screen that sees it hasn't happened yet
+//   { tenantId, action: 'personal' } personal lines in the books to the owner's Family spending (lib/personal-lines)
 // For the people who run the business: the shared team sign-in can't.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
 import { syncFoundationBills, joinBills } from '@/lib/bills-join';
+import { movePersonalLines } from '@/lib/personal-lines';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
@@ -20,6 +22,7 @@ export async function POST(req: NextRequest) {
   const action = String(b.action || '');
   const r = action === 'sync' ? await syncFoundationBills(db, tenantId)
     : action === 'join' ? await joinBills(db, tenantId)
+    : action === 'personal' ? await movePersonalLines(db, tenantId)
     : { ok: false as const, error: 'Unknown action.' };
   return NextResponse.json(r, { status: r.ok ? 200 : 400 });
 }
