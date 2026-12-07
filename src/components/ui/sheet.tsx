@@ -51,17 +51,26 @@ const sheetVariants = cva(
 
 interface SheetContentProps
   extends React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>,
-    VariantProps<typeof sheetVariants> {}
+    VariantProps<typeof sheetVariants> {
+  /** A right-side sheet stops this far from the right edge, so something beside it stays in view (the desk's turns rail).
+   *  Use it with a non-modal Sheet to keep that usable too: a tap inside anything marked data-sheet-beside doesn't close it. */
+  inset?: number
+}
 
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, ...props }, ref) => (
-  <SheetPortal>
-    <SheetOverlay />
+>(({ side = "right", className, children, inset = 0, onInteractOutside, ...props }, ref) => {
+  // Beside something: the sheet slides out from that edge inside a box that ends there, so it never passes over it.
+  const beside = side === "right" && inset > 0
+  const content = (
     <SheetPrimitive.Content
       ref={ref}
-      className={cn(sheetVariants({ side }), className)}
+      className={cn(sheetVariants({ side }), className, beside && "absolute pointer-events-auto")}
+      onInteractOutside={(ev) => {
+        if (beside && (ev.target as Element | null)?.closest?.("[data-sheet-beside]")) { ev.preventDefault(); return }
+        onInteractOutside?.(ev)
+      }}
       {...props}
     >
       {children}
@@ -70,8 +79,16 @@ const SheetContent = React.forwardRef<
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>
     </SheetPrimitive.Content>
-  </SheetPortal>
-))
+  )
+  return (
+    <SheetPortal>
+      {beside
+        ? <div aria-hidden="true" className="fixed inset-y-0 left-0 z-50 bg-black/40" style={{ right: inset }} />
+        : <SheetOverlay />}
+      {beside ? <div className="pointer-events-none fixed inset-y-0 left-0 z-50 overflow-hidden" style={{ right: inset }}>{content}</div> : content}
+    </SheetPortal>
+  )
+})
 SheetContent.displayName = SheetPrimitive.Content.displayName
 
 const SheetHeader = ({

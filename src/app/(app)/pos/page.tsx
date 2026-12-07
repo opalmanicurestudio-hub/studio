@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 import { visitActions } from '@/lib/visit-client';
+import { printVisitTicket } from '@/lib/visit-ticket-print';
 import { hourlyRate } from '@/lib/product-cost';
 import { printAppointmentTicket } from '@/lib/appointment-ticket';
 import { StaffBookSheet } from '@/components/pos/desk/StaffBookSheet';
@@ -159,7 +160,9 @@ function POSPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AppointmentDetailsSheet open={isDetailsOpen} onOpenChange={setIsDetailsOpen} appointment={liveSelectedAppointment} client={clients?.find(c => c.id === liveSelectedAppointment?.clientId) || null} service={services?.find(s => s.id === liveSelectedAppointment?.serviceId) || null} tmhr={hourlyRate(selectedTenant)} transactions={transactions || []} onStartService={handleStartService} onFinishService={(apt: any) => { setAppointmentToReview(apt); setIsTechnicianReviewOpen(true); }} onEdit={() => {}} onDelete={(id: string) => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))} onCancel={handleCancelAction} onReschedule={() => {}} onRebook={() => {}} onBookNewForClient={() => {}} onPrintTicket={() => {}} onOverride={() => setIsOverrideOpen(true)} onWaiveFee={() => {}} />
+      <AppointmentDetailsSheet open={isDetailsOpen} onOpenChange={setIsDetailsOpen} inset={isDetailsOpen ? (visitActions().inset?.() || 0) : 0} appointment={liveSelectedAppointment} client={clients?.find(c => c.id === liveSelectedAppointment?.clientId) || null} service={services?.find(s => s.id === liveSelectedAppointment?.serviceId) || null} tmhr={hourlyRate(selectedTenant)} transactions={transactions || []} onStartService={handleStartService} onFinishService={(apt: any) => { setAppointmentToReview(apt); setIsTechnicianReviewOpen(true); }} onEdit={() => {}} onDelete={(id: string) => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))} onCancel={handleCancelAction} onReschedule={() => {}} onRebook={(a: any) => { setIsDetailsOpen(false); visitActions().bookNext?.(String(a?.id || ''), a?.clientId || null, a?.serviceId || null); }}
+        onBookNewForClient={(cid: string) => { setIsDetailsOpen(false); visitActions().bookNext?.(String(liveSelectedAppointment?.id || ''), cid || liveSelectedAppointment?.clientId || null, liveSelectedAppointment?.serviceId || null); }}
+        onPrintTicket={(a: any) => { if (tenantId && a?.id) void printVisitTicket(String(tenantId), String(a.id), { size: 'studio' }).then((err) => { if (err) toast({ variant: 'destructive', title: err }); }); }} onOverride={() => setIsOverrideOpen(true)} onWaiveFee={() => {}} />
 
 
       <OverrideCancellationDialog open={isOverrideOpen} onOpenChange={setIsOverrideOpen} staff={staff || []} onConfirm={async (sid: string, res: string) => { updateDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', selectedAppointment!.id), { status: 'confirmed', checkInStatus: 'pending', checkInStatusTimestamp: new Date().toISOString(), overrideReason: res, overriddenBy: sid }); setIsOverrideOpen(false); setIsDetailsOpen(false); }} />

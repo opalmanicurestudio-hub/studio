@@ -84,6 +84,9 @@ import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
 import { byRank, turnWords, rulesOf } from '@/lib/turns';
 import { TurnsRail, RAIL_W } from './TurnsRail';
+import { HeldToday, heldWords } from './HeldToday';
+import { heldOf } from '@/lib/held-booking';
+import { tenantTimeZone } from '@/lib/tenant-time';
 
 type Stage = 'arriving' | 'waiting' | 'service' | 'ready' | 'done';
 type View = 'day' | 'timeline' | 'lanes' | 'stations' | 'mix';
@@ -157,13 +160,18 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const clientScreen = useClientScreen(e.tenantId);
   // The visit ticket can use the POS's own actions while you're here.
   const actRef = useRef<any>(null);
+  const railRef = useRef(false);   // (the turns rail is showing, for a visit opened from here to sit beside it)
   actRef.current = {
     checkout: (id: string) => { if (!e.selectedAppointmentIds?.has?.(id)) e.handleSelectAppointment?.(id); setMode('desk'); setCheckoutOpen(true); },
     cancel: (id: string) => e.handleCancelAction?.(id, false),
+    // Finished, from a visit opened here: the provider's review on this page, then ready to pay (as the line's Finish).
+    // (False for a visit the desk hasn't loaded, opened from a client's history: that one goes to the planner.)
+    finish: (id: string) => { const a = (e.appointmentsFromInventory || []).find((x: any) => x.id === id); if (!a) return false; e.setAppointmentToReview(a); e.setIsTechnicianReviewOpen(true); return true; },
     details: (id: string) => { const a = (e.appointmentsFromInventory || []).find((x: any) => x.id === id); if (a) { e.setSelectedAppointment(a); e.setIsDetailsOpen(true); } },
     bookNext: (_id: string, clientId?: string | null, serviceId?: string | null) => window.dispatchEvent(new CustomEvent('cf:resume-callback', { detail: { fromCheckout: true, snapshotKind: 'staff_book_sheet', snapshot: { clientId: clientId || undefined, serviceId: serviceId || undefined } } })),
   };
-  useEffect(() => registerVisitActions({ checkout: (id) => actRef.current.checkout(id), cancel: (id) => actRef.current.cancel(id), details: (id) => actRef.current.details(id), bookNext: (id, c, sv) => actRef.current.bookNext(id, c, sv) }), []);
+  useEffect(() => registerVisitActions({ checkout: (id) => actRef.current.checkout(id), cancel: (id) => { actRef.current.cancel(id); }, details: (id) => actRef.current.details(id), bookNext: (id, c, sv) => { actRef.current.bookNext(id, c, sv); },
+    finish: (id) => actRef.current.finish(id), inset: () => (railRef.current ? RAIL_W : 0) }), []);
   // Opened from another page ("Take payment" on a ticket elsewhere) → /pos?checkout=<visit>
   useEffect(() => { try { const q = new URLSearchParams(window.location.search); const id = q.get('checkout') || q.get('checkout_id'); const vid = q.get('visit');
     if (id) { const withTab = q.get('tab') === '1'; window.history.replaceState(null, '', window.location.pathname);
@@ -250,6 +258,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const retailOn = moduleEnabled(tenant, 'retail'), kioskOn = moduleEnabled(tenant, 'kiosk'), membershipsOn = moduleEnabled(tenant, 'memberships');
+  const tz = tenantTimeZone(tenant);
   const canSell = retailOn || membershipsOn;
 
   const svcName = (id: string) => (e.services || []).find((s: any) => s.id === id)?.name || '';
@@ -414,6 +423,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const checkIn = (g: Guest) => e.setPendingCheckInItem(g.appt);
   const start = (g: Guest) => e.handleStartService(g.kind === 'appt' ? g.appt.id : g.walkIn.id);
   const finish = (g: Guest) => { e.setAppointmentToReview(g.appt); e.setIsTechnicianReviewOpen(true); };
+  // A visit holding its time for a deposit says how, as the planner card does (lib/held-booking): held while paying,
+  // with the minutes left; the hold ran out; deposit due; or the desk is holding it.
+  const heldLabel = (g: Guest) => (g.appt && heldWords(g.appt, tenant, now.getTime(), tz)) || (g.appt?.depositDeskHold ? 'Deposit not paid, your call' : 'Awaiting deposit');
   const checkout = (g: Guest) => { if (!e.selectedAppointmentIds?.has?.(g.appt.id)) e.handleSelectAppointment(g.appt.id); setCheckoutOpen(true); };
   const assign = (g: Guest, staffId: string) => { e.handleAssignStaff(g.walkIn, staffId); setAssigning(null); };
 
@@ -463,7 +475,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       time={tm ? tm.text : (!hideTime && g.at ? format(g.at, 'h:mm a') : undefined)} timeTone={tm?.tone}
       progress={g.stage === 'service' && startedAt(g) ? (now.getTime() - startedAt(g)!.getTime()) / 60000 / Math.max(1, minsOf(g)) : null}
       meta={tm?.sub}
-      flags={[...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.awaitingDeposit ? [{ label: g.appt?.depositDeskHold ? 'Deposit not paid — your call' : 'Awaiting deposit', tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))]}
+      flags={[...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.awaitingDeposit ? [{ label: heldLabel(g), tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))]}
       badge={<Menu items={menuFor(g)} label={`More for ${g.name}`} />} action={actionFor(g)} />
   ); };
 
@@ -536,6 +548,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // On a wide screen with turns on, who's next and what just happened stay in view at the right (TurnsRail), and the
   // team strip, the right-hand panel and its day summary fold away: the ticket opens over the line beside it instead.
   const railOn = wide && mode === 'desk' && !solo && kioskOn && rulesOf(tenant?.turns).on && railState !== 'denied';
+  railRef.current = railOn;
   const progressOf = (g: Guest) => { const s0 = startedAt(g); return s0 ? (now.getTime() - s0.getTime()) / 60000 / Math.max(1, minsOf(g)) : 0; };
   const setTaking = (s: any, v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'staff', s.id), { acceptingWalkIns: v }); };
   const setKioskTaking = (v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId), { walkInKiosk: { ...(tenant?.walkInKiosk || {}), enabled: v } }); };
@@ -561,7 +574,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-2 text-[14.5px] font-semibold"><span className="truncate">{g.name}</span>
             {code && <span className="shrink-0 rounded-md px-1.5 text-[11px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{code}</span>}
-            {g.awaitingDeposit && <Pill tone="warn">Deposit</Pill>}
+            {g.awaitingDeposit && <Pill tone="warn">{(g.appt && heldOf(g.appt, tenant, null, now.getTime(), tz)?.cardText) || 'Deposit'}</Pill>}
             {(() => { const o = owedOf(g).find((x) => x.tone !== 'info'); return o && !g.awaitingDeposit ? <Pill tone="warn">{o.label}</Pill> : null; })()}</p>
           <p className="truncate text-[12.5px]" style={{ color: 'var(--muted)' }}>{g.service}{solo ? '' : g.staffName ? ` · ${first(g.staffName)}` : g.kind === 'walkin' ? ' · anyone' : ''}</p>
           {sug && <p className="mt-0.5 truncate text-[12px] font-medium" style={{ color: 'var(--ok)' }}>{sug.when ? `Next free: ${first(sug.staff.name)} ~${format(sug.when, 'h:mm')}` : `Next in turn: ${first(sug.staff.name)}, free now`}</p>}
@@ -608,7 +621,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   };
   const ticket = (g: Guest) => { const tm = timerFor(g); const fl = flagsFor(g); const w = g.walkIn || {}; const sug = suggested.get(g.key); const act = bigAction(g);
     const idx = STEPS.findIndex(([k]) => k === g.stage); const ph = phoneOf(g); const asked = w.requestedStaffId || w.preferredStaffId || null;
-    const flags: { label: string; tone?: 'soft' | 'warn' | 'ok' | 'accent' }[] = [...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.awaitingDeposit ? [{ label: g.appt?.depositDeskHold ? 'Deposit not paid, your call' : 'Awaiting deposit', tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))];
+    const flags: { label: string; tone?: 'soft' | 'warn' | 'ok' | 'accent' }[] = [...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.awaitingDeposit ? [{ label: heldLabel(g), tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))];
     const facts: [string, ReactNode][] = [];
     if (g.at) facts.push([g.kind === 'walkin' ? 'Came in' : 'Booked for', format(g.at, 'h:mm a')]);
     if (tm) facts.push(['Now', <span key="t" style={tm.tone === 'warn' ? { color: 'var(--warn)', fontWeight: 600 } : undefined}>{tm.text}</span>]);
@@ -812,6 +825,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
           onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />
         {mode === 'desk' && <DeskNeedsYou openAttention={openAttention} />}
+        {mode === 'desk' && <HeldToday rows={active.filter((g) => g.awaitingDeposit && g.appt).map((g) => ({ appt: g.appt, name: g.name, service: g.service, staffName: g.staffName, at: g.at }))} tenant={tenant} now={now.getTime()} tz={tz} onOpen={(id) => openVisit(id)} />}
         {mode === 'desk' && (shown !== 'day' || railOn) && <section aria-label="Today" className="mb-4">
           <button type="button" onClick={toggleToday} aria-expanded={todayOpen} className="mb-2 text-[13px] font-semibold" style={{ color: 'var(--muted)' }}><span className="inline-flex items-center gap-1">Today<Icon name="chevron" size={14} className={`transition-transform ${todayOpen ? '-rotate-90' : 'rotate-90'}`} /></span></button>
           {todayOpen && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{([

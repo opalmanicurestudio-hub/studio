@@ -81,7 +81,7 @@ export function TurnsRail({ tenantId, team, isMgr, onTaking, kiosk, onFullSheet,
       style={{ background: on ? 'color-mix(in srgb, var(--ok) 14%, transparent)' : 'var(--soft)', color: on ? 'var(--ok)' : 'var(--muted)', opacity: on ? 1 : 0.75 }}><Icon name="walk" size={17} /></button>; };
 
   return (
-    <aside aria-label="Turns" className="cf-turns flex min-h-0 shrink-0 flex-col overflow-y-auto" style={{ width: RAIL_W, borderLeft: '1px solid var(--line)', background: 'var(--paper)' }}>
+    <aside aria-label="Turns" data-sheet-beside="" className="cf-turns flex min-h-0 shrink-0 flex-col overflow-y-auto" style={{ width: RAIL_W, borderLeft: '1px solid var(--line)', background: 'var(--paper)' }}>
       <style>{TURNS_CSS + RAIL_CSS}</style>
       <div className="flex items-center gap-2 px-4 pb-2 pt-4">
         <h2 className="text-[17px] font-semibold tracking-[-0.01em]">Turns</h2>

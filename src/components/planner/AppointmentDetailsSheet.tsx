@@ -1630,7 +1630,7 @@ function LateBanner({ appointment, tenantId, onCancel, onDone }: { appointment: 
 export const AppointmentDetailsSheet: React.FC<any> = ({
   open, onOpenChange, appointment: initialAppointment, client, service, tmhr,
   transactions: _transactionsFromParent, onStartService, onFinishService, onEdit, onDelete, onCancel,
-  onReschedule, onRebook, onBookNewForClient, onPrintTicket, onOverride, onWaiveFee,
+  onReschedule, onRebook, onBookNewForClient, onPrintTicket, onOverride, onWaiveFee, inset = 0,
   asPage = false, onReportIssue,
 }) => {
   const isMobile = useIsMobile();
@@ -3585,9 +3585,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
   return (
     <>
-      {asPage ? PhonePage : <Sheet open={open} onOpenChange={onOpenChange}>
+      {asPage ? PhonePage : <Sheet open={open} onOpenChange={onOpenChange} modal={!(inset > 0 && !isMobile)}>
         <SheetContent
-          side={isMobile ? 'bottom' : 'right'}
+          side={isMobile ? 'bottom' : 'right'} inset={isMobile ? 0 : inset}
           className={cn(
             'cf-settings cf-legacy flex flex-col p-0 border-none bg-background shadow-2xl overflow-hidden',
             isMobile ? 'h-[94dvh] rounded-t-[2.5rem] w-full' : 'sm:max-w-lg md:max-w-xl'
