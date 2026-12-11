@@ -48,6 +48,7 @@ const resourceSchema = z.object({
   amenities: z.string().optional(),
   isOutOfService: z.boolean().default(false),
   maintenanceNotes: z.string().optional(),
+  findIt: z.string().max(120).optional(),   // how guests find this room (lib/where-to-go), on the wall and their link
 }).refine(data => data.type !== 'equipment' || !!data.inventoryItemId, {
     message: "Please select an inventory item for equipment.",
     path: ["inventoryItemId"],
@@ -111,6 +112,7 @@ export const AddResourceDialog: React.FC<AddResourceDialogProps> = ({
       capacity: data.capacity,
       isOutOfService: data.isOutOfService,
       maintenanceNotes: data.maintenanceNotes,
+      findIt: data.type === 'room' ? String(data.findIt || '').replace(/\s+/g, ' ').trim().slice(0, 120) : '',
       amenities: data.amenities ? data.amenities.split(',').map(s => s.trim()).filter(Boolean) : [],
     };
     if (data.type === 'equipment' && data.inventoryItemId) {
@@ -122,7 +124,7 @@ export const AddResourceDialog: React.FC<AddResourceDialogProps> = ({
 
   useEffect(() => {
     if (open) {
-      reset({ type: 'room', name: '', capacity: 1, inventoryItemId: undefined, isOutOfService: false, amenities: '', maintenanceNotes: '' });
+      reset({ type: 'room', name: '', capacity: 1, inventoryItemId: undefined, isOutOfService: false, amenities: '', maintenanceNotes: '', findIt: '' });
     }
   }, [open, reset]);
 
@@ -226,6 +228,12 @@ export const AddResourceDialog: React.FC<AddResourceDialogProps> = ({
                         <Switch id="out-of-service" checked={field.value} onCheckedChange={field.onChange} className="scale-125 data-[state=checked]:bg-destructive" />
                     )} />
                 </div>
+
+                {resourceType === 'room' && <div className="space-y-2">
+                    <Label htmlFor="find-it" className="ml-1 text-[13px] font-semibold">How guests find it</Label>
+                    <Input id="find-it" maxLength={120} {...register('findIt')} placeholder="Second on the left, past the desk" className="h-11 rounded-xl" />
+                    <p className="ml-1 text-[12px] text-muted-foreground">Shown with its name on the lobby wall when it’s their turn.</p>
+                </div>}
 
                 <div className="space-y-2">
                     <Label htmlFor="maint-notes" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Maintenance Log</Label>

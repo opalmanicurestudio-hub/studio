@@ -71,6 +71,7 @@ import { AppAccess } from '@/components/staff/AppAccess';
 import { useTenant } from '@/context/TenantContext';
 import { rolesFor, assignableRoles } from '@/lib/permissions';
 import { JobPicker } from '@/components/staff/JobPicker';
+import { UsualStation } from '@/components/staff/UsualStation';
 import { useInventory } from '@/context/InventoryContext';
 import { businessLocations } from '@/lib/business-locations';
 
@@ -93,6 +94,8 @@ const editStaffSchema = z.object({
   // Their job and station at a food business (lib/jobs): the screen they open on.
   job: z.string().optional(),
   station: z.string().optional(),
+  // Where they usually work at a business with stations (components/staff/UsualStation, lib/where-to-go).
+  usualStationId: z.string().optional(),
   // Tip sharing (Settings → Fees & credit → How tips are shared): their part in tip-outs and weighted pools, and —
   // for owners and admins — whether they also work as a provider and may share in tips.
   tipRole: z.enum(['provider', 'assistant', 'front_desk']).optional(),
@@ -320,6 +323,8 @@ const EditStaffFormInternal = ({
           <AppAccess member={watch() as any} />
 
           <JobPicker />
+
+          <UsualStation />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-left">
             <div className="space-y-3">
@@ -856,6 +861,7 @@ export const EditStaffDialog: React.FC<any> = ({
         tipPoolEligible: (staffMember as any).tipPoolEligible === true,
         job: (staffMember as any).job || '',
         station: (staffMember as any).station || '',
+        usualStationId: (staffMember as any).usualStationId || '',
         payoutFrequency: staffMember.payoutFrequency || 'weekly',
         employmentModel: (staffMember as any).employmentModel || 'unset',
         showProfitability: (staffMember as any).showProfitability === true,

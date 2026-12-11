@@ -41,18 +41,16 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import {
-  Users, Scissors, Star, Hourglass,
-  Coffee, Wifi, AlertTriangle, CheckCircle2, BellRing, User,
+  Coffee, Wifi, AlertTriangle,
   Moon, SunDim,
 } from 'lucide-react';
 import { getApp } from 'firebase/app';
 import { getFirestore, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { isOpenWalkIn, isWorkingWalkIn, lineOrder } from '@/lib/walkin-line';
+import { WallScreen, type WallGuest, type WallPerson, type WallPick } from '@/components/walk-in/WallScreen';
 
 /* ── timings ────────────────────────────────────────────────────────────── */
 const CLOCK_MS        = 20 * 1000;
-const ROTATE_MS       =  9 * 1000;
-const PAGE_SIZE       = 6;
 const WAIT_REFRESH_MS = 30 * 1000;
 const STALE_MS        = 90 * 1000;
 
@@ -103,28 +101,13 @@ const THEMES: Record<Theme, Tokens> = {
   },
 };
 const THEME_KEY = 'clarityflow.lobbyTheme';
+const LOOK_KEY = 'clarityflow.lobbyLook';   // Switch for me, Spotlight or Board, for this screen (components/walk-in/WallScreen)
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
-const softWait = (mins: any): string => {
-  const n = Number(mins);
-  if (!Number.isFinite(n) || n <= 0) return 'No wait';
-  if (n < 5) return 'A few minutes';
-  return `About ${Math.round(n / 5) * 5} minutes`;
-};
-const waitedLabel = (mins: any): string => {
-  const n = Number(mins);
-  if (!Number.isFinite(n) || n <= 0 || n < 5) return 'just joined';
-  return `waiting ${Math.round(n / 5) * 5} min`;
-};
 const clockLabel = (d: Date): string => {
   try { return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch { return ''; }
 };
-const initialOf = (name: any): string => { const s = String(name||''). trim(); return s ? s.charAt(0).toUpperCase() : '?'; };
 const firstNameOf = (name: any): string => String(name||''). trim().split(/\s+/)[0] || '';
-const positionLabel = (position: any, firstName: any): string => {
-  const n = Number(position);
-  return (Number.isFinite(n) && n > 0) ? String(Math.round(n)) : initialOf(firstName);
-};
 const safePhoto = (url: any): string => {
   const s = String(url||''). trim();
   return (s && /^https?:\/\//i.test(s) && s.length <= 500) ? s : '';
@@ -135,12 +118,6 @@ const safeMs = (val: any): number => {
   if (typeof val?.toDate === 'function') { try { const d=val.toDate(); return isNaN(d.getTime())?0:d.getTime(); } catch { return 0; } }
   const d = new Date(typeof val==='number'?val:String(val));
   return isNaN(d.getTime()) ? 0 : d.getTime();
-};
-const chunk = <T,>(list: T[], size: number): T[][] => {
-  if (!list.length) return [[]];
-  const out: T[][] = [];
-  for (let i=0;i<list.length;i+=size) out.push(list.slice(i,i+size));
-  return out;
 };
 const estimateWaitMin = (aheadCount: number, workingCount: number, freeCount: number, avgMin: number): number => {
   const providers = Math.max(1, freeCount + workingCount);
@@ -172,7 +149,6 @@ export default function LobbyBoardPage() {
   const [connError,  setConnError]  = useState(false);
   const [lastSnapAt, setLastSnapAt] = useState<number>(0);
   const [now,        setNow]        = useState<Date | null>(null);
-  const [pageIdx,    setPageIdx]    = useState(0);
   const [theme,      setTheme]      = useState<Theme>('dark');
   const [tick,       setTick]       = useState(0);
 
@@ -219,11 +195,12 @@ export default function LobbyBoardPage() {
     const live = walkInRows.filter(r=>!isStale(r,nowMs2));
     const queue = lineOrder(live.filter(r=>isOpenWalkIn(r?.status)));   // (the server's order: held first, then arrival, a party together)
     const working = live.filter(r=>isWorkingWalkIn(r?.status));
+    // Who's on the floor: at work today, the same test the kiosk, the desk and the staff app use (the server sends it).
     const floor = staffRows
-      .filter(s=>s?.isActive!==false&&s?.active!==false)
+      .filter(s=>s?.isActive!==false&&(typeof s?.atWork==='boolean'?s.atWork:s?.active!==false))
       .map(s=>({
-        firstName: firstNameOf(s.name), avatarUrl: safePhoto(s.avatarUrl),
-        accepting: s.acceptingWalkIns!==false,
+        id: String(s.id||''), firstName: firstNameOf(s.name), avatarUrl: safePhoto(s.avatarUrl),
+        accepting: s.acceptingWalkIns!==false, onBreak: s.onBreak===true, station: s.station||null,
         busy: String(s.status||'')=='busy'||working.some(w=>String(w.staffId||'')==String(s.id)),
       }));
     const ct = (() => { const raw=String(tenantDoc?.walkInCloseTime||'').trim(); if(!raw) return null; const [hh,mm]=raw.split(':').map(Number); if(!Number.isFinite(hh)) return null; try { const d2=new Date(); d2.setHours(hh,mm,0,0); return d2.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}); } catch { return null; } })();
@@ -257,6 +234,7 @@ export default function LobbyBoardPage() {
         const staffId2 = String(r.staffId||r.assignedStaffId||'');
         const provider2 = staffById.get(staffId2);
         rows.push({
+          key: String(r.id||idx), station: r.station||null, staffId: staffId2, groupId: g, held: String(r.status)==='held',
           position: null, // no position number for group members
           firstName: firstNameOf(r.customerName||r.clientName)||'Guest',
           groupMemberOf: lead,
@@ -265,7 +243,7 @@ export default function LobbyBoardPage() {
           providerFirstName: firstNameOf(provider2?.name||r.staffName),
           providerAvatar: safePhoto(provider2?.avatarUrl),
           requested: false,
-          notified: isNotified2 || String(r.checkInStatus||'')==='arrived',
+          notified: isNotified2 || String(r.status)==='arrived' || String(r.checkInStatus||'')==='arrived',
           waitedMin: Math.max(0, Math.round((nowMs2-safeMs(r.checkInTime))/60000)),
           estWaitMin: isNotified2 ? 0 : estimateWaitMin(Math.max(0,openSeq-1), working.length, freeCount, avgMin),
         });
@@ -282,6 +260,7 @@ export default function LobbyBoardPage() {
       const waitedMin = Math.max(0, Math.round((nowMs2-safeMs(r.checkInTime))/60000));
       const waitingNow = !isNotified && String(r.status) !== 'arrived' && String(r.checkInStatus||'') !== 'arrived' && String(r.status) !== 'held';
       rows.push({
+        key: String(r.id||idx), station: r.station||null, staffId, groupId: g,
         nextRank: waitingNow ? ++upNext : 0,
         // Their place in the one line, each guest counted, called guests included: the number the kiosk quoted them and
         // the desk shows (lib/walkin-line), the same the server's board uses.
@@ -301,35 +280,37 @@ export default function LobbyBoardPage() {
     return rows;
   }, [queue, working, floor, staffById, serviceById, tick]);
 
-  const inService = useMemo(()=>working.map(r=>{
-    const provider = staffById.get(String(r.staffId||''));
-    return {
-      firstName: firstNameOf(r.customerName||r.clientName)||'Guest',
-      serviceName: String(serviceById.get(String(r.serviceId||r.serviceIds?.[0]||''))?.name||r.serviceName||''),
-      providerFirstName: firstNameOf(provider?.name||r.staffName),
-      providerAvatar: safePhoto(provider?.avatarUrl),
-      startedMinutesAgo: r.serviceStartTime ? Math.max(0,Math.round((Date.now()-safeMs(r.serviceStartTime))/60000)) : null,
-    };
-  }), [working, staffById, serviceById]);
-
-  const called  = useMemo(()=>boardQueue.filter(q=>q.notified),  [boardQueue]);
-  const waiting = useMemo(()=>boardQueue.filter(q=>!q.notified), [boardQueue]);
-  const pages   = useMemo(()=>chunk(waiting, PAGE_SIZE), [waiting]);
-  const shown   = pages[pageIdx] || pages[0] || [];
   const stale   = lastSnapAt > 0 && Date.now() - lastSnapAt > STALE_MS;
-
-  useEffect(() => {
-    if (pages.length<=1) { setPageIdx(0); return; }
-    const id = setInterval(()=>setPageIdx(i=>(i+1)%pages.length), ROTATE_MS);
-    return ()=>clearInterval(id);
-  }, [pages.length]);
-  useEffect(() => { if(pageIdx>=pages.length) setPageIdx(0); }, [pageIdx, pages.length]);
 
   useEffect(() => {
     try { const s=localStorage.getItem(THEME_KEY) as Theme|null; if(s==='light'||s==='dark') setTheme(s); } catch {}
   }, []);
   const toggleTheme = () => setTheme(prev=>{ const n=prev==='dark'?'light':'dark'; try{localStorage.setItem(THEME_KEY,n);}catch{} return n; });
   const t = THEMES[theme];
+
+  // The wall (components/walk-in/WallScreen): Spotlight or the arrivals board, picked on this screen or switched by the
+  // line; light or dark as this screen is set. Each guest with who they're with, their photo and their station.
+  const [pick, setPick] = useState<WallPick>('auto');
+  useEffect(() => { try { const s=localStorage.getItem(LOOK_KEY); if(s==='auto'||s==='spotlight'||s==='board') setPick(s); } catch {} }, []);
+  const choosePick = (p: WallPick) => { setPick(p); try { localStorage.setItem(LOOK_KEY, p); } catch {} };
+  const chooseTheme = (n: Theme) => { setTheme(n); try { localStorage.setItem(THEME_KEY, n); } catch {} };
+  const wallGuests = useMemo(() => {
+    const toWall = (q: any): WallGuest => ({ key: String(q.key || q.position || q.firstName), name: q.firstName || 'Guest', party: Number(q.partySize) || 1,
+      place: Number(q.position) || null, withName: q.providerFirstName || null, withPhoto: q.providerAvatar || null, asked: q.requested === true,
+      station: q.station || null, called: !!q.notified, held: !!q.held, waitMin: Number.isFinite(Number(q.estWaitMin)) ? Number(q.estWaitMin) : null });
+    // Each called guest on their own, a party's too: each goes to their own provider and station. Still waiting, a party
+    // shows once, as its first guest still waiting, with how many of them are still waiting.
+    const called = boardQueue.filter((q: any) => q.notified).map((q: any) => ({ ...toWall(q), party: 1 }));
+    const waitingRows = boardQueue.filter((q: any) => !q.notified); const seen = new Set<string>(); const waiting: WallGuest[] = [];
+    // (A guest who was called and didn't come up stands apart from the rest of their party, who are still just waiting.)
+    const partyKey = (q: any) => (q.groupId ? `${q.groupId}:${q.held ? 'held' : 'waiting'}` : '');
+    for (const q of waitingRows) { const g = partyKey(q);
+      if (g && seen.has(g)) continue; if (g) seen.add(g);
+      waiting.push({ ...toWall(q), party: g ? waitingRows.filter((x: any) => partyKey(x) === g).length : 1 }); }
+    return { called, waiting };
+  }, [boardQueue]);
+  const wallTeam = useMemo((): WallPerson[] => floor.filter((f: any) => f.accepting).map((f: any) => ({ id: f.id, name: f.firstName || 'Team', photo: f.avatarUrl || null, station: f.station || null,
+    state: f.onBreak ? 'break' : f.busy ? 'with' : 'free' })), [floor]);
 
   /* ── guards ─────────────────────────────────────────────────────────── */
   if (!tenantId) return (
@@ -369,173 +350,9 @@ export default function LobbyBoardPage() {
     </Shell>
   );
 
-  /* ── board ───────────────────────────────────────────────────────────── */
-  return (
-    <Shell t={t}>
-      <Header t={t} studioName={studioName} now={now} stale={stale}
-        subtitle={waiting.length===0 ? 'No wait — walk right in' : `${waiting.length} ${waiting.length===1?'guest':'guests'} in line`}
-        theme={theme} onToggleTheme={toggleTheme} />
-
-      {called.length > 0 && (
-        <div className="px-4 sm:px-6 pt-4">
-          <div className={cn('rounded-3xl border-2 p-4 sm:p-6', t.calledWrap)}>
-            <p className={cn('flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em]', t.calledLabel)}>
-              <BellRing className="w-4 h-4" /> Ready for you now
-            </p>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {called.slice(0,4).map((q,i)=>(
-                <div key={`called-${i}`} className={cn('flex-1 min-w-[13rem] rounded-2xl border px-4 py-4', t.calledCard)}>
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Avatar t={t} url={q.providerAvatar} name={q.providerFirstName} className="w-12 h-12 sm:w-16 sm:h-16 shrink-0" />
-                    <p className={cn('min-w-0 text-3xl sm:text-5xl font-bold leading-tight break-words', t.strong)}>{q.firstName||'Guest'}</p>
-                  </div>
-                  <p className={cn('mt-2 text-sm sm:text-lg', t.calledLead)}>
-                    {q.providerFirstName ? `${q.providerFirstName} is ready for you` : 'Your provider is ready for you'}
-                  </p>
-                  {q.serviceName ? <p className={cn('mt-0.5 text-xs sm:text-sm', t.calledSub)}>{q.serviceName}</p> : null}
-                </div>
-              ))}
-            </div>
-            <p className={cn('mt-3 text-xs sm:text-sm', t.calledLead)}>Please come up. We’re ready for you.</p>
-          </div>
-        </div>
-      )}
-
-      <div className="px-4 sm:px-6 pt-4 grid grid-cols-2 gap-3">
-        <Stat t={t} label="In line" value={String(waiting.length)} note={waiting.length===1?'guest':'guests'} icon={<Users className="w-4 h-4" />} />
-        <Stat t={t} label="Now serving" value={String(inServiceCount)} note={inServiceCount===1?'guest':'guests'} icon={<Scissors className="w-4 h-4" />} />
-      </div>
-
-      <div className="flex-1 px-4 sm:px-6 py-4 grid gap-4 lg:grid-cols-[1.35fr_1fr] items-start">
-        <section className={cn('min-w-0 rounded-3xl border p-4 sm:p-5', t.panel)}>
-          <div className="flex items-center justify-between gap-3">
-            <h2 className={cn('flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em]', t.heading)}>
-              <Hourglass className="w-4 h-4" /> Up next
-            </h2>
-            {pages.length > 1 && (
-              <div className="flex items-center gap-1.5" aria-hidden="true">
-                {pages.map((_,i)=>(
-                  <span key={`dot-${i}`} className={cn('w-1.5 h-1.5 rounded-full transition-colors', i===pageIdx?t.dotOn:t.dot)} />
-                ))}
-              </div>
-            )}
-          </div>
-          {waiting.length===0 ? (
-            <div className="py-10 sm:py-14 text-center">
-              <div className={cn('w-16 h-16 mx-auto rounded-3xl flex items-center justify-center', t.emptyIcon)}>
-                <CheckCircle2 className="w-8 h-8 text-emerald-500" />
-              </div>
-              <p className="mt-4 text-2xl sm:text-3xl font-semibold">Nobody is waiting</p>
-              <p className={cn('mt-1 text-sm sm:text-base', t.muted)}>Walk right in — we can take you now.</p>
-            </div>
-          ) : (
-            <ul className="mt-3 space-y-2.5">
-              {shown.map((q,i)=>(
-                <li key={`q-${q.position??i}-${i}`} className={cn(
-                  'flex items-center gap-3 sm:gap-4 min-w-0 rounded-2xl border px-3 sm:px-4 py-3',
-                  q.groupMemberOf ? 'ml-8 opacity-75 border-dashed' : '',
-                  (q as any).held?'border-amber-400/40 bg-amber-400/5':(!q.groupMemberOf&&Number((q as any).nextRank)<=2&&Number((q as any).nextRank)>0)?'border-amber-300/40':'',
-                  t.rowPanel)}>
-                  <div className={cn('w-11 h-11 sm:w-14 sm:h-14 shrink-0 rounded-2xl border flex items-center justify-center', t.chipPanel)}>
-                    {(q as any).held?<span className="text-2xl">⏳</span>:q.groupMemberOf?<Users className={cn('w-5 h-5',t.muted)} />:<span className={cn('text-lg sm:text-2xl font-bold',(!q.groupMemberOf&&Number((q as any).nextRank)<=2&&Number((q as any).nextRank)>0)?'text-amber-400':t.strong)}>{positionLabel(q.position,q.firstName)}</span>}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className={cn('flex items-center gap-2 min-w-0 text-xl sm:text-3xl font-semibold', t.strong)}>
-                      <span className="truncate min-w-0">{q.firstName||'Guest'}{Number(q.partySize)>1?` +${Number(q.partySize)-1}`:''}</span>
-                      {q.requested===true&&<Star className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 text-amber-400" />}
-                    </p>
-                    {q.groupMemberOf && (
-                      <p className={cn('text-[10px] sm:text-xs font-semibold uppercase tracking-widest', t.faint)}>
-                        with {q.groupMemberOf}’s party
-                      </p>
-                    )}
-                    {(q as any).held&&<p className="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-amber-500">Holding your spot — please come to the front</p>}
-                    {!(q as any).held&&!q.groupMemberOf&&Number((q as any).nextRank)===1&&<p className="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-amber-500">You’re next — please stay close</p>}
-                    {!(q as any).held&&!q.groupMemberOf&&Number((q as any).nextRank)===2&&<p className={cn('text-[10px] sm:text-xs font-semibold uppercase tracking-widest',t.faint)}>Almost your turn</p>}
-                    <p className={cn('mt-0.5 flex items-center gap-1.5 min-w-0 text-xs sm:text-base', t.muted)}>
-                      {q.providerFirstName ? <Avatar t={t} url={q.providerAvatar} name={q.providerFirstName} className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 text-[10px] sm:text-xs" /> : null}
-                      <span className="truncate min-w-0">{[q.serviceName, q.providerFirstName?`with ${q.providerFirstName}`:'']. filter(Boolean).join(' · ')}</span>
-                    </p>
-                  </div>
-                  <p className={cn('hidden sm:block shrink-0 text-sm sm:text-base text-right whitespace-nowrap', t.faint)}>
-                    {q.estWaitMin===undefined||q.estWaitMin===null ? waitedLabel(q.waitedMin) : softWait(q.estWaitMin)}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-          {waiting.length>PAGE_SIZE&&(
-            <p className={cn('mt-3 text-center text-[11px] sm:text-xs', t.faint)}>Showing {shown.length} of {waiting.length} — the list rotates</p>
-          )}
-        </section>
-
-        <div className="min-w-0 space-y-4">
-          <section className={cn('min-w-0 rounded-3xl border p-4 sm:p-5', t.panel)}>
-            <h2 className={cn('flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em]', t.heading)}>
-              <Scissors className="w-4 h-4" /> In service
-            </h2>
-            {inService.length===0 ? (
-              <p className={cn('mt-3 text-sm', t.muted)}>Nobody in service right now.</p>
-            ) : (
-              <ul className="mt-3 space-y-2.5">
-                {inService.slice(0,8).map((s,i)=>(
-                  <li key={`s-${i}`} className="flex items-center gap-2.5 min-w-0">
-                    <Avatar t={t} url={s.providerAvatar} name={s.providerFirstName} className="w-7 h-7 sm:w-9 sm:h-9 shrink-0 text-xs sm:text-sm" />
-                    <span className={cn('min-w-0 flex-1 text-base sm:text-xl font-medium truncate', t.strong)}>{s.firstName||'Guest'}</span>
-                    <span className={cn('shrink-0 text-xs sm:text-sm truncate', t.muted)}>
-                      {s.providerFirstName ? `with ${s.providerFirstName}${s.startedMinutesAgo!=null?` · ${s.startedMinutesAgo}m`:''}` : s.serviceName||''}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className={cn('min-w-0 rounded-3xl border p-4 sm:p-5', t.panel)}>
-            <h2 className={cn('flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em]', t.heading)}>
-              <User className="w-4 h-4" /> On the floor today
-            </h2>
-            {floor.length===0 ? (
-              <p className={cn('mt-3 text-sm', t.faint)}>The team list is not up yet.</p>
-            ) : (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {floor.map((f,i)=>(
-                  <span key={`f-${i}`} className={cn('inline-flex items-center gap-1.5 rounded-full pl-1 pr-3 py-1 text-xs sm:text-sm border',
-                    f.accepting===false?t.floorOff:f.busy?t.floorBusy:t.floorFree)}>
-                    <Avatar t={t} url={f.avatarUrl} name={f.firstName} className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 text-[10px] sm:text-xs" />
-                    <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', f.accepting===false?t.floorDotOff:f.busy?t.floorDotBusy:t.floorDotFree)} />
-                    {f.firstName||'Team'}
-                    <span className="text-[10px] sm:text-xs opacity-70">{f.accepting===false?'booked only':f.busy?'busy':'free'}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className={cn('min-w-0 rounded-3xl border p-4 sm:p-5', t.panelSoft)}>
-            <p className={cn('flex items-center gap-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em]', t.heading)}>
-              <Coffee className="w-4 h-4" /> While you wait
-            </p>
-            <p className={cn('mt-2 text-base sm:text-xl font-medium leading-snug', t.invite)}>
-              Scan the code on your ticket for a drink, and to follow your visit.
-            </p>
-            <p className={cn('mt-1 text-xs sm:text-sm', t.muted)}>Ask us about anything you would like added on today.</p>
-          </section>
-        </div>
-      </div>
-
-      <div className="px-4 sm:px-6 pb-4">
-        <div className={cn('flex items-center justify-between gap-3 text-[11px] sm:text-xs', t.faint)}>
-          <span>{studioName ? `${studioName} · walk-in queue` : 'Walk-in queue'}{closingTime ? ` · closing ${closingTime}` : ''}</span>
-          <span className="flex items-center gap-1.5">
-            {stale
-              ? <><Wifi className="w-3.5 h-3.5 text-amber-500" /><span className="text-amber-500">Reconnecting</span></>
-              : <><Wifi className="w-3.5 h-3.5 text-emerald-500" /><span>Live</span></>}
-          </span>
-        </div>
-      </div>
-    </Shell>
-  );
+  /* ── the wall ──────────────────────────────────────────────────────── */
+  return <WallScreen called={wallGuests.called} waiting={wallGuests.waiting} team={wallTeam} business={studioName} clock={now ? clockLabel(now) : ''} stale={stale}
+    theme={theme} onTheme={chooseTheme} pick={pick} onPick={choosePick} now={(now || new Date()).getTime()} />;
 }
 
 /* ── chrome ─────────────────────────────────────────────────────────────── */
@@ -544,18 +361,6 @@ function Shell({ t, children }: { t: Tokens; children: React.ReactNode }) {
   return <div className={cn('min-h-dvh flex flex-col antialiased transition-colors duration-300', t.shell)}>{children}</div>;
 }
 
-function Avatar({ t, url, name, className }: { t: Tokens; url?: string; name?: string; className?: string }) {
-  const src = safePhoto(url);
-  const [broken, setBroken] = useState(false);
-  useEffect(()=>{setBroken(false);},[src]);
-  return (
-    <span className={cn('inline-flex items-center justify-center overflow-hidden rounded-full border font-semibold', t.avatarFallback, className)} aria-hidden="true">
-      {(Boolean(src)&&!broken)
-        ? <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" onError={()=>setBroken(true)} />
-        : initialOf(name)}
-    </span>
-  );
-}
 
 function Header({ t, studioName, subtitle, now, stale, theme, onToggleTheme }:
   { t: Tokens; studioName: string; subtitle: string; now: Date|null; stale: boolean; theme: Theme; onToggleTheme: ()=>void; }) {
@@ -582,14 +387,3 @@ function Header({ t, studioName, subtitle, now, stale, theme, onToggleTheme }:
   );
 }
 
-function Stat({ t, label, value, note, icon, small }: { t: Tokens; label: string; value: string; note?: string; icon: React.ReactNode; small?: boolean; }) {
-  return (
-    <div className={cn('rounded-2xl border px-3 py-3 sm:px-4 sm:py-4 min-w-0', t.panel)}>
-      <p className={cn('flex items-center gap-1.5 text-[9px] sm:text-[11px] font-semibold uppercase tracking-[0.18em]', t.faint)}>
-        <span>{icon}</span><span className="truncate">{label}</span>
-      </p>
-      <p className={cn('mt-1 font-bold leading-tight break-words', t.strong, small?'text-base sm:text-2xl':'text-2xl sm:text-4xl')}>{value}</p>
-      {note ? <p className={cn('text-[10px] sm:text-xs mt-0.5', t.faint)}>{note}</p> : null}
-    </div>
-  );
-}

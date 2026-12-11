@@ -15,6 +15,8 @@ import { punchState } from '@/lib/punch';
 import { findShift, hasApprovedDayOff, overnightTail, parseClock, resolveDayHours, rosterPublished } from '@/lib/availability';
 import { staffLangOf, type StaffLang } from '@/lib/staff-words';
 import { liveOf, type TurnLive } from '@/lib/turns';
+import { publicStation, stationFor, stationsById } from '@/lib/where-to-go';
+import { isFoodBusiness } from '@/lib/food-setup';
 import { activityOf, cellsOf, cleanAdjustment, cleanBands, closeCheck, nextUp, ranksOf, rulesOf, rulesOn, rulesWords, sheetOf, standingOf, statementOf, SKIP_REASONS, type ActivityKind, type TurnRow, type TurnAdjustment, type TurnCell, type TurnEvent, type TurnRules, type TurnStanding } from '@/lib/turns';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
@@ -23,6 +25,17 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const KEYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const OFF = 'Turns are part of Front desk & walk-ins, which is off for this business.';
 const dayDoc = (db: any, tenantId: string, day: string) => db.doc(`tenants/${tenantId}/private/turns_${day}`);
+/** Each person's station for a day, from roll call (WK-07): staffId → the room's id. */
+const stationsOfDay = (dayData: any): Record<string, string> => { const m = dayData?.stations && typeof dayData.stations === 'object' ? dayData.stations : {};
+  return Object.fromEntries(Object.entries(m).map(([k, v]: any) => [k, String(v?.id || '')]).filter(([, v]) => !!v)); };
+/** The business's stations (lib/where-to-go): its rooms that aren't out of service. None at a food business, whose
+ *  cooks have kitchen stations instead (as Edit staff's usual station, components/staff/UsualStation). */
+export async function roomsOf(db: any, tenantId: string, tenant: any) { if (isFoodBusiness(tenant)) return stationsById([]);
+  const snap = await db.collection(`tenants/${tenantId}/resources`).get().catch(() => null);
+  return stationsById((snap?.docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) }))); }
+/** Each person's station today from roll call, for the walk-in wall (staffId → room id). */
+export async function todayStations(db: any, tenantId: string, day: string): Promise<Record<string, string>> {
+  const snap = await dayDoc(db, tenantId, day).get().catch(() => null); return stationsOfDay(snap?.data() || {}); }
 /** A closed day's sheet, rules and activity as they were, kept beside the day (its own document, so a busy day's record has room). */
 const closedDoc = (db: any, tenantId: string, day: string) => db.doc(`tenants/${tenantId}/private/turns_${day}_closed`);
 const EVENTS = 1000;
@@ -134,7 +147,10 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   const breakSince: Record<string, string | null> = Object.fromEntries(breaks.map((id) => [id, String([...logs].reverse().find((l: any) => String(l.staffId || '') === id && l.type === 'break_start')?.timestamp || '') || null]));
   // (Each person's photo from their profile, for the screens: only a real web address.)
   const photos: Record<string, string> = Object.fromEntries(team.map((s: any) => [s.id, String(s.avatarUrl || s.imageUrl || s.photoUrl || s.photoURL || '')]).filter(([, u]: any) => /^https:\/\//.test(u)));
-  const rollTeam: { id: string; name: string; clockedIn: boolean; roll: { here: boolean; at: string; by: string } | null; working: boolean }[] = team.filter(takesTurns).map((s: any) => ({ id: s.id, name: String(s.name || 'Team member'), clockedIn: logs.some((l: any) => String(l.staffId || '') === s.id && l.type === 'clock_in'),
+  // (Where each person is today, set at roll call (WK-07), and their usual station from their profile: lib/where-to-go.)
+  const stations: Record<string, string> = stationsOfDay(dayData);
+  const usual: Record<string, string> = Object.fromEntries(team.map((s: any) => [s.id, String(s.usualStationId || '')]).filter(([, v]: any) => !!v));
+  const rollTeam: { id: string; name: string; clockedIn: boolean; roll: { here: boolean; at: string; by: string } | null; working: boolean; stationId: string | null; usualId: string | null }[] = team.filter(takesTurns).map((s: any) => ({ id: s.id, name: String(s.name || 'Team member'), stationId: stations[s.id] || null, usualId: usual[s.id] || null, clockedIn: logs.some((l: any) => String(l.staffId || '') === s.id && l.type === 'clock_in'),
     roll: roll[s.id] ? { here: roll[s.id].here === true, at: String(roll[s.id].at || ''), by: String(roll[s.id].by || '') } : null, working: working.some((w) => w.id === s.id) }));
   // (On the sheet: whoever's working, and anyone else with a visit that day.)
   const onSheet = team.filter((s: any) => working.some((w) => w.id === s.id) || cells.some((c) => c.staffId === s.id));
@@ -153,7 +169,7 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   //  Anyone else's prints in the language the desk chose.)
   const langs: Record<string, StaffLang> = Object.fromEntries(team.filter((s: any) => staffLangOf(s.chatLanguage) === s.chatLanguage).map((s: any) => [s.id, staffLangOf(s.chatLanguage)]));
   const live: Record<string, TurnLive> = d === today ? liveOf(rows, working, breakSince, now.toISOString()) : {};
-  return { d, today, zone, rules, rows, working, langs, live, photos, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity,
+  return { d, today, zone, rules, rows, working, langs, live, photos, stations, usual, next: d === today ? nextUp(rows, working) : [], timeClock: logs.some((l: any) => l.type === 'clock_in'), activity,
     events, breaks, rollTeam, closed: closed ? { at: String(closed.at || ''), by: String(closed.by || ''), rows: closed.rows as typeof rows, rules: rulesOf(closed.rules), activity: Array.isArray(closed.activity) ? closed.activity : activity } : null };
 }
 
@@ -193,7 +209,9 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
   const c = t.closed; const rows = c ? c.rows : t.rows; const rules = c ? c.rules : t.rules;
   // (Without money: the turns, never the tickets, nor the dollar amounts the rules count by.)
   const shown = money ? rows : rows.map((r) => ({ ...r, services: 0, askedFor: 0, cells: r.cells.map((x) => ({ ...x, ticket: 0 })) }));
-  return { ok: true as const, day: t.d, today: t.today, zone: t.zone, rules: money ? rules : { ...rules, bands: [], dollarPerTurn: 0 }, money, canManage: viewer.isManager,
+  // (Today, the stations roll call can put each person at: WK-07.)
+  const rooms = t.d === t.today ? [...(await roomsOf(db, tenantId, tenant)).values()].map((r) => ({ id: r.id, name: r.name })) : [];
+  return { ok: true as const, day: t.d, today: t.today, rooms, zone: t.zone, rules: money ? rules : { ...rules, bands: [], dollarPerTurn: 0 }, money, canManage: viewer.isManager,
     // (Closed today, the line still goes on: who's next and roll call stay live; only the sheet is kept as it was.)
     timeClock: t.timeClock, rows: shown, next: t.next.map((n) => ({ ...n, name: t.rows.find((r) => r.staffId === n.staffId)?.name || t.rollTeam.find((p) => p.id === n.staffId)?.name || 'Team member' })), working: t.working.map((w) => w.id), activity: (c ? keptWithBookings(c.activity, t.activity) : t.activity).map((l: any) => (money || !l.cents ? l : { ...l, cents: undefined })),
     closed: c ? { at: c.at, by: c.by } : null, check: !c && t.d <= t.today ? closeCheck(t.rows) : null, rollTeam: t.d === t.today ? t.rollTeam : [],
@@ -341,6 +359,21 @@ export async function rollCall(db: any, tenantId: string, input: any, viewer: Tu
   return { ok: true, here };
 }
 
+/** Where someone is today (the desk or a manager, at roll call, WK-07): one of the business's stations, or none to go
+ *  back to their usual one. Kept with the day, so the wall, the team board, guests' links and the email all say it. */
+export async function setTodayStation(db: any, tenantId: string, input: any, viewer: TurnViewer, now = new Date()): Promise<Out<{ stationId: string | null }>> {
+  if (!seesTurns(viewer) || !(await onOwnTeam(db, tenantId, viewer))) return { ok: false, error: 'Stations at roll call are for the front desk or a manager.' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false, error: 'That business isn’t here.' };
+  if (!moduleEnabled(tenant, 'kiosk')) return { ok: false, error: OFF };
+  const staffId = String(input?.staffId || ''); const s: any = staffId ? (await db.doc(`tenants/${tenantId}/staff/${staffId}`).get()).data() : null;
+  if (!s || !takesTurns({ id: staffId, ...s })) return { ok: false, error: 'Who is this for?' };
+  const want = String(input?.stationId || '');
+  if (want && !(await roomsOf(db, tenantId, tenant)).has(want)) return { ok: false, error: 'That station isn’t one of yours, or it’s out of service.' };
+  const day = ymdIn(now, tenantTimeZone(tenant)); const at = now.toISOString();
+  await dayDoc(db, tenantId, day).set({ day, stations: { [staffId]: { id: want || null, at, by: viewer.name } }, updatedAt: at }, { merge: true });
+  return { ok: true, stationId: want || null };
+}
+
 /** Closing a day (managers): its sheet, rules and activity kept as they are now, so later changes to visits don't move
  *  it; turns can't be changed by hand until it's reopened. Says first what doesn't add up (visits not finished). Closed
  *  today, the line still goes on (who's next, roll call); visits after closing show once it's reopened. */
@@ -396,7 +429,10 @@ export async function readTurnBoard(db: any, tenantId: string, viewer: TurnViewe
   if (!t) return { ok: false as const, error: 'Which day?' };
   const at = now.toISOString(); const byId = new Map(t.rows.map((r) => [r.staffId, r]));
   // (Each with their photo, and since and until for live timers; never who they're with.)
-  const lv = (id: string) => { const x = t.live[id]; return { photo: t.photos[id] || null, since: x?.since || null, until: x?.state === 'with' ? x.until : null }; };
+  // (And where each is today: roll call's station, else their usual one, lib/where-to-go.)
+  const rooms = await roomsOf(db, tenantId, tenant);
+  const lv = (id: string) => { const x = t.live[id]; return { photo: t.photos[id] || null, since: x?.since || null, until: x?.state === 'with' ? x.until : null,
+    station: publicStation(stationFor({ todayId: t.stations[id], usualId: t.usual[id] }, rooms)) }; };
   const line = t.next.map((n) => { const r = byId.get(n.staffId);
     const next = r?.cells.filter((c) => c.kind === 'held' && c.at > at).sort((a, b) => a.at.localeCompare(b.at))[0];
     return { id: n.staffId, name: String(r?.name || '').split(' ')[0] || 'Someone', turns: n.turns, status: n.busy ? 'with' : 'free', nextAt: next ? next.at : null, ...lv(n.staffId) }; });

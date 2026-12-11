@@ -73,6 +73,9 @@ export type Staff = {
   pinUpdatedAt?: string;
   pricingTierId?: string;
   avatarUrl: string;
+  /** The station (a room) they usually work at: the wall and guests' links show it unless roll call or the visit says
+   *  otherwise (lib/where-to-go). */
+  usualStationId?: string;
   payStructure: 'commission' | 'hourly' | 'salary' | 'hourly_plus_commission' | 'per_service';
   /** Per service pay ($ for each hour of service performed) and per-service overrides (lib/commission). */
   serviceHourRate?: number; servicePay?: Record<string, number>; serviceCommission?: Record<string, number>; serviceMinutes?: Record<string, number>;
@@ -1513,6 +1516,8 @@ export type Resource = {
   isOutOfService?: boolean;
   amenities?: string[];
   maintenanceNotes?: string;
+  /** How guests find this room ("Second on the left, past the desk"), on the wall and their link (lib/where-to-go). */
+  findIt?: string;
   /** Rent it out by the hour / day with no provider — mirrored into the rental engine as one space per unit of capacity. */
   rental?: { enabled: boolean; hourlyCents?: number; dailyCents?: number; graceMinutes?: number; blockMinutes?: number; minMinutes?: number };
 };

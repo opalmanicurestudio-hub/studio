@@ -55,6 +55,7 @@ const resourceSchema = z.object({
   rentalBlock: z.coerce.number().min(5).optional(),
   rentalMin: z.coerce.number().min(0).optional(),
   maintenanceNotes: z.string().optional(),
+  findIt: z.string().max(120).optional(),   // how guests find this room (lib/where-to-go), on the wall and their link
 }).refine(data => data.type !== 'equipment' || !!data.inventoryItemId, {
     message: "Please select an inventory item for equipment.",
     path: ["inventoryItemId"],
@@ -117,6 +118,7 @@ export const EditResourceDialog: React.FC<EditResourceDialogProps> = ({
         rentalEnabled: !!(resource as any).rental?.enabled, rentalHourly: ((resource as any).rental?.hourlyCents || 0) / 100 || undefined, rentalDaily: ((resource as any).rental?.dailyCents || 0) / 100 || undefined, rentalGrace: (resource as any).rental?.graceMinutes ?? 10, rentalBlock: (resource as any).rental?.blockMinutes ?? 15, rentalMin: (resource as any).rental?.minMinutes ?? 60,
         amenities: resource.amenities?.join(', ') || '',
         maintenanceNotes: resource.maintenanceNotes || '',
+        findIt: (resource as any).findIt || '',
       });
       setNeeds(Array.isArray((resource as any).needs) ? (resource as any).needs : []);
     }
@@ -140,6 +142,7 @@ export const EditResourceDialog: React.FC<EditResourceDialogProps> = ({
       isOutOfService: data.isOutOfService,
       rental: { enabled: !!data.rentalEnabled, hourlyCents: Math.round((Number(data.rentalHourly) || 0) * 100), dailyCents: Math.round((Number(data.rentalDaily) || 0) * 100), graceMinutes: Number(data.rentalGrace) || 10, blockMinutes: Number(data.rentalBlock) || 15, minMinutes: Number(data.rentalMin) || 60 },
       maintenanceNotes: data.maintenanceNotes,
+      findIt: data.type === 'room' ? String(data.findIt || '').replace(/\s+/g, ' ').trim().slice(0, 120) : '',
       amenities: data.amenities ? data.amenities.split(',').map(s => s.trim()).filter(Boolean) : [],
       inventoryItemId: data.type === 'equipment' ? data.inventoryItemId : undefined,
       needs: needs.filter((n) => String(n.name || '').trim()).map((n) => ({ kind: n.kind, name: String(n.name).trim(), qty: Math.max(1, Math.round(Number(n.qty) || 1)) })),
@@ -279,6 +282,12 @@ export const EditResourceDialog: React.FC<EditResourceDialogProps> = ({
                         <p className="col-span-2 text-[12px] text-muted-foreground sm:col-span-3">Capacity {watch('capacity') || 1} = {watch('capacity') > 1 ? `${watch('capacity')} bookable units` : 'one bookable unit'}. Overstays are charged at the hourly rate in started blocks, after the grace.</p>
                     </div>}
                 </div>
+
+                {resourceType === 'room' && <div className="space-y-2">
+                    <Label htmlFor="find-it-edit" className="ml-1 text-[13px] font-semibold">How guests find it</Label>
+                    <Input id="find-it-edit" maxLength={120} {...register('findIt')} placeholder="Second on the left, past the desk" className="h-11 rounded-xl" />
+                    <p className="ml-1 text-[12px] text-muted-foreground">Shown with its name on the lobby wall when it’s their turn.</p>
+                </div>}
 
                 <div className="space-y-2">
                     <Label htmlFor="maint-notes-edit" className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Maintenance Log</Label>

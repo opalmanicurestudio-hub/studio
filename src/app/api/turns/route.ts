@@ -14,7 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
-import { adjustTurns, closeDay, readMyTurns, readTurnFeed, readTurnBoard, readTurnDay, readTurnStanding, recordGiven, reopenDay, rollCall, saveTurnRules, skipTurn, ticketTurn } from '@/lib/turns-server';
+import { adjustTurns, closeDay, readMyTurns, readTurnFeed, readTurnBoard, readTurnDay, readTurnStanding, recordGiven, reopenDay, rollCall, saveTurnRules, setTodayStation, skipTurn, ticketTurn } from '@/lib/turns-server';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
     : action === 'given' ? await recordGiven(db, tenantId, b, v)
     : action === 'skip' ? await skipTurn(db, tenantId, b, v)
     : action === 'roll' ? await rollCall(db, tenantId, b, v)
+    : action === 'station' ? await setTodayStation(db, tenantId, b, v)
     : action === 'close' ? await closeDay(db, tenantId, b.date, v)
     : action === 'reopen' ? await reopenDay(db, tenantId, b.date, b, v)
     : action === 'board' ? await readTurnBoard(db, tenantId, v)

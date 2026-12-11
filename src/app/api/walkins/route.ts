@@ -102,7 +102,8 @@ import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
 import { ranksOf, type TurnStanding } from '@/lib/turns';
 import { atWorkToday, isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
-import { turnLine } from '@/lib/turns-server';
+import { publicStation, stationFor } from '@/lib/where-to-go';
+import { roomsOf, todayStations, turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 
@@ -937,14 +938,21 @@ export async function GET(req: NextRequest) {
         // only, never a phone, email or note. (It used to read the database directly, which only worked signed in.)
         raw: await (async () => {
           const since = new Date(nowMs - 48 * 3600000).toISOString();
+          // Where each guest goes (lib/where-to-go, WK-07): the visit's station if the desk set one, else their provider's
+          // for today from roll call, else the provider's usual one. Only the room's label and how to find it.
+          const rooms = await roomsOf(db, tenantId, tenant);
+          const todayAt = await todayStations(db, tenantId, ymdIn(new Date(nowMs), zoneOf(tenant)));
+          const usualOf = new Map<string, string>((staff || []).map((m: any) => [String(m.id), String(m.usualStationId || '')]));
+          const whereFor = (sid: string, visit: any = null) => publicStation(stationFor({ visit, todayId: todayAt[sid], usualId: usualOf.get(sid) }, rooms));
           const rs = (await db.collection(`tenants/${tenantId}/walkIns`).where('checkInTime', '>=', since).get().catch(() => ({ docs: [] as any[] }))).docs.slice(0, 300);
           const fn = (n: any) => firstName(n) || 'Guest';
           return {
             rows: rs.map((d: any) => { const r: any = d.data() || {}; return { id: d.id, status: r.status || null, clientName: fn(r.customerName || r.clientName), customerName: fn(r.customerName || r.clientName),
               staffId: r.staffId || null, assignedStaffId: r.assignedStaffId || null, staffName: firstName(r.staffName) || null, serviceId: r.serviceId || null, serviceIds: Array.isArray(r.serviceIds) ? r.serviceIds : [],
               serviceName: str(r.serviceName, 60), groupId: r.groupId || null, groupIndex: Number.isFinite(Number(r.groupIndex)) ? Number(r.groupIndex) : null, checkInTime: r.checkInTime || null, serviceStartTime: r.serviceStartTime || null, checkInStatus: r.checkInStatus || null,
-              notifiedAt: r.notifiedAt || null, isRequested: r.isRequested === true, estimatedDuration: r.estimatedDuration || null }; }),
-            staff: (staff || []).map((m: any) => ({ id: m.id, name: str(m.name, 80), avatarUrl: m.avatarUrl || m.photoUrl || null, status: m.status || null, isActive: m.isActive, active: m.active, acceptingWalkIns: m.acceptingWalkIns })),
+              notifiedAt: r.notifiedAt || null, isRequested: r.isRequested === true, estimatedDuration: r.estimatedDuration || null,
+              station: (r.staffId || r.assignedStaffId) ? whereFor(String(r.staffId || r.assignedStaffId), r) : null }; }),
+            staff: (staff || []).map((m: any) => ({ id: m.id, name: str(m.name, 80), avatarUrl: m.avatarUrl || m.photoUrl || null, status: m.status || null, isActive: m.isActive, active: m.active, acceptingWalkIns: m.acceptingWalkIns, station: whereFor(String(m.id)), atWork: atWork.has(String(m.id)), onBreak: m.onBreak === true })),
             services: ((await db.collection(`tenants/${tenantId}/services`).get().catch(() => ({ docs: [] as any[] }))).docs as any[]).map((d: any) => ({ id: d.id, name: str((d.data() || {}).name, 80), duration: (d.data() || {}).duration || null })),
             tenant: { id: tenantId, name: studioName, walkInKiosk: { enabled }, queueSkipTimeMinutes: tenant?.queueSkipTimeMinutes || null, logoUrl: tenant?.logoUrl || null },
           };

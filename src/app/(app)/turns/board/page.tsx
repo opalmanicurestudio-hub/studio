@@ -12,7 +12,8 @@ import { TURNS_CSS } from '@/components/turns/TurnSheet';
 import { STAFF_LANGS, staffLangOf, staffWords, type StaffLang } from '@/lib/staff-words';
 import { Face, elapsed, useFlip, useReducedMotion, useServerNow } from '@/components/turns/TurnLive';
 
-type Person = { id: string; name: string; turns: number; status: 'free' | 'with' | 'break'; nextAt: string | null; photo?: string | null; since?: string | null; until?: string | null };
+type Person = { id: string; name: string; turns: number; status: 'free' | 'with' | 'break'; nextAt: string | null; photo?: string | null; since?: string | null; until?: string | null;
+  station?: { short: string; word: string | null; name: string } | null };   // (where they are today: roll call's, else their usual, lib/where-to-go)
 const LANG_KEY = 'cf-turns-board-lang';
 
 export default function TurnBoardPage() {
@@ -69,7 +70,8 @@ export default function TurnBoardPage() {
         {first && <section key={first.id} aria-label={W.next} className="cf-hero flex flex-wrap items-center gap-6 rounded-[32px] px-8 py-8" style={{ background: 'var(--ok-bg)' }}>
           <Face name={first.name} photo={first.photo} size={112} tone="ok" reduced={reduced} />
           <div className="mr-auto min-w-0"><p className="text-[22px] font-semibold" style={{ color: 'var(--ok)' }}>{W.next}</p>
-            <p className="text-[88px] font-semibold leading-none tracking-[-0.03em]">{first.name}</p></div>
+            <p className="text-[88px] font-semibold leading-none tracking-[-0.03em]">{first.name}</p>
+            {first.station && <p className="mt-2 text-[30px] font-semibold" style={{ color: 'var(--ok)' }}>{first.station.name}</p>}</div>
           <p className="text-[32px] font-semibold tabular-nums" style={{ color: 'var(--ok)' }}>{tw(first.turns)}</p>
         </section>}
         {rest.length > 0 && <section aria-label={W.then} className="flex flex-col gap-3">
@@ -81,6 +83,7 @@ export default function TurnBoardPage() {
                 <Face name={p.name} photo={p.photo} size={64} progress={prog(p)} tone={p.status === 'with' ? 'blue' : p.status === 'free' ? 'ok' : 'muted'} reduced={reduced} />
                 <div className="min-w-0 flex-1"><p className="truncate text-[34px] font-semibold leading-tight tracking-[-0.02em]">{p.name}</p>
                   <span className="mt-1 inline-flex min-h-[32px] items-center rounded-full px-3 text-[16px] font-semibold tabular-nums" style={tone(p)}>{status(p)}</span>
+                  {p.station && <span className="ml-2 mt-1 inline-flex min-h-[32px] items-center rounded-full px-3 text-[16px] font-semibold" style={{ background: 'var(--soft)', color: 'var(--ink)' }}>{p.station.name}</span>}
                   {freeAt(p) && <span className="mt-1 block text-[15px]" style={{ color: 'var(--muted)' }}>{freeAt(p)}</span>}</div>
                 <span className="text-[22px] font-semibold tabular-nums">{tw(p.turns)}</span>
               </li>))}

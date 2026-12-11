@@ -126,12 +126,14 @@ function RowDetail({ row, canManage, closed, busy, onAdjust, onStatement }: { ro
     </div>);
 }
 
-type RollPerson = { id: string; name: string; clockedIn: boolean; working: boolean; roll: { here: boolean; at: string; by: string } | null };
-function RollCall({ team, zone, busy, onMark }: { team: RollPerson[]; zone: string; busy: boolean; onMark: (id: string, here: boolean) => void }) {
+type RollPerson = { id: string; name: string; clockedIn: boolean; working: boolean; roll: { here: boolean; at: string; by: string } | null; stationId?: string | null; usualId?: string | null };
+type Room = { id: string; name: string };
+function RollCall({ team, zone, busy, onMark, rooms = [], onStation }: { team: RollPerson[]; zone: string; busy: boolean; onMark: (id: string, here: boolean) => void; rooms?: Room[]; onStation?: (id: string, stationId: string | null) => void }) {
+  const roomName = (id: string | null | undefined) => rooms.find((r) => r.id === id)?.name || '';
   const tm = (iso: string) => { try { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }); } catch { return ''; } };
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[14px]" style={muted}>Who’s here today, for anyone who doesn’t clock in. Marked here, they’re in line from then, so the order follows who came in first. Clocking in or out still decides for anyone who does.</p>
+      <p className="text-[14px]" style={muted}>Who’s here today, for anyone who doesn’t clock in. Marked here, they’re in line from then, so the order follows who came in first. Clocking in or out still decides for anyone who does.{rooms.length > 0 && onStation ? ' And where each person is today: their usual station unless you pick another; the lobby wall says the one that applies.' : ''}</p>
       {team.length === 0 && <p className="text-[14px]" style={muted}>Nobody on the team takes walk-ins yet.</p>}
       {team.map((p) => (
         <div key={p.id} className="flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3" style={{ border: '1px solid var(--line)' }}>
@@ -140,6 +142,14 @@ function RollCall({ team, zone, busy, onMark }: { team: RollPerson[]; zone: stri
           {!p.clockedIn && <div role="radiogroup" aria-label={`${p.name} today`} className="flex gap-1.5">
             {([[true, 'Here'], [false, 'Out today']] as const).map(([v, l]) => <button key={l} type="button" role="radio" aria-checked={p.roll?.here === v} disabled={busy} onClick={() => onMark(p.id, v)}
               className="min-h-[44px] rounded-full px-4 text-[14px] font-semibold disabled:opacity-50" style={p.roll?.here === v ? solid : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
+          </div>}
+          {rooms.length > 0 && onStation && (p.clockedIn || p.roll?.here !== false) && <div role="radiogroup" aria-label={`${p.name}’s station today`} className="flex w-full flex-wrap items-center gap-1.5 pt-1">
+            <span className="mr-1 text-[13px]" style={muted}>Station today</span>
+            {(() => { const today = p.stationId && roomName(p.stationId) ? p.stationId : null; const usual = p.usualId && roomName(p.usualId) ? p.usualId : null;
+              const chips: [string | null, string][] = [[null, usual ? `Usual, ${roomName(usual)}` : 'None'], ...rooms.filter((r) => r.id !== usual).map((r) => [r.id, r.name] as [string, string])];
+              return chips.map(([id, label]) => { const on = (today || null) === id;
+                return <button key={id || 'usual'} type="button" role="radio" aria-checked={on} disabled={busy} onClick={() => onStation(p.id, id)}
+                  className="min-h-[44px] min-w-[44px] rounded-full px-3 text-[14px] font-semibold disabled:opacity-50" style={on ? solid : { background: 'var(--soft)', color: 'var(--ink)' }}>{label}</button>; }); })()}
           </div>}
         </div>))}
     </div>);
@@ -266,7 +276,8 @@ export function TurnsView({ onClose, scan = true }: { onClose?: () => void; scan
       {row && d && <Sheet label={row.name} onClose={() => setRow(null)}><RowDetail row={row} canManage={canManage && d.day <= d.today} closed={!!dd.closed} busy={busy} onAdjust={(dl, rs) => void adjust(dl, rs)}
         onStatement={() => setPrintJob({ kind: 'person', row, skips: (dd.skips || []).filter((s: any) => s.staffId === row.staffId), lang: dd.langs?.[row.staffId] || lang })} /></Sheet>}
       <TurnPrint job={printJob} d={d} business={String(selectedTenant?.name || selectedTenant?.businessName || 'Turns')} />
-      {sheet === 'roll' && d && <Sheet label="Roll call" onClose={() => setSheet('')}><RollCall team={dd.rollTeam || []} zone={d.zone} busy={busy} onMark={(id, here) => void act({ action: 'roll', staffId: id, here }, here ? 'Marked here' : 'Marked out today')} /></Sheet>}
+      {sheet === 'roll' && d && <Sheet label="Roll call" onClose={() => setSheet('')}><RollCall team={dd.rollTeam || []} zone={d.zone} busy={busy} onMark={(id, here) => void act({ action: 'roll', staffId: id, here }, here ? 'Marked here' : 'Marked out today')}
+        rooms={dd.rooms || []} onStation={(id, stationId) => void act({ action: 'station', staffId: id, stationId }, 'Station set for today')} /></Sheet>}
       {sheet === 'close' && d && <Sheet label="Close the day" onClose={() => setSheet('')}><CloseDay d={dd} busy={busy} onClose={() => void act({ action: 'close', date: d.day }, 'The day is closed').then((ok) => ok && setSheet(''))} /></Sheet>}
       {sheet === 'reopen' && d && <Sheet label="Reopen the day" onClose={() => setSheet('')}><Reopen busy={busy} onReopen={(reason) => void act({ action: 'reopen', date: d.day, reason }, 'The day is open again').then((ok) => ok && setSheet(''))} /></Sheet>}
       {rules && d && <Sheet label="Turn rules" onClose={() => setRules(false)}><RulesForm start={d.rules.on ? d.rules : { ...(d.rules || DEFAULT_TURN_RULES), on: true }} busy={busy} onSave={(r) => void saveRules(r)} services={invServices} /></Sheet>}

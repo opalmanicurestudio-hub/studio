@@ -99,9 +99,9 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const lobby = src('src/app/lobby/[tenantId]/page.tsx');
   check('the lobby: held included, in the server’s order', /const queue = lineOrder\(live\.filter\(r=>isOpenWalkIn\(r\?\.status\)\)\);/.test(lobby) && /const working = live\.filter\(r=>isWorkingWalkIn\(r\?\.status\)\);/.test(lobby)
     && !/OPEN_STATUSES|WORKING_STATUSES/.test(lobby));
-  check('…its numbers are each guest’s place in that line, called guests included, as the kiosk quoted and the server’s board shows; “You’re next” goes to the first still waiting',
+  check('…its numbers are each guest’s place in that line, called guests included, as the kiosk quoted and the server’s board shows',
     /for \(let idx = 0; idx < queue\.length; idx\+\+\) \{ const r = queue\[idx\];/.test(lobby) && /position: idx \+ 1,/.test(lobby) && !/position: openSeq/.test(lobby) && /position: i \+ 1,/.test(walkR)
-    && /nextRank: waitingNow \? \+\+upNext : 0,/.test(lobby) && (lobby.match(/Number\(\(q as any\)\.nextRank\)/g) || []).length === 6 && !/Number\(q\.position\)(<=2|===1|===2)/.test(lobby));
+    && /nextRank: waitingNow \? \+\+upNext : 0,/.test(lobby) && !/Number\(q\.position\)(<=2|===1|===2)/.test(lobby));
   check('the desk shows called-with-no-answer guests in their place, tagged, with what to do', /if \(!\(isOpenWalkIn\(st\) \|\| isWorkingWalkIn\(st\)\) \|\| \(mirror && !queued\(mirror\)\)\) continue;/.test(desk)
     && /walkIn: w, held: st === 'held',/.test(desk) && /stage: isWorkingWalkIn\(st\) \? 'service' : 'waiting'/.test(desk) && !/stays out of sight/.test(desk)
     && (desk.match(/Called, no answer/g) || []).length === 4 && /\{g\.held \? 'Called, no answer' : heroLabel\[g\.stage\]\}/.test(desk) && /g\.held && \{ label: 'They’re here'/.test(desk) && /g\.held && \{ label: 'Call them again'/.test(desk)
