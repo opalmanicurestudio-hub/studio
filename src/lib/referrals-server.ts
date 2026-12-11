@@ -3,10 +3,12 @@
 //   setReferralSettings → the program's settings, and the friend's welcome offer as a discount (approved by the
 //                         manager who switched it on; prices never change)
 //   linkFor / publicInfo / mine / giftFriend → the client's link, the welcome page, the visit-link card, Gift a friend
-//   matchOnBooking      → called by the booking service: link, "who recommended you?", or a gifted number
+//   matchOnBooking      → called by the booking service: a partner first (lib/partners-server), then a friend's link,
+//                         "who recommended you?", or a gifted number
 //   referralSweep       → every pass: give credit once a friend's first visit is paid (and a day has passed); hold the few
 //                         that need a manager; take back unused credit if the visit is refunded
 //   referralOverview / decideReferral → the business view
+import { isPartnerSlug } from '@/lib/partners';
 import { referralSettingsOf, slugFor, last10, firstOf, sameFirst, sameCard, household, cardLabel, refusal, termsLines, dollars, WELCOME_ID, WELCOME_CODE, layoutOf, type ReferralSettings } from '@/lib/referrals';
 
 const T = (t: string) => `tenants/${t}`;
@@ -67,7 +69,11 @@ async function favoriteOf(db: any, t: string, clientId: string, now: number) {
 
 /** The welcome page and the booking page: who sent them and what they get. First name only. */
 export async function publicInfo(db: any, t: string, slug: string, now = Date.now()) {
-  const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant); if (!S.on) return { ok: false as const, error: 'This offer isn’t available right now.' };
+  const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant);
+  // A partner's link (RX-03 F1): their business name, and a friend's welcome offer when the program is on.
+  if (isPartnerSlug(slug)) { const { partnerOfSlug } = await import('@/lib/partners-server'); const p = await partnerOfSlug(db, t, slug);
+    if (p?.active) return { ok: true as const, firstName: p.name, business: biz(tenant), logo: tenant.logoUrl || null, offerCents: S.on ? S.friendCents : 0, code: WELCOME_CODE, favorite: null, partner: true }; }
+  if (!S.on) return { ok: false as const, error: 'This offer isn’t available right now.' };
   const c = await clientOfSlug(db, t, slug); if (!c || c.archived || c.status === 'archived') return { ok: false as const, error: 'This link isn’t valid.' };
   return { ok: true as const, firstName: firstOf(c.name || c.firstName) || 'A friend', business: biz(tenant), logo: tenant.logoUrl || null, offerCents: await offerOf(tenant, S, c), code: WELCOME_CODE, favorite: await favoriteOf(db, t, c.id, now) };
 }
@@ -76,10 +82,15 @@ export async function publicInfo(db: any, t: string, slug: string, now = Date.no
  * own photos when they've added them, never stock photos, never made-up numbers. First names only. */
 type Slot2 = { label: string; dayLabel: string; startIso: string; staffId: string };
 export async function welcomeFor(db: any, t: string, slug: string, now = Date.now()) {
-  const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant); if (!S.on) return { ok: false as const, error: 'This offer isn’t available right now.' };
-  const c = await clientOfSlug(db, t, slug); if (!c || c.archived || c.status === 'archived') return { ok: false as const, error: 'This link isn’t valid.' };
-  const first = firstOf(c.name || c.firstName) || 'A friend';
-  const ap = rows(await db.collection(`${T(t)}/appointments`).where('clientId', '==', c.id).get()).filter((a: any) => DONE.includes(String(a.status || '')) && a.serviceId && !a.isRenterBooking && now - ms(a.startTime) < 365 * DAY);
+  const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant);
+  // A partner's link (RX-03 F1) opens this page with their name. With no welcome offer to show, or a paused partner, it
+  // goes straight to booking instead, so a card already handed out always works.
+  const pr = isPartnerSlug(slug) ? await (await import('@/lib/partners-server')).partnerOfSlug(db, t, slug) : null;
+  if (pr && (!pr.active || !S.on || S.friendCents <= 0)) return { ok: false as const, error: 'Taking you to booking.', book: `/book/${encodeURIComponent(t)}${pr.active ? `?ref=${encodeURIComponent(slug)}` : ''}` };
+  if (!S.on) return { ok: false as const, error: 'This offer isn’t available right now.' };
+  const c: any = pr ? null : await clientOfSlug(db, t, slug); if (!pr && (!c || c.archived || c.status === 'archived')) return { ok: false as const, error: 'This link isn’t valid.' };
+  const first = pr ? pr.name : firstOf(c.name || c.firstName) || 'A friend';
+  const ap = c ? rows(await db.collection(`${T(t)}/appointments`).where('clientId', '==', c.id).get()).filter((a: any) => DONE.includes(String(a.status || '')) && a.serviceId && !a.isRenterBooking && now - ms(a.startTime) < 365 * DAY) : [];
   const n = new Map<string, number>(); for (const a of ap) n.set(String(a.serviceId), (n.get(String(a.serviceId)) || 0) + 1);
   const top = [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   const svc: any = top ? (((await db.doc(`${T(t)}/services/${top}`).get()).data() as any) || null) : null;
@@ -128,7 +139,7 @@ export async function welcomeFor(db: any, t: string, slug: string, now = Date.no
   let review: any = null; try { const rv = rows(await db.collection(`${T(t)}/reviews`).where('isPublic', '==', true).get()).filter((r: any) => Number(r.rating) >= 5 && String(r.text || '').trim().length >= 12)
     .sort((a: any, b: any) => (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) || ms(b.createdAt) - ms(a.createdAt))[0]; if (rv) review = { text: String(rv.text).trim().slice(0, 220), first: firstOf(rv.clientName) || null }; } catch { /* none */ }
   const photos = [...S.photos, ...(favorite?.image && !S.photos.includes(favorite.image) ? [favorite.image] : [])].slice(0, 3);
-  return { ok: true as const, firstName: first, business: biz(tenant), logo: tenant.logoUrl || null, offerCents: await offerOf(tenant, S, c), code: WELCOME_CODE, layout: layoutOf(S, favorite?.image ? 1 : 0), sections: S.sections, motion: S.motion, who: S.who, favorite, provider, providers, times, anyTimes, steps, address, policy, loved: loved >= 10 ? loved : 0, review, photos };
+  return { ok: true as const, firstName: first, business: biz(tenant), logo: tenant.logoUrl || null, offerCents: pr ? S.friendCents : await offerOf(tenant, S, c), code: WELCOME_CODE, ...(pr ? { partner: true } : {}), layout: layoutOf(S, favorite?.image ? 1 : 0), sections: S.sections, motion: S.motion, who: S.who, favorite, provider, providers, times, anyTimes, steps, address, policy, loved: loved >= 10 ? loved : 0, review, photos };
 }
 
 export async function termsFor(db: any, t: string) { const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant); return { ok: true, on: S.on, business: biz(tenant), lines: termsLines(S, biz(tenant)) }; }
@@ -197,8 +208,15 @@ async function textTo(db: any, t: string, c: any, text: string, kind: string) {
 }
 
 export async function matchOnBooking(db: any, t: string, o: { clientId: string; appointmentId: string; slug?: string | null; named?: { firstName: string; phone: string } | null; serviceIds?: string[]; broughtBy?: string | null; code?: string | null; cp?: string | null;
-  /** The friend the desk found on the client list (a booking the team made; RX-01 S2d). */ deskPicked?: string | null }, now = Date.now()) {
-  const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant); if (!S.on) return { ok: true, skipped: 'off' };
+  /** The friend the desk found on the client list (a booking the team made; RX-01 S2d). */ deskPicked?: string | null;
+  /** The partner the desk picked (RX-03 F1; only ever sent by the team's own booking). */ deskPartner?: string | null }, now = Date.now()) {
+  const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant);
+  // Partners first (lib/partners-server): their link, their code or the desk's pick, counted whether or not this program
+  // is on. It also stops here when someone already sent this client, so the first one wins.
+  { const { sentOnBooking } = await import('@/lib/partners-server');
+    const sent = await sentOnBooking(db, t, tenant, S, { clientId: o.clientId, appointmentId: o.appointmentId, slug: o.slug, code: o.code, deskPartner: o.deskPartner, serviceIds: o.serviceIds }, now);
+    if (sent) return sent; }
+  if (!S.on) return { ok: true, skipped: 'off' };
   if (o.broughtBy && !S.group) return { ok: true, skipped: 'group off' };
   const fSnap = await db.doc(`${T(t)}/clients/${o.clientId}`).get(); if (!fSnap.exists) return { ok: true, skipped: 'no client' };
   const friend: any = { id: fSnap.id, ...(fSnap.data() || {}) }; const col = db.collection(`${T(t)}/referrals`);

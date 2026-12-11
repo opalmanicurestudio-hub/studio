@@ -1200,7 +1200,7 @@ export async function POST(req: NextRequest) {
     if (staffSet && r.clientId && heardFromOk(body?.heardFrom)) {
       try { const cRef = db.doc(`tenants/${tenantId}/clients/${r.clientId}`); const c: any = ((await cRef.get()).data() as any) || {};
         const patch: any = {};
-        if (!c.intel?.referralSource && body.heardFrom !== 'other') patch.intel = { referralSource: heardFromOk(body.heardFrom) };   // (the client form's own choices)
+        if (!c.intel?.referralSource && body.heardFrom !== 'other' && body.heardFrom !== 'partner') patch.intel = { referralSource: heardFromOk(body.heardFrom) };   // (the client form's own choices; a partner is kept in Referrals › Partners)
         if (body.heardFrom === 'client-referral' && typeof body.referrerClientId === 'string' && body.referrerClientId && body.referrerClientId !== r.clientId && !c.referringClientId) patch.referringClientId = body.referrerClientId.slice(0, 120);
         if (Object.keys(patch).length) await cRef.set(patch, { merge: true });
       } catch (e) { console.error('[book] heard from', e); }
@@ -1511,7 +1511,8 @@ export async function POST(req: NextRequest) {
           } catch { /* offers are a bonus; the booking stands */ }
         }
 
-        // ── REFERRALS: a friend's link, "who recommended you?", or a number a client gifted (lib/referrals-server).
+        // ── REFERRALS: a partner (their link, their code, or the desk's pick), a friend's link, "who recommended you?", or a
+        // number a client gifted (lib/referrals-server, lib/partners-server).
         // The friend's welcome offer is attached like any offer (unless one already is); the reward waits for a paid visit.
         if (r.clientId && !renterSvc && !isRequest) {
           try {
@@ -1519,8 +1520,19 @@ export async function POST(req: NextRequest) {
             await matchOnBooking(db, tenantId, { clientId: String(r.clientId), appointmentId: String(r.aptId), slug: typeof body.referralCode === 'string' ? body.referralCode : null,
               named: body.referredBy && typeof body.referredBy === 'object' ? { firstName: String(body.referredBy.firstName || ''), phone: String(body.referredBy.phone || '') } : null,
               serviceIds: [String(serviceId || '')], code: typeof body.referralTypedCode === 'string' ? body.referralTypedCode.slice(0, 20) : null, cp: typeof body.referralCampaign === 'string' ? body.referralCampaign.slice(0, 90) : null,
-              deskPicked: staffSet && typeof body.referrerClientId === 'string' && body.referrerClientId ? body.referrerClientId.slice(0, 120) : null });
+              deskPicked: staffSet && typeof body.referrerClientId === 'string' && body.referrerClientId ? body.referrerClientId.slice(0, 120) : null,
+              deskPartner: staffSet && typeof body.referrerPartnerId === 'string' && body.referrerPartnerId ? body.referrerPartnerId.slice(0, 80) : null });
           } catch (e) { console.error('[book] referral', e); }   // a bonus; the booking stands
+        }
+        // A request (the business approves it first) still counts for the partner who sent them (RX-03 F1); a friend's
+        // referral isn't made for a request, as before.
+        if (r.clientId && !renterSvc && isRequest) {
+          try {
+            const { sentOnBooking } = await import('@/lib/partners-server'); const { referralSettingsOf } = await import('@/lib/referrals');
+            await sentOnBooking(db, tenantId, tenant, referralSettingsOf(tenant), { clientId: String(r.clientId), appointmentId: String(r.aptId), slug: typeof body.referralCode === 'string' ? body.referralCode : null,
+              code: typeof body.referralTypedCode === 'string' ? body.referralTypedCode.slice(0, 20) : null, serviceIds: [String(serviceId || '')],
+              deskPartner: staffSet && typeof body.referrerPartnerId === 'string' && body.referrerPartnerId ? body.referrerPartnerId.slice(0, 80) : null });
+          } catch (e) { console.error('[book] partner', e); }   // a bonus; the booking stands
         }
 
         // ── RECONNECT: did a nudge bring them back? ──────────────────────

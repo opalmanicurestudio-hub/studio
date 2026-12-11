@@ -10,6 +10,7 @@ import { motion, useReducedMotion, animate } from 'framer-motion';
 import { payPost } from '@/components/pay/pay-client';
 import { CircleBoard } from '@/components/referrals/CircleBoard';
 import { CampaignsBoard } from '@/components/referrals/CampaignsBoard';
+import { PartnersBoard } from '@/components/referrals/PartnersBoard';
 
 const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', SOFT = 'hsl(var(--secondary))', GREEN = '#1f7a4d', MINT = '#7fd1a5', AMBER = '#b45309', RED = '#b42318';
 const ease = [0.22, 1, 0.36, 1] as const;
@@ -75,13 +76,13 @@ function Story({ d, still }: { d: any; still: boolean }) {
 }
 
 export function ReferralsBoard({ tenantId }: { tenantId: string }) {
-  type V = 'referrals' | 'circle' | 'campaigns';
-  const [view, setView] = React.useState<V>(() => { try { const h = typeof window !== 'undefined' ? window.location.hash : ''; return h === '#circle' ? 'circle' : h === '#campaigns' ? 'campaigns' : 'referrals'; } catch { return 'referrals'; } });
+  type V = 'referrals' | 'circle' | 'campaigns' | 'partners';
+  const [view, setView] = React.useState<V>(() => { try { const h = typeof window !== 'undefined' ? window.location.hash : ''; return h === '#circle' ? 'circle' : h === '#campaigns' ? 'campaigns' : h === '#partners' ? 'partners' : 'referrals'; } catch { return 'referrals'; } });
   const go = (v: V) => { setView(v); try { history.replaceState(null, '', v === 'referrals' ? ' ' : `#${v}`); } catch { /* fine */ } };
   return <div className="mx-auto mt-4 max-w-[1180px]" style={{ color: INK, fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}>
-    <div className="flex gap-1 rounded-full p-1" style={{ background: SOFT, width: 'fit-content' }} role="tablist" aria-label="Referrals, the Circle, or campaigns">
-      {(['referrals', 'circle', 'campaigns'] as const).map((v) => <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => go(v)} className="rounded-full px-4 py-1.5 text-[13px] font-semibold capitalize" style={view === v ? { background: 'var(--surface)', boxShadow: '0 1px 2px rgba(0,0,0,.12)' } : { color: MUTED }}>{v}</button>)}</div>
-    {view === 'circle' ? <div className="mt-4 pb-10"><CircleBoard tenantId={tenantId} /></div> : view === 'campaigns' ? <div className="mt-4 pb-10"><CampaignsBoard tenantId={tenantId} /></div> : <Overview tenantId={tenantId} />}
+    <div className="flex gap-1 rounded-full p-1" style={{ background: SOFT, width: 'fit-content' }} role="tablist" aria-label="Referrals, the Circle, campaigns, or partners">
+      {(['referrals', 'circle', 'campaigns', 'partners'] as const).map((v) => <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => go(v)} className="rounded-full px-4 py-1.5 text-[13px] font-semibold capitalize" style={view === v ? { background: 'var(--surface)', boxShadow: '0 1px 2px rgba(0,0,0,.12)' } : { color: MUTED }}>{v}</button>)}</div>
+    {view === 'circle' ? <div className="mt-4 pb-10"><CircleBoard tenantId={tenantId} /></div> : view === 'campaigns' ? <div className="mt-4 pb-10"><CampaignsBoard tenantId={tenantId} /></div> : view === 'partners' ? <div className="mt-4 pb-10"><PartnersBoard tenantId={tenantId} /></div> : <Overview tenantId={tenantId} />}
   </div>;
 }
 

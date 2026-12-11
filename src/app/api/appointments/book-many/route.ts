@@ -119,13 +119,14 @@ export async function POST(req: NextRequest) {
       await batch.commit();
     }
   }
-  // The new client's friend, when the desk said who sent them (RX-01 S2d): each part was booked quietly, which holds the
+  // The new client's friend or partner, when the desk said who sent them (RX-01 S2d, RX-03 F1): each part was booked quietly, which holds the
   // referral with the messages, so it's matched here once everything is booked (the first part is theirs).
   const lead: any = items[0] || {};
-  if (made[0]?.clientId && ((typeof lead.referrerClientId === 'string' && lead.referrerClientId) || (lead.referredBy && typeof lead.referredBy === 'object'))) {
+  if (made[0]?.clientId && ((typeof lead.referrerClientId === 'string' && lead.referrerClientId) || (typeof lead.referrerPartnerId === 'string' && lead.referrerPartnerId) || (lead.referredBy && typeof lead.referredBy === 'object'))) {
     try { const { matchOnBooking } = await import('@/lib/referrals-server');
       await matchOnBooking(db, tenantId, { clientId: String(made[0].clientId), appointmentId: made[0].appointmentId, serviceIds: [String(lead.serviceId || '')],
         deskPicked: typeof lead.referrerClientId === 'string' && lead.referrerClientId ? lead.referrerClientId.slice(0, 120) : null,
+        deskPartner: typeof lead.referrerPartnerId === 'string' && lead.referrerPartnerId ? lead.referrerPartnerId.slice(0, 80) : null,
         named: lead.referredBy && typeof lead.referredBy === 'object' ? { firstName: String(lead.referredBy.firstName || '').slice(0, 40), phone: String(lead.referredBy.phone || '').slice(0, 40) } : null });
     } catch (e) { console.error('[book-many] referral', e); }   // a bonus; the booking stands
   }

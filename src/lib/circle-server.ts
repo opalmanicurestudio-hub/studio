@@ -51,8 +51,9 @@ export async function codeFor(db: any, t: string, clientId: string, S: ReferralS
   const creator = creatorOf(c.circle?.creator); if (creator) return creator.code;
   if (c.circle?.code) return String(c.circle.code);
   const map: any = ((await db.doc(codesDoc(t)).get()).data()) || {};
+  const partners: any = ((await db.doc(`${T(t)}/private/partnerCodes`).get()).data()) || {};   // a partner's code is never a client's (RX-03 F1)
   const tier = (c.circle?.tier || null) as TierId | null;
-  const code = typedCodeFor(c.name || c.firstName, friendOfferFor(S, C, tier), (x) => !!map[x]);
+  const code = typedCodeFor(c.name || c.firstName, friendOfferFor(S, C, tier), (x) => !!map[x] || !!partners[x]);
   await db.doc(codesDoc(t)).set({ [code]: clientId }, { merge: true }); await cRef.set({ circle: { code } }, { merge: true });
   return code;
 }
@@ -61,6 +62,8 @@ async function claimCode(db: any, t: string, clientId: string, code: string) {
   const k = normalizeCode(code); if (k.length < 3) return { ok: false, error: 'Codes need at least 3 letters or numbers.' };
   const map: any = ((await db.doc(codesDoc(t)).get()).data()) || {};
   if (map[k] && map[k] !== clientId) return { ok: false, error: `${k} already belongs to another client. Try another.` };
+  const partners: any = ((await db.doc(`${T(t)}/private/partnerCodes`).get()).data()) || {};
+  if (partners[k]) return { ok: false, error: `${k} is one of your partners’ codes. Try another.` };
   await db.doc(codesDoc(t)).set({ [k]: clientId }, { merge: true }); return { ok: true, code: k };
 }
 

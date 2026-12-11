@@ -340,7 +340,9 @@ export function StudioFlow({ c }: { c: any }) {
   const totalFormMin = forms.filter((f) => !c.formDone(f)).reduce((n: number, f: any) => n + formMinutes(f), 0);
   const started = (form: any) => Object.entries(c.formAnswers?.[form.id] || {}).filter(([k]) => k !== '__seen').map(([, v]) => v).some((v: any) => v !== undefined && v !== null && v !== '' && v !== false && !(Array.isArray(v) && !v.length));
   const allFormsDone = forms.length > 0 && forms.every((f: any) => c.formDone(f));
-  const referralsAsk = c.partyOk !== false && tenant?.referrals?.on === true && !(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ref'));
+  // A friend's code or name when the referral program is on; a partner's code whenever the business has partners (RX-03 F1).
+  const friendsAsk = tenant?.referrals?.on === true;
+  const referralsAsk = c.partyOk !== false && (friendsAsk || tenant?.referrals?.partnersOn === true) && !(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ref'));
   const detailsStep = (
     <FormProvider {...c.methods}>
       <form id="cf-details" noValidate onSubmit={(e) => { e.preventDefault(); void c.handleNextStep(); }} className="space-y-5">
@@ -413,13 +415,13 @@ export function StudioFlow({ c }: { c: any }) {
           <a href="/legal/privacy" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">Privacy</a>
         </p>
         {referralsAsk && <details className="cf-more">
-          <summary className="cf-link">Have a friend’s code, or did someone recommend us?</summary>
+          <summary className="cf-link">{friendsAsk ? 'Have a code, or did someone recommend us?' : 'Have a code?'}</summary>
           <div className="cf-grp mt-3">
-            <label className="cf-row"><span className="cf-k">Code</span><input {...reg('friendCode')} placeholder="Like HANNAH15" autoCapitalize="characters" className="cf-in uppercase" /></label>
-            <label className="cf-row"><span className="cf-k">Their name</span><input {...reg('referrerFirst')} placeholder="First name" className="cf-in" /></label>
-            <label className="cf-row"><span className="cf-k">Their mobile</span><input {...reg('referrerPhone')} placeholder="So we can thank them" inputMode="tel" className="cf-in" /></label>
+            <label className="cf-row"><span className="cf-k">Code</span><input {...reg('friendCode')} placeholder={friendsAsk ? 'Like HANNAH15' : 'The code you were given'} autoCapitalize="characters" className="cf-in" /></label>
+            {friendsAsk && <label className="cf-row"><span className="cf-k">Their name</span><input {...reg('referrerFirst')} placeholder="First name" className="cf-in" /></label>}
+            {friendsAsk && <label className="cf-row"><span className="cf-k">Their mobile</span><input {...reg('referrerPhone')} placeholder="So we can thank them" inputMode="tel" className="cf-in" /></label>}
           </div>
-          <p className="mt-2 px-1 text-[12.5px]" style={{ color: 'var(--muted)' }}>A code, or their first name and mobile. Names are never shown to anyone.</p>
+          {friendsAsk && <p className="mt-2 px-1 text-[12.5px]" style={{ color: 'var(--muted)' }}>A code, or their first name and mobile. Names are never shown to anyone.</p>}
         </details>}
         {c.groupPol?.enabled && c.partyOk !== false && !c.rescheduleOf && !c.providerId && <PartyBuilder policy={c.groupPol} services={c.allServices || []} mainServiceId={service?.id} party={c.party} onChange={c.setParty} accent="var(--accent)" friendNote={friendNoteOf(tenant)} />}
       </form>

@@ -40,8 +40,9 @@ export const PUBLIC_PICKS: Record<string, readonly string[]> = {
   loyalty: ['on', 'quiet', 'version'],
   // Health privacy mode and discreet messages (not how long records are kept or the team's sign-out time).
   privacy: ['healthMode', 'discreet'],
-  // Refer a friend, as the friend and the client see it (not the business's margin on it).
-  referrals: ['on', 'rewardCents', 'friendCents', 'unlock', 'months', 'cap', 'photos', 'arrival', 'layout', 'sections', 'motion', 'who', 'group', 'household'],
+  // Refer a friend, as the friend and the client see it (not the business's margin on it), and whether the business has
+  // partners whose codes can be typed at booking (RX-03 F1; never who they are).
+  referrals: ['on', 'rewardCents', 'friendCents', 'unlock', 'months', 'cap', 'photos', 'arrival', 'layout', 'sections', 'motion', 'who', 'group', 'household', 'partnersOn'],
   // What a guest is offered when something isn't right, and the aftercare they're given (not the desk's limits, the
   // team's pay rules for a redo, cash refunds or fair-use checks).
   makingItRight: ['preset', 'policySince', 'reasons', 'fixes', 'redoWindowDays', 'serviceWindows', 'replyHours', 'aftercare', 'channels', 'afterPhotos',

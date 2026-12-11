@@ -4,6 +4,7 @@
 // only from real details, in the business's own section order, with the gift already applied. The settings preview
 // can try a layout before saving with ?layout=…&sections=…&motion=0; that changes only how this page looks (and isn't
 // counted). Each open is counted once per visit as a number for the business; nothing about the person is kept.
+// A partner's link (RX-03 F1) opens the same page with the partner's name.
 // /api/referrals/public (welcome).
 import * as React from 'react';
 import { useParams } from 'next/navigation';
@@ -26,6 +27,8 @@ export default function ReferralWelcome() {
     const q = new URLSearchParams(window.location.search);
     fetch('/api/referrals/public', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'welcome', tenantId, code }) })
       .then((r) => r.json()).then((r) => {
+        // A partner's link with no welcome offer to show goes straight to booking (lib/referrals-server welcomeFor).
+        if (!r?.ok && typeof r?.book === 'string' && r.book.startsWith('/book/')) { window.location.replace(r.book); return; }
         if (r?.ok) {
           const lay = q.get('layout'); if (lay && LAYOUTS.includes(lay)) r.layout = lay;
           const sec = q.get('sections'); if (sec != null) r.sections = sec.split(',').filter((x) => SECTION_KEYS.includes(x));

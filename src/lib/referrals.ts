@@ -10,8 +10,9 @@
 // Reviews are never rewarded.
 export type RefStatus = 'invited' | 'booked' | 'held' | 'rewarded' | 'declined' | 'unmatched' | 'lapsed';
 /** How a new client heard about the business (RX-01 S2d): asked at the desk, kept on their profile (intel.referralSource,
- *  the same values the client form uses) and on the visit, for where bookings come from. */
-export const HEARD_FROM: [string, string][] = [['client-referral', 'A friend'], ['social-media', 'Social media'], ['online-search', 'Online search'], ['walk-in', 'Walked by'], ['other', 'Something else']];
+ *  the same values the client form uses) and on the visit, for where bookings come from. A partner (RX-03 F1) is kept
+ *  in Referrals › Partners instead of the profile. */
+export const HEARD_FROM: [string, string][] = [['client-referral', 'A friend'], ['partner', 'A partner'], ['social-media', 'Social media'], ['online-search', 'Online search'], ['walk-in', 'Walked by'], ['other', 'Something else']];
 export const heardFromOk = (v: any): string | null => (HEARD_FROM.some(([k]) => k === v) ? String(v) : null);
 // The welcome page's shape (design canvas RF10–RF12). 'auto' picks Invitation when the business has photos, Simple when not.
 export const LAYOUTS = ['invitation', 'editorial', 'postcard', 'stories', 'simple'] as const;

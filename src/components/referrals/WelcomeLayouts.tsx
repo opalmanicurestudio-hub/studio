@@ -29,7 +29,11 @@ export type Slot = { label: string; dayLabel: string; startIso: string; staffId:
 export type Provider = { id: string; first: string; photo: string | null; title: string | null; specialties: string[]; theirs: boolean; times: Slot[] };
 export type Welcome = { firstName: string; business: string; logo: string | null; offerCents: number; layout: string; sections: string[]; motion: boolean; who: 'theirs' | 'first';
   favorite: { id: string; name: string; minutes: number | null; price: number | null; image: string | null } | null; provider: Provider | null; providers: Provider[]; times: Slot[]; anyTimes: Slot[];
-  steps: { icon: string; title: string; sub: string }[]; address: string | null; policy: string | null; loved: number; review: { text: string; first: string | null } | null; photos: string[] };
+  steps: { icon: string; title: string; sub: string }[]; address: string | null; policy: string | null; loved: number; review: { text: string; first: string | null } | null; photos: string[];
+  /** A partner's link (RX-03 F1): firstName is the partner business, which gives nothing; the welcome is the business's own. */ partner?: boolean };
+/** Who the welcome is from, and the line under it: a friend's gift, or a partner who sent them (the offer is the business's). */
+export const giftFrom = (d: Welcome) => (d.partner ? `A welcome from ${d.business}` : `A gift from ${d.firstName}`);
+export const loveLine = (d: Welcome) => (d.partner ? `${d.firstName} sent you our way.` : `${d.firstName} thinks you’ll love it here.`);
 
 /** Everything a layout needs: the data, who's picked, their times, and the link that books it with the gift. */
 export type Ctx = { d: Welcome; still: boolean; tenantId: string; offer: number; priceAfter: number | null; pick: string; setPick: (id: string) => void; who: Provider | null; times: Slot[];
@@ -78,10 +82,10 @@ const BookBtn = ({ c, light, label }: { c: Ctx; light?: boolean; label?: string 
 export function GiftCard({ c, go = true }: { c: Ctx; go?: boolean }) {
   const { d, still, offer } = c;
   return <motion.div className="relative overflow-hidden rounded-[22px] p-5 text-white" style={{ background: 'linear-gradient(135deg,#3a3d44 0%,#16171a 100%)', boxShadow: '0 18px 40px -18px rgba(22,23,26,.7)', transformPerspective: 700 }}
-    initial={still ? false : { rotateY: 75, opacity: 0 }} animate={go ? { rotateY: 0, opacity: 1 } : {}} transition={{ duration: 0.55, ease }} aria-label={`Your gift from ${d.firstName}: ${money(offer)} off your first visit`}>
+    initial={still ? false : { rotateY: 75, opacity: 0 }} animate={go ? { rotateY: 0, opacity: 1 } : {}} transition={{ duration: 0.55, ease }} aria-label={`${d.partner ? `A welcome from ${d.business}` : `Your gift from ${d.firstName}`}: ${money(offer)} off your first visit`}>
     <div aria-hidden="true" className="absolute -right-8 -top-8 h-36 w-36 rounded-full" style={{ background: 'rgba(255,255,255,.08)' }} />
     {!still && go && <motion.div aria-hidden="true" className="absolute inset-0" style={{ background: 'linear-gradient(105deg, transparent 30%, rgba(255,255,255,.28) 45%, transparent 60%)' }} initial={{ x: '-100%' }} animate={{ x: '120%' }} transition={{ duration: 0.9, ease, delay: 0.5 }} />}
-    <p className="text-[11px] tracking-[0.2em] opacity-85">YOUR GIFT FROM {String(d.firstName).toUpperCase()}</p>
+    <p className="text-[11px] tracking-[0.2em] opacity-85">{(d.partner ? `A welcome from ${d.business}` : `Your gift from ${d.firstName}`).toUpperCase()}</p>
     <p className="mt-2 text-[44px] font-light leading-none tracking-[-0.03em]">{go ? <CountUp to={offer} still={still} /> : money(offer)} off</p>
     <p className="mt-1 pb-6 text-[13px] opacity-90">your first visit · already applied</p>
     <p className="absolute bottom-4 right-5 text-[11px] tracking-[0.3em] opacity-80">{String(d.business).toUpperCase().slice(0, 18)}</p>
@@ -173,8 +177,8 @@ function Split({ c, children, headline = true }: { c: Ctx; children: React.React
   return <div className="md:grid md:min-h-screen md:grid-cols-[1fr_minmax(440px,560px)]">
     <div className="relative hidden md:block"><div className="sticky top-0 h-screen overflow-hidden"><BG c={c} />{c.hero && <div className="absolute inset-0" style={{ background: SHADE }} />}
       <div className="absolute inset-x-0 top-10"><Logo c={c} light={!!c.hero} /></div>
-      {headline && <div className="absolute inset-x-10 bottom-12" style={{ color: c.hero ? '#fff' : INK }}><p className="text-[12px] uppercase tracking-[0.18em]" style={{ opacity: 0.8 }}>A gift from {c.d.firstName}</p>
-        <p className="mt-2 text-[44px] font-light leading-[1.05] tracking-[-0.03em]">{c.d.firstName} thinks you’ll love it here.</p></div>}</div></div>
+      {headline && <div className="absolute inset-x-10 bottom-12" style={{ color: c.hero ? '#fff' : INK }}><p className="text-[12px] uppercase tracking-[0.18em]" style={{ opacity: 0.8 }}>{giftFrom(c.d)}</p>
+        <p className="mt-2 text-[44px] font-light leading-[1.05] tracking-[-0.03em]">{loveLine(c.d)}</p></div>}</div></div>
     <div className="min-w-0">{children}</div></div>;
 }
 
@@ -200,10 +204,10 @@ export function Invitation({ c }: { c: Ctx }) {
           <motion.div aria-hidden="true" className="absolute -right-20 top-64 h-72 w-72 rounded-full border" style={{ borderColor: '#dcdde0' }} animate={still ? undefined : { y: [0, -12, 0] }} transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }} /></>}
       <div className="absolute inset-x-0 top-10"><Logo c={c} light={!!c.hero} /></div>
       <div className="relative mx-auto w-full max-w-[520px] px-6 pb-10" style={{ color: c.hero ? '#fff' : INK }}>
-        <motion.p className="text-[12px] uppercase tracking-[0.18em]" style={{ color: c.hero ? 'rgba(255,255,255,.8)' : MUTED }} initial={still ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease, delay: 0.2 }}>A gift from {d.firstName}</motion.p>
+        <motion.p className="text-[12px] uppercase tracking-[0.18em]" style={{ color: c.hero ? 'rgba(255,255,255,.8)' : MUTED }} initial={still ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease, delay: 0.2 }}>{giftFrom(d)}</motion.p>
         <h1 className="mt-2 text-[40px] font-light leading-[1.05] tracking-[-0.03em]">
-          <motion.span className="block" initial={still ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.4 }}>{d.firstName} thinks</motion.span>
-          <motion.span className="block" initial={still ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.65 }}>you’ll love it here.</motion.span></h1>
+          <motion.span className="block" initial={still ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.4 }}>{d.partner ? `${d.firstName} sent you` : `${d.firstName} thinks`}</motion.span>
+          <motion.span className="block" initial={still ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.65 }}>{d.partner ? 'our way.' : 'you’ll love it here.'}</motion.span></h1>
         <motion.button type="button" onClick={() => { setOpen(true); window.scrollTo({ top: 0 }); }} className={`mt-8 ${btnCls}`} style={c.hero ? { background: '#fff', color: INK } : { background: INK, color: '#fff' }}
           initial={still ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease, delay: 1.1 }}>Open your gift</motion.button>
       </div></motion.section>}</AnimatePresence>
@@ -226,8 +230,8 @@ export function Editorial({ c }: { c: Ctx }) {
       {c.hero && <div className="absolute inset-0" style={{ background: SHADE }} />}
       <div className="absolute inset-x-0 top-10"><Logo c={c} light={!!c.hero} /></div>
       <motion.div className="absolute inset-x-6 bottom-6" style={{ color: c.hero ? '#fff' : INK }} initial={still ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.2 }}>
-        <p className="text-[11px] uppercase tracking-[0.18em]" style={{ opacity: 0.85 }}>A gift from {d.firstName}</p>
-        <h1 className="mt-2 text-[36px] font-light leading-[1.05] tracking-[-0.03em]">{d.firstName} thinks you’ll love it here.</h1></motion.div></div>
+        <p className="text-[11px] uppercase tracking-[0.18em]" style={{ opacity: 0.85 }}>{giftFrom(d)}</p>
+        <h1 className="mt-2 text-[36px] font-light leading-[1.05] tracking-[-0.03em]">{loveLine(d)}</h1></motion.div></div>
     <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-white/95 px-5 py-3.5 backdrop-blur" style={{ borderColor: LINE }}>
       <div><p className="text-[22px] font-light leading-tight tracking-[-0.02em]">{money(c.offer)} off</p><p className="text-[11.5px]" style={{ color: MUTED }}>your first visit · already applied</p></div>
       <a href={c.book(c.times[0]?.staffId || c.who?.id)} className="rounded-full px-5 py-2.5 text-[13.5px] font-bold text-white" style={{ background: INK }}>Book</a></div>
@@ -248,7 +252,7 @@ export function Postcard({ c }: { c: Ctx }) {
     <motion.div className="overflow-hidden rounded-[22px] bg-white" style={{ boxShadow: '0 24px 50px -26px rgba(22,23,26,.45)' }} initial={still ? false : { opacity: 0, y: 24, rotate: 0 }} animate={{ opacity: 1, y: 0, rotate: -1.2 }} transition={{ duration: 0.6, ease }}>
       {img && <div className="h-40 bg-cover bg-center" style={{ backgroundImage: `url(${img})` }} role="img" aria-label={d.business} />}
       <div className="space-y-3 p-4">
-        <div className="flex justify-between text-[11px] tracking-[0.14em]" style={{ color: MUTED }}><span>FROM {String(d.firstName).toUpperCase()}</span><span>TO YOU</span></div>
+        <div className="flex justify-between text-[11px] tracking-[0.14em]" style={{ color: MUTED }}><span>FROM {String(d.partner ? d.business : d.firstName).toUpperCase()}</span><span>TO YOU</span></div>
         <p className="text-[44px] font-light leading-none tracking-[-0.03em]"><CountUp to={c.offer} still={still} /> off</p><p className="text-[12.5px]" style={{ color: MUTED }}>your first visit · already applied</p>
         {c.has('favorite') && d.favorite && <div className="space-y-3 border-t border-dashed pt-3" style={{ borderColor: LINE }}>
           <div className="flex items-baseline justify-between gap-3"><span className="text-[15px] font-bold">{d.firstName}’s favorite: {d.favorite.name}</span><span className="shrink-0 text-[12.5px]" style={{ color: MUTED }}>{d.favorite.minutes ? `${d.favorite.minutes} min · ` : ''}{money(c.priceAfter ?? d.favorite.price)}</span></div>
@@ -271,8 +275,8 @@ export function Stories({ c }: { c: Ctx }) {
   const start = React.useRef<number | null>(null);
   const k = screens[i]; const bg = d.photos.length ? d.photos[i % d.photos.length] : null;
   const fg = '#fff'; const sub = 'rgba(255,255,255,.78)';
-  const body = k === 'gift' ? <div><p className="text-[11px] tracking-[0.18em]" style={{ color: sub }}>A GIFT FROM {String(d.firstName).toUpperCase()}</p><p className="mt-2 text-[56px] font-light leading-none tracking-[-0.03em]"><CountUp to={c.offer} still={still} /> off</p>
-      <p className="mt-2 text-[14px]" style={{ color: sub }}>your first visit · already applied</p><p className="mt-2 text-[22px] font-light leading-snug">{d.firstName} thinks you’ll love it here.</p><p className="mt-8 text-[12px]" style={{ color: 'rgba(255,255,255,.6)' }}>Tap to continue</p></div>
+  const body = k === 'gift' ? <div><p className="text-[11px] tracking-[0.18em]" style={{ color: sub }}>{giftFrom(d).toUpperCase()}</p><p className="mt-2 text-[56px] font-light leading-none tracking-[-0.03em]"><CountUp to={c.offer} still={still} /> off</p>
+      <p className="mt-2 text-[14px]" style={{ color: sub }}>your first visit · already applied</p><p className="mt-2 text-[22px] font-light leading-snug">{loveLine(d)}</p><p className="mt-8 text-[12px]" style={{ color: 'rgba(255,255,255,.6)' }}>Tap to continue</p></div>
     : k === 'provider' ? <WhoPicker c={c} dark />
     : k === 'visit' ? <div className="space-y-3"><p className="text-[11px] tracking-[0.14em]" style={{ color: sub }}>{visitTitle(c)}</p>{d.steps.map((s) => <div key={s.title}><p className="text-[18px] font-light">{s.title}</p><p className="text-[13px]" style={{ color: sub }}>{s.sub}</p></div>)}</div>
     : k === 'photos' ? <p className="text-[26px] font-light leading-snug">Inside {d.business}</p>
@@ -310,7 +314,7 @@ export function Simple({ c }: { c: Ctx }) {
   let n = 0; const t = c.times[0];
   return <main className="min-h-screen bg-white"><div className="mx-auto flex min-h-screen max-w-[520px] flex-col px-6 pb-8 pt-10">
     <div className="text-[13px] tracking-[0.32em]">{d.logo ? <img src={d.logo} alt={d.business} className="h-9 w-auto" /> : String(d.business).toUpperCase()}</div>
-    <p className="mt-8 text-[13px]" style={{ color: MUTED }}>A gift from {d.firstName}</p>
+    <p className="mt-8 text-[13px]" style={{ color: MUTED }}>{giftFrom(d)}</p>
     <Line big i={n++} sub="applied">{money(c.offer)} off</Line>
     {c.has('favorite') && d.favorite && <Line i={n++} sub={d.favorite.minutes ? `${d.favorite.minutes} min` : ''}>{d.favorite.name}</Line>}
     {c.has('provider') && <><Line i={n++} sub={d.providers.length > 1 ? 'change' : (c.who?.title || '')} onClick={d.providers.length > 1 ? () => setChoose(!choose) : undefined}>{c.who ? `with ${c.who.first}` : 'with whoever is free'}</Line>

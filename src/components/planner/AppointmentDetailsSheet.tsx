@@ -3489,6 +3489,12 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     </div>
   );
 
+  // Who sent this new client: one of the business's partners (RX-03 F1).
+  const sentBy = (appointment as any)?.sentBy;
+  const SentLine = sentBy?.kind === 'partner' && sentBy.name ? (
+    <div className="mx-4 mt-2 rounded-2xl px-4 py-3 text-[13px]" style={{ background: 'var(--surface-soft)', color: 'var(--ink)' }}>
+      <span className="font-semibold">Sent by {String(sentBy.name)}</span>, one of your partners. New client.
+    </div>) : null;
   const OfferLine = ((appointment as any)?.pendingDiscountCode || (appointment as any)?.renterOfferLine) ? (
     <div className="mx-4 mt-2 rounded-2xl px-4 py-3 text-[13px] font-semibold" style={{ background: 'var(--ok-soft)', color: 'var(--ok-ink)' }}>
       {(appointment as any).pendingDiscountCode
@@ -3574,7 +3580,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                   : <button key={r.key} type="button" onClick={r.onClick} className={cls} style={st}>{inner}</button>; })}
             </div>
           </div>
-        : <>{OfferLine}{SheetBody}</>}
+        : <>{SentLine}{OfferLine}{SheetBody}</>}
       {!moreOpen && !moveOpen && <div className="flex-shrink-0 border-t px-4 pt-3" style={{ borderColor: 'var(--line)', background: 'var(--paper)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
         {primary?.disabled && <p className="pb-2 text-[13px]" style={{ color: 'var(--warn-ink)' }}>{startWhy}</p>}
         <div className="flex gap-2">
@@ -3606,7 +3612,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <nav className="mt-3 flex gap-1 overflow-x-auto" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="min-h-11 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{l}</button>)}
               {appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && <button type="button" onClick={async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); } catch { window.prompt('Link to this visit', url); } }} className="ml-auto min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ color: 'var(--muted)' }} aria-label="Copy a link to this visit">Copy link</button>}</nav>
           </SheetHeader>
-          {OfferLine}
+          {SentLine}{OfferLine}
           {SheetBody}
           {ActionBar}
         </SheetContent>
