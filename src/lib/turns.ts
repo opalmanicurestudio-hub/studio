@@ -8,6 +8,7 @@
 //
 // Turns are counted in quarters (whole numbers) so they always add up exactly, and shown as 0.5, 1.5 and so on.
 import { NOT_A_VISIT } from '@/lib/visit-status';
+import { cameInOf } from '@/lib/came-in';
 
 export type TurnMethod = 'each' | 'ticket' | 'dollar';
 export type TurnBand = { /** Up to this ticket, in dollars (null: everything above the last). */ upTo: number | null; turns: number };
@@ -122,6 +123,7 @@ export function bandWords(ticket: number, rules: TurnRules): string {
 export type TurnKind = 'done' | 'with' | 'held';
 export type TurnSource = 'walk-in' | 'online' | 'booked';
 export type TurnCell = { id: string; staffId: string; at: string; kind: TurnKind; source: TurnSource; asked: boolean;
+  /** How the visit came in, in words (lib/came-in, RX-01 S5): "booked online from Instagram", "sent by Linh, on your team". */ came?: string;
   ticket: number; estimated: boolean; turns: number; service: string; client: string;
   /** An add-on this person did on someone else's visit. */ addOn: boolean;
   /** The visit's ticket code (its short code), the one its printed ticket's barcode carries. */ code?: string;
@@ -179,7 +181,7 @@ export function cellsOf(a: any, prices: Record<string, number>, rules: TurnRules
   const scale = otherSum > ticket && otherSum > 0 ? ticket / otherSum : 1;
   const at = String(a.serviceStartedAt || a.startTime || a.createdAt || '');
   const givenAt = String(a.startTime || a.createdAt || '');
-  const base = { at, kind, source, estimated, client: String(a.clientName || '').slice(0, 80), ...(givenAt && givenAt !== at ? { givenAt } : {}) };
+  const base = { at, kind, source, came: cameInOf(a).label, estimated, client: String(a.clientName || '').slice(0, 80), ...(givenAt && givenAt !== at ? { givenAt } : {}) };
   const asked = askedOf({ ...a, staffId: mainBy });
   const mainTicket = c2(Math.max(0, ticket - otherSum * scale));
   const code = String(a.shortCode || '').trim().toUpperCase().slice(0, 24);
@@ -326,7 +328,8 @@ export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId
   for (const r of rows) for (const c of r.cells) {
     if (!c.at || c.at > now) continue;
     const how = c.addOn ? 'did an add-on' : c.kind === 'held' ? (c.source === 'walk-in' ? 'was given' : 'was booked for') : 'took';
-    const src = c.addOn ? '' : c.source === 'walk-in' ? ', a walk-in' : c.source === 'online' ? ', booked online' : ', booked by the team';
+    // How it came in (TM-06): the visit's own words, or, for an older day kept without them, walk-in, online or the team.
+    const src = c.addOn ? '' : c.came ? `, ${c.came}` : c.source === 'walk-in' ? ', a walk-in' : c.source === 'online' ? ', booked online' : ', booked by the team';
     const why = c.addOn ? '' : c.asked ? ', asked for by name' : ', given as a turn';
     out.push({ id: `v${c.id}`, at: c.at, kind: 'turn', text: `${first(r.staffId)} ${how} ${c.service || 'a visit'}${c.client ? ` for ${c.client}` : ''}${src}${why}: ${turnWords(c.turns).toLowerCase()}`, staffId: r.staffId,
       who: nm(r.staffId), head: `${first(r.staffId)} ${how} ${c.service || 'a visit'}`, sub: join([c.client && `for ${c.client}`, src.replace(/^, /, ''), why.replace(/^, /, '')]),

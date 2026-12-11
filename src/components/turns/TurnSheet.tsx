@@ -190,7 +190,7 @@ export function CellDetail({ c, rules, money, name, zone, onPrint, onOpen }: { c
         <p className="text-[24px] font-semibold tracking-[-0.02em]">{money ? `${usd(c.ticket)}, ` : ''}{turnWords(c.turns).toLowerCase()}</p>
         <p className="text-[13px]" style={muted}>{[c.client, c.service].filter(Boolean).join(', ')}</p></div>
       <div className="rounded-2xl px-4 pb-1" style={{ border: '1px solid var(--line)' }}>
-        {row('Came in', c.source === 'walk-in' ? 'Walk-in' : c.source === 'online' ? 'Booked online' : 'Booked by the team')}
+        {row('Came in', c.came ? `${c.came[0].toUpperCase()}${c.came.slice(1)}` : c.source === 'walk-in' ? 'Walk-in' : c.source === 'online' ? 'Booked online' : 'Booked by the team')}
         {c.addOn ? row('What they did', 'An add-on on someone else’s visit') : row('The client', c.asked ? 'Asked for them by name' : 'Given as a turn')}
         {money && row(c.estimated ? 'Ticket, as booked' : 'Ticket, before tip and tax', usd(c.ticket))}
       </div>

@@ -7,6 +7,9 @@ import { serviceCommission, perServicePay } from '@/lib/commission';
 import { VisitProfit } from '@/components/reports/VisitProfit';
 import { HousekeepingStats } from '@/components/reports/HousekeepingStats';
 import { RebookingReport } from '@/components/reports/RebookingReport';
+import { FiveRevenue } from '@/components/reports/FiveRevenue';
+import { canSeeFinancials } from '@/lib/privacy';
+import { WhereBookingsCame } from '@/components/reports/WhereBookingsCame';
 import { LastYearSales } from '@/components/reports/LastYearSales';
 import React, { useMemo, useState, useEffect } from 'react';
 import { AppHeader } from '@/components/shared/AppHeader';
@@ -19,7 +22,7 @@ import {
   Zap, ArrowRight, Info, Landmark, Activity, ShoppingBag, UserPlus, ShieldAlert,
   ArrowUpRight, ChevronRight, Scale, Receipt, FileX, Star, Calculator, Gavel,
   History, Box, Coins, Building, Monitor, Plane, PlusCircle, FileText, ListChecks,
-  Sparkles, Globe, Phone, Smartphone, Undo2, HeartHandshake, User
+  Sparkles, Smartphone, Undo2, HeartHandshake, User
 } from 'lucide-react';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -114,7 +117,7 @@ export default function ReportsPage() {
 
   const analyticsData = useMemo(() => {
     if (!staff || !appointments || !services || !transactions || !activityLogs || !selectedTenant)
-      return { performance: [], overall: {} as any, absorbedLedger: [], recoveryLedger: [], reconciliation: [], channelStats: [] };
+      return { performance: [], overall: {} as any, absorbedLedger: [], recoveryLedger: [], reconciliation: [] };
 
     const filterByDate = (date: any) => {
         const d = safeDate(date);
@@ -195,24 +198,6 @@ export default function ReportsPage() {
     });
 
     const periodAppointments = appointments.filter(a => filterByDate(a.startTime) && !(a as any).isRenterBooking);
-    const channelStats = [
-        { id: 'online', label: 'Online Booking', icon: Globe, color: 'text-primary' },
-        { id: 'manual', label: 'Manual / Phone', icon: Phone, color: 'text-indigo-600' },
-        { id: 'walk-in', label: 'Walk-in Kiosk', icon: Users, color: 'text-teal-600' },
-    ].map(channel => {
-        // Online bookings are saved as "booking-page" (and campaigns as "campaign") — count them all as online.
-        const isOnline = (a: any) => ['online', 'booking-page', 'campaign', 'client-portal'].includes(String(a.source || ''));
-        const matchingApts = periodAppointments.filter(a => (channel.id === 'online' ? isOnline(a) : a.source === channel.id) || (channel.id === 'walk-in' && a.isWalkIn));
-        const count = matchingApts.length;
-        const revenue = matchingApts.reduce((acc, a) => { const svc = services.find(s => s.id === a.serviceId); return acc + (a.revenue || svc?.price || 0); }, 0);
-        return { ...channel, count, revenue, percentage: periodAppointments.length > 0 ? (count / periodAppointments.length) * 100 : 0 };
-    });
-
-    // Where online bookings came from: the link's channel (website, Instagram, Google, QR, email) or the booking page itself.
-    const onlineByChannel = (() => { const m = new Map<string, number>(); for (const a of periodAppointments as any[]) { if (!['online', 'booking-page', 'campaign', 'client-portal'].includes(String(a.source || ''))) continue;
-      const k = String(a.channel || (a.source === 'campaign' ? 'campaign' : 'booking-page')); m.set(k, (m.get(k) || 0) + 1); }
-      const names: Record<string, string> = { website: 'Your website', instagram: 'Instagram', google: 'Google', qr: 'QR code', email: 'Email', sms: 'Text', campaign: 'Campaign', link: 'Shared link', 'booking-page': 'Booking page direct' };
-      return [...m.entries()].map(([k, n]) => ({ id: k, label: names[k] || k, count: n })).sort((a, b) => b.count - a.count); })();
     const activeBusinessProfile = (businessProfiles || []).find((p: any) => p.isActive);
     const reconciliationCategories = [
         { label: 'Facility & Rent', icon: Building, color: 'text-blue-600', match: ['rent', 'facility', 'lease', 'mortgage', 'housing'] },
@@ -261,10 +246,14 @@ export default function ReportsPage() {
     const totalRecoveryLoss = recoveryLedger.reduce((sum, r) => sum + r.amount, 0);
 
     return {
-        performance, channelStats, onlineByChannel, reconciliation, absorbedLedger, recoveryLedger,
+        performance, reconciliation, absorbedLedger, recoveryLedger,
         overall: { totalRevenue: totalGrossRevenue, totalCOGS: totalMaterials, totalLaborLoad, totalReconciledOpEx, totalRecoveryLoss, netIncome: totalGrossRevenue - totalMaterials - totalReconciledOpEx - totalLaborLoad - totalRecoveryLoss, utilization: performance.length > 0 ? performance.reduce((acc, d) => acc + d.stats.utilizationRate, 0) / performance.length : 0 }
     };
   }, [staff, appointments, services, transactions, activityLogs, inventory, businessProfiles, effectiveFrom, effectiveTo, selectedTenant]);
+  // The period's visits, for where bookings came from (RX-01 S5).
+  const periodVisits = useMemo(() => (appointments || []).filter((a: any) => { const d = safeDate(a.startTime); return d >= effectiveFrom && d <= effectiveTo; }), [appointments, effectiveFrom, effectiveTo]);
+  // The business's "Money figures" setting (money.view) decides who sees the five and what visits were worth.
+  const seesMoney = canSeeFinancials(selectedTenant, role);
 
   if (isLoading) return <div className="h-screen flex flex-col items-center justify-center gap-4"><Loader className="animate-spin text-primary h-10 w-10" /><p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground animate-pulse">Synthesizing Dossier...</p></div>;
 
@@ -325,6 +314,7 @@ export default function ReportsPage() {
           <KpiStat label="Fixed Overhead" value={`$${analyticsData.overall.totalReconciledOpEx?.toFixed(0) || 0}`} subLabel="Reconciled OpEx" icon={Landmark} colorClass="text-indigo-600" />
         </div>
         {['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase()) && <LastYearSales tenantId={selectedTenant?.id || ''} from={effectiveFrom} to={effectiveTo} current={Number(analyticsData.overall.totalRevenue) || 0} />}
+        {seesMoney && <FiveRevenue tenantId={selectedTenant?.id || ''} from={effectiveFrom} to={effectiveTo} />}
 
         <section className="space-y-6">
           <div className="flex items-center gap-2 px-1">
@@ -334,44 +324,7 @@ export default function ReportsPage() {
           <RebookingReport appointments={(appointments || []) as any[]} staff={(staff || []) as any[]} from={effectiveFrom} to={effectiveTo} />
         </section>
 
-        <section className="space-y-6">
-          <div className="flex items-center gap-2 px-1">
-            <ShieldCheck className="w-4 h-4 text-primary" />
-            <h3 className="text-sm font-black uppercase tracking-[0.2em] text-muted-foreground">Strategic Acquisition Matrix</h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {analyticsData.channelStats.map(channel => (
-              <Card key={channel.id} className="border-2 shadow-sm rounded-[2rem] overflow-hidden bg-card hover:border-primary/20 transition-all group">
-                <CardHeader className="p-6 pb-2 border-b bg-muted/5">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-3">
-                      <div className={cn("p-2.5 rounded-xl bg-background border shadow-inner", channel.color)}><channel.icon className="w-5 h-5" /></div>
-                      <div>
-                        <CardTitle className="text-sm font-black uppercase tracking-tight">{channel.label}</CardTitle>
-                        <p className="text-[8px] font-black text-muted-foreground uppercase tracking-widest opacity-60">Acquisition Channel</p>
-                      </div>
-                    </div>
-                    <Badge className="bg-primary text-white border-none font-black font-mono text-[10px]">{channel.percentage.toFixed(0)}%</Badge>
-                  </div>
-                </CardHeader>
-                <CardContent className="p-6 pt-4 grid grid-cols-2 gap-4">
-                  <div className="space-y-1 p-3 rounded-xl bg-muted/20 border shadow-inner">
-                    <p className="text-[8px] font-black uppercase text-muted-foreground opacity-60">Volume</p>
-                    <p className="text-lg font-black font-mono tracking-tighter text-foreground">{channel.count} <span className="text-[8px]">Sessions</span></p>
-                  </div>
-                  <div className="space-y-1 text-right p-3 rounded-xl bg-primary/5 border border-primary/10">
-                    <p className="text-[8px] font-black uppercase text-primary tracking-widest text-right">Yield</p>
-                    <p className="text-lg font-black font-mono tracking-tighter text-primary text-right">${channel.revenue.toFixed(0)}</p>
-                  </div>
-                  {channel.id === 'online' && (analyticsData.onlineByChannel || []).length > 0 && <div className="col-span-2 space-y-1 border-t pt-3 text-[13px]">
-                    <p className="font-semibold">Where they came from</p>
-                    {(analyticsData.onlineByChannel || []).map((c: any) => <div key={c.id} className="flex justify-between"><span>{c.label}</span><span className="font-mono">{c.count}</span></div>)}
-                  </div>}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </section>
+        <WhereBookingsCame appointments={periodVisits as any[]} services={(services || []) as any[]} showWorth={seesMoney} />
 
         <section className="space-y-6">
           <div className="flex items-center gap-2 px-1">
