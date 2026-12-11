@@ -140,6 +140,7 @@ import { PrepSummary } from '@/components/staff-portal/PrepSummary';
 import { DayChange } from '@/components/staff-portal/DayChange';
 import { MyNumbers } from '@/components/staff-portal/MyNumbers';
 import { BringClients } from '@/components/staff-portal/BringClients';
+import { TurnsFeedCard } from '@/components/staff-portal/TurnsFeedCard';
 import { isSoloTeam } from '@/lib/solo';
 import { shapeOf } from '@/lib/business-shape';
 import { BottomNav, Segments, navOf, type NavKey } from '@/components/staff-portal/PortalChrome';
@@ -4551,6 +4552,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   activityLogs={activityLogs || []}
                   turnsOn={turnsOn}
                 />}
+                {turnsOn && !isRenter && <TurnsFeedCard tenantId={tenantId} />}
                 {todayView !== 'now' && <p className="px-1 pt-1 text-[13px] font-bold tracking-wide text-[#6d7075]">{todayView === 'floor' ? 'The floor today' : 'Rest of today'}</p>}
                 {todayView !== 'now' && <DayTimeline
                   mode={todayView === 'floor' ? 'floor' : 'my_day'}

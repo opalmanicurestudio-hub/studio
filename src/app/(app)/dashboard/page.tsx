@@ -43,6 +43,7 @@ import { useToast } from '@/hooks/use-toast';
 import Image from 'next/image';
 import Link from 'next/link';
 import { canSeeFinancials } from '@/lib/privacy';
+import { BookingsToday } from '@/components/today/BookingsToday';
 import { MotionConfig } from 'framer-motion';
 import { greetingFor, dayLine, dayRest, dayRows, visitsLeft, isDone, isBooked, weekAhead, laterLine, providerLanes, visitPanel, quickActions, quickRows, type Stream, type QuickKey } from '@/lib/today-items';
 import { salesSplit, goalPace, paceWords } from '@/lib/today-sales';
@@ -520,7 +521,7 @@ export default function DashboardPage() {
   // never one of them.
   const applies: PartId[] = [
     ...(!soloView ? ['day', 'numbers'] as PartId[] : []), ...(view.quick && !soloView ? ['quick'] as PartId[] : []), ...(view.lanes ? ['lanes'] as PartId[] : []),
-    ...(meId && tid ? ['team'] as PartId[] : []), ...(meId && tid && !viaPortal ? ['repairs'] as PartId[] : []), 'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
+    ...(meId && tid ? ['team'] as PartId[] : []), ...(meId && tid && !viaPortal ? ['repairs'] as PartId[] : []), 'snoozed', ...(marksData ? ['done'] as PartId[] : []), ...(seesAll ? ['handled'] as PartId[] : []), ...(showMoney && tid ? ['bookings'] as PartId[] : []), 'week', ...(usesLounge ? ['lounge'] as PartId[] : []), ...(isManager && !soloView ? ['working'] as PartId[] : []), ...(isManager ? ['low'] as PartId[] : []),
   ];
   const tops: Record<string, React.ReactNode> = {
     day: <React.Fragment key="day">
@@ -545,6 +546,8 @@ export default function DashboardPage() {
     snoozed: <SnoozedForYou key="snoozed" list={marks.snoozed} now={now} onBring={bringBack} />,
     done: marksData ? <DoneToday key="done" list={marks.done} me={marksData.me} seesAll={marksData.seesAll} justMe={justMe} onJustMe={setJustMe} /> : null,
     handled: seesAll ? <HandledForYou key="handled" rows={sentToday} canChange={canDo(selectedTenant, { role: tenantRole }, 'settings.manage')} /> : null,
+    // Today's bookings so far and where they came from (TM-06), for those who see the business's numbers.
+    bookings: showMoney && tid ? <BookingsToday key="bookings" tenantId={tid} timeZone={zone} /> : null,
     week: <WeekAhead key="week" days={view.week} />,
     lounge: usesLounge ? (
       <SideCard key="lounge" title="Lounge today">

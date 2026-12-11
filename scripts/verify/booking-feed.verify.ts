@@ -51,6 +51,30 @@ const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 12, h + 6, m)).toIS
   check('what a booking is worth shows only to those who see money', ln(d1, 'bv1')?.cents === 4500 && d2.ok && ln(d2, 'bv1') && ln(d2, 'bv1').cents === undefined, { owner: ln(d1, 'bv1'), desk: ln(d2, 'bv1') });
   check('each held booking’s cell says how it came in', d1.rows.find((r: any) => r.staffId === 'vy')?.cells.find((c: any) => c.id === 'v1')?.tag === 'Phone call');
 
+  console.log('On the team’s phones');
+  await db.doc('tenants/t1').set({ modules: { kiosk: true } }, { merge: true });
+  await db.doc('tenants/t1/appointments/v4').set({ id: 'v4', staffId: 'vy', serviceId: 'gel', serviceName: 'Gel manicure', clientName: 'Hana Kim', status: 'completed', revenue: 45, startTime: at(10), createdAt: at(8), source: 'booking-page' });
+  await db.doc('tenants/t1/staff/ren').set({ name: 'Renter Rosa', role: 'renter', isRenter: true });
+  // (Walk-ins given at the desk, under the name the desk typed, which needn't match any client record.)
+  await db.doc('tenants/t1/private/turns_2026-12-12').set({ day: '2026-12-12', events: [
+    { id: 'g1', type: 'given', at: at(11, 50), staffId: 'vy', by: 'Jo Park', byId: 'jo', guest: 'Maria Lopez', service: 'Gel manicure' },
+    { id: 'g2', type: 'given', at: at(11, 55), staffId: 'linh', by: 'Jo Park', byId: 'jo', guest: 'Sam Quinn', service: 'Gel manicure' }] }, { merge: true });
+  await db.doc('tenants/t1/staff/emr').set({ name: 'Kim Vo', role: 'staff', employmentModel: 'renter' });
+  const vy = { staffId: 'vy', name: 'Vy Ngo', role: 'staff', isManager: false, caps: [] as string[] };
+  const fd: any = await S.readTurnFeed(db, 't1', vy, NOW); const fdesk: any = await S.readTurnFeed(db, 't1', desk, NOW);
+  const fl = (d: any, id: string) => (d.activity || []).find((l: any) => l.id === id);
+  const words = (d: any) => d.activity.map((l: any) => `${l.text} ${l.head || ''} ${l.sub || ''}`).join(' | ');
+  check('anyone on the team sees the day as it happens, with who’s next and which lines are theirs', fd.ok && fd.on && fd.me === 'vy' && typeof fd.next === 'string' && fl(fd, 'bv1')?.staffId === 'vy' && fl(fd, 'g1')?.staffId === 'vy', fd);
+  check('…someone who sees only their own clients gets only their own visits’ lines, and no Everyone', fd.everyone === false && !fl(fd, 'bv2') && !fl(fd, 'g2') && fd.activity.every((l: any) => l.staffId === 'vy' || !['turn', 'given', 'skip', 'booking', 'cancel', 'walkin'].includes(l.kind)), fd.activity.map((l: any) => l.id));
+  check('…the desk and managers see everyone’s, and choose', fdesk.ok && fdesk.everyone === true && !!fl(fdesk, 'bv2') && !!fl(fdesk, 'g2'));
+  check('…clients by first name and an initial, written that way in every line, even a walk-in’s name the desk typed', ![fd, fdesk].some((d) => /Rosa Lee|Ana Ruiz|Maria Lopez|Sam Quinn/.test(words(d))) && /Maria L\./.test(words(fd)) && /Sam Q\./.test(words(fdesk)) && /Rosa L\./.test(words(fd)), words(fdesk));
+  check('…and no worth without money', [fd, fdesk].every((d) => d.activity.every((l: any) => l.cents === undefined)));
+  check('…never for a renter, however the record marks them', !((await S.readTurnFeed(db, 't1', { staffId: 'ren', name: 'Renter Rosa', role: 'renter', isManager: false }, NOW)) as any).ok
+    && !((await S.readTurnFeed(db, 't1', { staffId: 'emr', name: 'Kim Vo', role: 'staff', isManager: false }, NOW)) as any).ok);
+  const card = src('src/components/staff-portal/TurnsFeedCard.tsx'); const portal = src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');
+  check('the staff app: Turns, live on Today; the desk and managers choose theirs (Mine) or everyone’s', /\{turnsOn && !isRenter && <TurnsFeedCard tenantId=\{tenantId\} \/>\}/.test(portal) && /\{d\.everyone && <div[^>]*role="radiogroup"/.test(card) && /\[\['Mine', true\], \['Everyone', false\]\]/.test(card)
+    && /\.filter\(\(l: any\) => !d\.everyone \|\| !mine \|\| l\.staffId === d\.me\)/.test(card) && /action: 'feed'/.test(card) && /action === 'feed' \? await readTurnFeed\(db, tenantId, v\)/.test(src('src/app/api/turns/route.ts')));
+
   console.log('What each visit records, and the feed');
   const book = src('src/app/api/appointments/book/route.ts'); const ref = src('src/lib/referrals-server.ts'); const sheet = src('src/components/turns/TurnSheet.tsx'); const srv = src('src/lib/turns-server.ts');
   check('for anyone, and who on the team took it (only from the team’s own booking)', /\.\.\.\(requestedStaffId === 'any' \? \{ forAnyone: true \} : \{\}\),/.test(book) && /\.\.\.\(staffSet && \(body as any\)\.__staffActor \? \{ bookedBy: \{ id: /.test(book));
@@ -62,6 +86,6 @@ const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 12, h + 6, m)).toIS
     && /\{d\.money && l\.cents && !bare \? <span/.test(sheet) && /\(money \|\| !l\.cents \? l : \{ \.\.\.l, cents: undefined \}\)/.test(srv));
   check('the cell’s line says how it came in', /\{c\.addOn \? 'add-on' : c\.tag \|\| SOURCE\[c\.source\]\}/.test(sheet));
   const house = (x: string) => !/uppercase|font-black|\{\/\*| · | — |\bmin\b|✓|[Ss]alon|[Ss]tylist|[Bb]ooth|[Cc]hair|[Ss]tudio/.test(x.replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\*.*$/gm, '').replace(/min-h-|min-w-|Math\.min/g, ''));
-  check('house rules in the feed’s words', house(src('src/lib/booking-feed.ts')));
+  check('house rules in the feed’s words, and on the phone', house(src('src/lib/booking-feed.ts')) && house(src('src/components/staff-portal/TurnsFeedCard.tsx')));
   console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed'); process.exit(failures ? 1 : 0);
 })();

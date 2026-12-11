@@ -28,14 +28,6 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the turns feed says how each came in (TM-06)', lines.some((t) => /^Linh took Gel manicure for Mai T\., booked online from Instagram, given as a turn/.test(t)) && lines.some((t) => /^Linh took Pedicure for Hana K\., sent by Thu, on your team, given as a turn/.test(t)), lines);
   check('…and an older day kept without it still reads walk-in, online or the team', (() => { const old = { ...cells[0], came: undefined }; return T.activityOf([{ staffId: 'linh', name: 'Linh', cells: [old] } as any], [], [], {}, iso(0))[0].text.includes(', booked online,'); })());
   check('the turn’s detail says it too', /row\('Came in', c\.came \? /.test(src('src/components/turns/TurnSheet.tsx')));
-  const { WhereBookingsCame } = await import('../../src/components/reports/WhereBookingsCame');
-  const wbAppts = [
-    { id: 'a', serviceId: 'gel', status: 'completed', revenue: 50, source: 'booking-page', channel: 'instagram' }, { id: 'b', serviceId: 'gel', status: 'confirmed', source: 'booking-page', referralId: 'r' },
-    { id: 'c', serviceId: 'gel', status: 'confirmed', source: 'front-desk', channel: 'phone' }, { id: 'd', serviceId: 'gel', status: 'cancelled', source: 'booking-page' }, { id: 'e', serviceId: 'gel', status: 'confirmed', isRenterBooking: true }];
-  const wb = renderToStaticMarkup(<WhereBookingsCame services={[{ id: 'gel', price: 45 }]} appointments={wbAppts} showWorth />);
-  const wbNo = renderToStaticMarkup(<WhereBookingsCame services={[{ id: 'gel', price: 45 }]} appointments={wbAppts} />);
-  check('Reports: where bookings came from, by group, with visits and worth; cancelled and renters’ visits left out', /3 visits in this period/.test(wb) && /Online/.test(wb) && /Sent by someone/.test(wb) && /By phone/.test(wb) && /\$50/.test(wb) && /\$45/.test(wb), wb.slice(0, 400));
-  check('…and what they were worth only for those who can see the business’s numbers', /3 visits in this period/.test(wbNo) && !/\$|Worth/.test(wbNo));
   check('a rebook from their own visit link counts as theirs, not the team’s', c({ source: 'front_desk', rebookVia: 'visit_link' }).label === 'booked again from their visit link');
 
   console.log('Five kinds of revenue');
@@ -91,10 +83,10 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('…and refuses a period over a year or backwards', !((await RKS.revenueKinds(db, 't1', iso(0), iso(-1), NOW)) as any).ok && !((await RKS.revenueKinds(db, 't1', iso(-500), iso(0), NOW)) as any).ok);
 
   console.log('Reports, the route and house rules');
-  const route = src('src/app/api/reports/revenue/route.ts'); const rep = src('src/app/(app)/reports/page.tsx'); const fr = src('src/components/reports/FiveRevenue.tsx'); const wbs = src('src/components/reports/WhereBookingsCame.tsx');
+  const route = src('src/app/api/reports/revenue/route.ts'); const rep = src('src/app/(app)/reports/page.tsx'); const fr = src('src/components/reports/FiveRevenue.tsx'); const wbs = src('src/components/reports/BookingSources.tsx');
   check('only for those who can see the business’s numbers (Money figures)', /if \(!\(w\.actor\.isOwner \|\| \(w\.actor\.caps \|\| \[\]\)\.includes\('money\.view'\) \|\| canSeeFinancials\(tenant, w\.actor\.role\)\)\) return j\(/.test(route));
   check('Reports: the five for managers, for the period shown, and where bookings came from in place of the old channel cards', /\{seesMoney && <FiveRevenue tenantId=\{selectedTenant\?\.id \|\| ''\} from=\{effectiveFrom\} to=\{effectiveTo\} \/>\}/.test(rep) && /const seesMoney = canSeeFinancials\(selectedTenant, role\);/.test(rep)
-    && /<WhereBookingsCame appointments=\{periodVisits as any\[\]\} services=\{\(services \|\| \[\]\) as any\[\]\} showWorth=\{seesMoney\} \/>/.test(rep) && !/Strategic Acquisition Matrix|channelStats/.test(rep));
+    && /<BookingSources tenantId=\{selectedTenant\?\.id \|\| ''\} from=\{effectiveFrom\} to=\{effectiveTo\} showWorth=\{seesMoney\} \/>/.test(rep) && !/Strategic Acquisition Matrix|channelStats/.test(rep));
   check('tap one for what’s behind it; what’s left is said in words', /role="tab" aria-selected=\{open === t\.k\}/.test(fr) && /has nothing more asked of it: no deposit, no card, nothing outstanding\./.test(fr) && /'Deposit paid or paid ahead'/.test(fr));
   const house = (x: string) => !/shadow-|boxShadow|font-black|uppercase|\{\/\*| · | — |\bmin\b|✓|hsl\(var\(--card\)\)|hsl\(var\(--muted\)\)|[Ss]alon|[Ss]tylist|[Bb]ooth|[Cc]hair|[Ss]tudio/.test(x.replace(/^\s*\/\/.*$/gm, '').replace(/min-h-|min-w-|Math\.min/g, ''));
   check('house rules on the new screens', house(fr) && house(wbs) && house(src('src/lib/came-in.ts')));

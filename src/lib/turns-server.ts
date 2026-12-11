@@ -15,7 +15,7 @@ import { punchState } from '@/lib/punch';
 import { findShift, hasApprovedDayOff, overnightTail, parseClock, resolveDayHours, rosterPublished } from '@/lib/availability';
 import { staffLangOf, type StaffLang } from '@/lib/staff-words';
 import { liveOf, type TurnLive } from '@/lib/turns';
-import { activityOf, cellsOf, cleanAdjustment, cleanBands, closeCheck, nextUp, ranksOf, rulesOf, rulesOn, rulesWords, sheetOf, standingOf, statementOf, SKIP_REASONS, type TurnRow, type TurnAdjustment, type TurnCell, type TurnEvent, type TurnRules, type TurnStanding } from '@/lib/turns';
+import { activityOf, cellsOf, cleanAdjustment, cleanBands, closeCheck, nextUp, ranksOf, rulesOf, rulesOn, rulesWords, sheetOf, standingOf, statementOf, SKIP_REASONS, type ActivityKind, type TurnRow, type TurnAdjustment, type TurnCell, type TurnEvent, type TurnRules, type TurnStanding } from '@/lib/turns';
 
 type Out<T = {}> = ({ ok: true } & T) | { ok: false; error: string };
 export type TurnViewer = { staffId: string; name: string; role: string; isManager: boolean; caps?: string[] };
@@ -33,17 +33,19 @@ async function keepEvent(db: any, tenantId: string, day: string, e: Omit<TurnEve
     tx.set(ref, { day, events: [...evs, ev].slice(-EVENTS), updatedAt: ev.at }, { merge: true }); });
   return ev;
 }
+/** A renter on the staff record, however it was marked (Edit staff saves employmentModel; older records say it other ways). */
+const isRenterDoc = (s: any) => s?.isRenter === true || s?.role === 'renter' || s?.employmentModel === 'renter' || s?.employmentType === 'renter';
 /** The viewer is on the business's own team (not a renter). */
 async function onOwnTeam(db: any, tenantId: string, viewer: TurnViewer) {
   if (String(viewer.role || '').toLowerCase() === 'renter') return false;
   const me: any = viewer.staffId ? (await db.doc(`tenants/${tenantId}/staff/${viewer.staffId}`).get()).data() : null;
-  return !(me?.isRenter === true || me?.role === 'renter' || me?.employmentType === 'renter');
+  return !isRenterDoc(me);
 }
 /** Who can see the sheet: managers, and anyone who sees everyone's bookings (the front desk). Dollars: who sees money. */
 export const seesTurns = (v: TurnViewer) => v.isManager || (v.caps || []).includes('bookings.all');
 export const seesMoney = (v: TurnViewer) => v.isManager || (v.caps || []).includes('money.view');
 /** Works here and isn't a renter (a renter's clients are their own). */
-const onSheetTeam = (s: any) => onTeam(s) && s.isRenter !== true && s.role !== 'renter' && s.employmentType !== 'renter';
+const onSheetTeam = (s: any) => onTeam(s) && !isRenterDoc(s);
 /** Takes clients and walk-ins: the same people the booking page and the waitlist offer, less anyone who paused walk-ins. */
 export const takesTurns = (s: any) => onSheetTeam(s) && s.showInBooking !== false && s.bookable !== false && s.acceptingWalkIns !== false
   && !['front_desk', 'owner_only'].includes(String(s.role || ''));
@@ -88,7 +90,7 @@ export function workingOn(team: any[], logs: any[], tenant: any, day: string, to
 }
 
 /** The day as turns, for any caller on the server (no viewer, nothing hidden): the sheet, who's working and who's next. */
-export async function computeTurnDay(db: any, tenantId: string, tenant: any, day: string, now = new Date()) {
+export async function computeTurnDay(db: any, tenantId: string, tenant: any, day: string, now = new Date(), opts: { client?: (name: string) => string } = {}) {
   const zone = tenantTimeZone(tenant); const today = ymdIn(now, zone);
   const d = DAY.test(String(day || '')) ? String(day) : today;
   const range = dayRange(d, zone); if (!range) return null;
@@ -142,7 +144,7 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   const people: Record<string, string> = Object.fromEntries(all.map((s: any) => [s.id, String(s.name || 'Team member')]));
   const booked = bookingLinesOf({ made: madeSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })), cancelled: cancelSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })),
     joined: walkSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })), names: people, zone, today: d, rules });
-  const activity = [...activityOf(rows, events, logs.filter((l: any) => team.some((s: any) => s.id === String(l.staffId || ''))), people, now.toISOString()), ...booked.filter((l) => l.at <= now.toISOString())]
+  const activity = [...activityOf(rows, events, logs.filter((l: any) => team.some((s: any) => s.id === String(l.staffId || ''))), people, now.toISOString(), opts.client), ...booked.filter((l) => l.at <= now.toISOString())]
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   const mark = dayData.closed && typeof dayData.closed === 'object' ? dayData.closed : null;
   const kept: any = mark ? (Array.isArray(mark.rows) ? mark : ((await closedDoc(db, tenantId, d).get().catch(() => null))?.data() || null)) : null;
@@ -205,7 +207,7 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
  *  says so and the screen keeps its own order. */
 export async function readTurnStanding(db: any, tenantId: string, viewer: TurnViewer, now = new Date()) {
   const me: any = viewer.staffId ? (await db.doc(`tenants/${tenantId}/staff/${viewer.staffId}`).get()).data() : null;
-  if (String(viewer.role || '').toLowerCase() === 'renter' || me?.isRenter === true || me?.role === 'renter' || me?.employmentType === 'renter') return { ok: false as const, error: 'Turns are for the business’s own team.' };
+  if (String(viewer.role || '').toLowerCase() === 'renter' || isRenterDoc(me)) return { ok: false as const, error: 'Turns are for the business’s own team.' };
   const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false as const, error: 'That business isn’t here.' };
   if (!rulesOf(tenant.turns).on || !moduleEnabled(tenant, 'kiosk')) return { ok: true as const, on: false, ranks: {} };
   const t = await computeTurnDay(db, tenantId, tenant, ymdIn(now, tenantTimeZone(tenant)), now).catch(() => null);
@@ -415,6 +417,27 @@ export async function readMyTurns(db: any, tenantId: string, viewer: TurnViewer,
   const me = t.next.find((n) => n.staffId === viewer.staffId); const free = t.next.filter((n) => !n.busy);
   const place = me && !me.busy ? free.findIndex((n) => n.staffId === viewer.staffId) + 1 : 0;
   return { ok: true as const, on: true, zone: t.zone, row: row || null, statement: row ? statementOf(row, events) : null, place: place > 0 ? place : null, live: t.live[viewer.staffId] || null, now: now.toISOString() };
+}
+
+/** The day as it happens, on the team's phones (board TM-06 "On the team's phones", RX-01 S5): the same feed as the Turns
+ *  page, for anyone on the business's own team, with who's next. Clients by first name and an initial, written that way
+ *  where each line is made (a phone is a small, public screen); what a booking is worth only for those who see money.
+ *  Who sees which clients follows who sees what: the desk and managers (everyone's bookings) see the whole day and
+ *  choose theirs (Mine) or everyone's; anyone else sees lines for their own visits and the team's lines with no client
+ *  in them (clocking in, roll call, changes). A closed day shows as it stands now. */
+const CLIENT_KINDS: ActivityKind[] = ['turn', 'given', 'skip', 'booking', 'cancel', 'walkin'];
+export async function readTurnFeed(db: any, tenantId: string, viewer: TurnViewer, now = new Date()) {
+  if (!(await onOwnTeam(db, tenantId, viewer))) return { ok: false as const, error: 'Turns are for the business’s own team.' };
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data(); if (!tenant) return { ok: false as const, error: 'That business isn’t here.' };
+  if (!moduleEnabled(tenant, 'kiosk') || !rulesOf(tenant.turns).on) return { ok: true as const, on: false };
+  const short = (n: string) => { const p = String(n || '').trim().split(/\s+/).filter(Boolean); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0] || ''; };
+  const t = await computeTurnDay(db, tenantId, tenant, ymdIn(now, tenantTimeZone(tenant)), now, { client: short }); if (!t) return { ok: false as const, error: 'Which day?' };
+  const money = seesMoney(viewer); const everyone = seesTurns(viewer);
+  const lines = t.activity.filter((l) => everyone || l.staffId === viewer.staffId || !CLIENT_KINDS.includes(l.kind)).slice(0, 80)
+    .map((l) => ({ ...l, cents: money ? l.cents : undefined }));
+  const first = t.next.find((n: any) => !n.busy) || t.next[0] || null;
+  return { ok: true as const, on: true, zone: t.zone, me: viewer.staffId, money, everyone, next: first ? (t.rows.find((r: any) => r.staffId === first.staffId)?.name || t.rollTeam.find((p: any) => p.id === first.staffId)?.name || 'Team member').split(' ')[0] : null,
+    activity: lines, now: now.toISOString() };
 }
 
 /** A visit's turn, for the studio copy of its ticket (lib/appointment-ticket): whose turn and which of theirs that day,

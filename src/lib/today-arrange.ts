@@ -6,7 +6,7 @@
 // A part added to Today later shows after the parts that usually come before it, until the person arranges it.
 
 export type ArrangeGroup = 'top' | 'side';
-export type PartId = 'day' | 'numbers' | 'quick' | 'lanes' | 'team' | 'repairs' | 'snoozed' | 'done' | 'handled' | 'week' | 'lounge' | 'working' | 'low';
+export type PartId = 'day' | 'numbers' | 'quick' | 'lanes' | 'team' | 'repairs' | 'snoozed' | 'done' | 'handled' | 'bookings' | 'week' | 'lounge' | 'working' | 'low';
 export type Part = { id: PartId; group: ArrangeGroup; name: string; note: string };
 
 /** Every part, in its usual order within its group. */
@@ -20,6 +20,7 @@ export const PARTS: Part[] = [
   { id: 'snoozed', group: 'side', name: 'Put off for later', note: 'Cards you moved with Later, until they’re back.' },
   { id: 'done', group: 'side', name: 'Done today', note: 'What you and the team have done.' },
   { id: 'handled', group: 'side', name: 'Handled for you', note: 'Messages that went out on their own today, word for word.' },
+  { id: 'bookings', group: 'side', name: 'Bookings today', note: 'How many came in today and where from, with the latest.' },
   { id: 'week', group: 'side', name: 'The week ahead', note: 'How busy each of the next days is.' },
   { id: 'lounge', group: 'side', name: 'Lounge today', note: 'Waits and requests in the lounge.' },
   { id: 'working', group: 'side', name: 'Who’s working', note: 'Who’s on now, and who’s on a break.' },

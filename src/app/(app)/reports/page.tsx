@@ -9,7 +9,7 @@ import { HousekeepingStats } from '@/components/reports/HousekeepingStats';
 import { RebookingReport } from '@/components/reports/RebookingReport';
 import { FiveRevenue } from '@/components/reports/FiveRevenue';
 import { canSeeFinancials } from '@/lib/privacy';
-import { WhereBookingsCame } from '@/components/reports/WhereBookingsCame';
+import { BookingSources } from '@/components/reports/BookingSources';
 import { LastYearSales } from '@/components/reports/LastYearSales';
 import React, { useMemo, useState, useEffect } from 'react';
 import { AppHeader } from '@/components/shared/AppHeader';
@@ -250,8 +250,6 @@ export default function ReportsPage() {
         overall: { totalRevenue: totalGrossRevenue, totalCOGS: totalMaterials, totalLaborLoad, totalReconciledOpEx, totalRecoveryLoss, netIncome: totalGrossRevenue - totalMaterials - totalReconciledOpEx - totalLaborLoad - totalRecoveryLoss, utilization: performance.length > 0 ? performance.reduce((acc, d) => acc + d.stats.utilizationRate, 0) / performance.length : 0 }
     };
   }, [staff, appointments, services, transactions, activityLogs, inventory, businessProfiles, effectiveFrom, effectiveTo, selectedTenant]);
-  // The period's visits, for where bookings came from (RX-01 S5).
-  const periodVisits = useMemo(() => (appointments || []).filter((a: any) => { const d = safeDate(a.startTime); return d >= effectiveFrom && d <= effectiveTo; }), [appointments, effectiveFrom, effectiveTo]);
   // The business's "Money figures" setting (money.view) decides who sees the five and what visits were worth.
   const seesMoney = canSeeFinancials(selectedTenant, role);
 
@@ -324,7 +322,7 @@ export default function ReportsPage() {
           <RebookingReport appointments={(appointments || []) as any[]} staff={(staff || []) as any[]} from={effectiveFrom} to={effectiveTo} />
         </section>
 
-        <WhereBookingsCame appointments={periodVisits as any[]} services={(services || []) as any[]} showWorth={seesMoney} />
+        <BookingSources tenantId={selectedTenant?.id || ''} from={effectiveFrom} to={effectiveTo} showWorth={seesMoney} />
 
         <section className="space-y-6">
           <div className="flex items-center gap-2 px-1">

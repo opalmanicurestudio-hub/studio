@@ -319,7 +319,8 @@ export function rulesWords(r: TurnRules, money = true): string {
 /** The day as it happened, newest first: clocking in and out and breaks (the time clock), each visit as it was given
  *  (from the visits themselves, up to now), who gave a walk-in to whom at the desk and who was next, skips with why,
  *  changes by hand and to the rules, each with who did it. No dollars. */
-export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId?: string; type?: string; timestamp?: string }[], names: Record<string, string>, now: string): ActivityLine[] {
+export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId?: string; type?: string; timestamp?: string }[], names: Record<string, string>, now: string,
+  /** How a client's name is written (the team's phones: first name and an initial). */ client: (name: string) => string = (n) => n): ActivityLine[] {
   const nm = (id?: string | null) => (id && names[id]) || 'Someone';
   const first = (id?: string | null) => nm(id).split(' ')[0];
   const out: ActivityLine[] = [];
@@ -327,8 +328,9 @@ export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId
   const join = (xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(', ');
   logs.forEach((l, i) => { const w = CLOCK[String(l.type || '')]; if (w && l.staffId && l.timestamp) out.push({ id: `c${i}`, at: String(l.timestamp), kind: 'clock', text: `${nm(l.staffId)} ${w}`, staffId: String(l.staffId),
     who: nm(l.staffId), head: `${first(l.staffId)} ${w}` }); });
-  for (const r of rows) for (const c of r.cells) {
-    if (!c.at || c.at > now) continue;
+  for (const r of rows) for (const cell of r.cells) {
+    if (!cell.at || cell.at > now) continue;
+    const c = cell.client ? { ...cell, client: client(cell.client) } : cell;
     const how = c.addOn ? 'did an add-on' : c.kind === 'held' ? (c.source === 'walk-in' ? 'was given' : 'was booked for') : 'took';
     // How it came in (TM-06): the visit's own words, or, for an older day kept without them, walk-in, online or the team.
     const src = c.addOn ? '' : c.came ? `, ${c.came}` : c.source === 'walk-in' ? ', a walk-in' : c.source === 'online' ? ', booked online' : ', booked by the team';
@@ -338,7 +340,7 @@ export function activityOf(rows: TurnRow[], events: TurnEvent[], logs: { staffId
       chips: [turnWords(c.turns)], cellId: c.id });
   }
   for (const e of events) {
-    const who = e.guest ? e.guest : 'a walk-in';
+    const who = e.guest ? client(e.guest) || 'a walk-in' : 'a walk-in';
     const byFirst = String(e.by || 'Someone').split(' ')[0];
     if (e.type === 'given') out.push({ id: e.id, at: e.at, kind: 'given', staffId: e.staffId,
       text: `${e.by} gave ${who}${e.service ? ` (${e.service})` : ''} to ${first(e.staffId)}${e.nextId ? (e.nextId !== e.staffId ? `; ${first(e.nextId)} was next` : ', next in turns') : ''}`,
