@@ -170,7 +170,7 @@ const readerPi = (id: string, x: any = {}) => { pis[id] = { id, status: 'succeed
   check('the booking screen takes the reader’s payment for this booking’s deposit, then has the server record it',
     /collectPayment\(\{[\s\S]{0,300}?appointmentId: out\.appointmentId, kind: 'deposit' \}\)/.test(dialog) && /action: 'reader', paymentIntentId: paid\.paymentIntentId/.test(dialog));
   check('…checks the reader is connected before anything is booked', /viaReader && !\['connected', 'busy'\]\.includes/.test(dialog) && dialog.indexOf("viaReader && !['connected'") < dialog.indexOf("fetch('/api/appointments/book'"));
-  check('…and a deposit paid at the desk says how it was paid', /action === 'settled' \? \{ amountCents: Math\.round\(depositDetails\.amount \* 100\), via: deskVia, withBalance: true \}/.test(dialog) && !/New card at terminal/.test(dialog));
+  check('…and a deposit paid at the desk says how it was paid', /action === 'settled' \? \{ amountCents: settleCents, via: deskVia, withBalance: true \}/.test(dialog) && !/New card at terminal/.test(dialog));
   check('the reader’s payment carries the booking it was taken for', /appointmentId: forBooking, kind: purpose/.test(src('src/app/api/stripe/terminal/create-payment-intent/route.ts')));
   check('the desk’s booking sheet says how a deposit paid at the desk came in', /action === 'settled' \? \{ via: depVia \} : \{\}/.test(src('src/components/pos/desk/StaffBookSheet.tsx')));
 

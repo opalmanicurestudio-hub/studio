@@ -67,6 +67,8 @@ export const KNOWN_PRIVATE = [
   'userId', 'ownerName', 'roles', 'staffPrivacy', 'agents', 'addons', 'voiceAgent', 'reconnect', 'tmhr', 'restocking',
   'subscriptionStatus', 'accessLocked', 'accessLockedAt', 'suspended', 'gracePeriodEndsAt', 'teamSize', 'movingIn', 'shape',
   'outreachRules',
+  // (Booking rules by kind of client, RX-01 S3c: the server's booking plan reads them; the page's preview needs a client.)
+  'bookingRules',
 ] as const;
 
 export type PublicBusiness = { id: string } & Record<string, any>;

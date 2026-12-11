@@ -54,7 +54,8 @@ const BEEN = ['completed', 'ready_for_checkout', 'paid', 'checked_out'];
 /** Is this the client's first visit with the business? True unless they have a finished visit before this one (`appt`:
  *  this visit, so it never counts itself, and only visits before its start count). A client with no record is new.
  *  Reads only the few fields it needs, so a regular's long history stays quick. */
-export async function isFirstVisit(db: any, tenantId: string, clientId: string | null | undefined, appt?: { id?: string | null; startTime?: any } | null): Promise<boolean> {
+export async function isFirstVisit(db: any, tenantId: string, clientId: string | null | undefined, appt?: { id?: string | null; startTime?: any } | null,
+  opts?: { remember?: boolean }): Promise<boolean> {
   const cid = str(clientId, 160); if (!cid || cid.includes('/')) return true;
   const { toMs } = await import('./forms');
   const q = db.collection(`tenants/${tenantId}/appointments`).where('clientId', '==', cid);
@@ -63,6 +64,7 @@ export async function isFirstVisit(db: any, tenantId: string, clientId: string |
   const been = docs.some((d: any) => { const x = d.data() || {}; return d.id !== appt?.id && BEEN.includes(String(x.status || '').toLowerCase()) && toMs(x.startTime) < before; });
   // Been before is kept on their record (it never changes back), so every screen knows without asking again.
   // (Only added to a record that's there: one merged away a moment ago is never made again holding just this.)
-  if (been) await db.doc(`tenants/${tenantId}/clients/${cid}`).update({ beenBefore: true }).catch(() => {});
+  // (Not from inside a booking's transaction, which holds that record: it's kept once the booking is made instead.)
+  if (been && opts?.remember !== false) await db.doc(`tenants/${tenantId}/clients/${cid}`).update({ beenBefore: true }).catch(() => {});
   return !been;
 }

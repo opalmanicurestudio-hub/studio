@@ -313,6 +313,15 @@ function toDate(val: any): Date {
 // Pure and dependency-free like everything above it.
 
 export type BookingMode = 'instant' | 'deposit_required' | 'card_on_file' | 'approval';
+/** By kind of client (RX-01 S3c, lib/booking-rules): whether someone who's been in before pays the deposit ('same', as
+ *  today, or 'none'), and whether extra caution pays the whole price when booking. Today's behaviour until changed. */
+export type ReturningDeposit = 'same' | 'none';
+export type BookingRules = { returningDeposit: ReturningDeposit; cautionPaysInFull: boolean };
+export const DEFAULT_BOOKING_RULES: BookingRules = { returningDeposit: 'same', cautionPaysInFull: false };
+export function bookingRulesOf(tenant: any): BookingRules {
+  const r = (tenant && tenant.bookingRules) || {};
+  return { returningDeposit: r.returningDeposit === 'none' ? 'none' : 'same', cautionPaysInFull: r.cautionPaysInFull === true };
+}
 /** A card on file for incidentals (RX-01 S3a): asked of everyone, of new clients only, or off (Settings › Booking).
  *  Asked even when a deposit is paid (paying one saves the card); a renter's clients use the renter's own payments. */
 export type CardFor = 'everyone' | 'new' | 'off';
@@ -385,8 +394,8 @@ export interface BookingPlanInput {
   client?: any;
   /** Staff booking on someone's behalf skip approval — they ARE the approval. */
   byStaff?: boolean;
-  /** For "a card from new clients only": false for someone who's been in before; unknown counts as new (the booking
-   *  route checks their visits afterwards and lets the card go for a returning client). */
+  /** For "a card from new clients only" and "no deposit for returning clients" (RX-01 S3a, S3c): false for someone
+   *  who's been in before; unknown counts as new (the booking route checks their visits when either rule applies). */
   isNewClient?: boolean | null;
 }
 
@@ -429,12 +438,20 @@ export function remotePaidInFull(tenant: any, service: any, byStaff?: boolean): 
   return (w === 'online' || w === 'phone') && !byStaff && !service?.collectsOwnPayment && !!tenant?.depositsLive && tenant?.bookingPolicies?.remotePayInFull !== false;
 }
 
+/** Extra caution pays the whole price when booking (RX-01 S3c, Settings › Booking): the business chose it, online payments
+ *  and Guardian are on, and this client's history (or a manager) asks for caution. Never a renter's service. */
+function cautionPaysInFull(input: BookingPlanInput): boolean {
+  const { tenant, service, price, client } = input;
+  if (service?.collectsOwnPayment || !bookingRulesOf(tenant).cautionPaysInFull || !tenant?.depositsLive || tenant?.guardianProtocolEnabled === false || !(Number(price) > 0)) return false;
+  return client?.requireDeposit === true || isPoorHistory(client, tenant);
+}
+
 export function resolveBookingPlan(input: BookingPlanInput): BookingPlan {
   const plan0 = resolveBookingPlanInner(input);
   const cfg0 = resolveBookingMode(input.tenant);
   const onlyNew = plan0.requiresCardOnFile && !input.service?.collectsOwnPayment && cfg0.cardFor === 'new' && !cfg0.requireCardOnFile && input.service?.requireCardOnFile !== true && plan0.mode !== 'card_on_file';
   const plan = onlyNew ? { ...plan0, cardOnlyIfNew: true } : plan0;
-  if (!remotePaidInFull(input.tenant, input.service, input.byStaff) || !(plan.depositCents > 0)) return plan;
+  if (!(remotePaidInFull(input.tenant, input.service, input.byStaff) || cautionPaysInFull(input)) || !(plan.depositCents > 0)) return plan;
   // Say "payment", not "deposit" — it's the whole price, and nothing is due later.
   return { ...plan, fullPayment: true, clientNotice: plan.clientNotice.replace(/\bdeposit\b/g, 'payment') };
 }
@@ -485,8 +502,8 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
 
   // A manager can ask for a deposit from one client (e.g. after a conduct report) — treated like a poor booking history.
   const flagged = client?.requireDeposit === true;
-  const poorHistory = flagged || (!!client
-    && (numOr(client.noShowCount, 0) + numOr(client.cancellationCount, 0)) > 2);
+  // (The business's own "strikes allowed", Settings › Booking: more than that is a poor history. Two unless changed.)
+  const poorHistory = flagged || isPoorHistory(client, tenant);
   const guardianActive = tenant?.guardianProtocolEnabled !== false;
 
   let depositCents = computeDepositCents({
@@ -509,6 +526,19 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
     mode = cfg.mode === 'approval' ? 'approval' : 'deposit_required';
     reason = `${service?.where === 'phone' ? 'Phone' : 'Video'} appointment — paid in full when booked`;
   }
+
+  // By kind of client (RX-01 S3c, lib/booking-rules). Someone who's been in before books without the deposit when the
+  // business chose that: never someone whose history (or a manager) asks for one, never a video or phone visit paid in
+  // full, and never past a service set to take a deposit itself or paid in full when booked. Not known to have been in
+  // counts as new.
+  const rules = bookingRulesOf(tenant);
+  let returningFree = false;
+  if (rules.returningDeposit === 'none' && input.isNewClient === false && !poorHistory && !fullRemote && service?.bookingMode !== 'deposit_required' && service?.depositType !== 'full' && depositCents > 0) {
+    depositCents = 0; returningFree = true; reason = 'Returning client: no deposit, by your rules';
+  }
+  // Extra caution pays the whole price when booking, by the business's choice (a request is charged on acceptance).
+  const cautionFull = !fullRemote && cautionPaysInFull(input);
+  if (cautionFull) { depositCents = Math.round(Number(price) * 100); mode = cfg.mode === 'approval' ? 'approval' : 'deposit_required'; reason = 'Extra caution: paid in full when booked'; }
 
   const svcMode = service?.bookingMode;
   if (['instant', 'deposit_required', 'card_on_file', 'approval'].includes(svcMode)) {
@@ -540,6 +570,8 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
 
   // Paid in full for video / phone wins over any relaxing above (a trusted client, a service's own "instant").
   if (fullRemote && mode !== 'approval') { mode = 'deposit_required'; reason = `${service?.where === 'phone' ? 'Phone' : 'Video'} appointment — paid in full when booked`; }
+  // So does extra caution paid in full, over a service's own "instant" or "leave a card".
+  if (cautionFull && mode !== 'approval') { mode = 'deposit_required'; reason = 'Extra caution: paid in full when booked'; }
   const money = `$${(depositCents / 100).toFixed(2)}`;
 
   /* A service may demand a card even when the shop does not (a $400 full set
@@ -583,7 +615,7 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
           ? `Your slot is held for ${cfg.holdMinutes} minutes. It is confirmed the moment the ${money} deposit goes through.`
           : 'Your time is confirmed.')
           + (cardRequired ? cardLine : ''),
-        reason: depositCents > 0 ? reason : `${reason} — no deposit is set for this service`,
+        reason: depositCents > 0 || returningFree ? reason : `${reason} — no deposit is set for this service`,
       };
 
     case 'card_on_file':

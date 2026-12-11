@@ -14,11 +14,18 @@ import { logAuditAdmin } from '@/lib/audit';
 import { internalOrigin } from '@/lib/message-policy';
 import { hasRealCard } from '@/lib/card-on-file';
 import { seriesDepositOf, seriesDepositDaysOf } from '@/lib/booking-policies';
+import { bookingRulesOf, resolveBookingPlan } from '@/lib/deposit-policy';
 
-async function seriesServiceTakesDeposit(db: any, T: string, serviceId?: string) {
+// Whether this client's repeat booking takes a deposit at all: the same plan the booking applies (RX-01 S3c), so a
+// returning client under "no deposit for returning clients", or a business not taking deposits, isn't asked for a card.
+async function seriesTakesDeposit(db: any, T: string, tenantId: string, tenant: any, serviceId: string | undefined, cid: string | null, cl: any) {
   if (!serviceId) return false;
   const s: any = ((await db.doc(`${T}/services/${serviceId}`).get()).data() as any) || {};
-  return !!s.depositType && s.depositType !== 'none';
+  let isNew: boolean | null = !cid ? true : cl?.beenBefore === true ? false : null;
+  if (isNew === null && bookingRulesOf(tenant).returningDeposit === 'none') {
+    try { const { isFirstVisit } = await import('@/lib/forms-server'); isNew = await isFirstVisit(db, tenantId, cid); } catch { /* unknown counts as new */ }
+  }
+  return resolveBookingPlan({ tenant, service: { id: serviceId, ...s }, price: Number(s.price) || 0, client: cid ? cl : null, byStaff: true, isNewClient: isNew }).depositCents > 0;
 }
 
 export const dynamic = 'force-dynamic';
@@ -50,7 +57,7 @@ export async function POST(req: NextRequest) {
     if (policy === 'first' || policy === 'before_each') {
       const cid = items[0]?.client?.id ? String(items[0].client.id) : null;
       const cl: any = cid ? (((await db.doc(`${T}/clients/${cid}`).get()).data() as any) || {}) : {};
-      const needsDeposit = await seriesServiceTakesDeposit(db, T, items[0]?.serviceId);
+      const needsDeposit = await seriesTakesDeposit(db, T, tenantId, tenant, items[0]?.serviceId, cid, cl);
       if (needsDeposit && !hasRealCard(cl)) return NextResponse.json({ ok: false, needsCard: true, error: `Repeat bookings are held by a card on file, and ${String(cl.name || 'this client').split(' ')[0]} doesn’t have one. Save a card first — or take every visit’s deposit now.` }, { status: 400 });
     }
     const results: any[] = [];

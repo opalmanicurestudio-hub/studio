@@ -60,7 +60,7 @@ import {
   Workflow
 } from 'lucide-react';
 import { cn, safeNumber } from '@/lib/utils';
-import { computeDepositCents, resolveRebookDeposit, isPoorHistory } from '@/lib/deposit-policy';
+import { computeDepositCents, resolveRebookDeposit, isPoorHistory, resolveBookingPlan } from '@/lib/deposit-policy';
 import { type Client, type Service, type Appointment, type Staff, type PricingTier } from '@/lib/data';
 import { format, setHours, setMinutes, startOfDay, areIntervalsOverlapping, addMinutes, startOfWeek, addDays, subWeeks, addWeeks, eachDayOfInterval, isSameDay, isBefore, isToday, parseISO, endOfDay, subMinutes, differenceInMinutes } from 'date-fns';
 import { nanoid } from 'nanoid';
@@ -355,6 +355,15 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
     // any other booking — see resolveRebookDeposit. Guardian still wins.
     const rebook = resolveRebookDeposit(selectedTenant);
     const isRebook = !!appointmentToRebook;
+    // Any other booking, and a rebook "treated like any booking": the same plan the server applies (RX-01 S3c), so this
+    // says what it will really take — none for a returning client when the business chose that, or the whole price for
+    // extra caution, which wins over the rebooking rule too (as Guardian does).
+    const plan = resolveBookingPlan({ tenant: selectedTenant, service: selectedService, price: Number(selectedService.price) || 0, client: selectedClient || null, byStaff: true,
+      isNewClient: !selectedClient ? true : (selectedClient as any).beenBefore === true ? false : null } as any);
+    if (!isRebook || rebook.mode === 'same' || plan.fullPayment) {
+      if (!(plan.depositCents > 0)) return null;
+      return { amount: plan.depositCents / 100, type: plan.fullPayment ? 'full' : selectedService.depositType, isGuardianForced, rebookForced: false, full: !!plan.fullPayment };
+    }
 
     const cents = computeDepositCents({
       service: selectedService,
@@ -370,7 +379,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
     const rebookForced = isRebook && rebook.mode === 'always' && !isGuardianForced
       && selectedService.depositType === 'none';
 
-    return { amount: cents / 100, type: selectedService.depositType, isGuardianForced, rebookForced };
+    return { amount: cents / 100, type: selectedService.depositType, isGuardianForced, rebookForced, full: false };
   }, [selectedService, selectedClient, selectedTenant, appointmentToRebook]);
   // A balance the client owes that the shop collects together with the deposit (its unpaid-fee rule).
   const balanceWithDepositCents = depositDetails && unpaidFeeRuleOf(selectedTenant) === 'with_deposit'
@@ -491,15 +500,20 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
         else if (!paid?.paymentIntentId || d?.declined) toast({ variant: 'destructive', title: 'Booked — deposit not taken', description: `${(!paid?.ok && paid?.error) || d?.error || 'The card didn’t go through.'} The time is held for a day: take the deposit from the booking when you’re ready.` });
         else toast({ variant: 'destructive', title: 'Check the booking before taking it again', description: 'The card may have gone through, but we couldn’t confirm it yet. The booking shows the deposit as soon as the payment is confirmed, and taking the deposit from the booking records this payment first instead of charging again.' });
       }
+    } else if (depositDetails && !depositDetails.rebookForced && !(Number(out.depositCents) > 0)) {
+      // The server asked for nothing after all (a returning client, by the business's rules): nothing taken or sent.
+      toast({ title: 'Booked', description: 'No deposit was due for them, by your rules, so nothing was taken or sent.' });
     } else if (depositDetails && !payLater) {
-      // Card on file is charged by the server; paid at the desk another way is recorded with its income line.
+      // Card on file is charged by the server; paid at the desk another way is recorded with its income line, for what the
+      // booking asks (the server's amount; a rebook's own deposit when the rebooking rule takes one).
       const action = data.paymentMethod === 'card_on_file' ? 'charge' : 'settled';
-      const d = await fetch('/api/appointments/desk-deposit', { method: 'POST', headers: auth, body: JSON.stringify({ tenantId, appointmentId: out.appointmentId, action, ...(action === 'settled' ? { amountCents: Math.round(depositDetails.amount * 100), via: deskVia, withBalance: true } : {}) }) })
+      const settleCents = depositDetails.rebookForced ? Math.round(depositDetails.amount * 100) : Math.round(Number(out.depositCents) || 0);
+      const d = await fetch('/api/appointments/desk-deposit', { method: 'POST', headers: auth, body: JSON.stringify({ tenantId, appointmentId: out.appointmentId, action, ...(action === 'settled' ? { amountCents: settleCents, via: deskVia, withBalance: true } : {}) }) })
         .then((r) => r.json()).catch(() => ({}));
       if (!d?.ok) toast({ variant: 'destructive', title: 'Booked — deposit not taken', description: `${d?.error || 'The deposit step didn’t go through.'} Take it from the booking when you’re ready.` });
       else if (d.paidTwice || d.viaReader) toast({ variant: 'destructive', title: d.paidTwice ? 'Deposit paid twice' : 'Already paid on the card reader', description: d.message || 'Check the booking before taking anything more.' });
     } else if (payLater) {
-      toast({ title: 'Payment link sent', description: 'The client got a link to pay their deposit and finish up. The time is held for 24 hours.' });
+      toast({ title: 'Payment link sent', description: `The client got a link to pay ${out.fullPayment ? 'the whole price' : 'their deposit'} and finish up. The time is held for 24 hours.` });
     }
     setStep('success');
     setIsSubmitting(false)
@@ -841,7 +855,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                         <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -20 }} key="deposit" className="space-y-10">
                             <SelectionHeader icon={CreditCard} title="Deposit" stepNum={3} />
                             <div className="p-8 rounded-2xl bg-primary/5 border border-primary/15 text-center space-y-3">
-                                <p className="text-[11px] font-medium uppercase tracking-wider text-primary/70">Deposit due to book</p>
+                                <p className="text-[11px] font-medium uppercase tracking-wider text-primary/70">{depositDetails.full ? 'Paid in full to book' : 'Deposit due to book'}</p>
                                 <p className="text-4xl font-semibold text-primary tracking-tight font-mono">${depositDetails.amount.toFixed(2)}</p>
                                 <div className="pt-4 border-t border-primary/10 space-y-2">
                                     <Badge variant="outline" className="bg-white border text-primary font-medium text-[10px] h-6 px-3 capitalize">{depositDetails.type || 'standard'} deposit</Badge>
@@ -850,7 +864,8 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                             Your rebooking rule takes a deposit on every rebook — this service does not ask for one on its own.
                                         </p>
                                     )}
-                                    {depositDetails.isGuardianForced && (
+                                    {depositDetails.full && <p className="text-[12px] font-medium text-primary/80">Your rule for extra caution: the whole price when they book.</p>}
+                                    {depositDetails.isGuardianForced && !depositDetails.full && (
                                         <p className="text-[10px] font-bold text-amber-700">
                                             Guardian is holding a deposit because of this client's own no-show history, whatever the service or your rebooking rule says.
                                         </p>

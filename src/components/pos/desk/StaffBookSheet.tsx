@@ -19,7 +19,7 @@ import { placeOptionsOf, PLACE_LABEL } from '@/lib/service-place';
 import { useClientIntelligence } from '@/hooks/useClientIntelligence';
 import { ClientIntelligencePanel } from '@/components/pos/ClientIntelligencePanel';
 import { unpaidFeeRuleOf, seriesDepositOf, seriesDepositDaysOf } from '@/lib/booking-policies';
-import { computeDepositCents } from '@/lib/deposit-policy';
+import { resolveBookingPlan } from '@/lib/deposit-policy';
 import { hasRealCard } from '@/lib/card-on-file';
 import { callbackReasonsFor, callbackReason } from '@/lib/callback-reasons';
 import { pageAccent } from '@/lib/studio-page';
@@ -272,13 +272,18 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const owes = Number(client?.outstandingBalance) || 0;
   const owesRule = unpaidFeeRuleOf(tenant);                      // next_visit · keep_booking · before_booking
   const owesBlocks = owes > 0 && owesRule === 'before_booking' && !owesOk;
-  // "Collected with the deposit": what this booking's deposit is, and the one payment it makes with the balance.
-  const depCentsNow = svc ? computeDepositCents({ service: svc, price: Number(price) || Number(svc.price) || 0, tenant, depositsLive: true } as any) : 0;
+  // What this booking takes, by the business's rules for this client (RX-01 S3c): the service's deposit, none for a
+  // returning client when the business chose that, Guardian's for a poor history, or the whole price for extra
+  // caution. The server decides on booking; this is the same plan, so the sheet says the same. ("Collected with the
+  // deposit" rides it too.)
+  const planNow = svc ? resolveBookingPlan({ tenant, service: svc, price: Number(price) || Number(svc.price) || 0, client: isNew ? null : client, byStaff: true,
+    isNewClient: isNew || !client ? true : client.beenBefore === true ? false : null } as any) : null;
+  const depCentsNow = planNow?.depositCents || 0;
   const withDeposit = owes > 0 && owesRule === 'with_deposit' && !owesOk && mode === 'one' && depCentsNow > 0 && deposit !== 'waive';
   const cardLabel = hasRealCard(client) ? `Charge ${client?.cardOnFile?.last4 ? `•••• ${client.cardOnFile.last4}` : 'their saved card'}` : null;
   const seriesPolicy = seriesDepositOf(tenant); const seriesDays = seriesDepositDaysOf(tenant);
   const packages = (Array.isArray(client?.activePackages) ? client.activePackages : []).filter((p: any) => Number(p.sessionsRemaining) > 0);
-  const hasDeposit = !!svc && svc.depositType && svc.depositType !== 'none';
+  const hasDeposit = depCentsNow > 0;
   const placeOpts = svc ? placeOptionsOf(svc) : [];
   const accent = pageAccent(tenant) || 'hsl(var(--primary))';
 
@@ -326,7 +331,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     ...(isNew && !client && heard ? { heardFrom: heard } : {}),
     ...(isNew && !client && heard === 'client-referral' && friend ? { referrerClientId: friend.id } : {}),
     ...(isNew && !client && heard === 'client-referral' && !friend && fFirst.trim() && digits(fPhone).length >= 10 ? { referredBy: { firstName: fFirst.trim().slice(0, 40), phone: fPhone.trim() } } : {}),
-    ...(hasDeposit && deposit === 'link' ? { holdUntil: new Date(Date.now() + 24 * 3600000).toISOString() } : {}),
+    // (Always with a pay link: the server keeps it only when something's to pay, which it decides for this client.)
+    ...(deposit === 'link' ? { holdUntil: new Date(Date.now() + 24 * 3600000).toISOString() } : {}),
     ...(clash && overrideReason.trim() ? { overrideConflict: { reason: overrideReason.trim() } } : {}),
     ...extra,
   });
@@ -372,7 +378,12 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     const firstId = out.appointmentId || out.appointments?.[0]?.appointmentId || out.results?.find((x: any) => x.ok)?.appointmentId;
     // Which bookings owe a deposit now: every visit for "all now"; otherwise just the first (the rest are covered or scheduled).
     const dueNow: string[] = mode === 'repeat' && (allNow || out.depositPolicy === 'all_now') ? (out.results || []).filter((x: any) => x.ok).map((x: any) => x.appointmentId) : firstId ? [firstId] : [];
-    if (hasDeposit && deposit !== 'link' && dueNow.length) {
+    // (One booking: what the server asked for is the truth. A returning client may owe nothing; extra caution the whole price.)
+    const depDue = mode === 'one' ? Math.max(0, Number(out.depositCents) || 0) : null;
+    const owesDep = depDue === null ? hasDeposit : depDue > 0;
+    const payWord = out.fullPayment ? 'Payment' : 'Deposit';
+    if (hasDeposit && depDue === 0) depositNote = 'No deposit was due for them, by your rules, so nothing was taken or sent.';
+    if (owesDep && deposit !== 'link' && dueNow.length) {
       const action = deposit === 'charge' ? 'charge' : deposit === 'paid' ? 'settled' : 'waive';
       let okCount = 0; let lastErr = ''; let notice = '';
       for (const id of dueNow) {
@@ -382,8 +393,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
         if (d?.ok && (d.paidTwice || d.viaReader) && d.message) notice = d.message;
       }
       const what = deposit === 'charge' ? 'charged to their card' : deposit === 'paid' ? 'marked as paid' : 'waived';
-      depositNote = notice || (okCount === dueNow.length ? `${dueNow.length > 1 ? `${dueNow.length} deposits` : 'Deposit'} ${what}.` : `Booked — but ${dueNow.length - okCount} deposit${dueNow.length - okCount === 1 ? '' : 's'} didn’t go through${lastErr ? `: ${lastErr}` : ''}. Take it from the booking.`);
-    } else if (hasDeposit && deposit === 'link') depositNote = 'They’ve been sent a link to pay the deposit — the time is held for 24 hours.';
+      depositNote = notice || (okCount === dueNow.length ? `${dueNow.length > 1 ? `${dueNow.length} deposits` : payWord} ${what}.` : `Booked — but ${dueNow.length - okCount} deposit${dueNow.length - okCount === 1 ? '' : 's'} didn’t go through${lastErr ? `: ${lastErr}` : ''}. Take it from the booking.`);
+    } else if (owesDep && deposit === 'link') depositNote = `They’ve been sent a link to pay the ${out.fullPayment ? 'whole price' : 'deposit'}. The time is held for 24 hours.`;
     if (hasDeposit && mode === 'repeat' && !(allNow || out.depositPolicy === 'all_now')) depositNote = `${depositNote ? `${depositNote} ` : ''}${out.depositPolicy === 'before_each' ? `Each later visit’s deposit is taken ${seriesDays} days before it.` : 'Later visits are held by their card on file — no more deposits.'}`;
     if (hasDeposit && (mode === 'group' || mode === 'steps')) depositNote = `${depositNote ? `${depositNote} ` : ''}One deposit covers the whole ${mode === 'group' ? 'group' : 'visit'}.`;
     setBusy(false);
@@ -683,7 +694,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
               {svc && <Card>
                 <H>Payment &amp; notes</H>
-                {hasDeposit && <><p className="text-[13px]" style={{ color: 'var(--muted)' }}>This service takes a deposit.</p>
+                {hasDeposit && <><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{planNow?.fullPayment ? `They pay the whole price, ${money(depCentsNow / 100)}, to book: your rule for extra caution.` : `This booking takes a ${money(depCentsNow / 100)} deposit.`}</p>
                   <Seg label="Deposit" value={deposit} onChange={(v) => { depBefore.current = null; setDeposit(v); }} options={[
                     ...((mode === 'group' || mode === 'steps' || (mode === 'repeat' && (allNow || seriesPolicy === 'all_now'))) ? [] : [['link', 'Send a pay link'] as ['link', string]]),
                     ['charge', 'Charge card on file'], ['paid', 'Paid at the desk'], ...(isManager ? [['waive', 'Waive'] as ['waive', string]] : [])]} />

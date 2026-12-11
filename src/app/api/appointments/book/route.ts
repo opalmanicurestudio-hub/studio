@@ -133,7 +133,7 @@ async function callerTrust(req: NextRequest, tenantId: string, body: any): Promi
 }
 import { verifyBookable, providerMinutes } from '@/lib/availability';
 import { turnStanding } from '@/lib/turns-server';
-import { graceHoursOf, resolveBookingPlan, shouldAutoApprove } from '@/lib/deposit-policy';
+import { bookingRulesOf, graceHoursOf, resolveBookingPlan, shouldAutoApprove } from '@/lib/deposit-policy';
 import { searchFields } from '@/lib/client-search';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { movedVisitOf } from '@/lib/prep-questions';
@@ -892,6 +892,14 @@ export async function POST(req: NextRequest) {
       // Only staff may set a price; everyone else pays the service's price. Kept on the visit (depositBase), so a deposit
       // top-up for a change before the visit works from the price this deposit was worked out on.
       const depositBase = Number((trust ? body.price : undefined) ?? (Number(svc.price ?? 0) + clientExtraCents / 100));
+      // Whether they've been in before: a record made now hasn't; one known to have has. Anyone else is looked up here
+      // when the business's rules ask less of a returning client (no deposit, RX-01 S3c), and otherwise once the visit
+      // is booked for a card from new clients only (below). Unknown counts as new.
+      let beenIn: boolean | null = !clientRecord || clientNew ? false : clientRecord.beenBefore === true ? true : null; let lookedUp = false;
+      if (beenIn === null && clientId && bookingRulesOf(tenant).returningDeposit === 'none') {
+        try { const { isFirstVisit } = await import('@/lib/forms-server'); beenIn = !(await isFirstVisit(db, tenantId, String(clientId), { id: null, startTime: placedStart.toISOString() }, { remember: false })); lookedUp = true; }
+        catch (e) { console.error('[book] been in before', e); }
+      }
       let plan = resolveBookingPlan({
         tenant, service: svcAsBooked,   // paid in full when they chose video / phone
         price: depositBase,
@@ -901,9 +909,8 @@ export async function POST(req: NextRequest) {
         ...(pendingCode ? { pendingDiscountCode: pendingCode } : {}),
         client: clientRecord,
         byStaff: staffSide,
-        // A card from new clients only (RX-01 S3a): a record made now is new; one known to have been in isn't; anyone
-        // else is checked once the visit is booked (below).
-        isNewClient: !clientRecord || clientNew ? true : clientRecord.beenBefore === true ? false : null,
+        // A card from new clients only, and no deposit for returning clients (RX-01 S3a, S3c): from beenIn above.
+        isNewClient: beenIn === null ? null : !beenIn,
       });
       // ONLINE GROUPS AND MULTI-SERVICE VISITS ARRIVE AS ONE REQUEST: each part holds its slot (requests do), the studio
       // accepts the group together, and accepting is when the money is asked for. Only ever makes a public booking
@@ -1057,7 +1064,7 @@ export async function POST(req: NextRequest) {
       if (requestedStaffId === 'any') {
         tx.set(db.doc(`tenants/${tenantId}/staff/${staffId}`), { lastBookingAssignedAt: nowIso }, { merge: true });
       }
-      return { aptId, token, shortCode, staffId, clientId, clientName, clientNew, plan, noticeIfReturning, balanceCollectCents: Number(payload.balanceCollectCents) || 0, placedStartIso: placedStart.toISOString(), placedEndIso: placedEnd.toISOString() };
+      return { aptId, token, shortCode, staffId, clientId, clientName, clientNew, plan, noticeIfReturning, beenIn, lookedUp, balanceCollectCents: Number(payload.balanceCollectCents) || 0, placedStartIso: placedStart.toISOString(), placedEndIso: placedEnd.toISOString() };
     });
 
     if ((result as any).conflict) {
@@ -1069,7 +1076,9 @@ export async function POST(req: NextRequest) {
     const r: any = result;
     // A card from new clients only (RX-01 S3a): asked when it wasn't known whether they'd been in. Someone who has is let
     // off it before anything (the online sheet, the confirmation) asks for the card.
-    if (r.plan?.cardOnlyIfNew && r.clientId && !r.clientNew) {
+    // (Been in, found above inside the booking: kept on their record now, as the lookup would have.)
+    if (r.lookedUp && r.beenIn === true && r.clientId) await db.doc(`tenants/${tenantId}/clients/${r.clientId}`).update({ beenBefore: true }).catch(() => {});
+    if (r.plan?.cardOnlyIfNew && r.clientId && !r.clientNew && !r.lookedUp) {
       try { const { isFirstVisit } = await import('@/lib/forms-server');
         if (!(await isFirstVisit(db, tenantId, String(r.clientId), { id: r.aptId, startTime: r.placedStartIso }))) {
           r.plan = { ...r.plan, requiresCardOnFile: false, cardOnlyIfNew: false, ...(r.noticeIfReturning ? { clientNotice: r.noticeIfReturning } : {}) };
@@ -1616,6 +1625,8 @@ export async function POST(req: NextRequest) {
       status: r.plan?.status || 'confirmed',
       bookingMode: r.plan?.mode || 'instant',
       depositCents: r.plan?.depositCents || 0,
+      // The whole price, not a deposit (video and phone online, or extra caution paid in full): screens say “payment”.
+      fullPayment: !!r.plan?.fullPayment,
       // A balance the client owes that's collected together with the deposit (the unpaid-fee rule).
       balanceCollectCents: Number((r as any).balanceCollectCents) || 0,
       chargeTiming: r.plan?.chargeTiming || 'never',

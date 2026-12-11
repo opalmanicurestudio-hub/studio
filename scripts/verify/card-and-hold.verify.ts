@@ -100,8 +100,8 @@ const src = (p: string) => readFileSync(p, 'utf8');
     rec?.ok && rec.released === true && p1.status === 'cancelled' && p1.depositStatus === 'paid' && p1.needsAttention === 'deposit_paid_after_hold_released' && p1.cancellationReason === 'payment_not_received', { rec, p1 });
   const br = src('src/app/api/appointments/book/route.ts');
   check('the booking route says whether they’re new, and lets a returning client off the card once their visits show it, before anything asks for it',
-    /isNewClient: !clientRecord \|\| clientNew \? true : clientRecord\.beenBefore === true \? false : null,/.test(br)
-    && /if \(r\.plan\?\.cardOnlyIfNew && r\.clientId && !r\.clientNew\) \{/.test(br) && /r\.plan = \{ \.\.\.r\.plan, requiresCardOnFile: false, cardOnlyIfNew: false, \.\.\.\(r\.noticeIfReturning \? \{ clientNotice: r\.noticeIfReturning \} : \{\}\) \};/.test(br)
+    /let beenIn: boolean \| null = !clientRecord \|\| clientNew \? false : clientRecord\.beenBefore === true \? true : null;/.test(br) && /isNewClient: beenIn === null \? null : !beenIn,/.test(br)
+    && /if \(r\.plan\?\.cardOnlyIfNew && r\.clientId && !r\.clientNew && !r\.lookedUp\) \{/.test(br) && /r\.plan = \{ \.\.\.r\.plan, requiresCardOnFile: false, cardOnlyIfNew: false, \.\.\.\(r\.noticeIfReturning \? \{ clientNotice: r\.noticeIfReturning \} : \{\}\) \};/.test(br)
     && /const noticeIfReturning = plan\.cardOnlyIfNew \? resolveBookingPlan\(\{ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false \}\)\.clientNotice : null;/.test(br)
     && br.indexOf('r.plan?.cardOnlyIfNew') < br.indexOf('requiresCardOnFile: !!r.plan?.requiresCardOnFile'));
   const sp = src('src/app/(app)/settings/booking/page.tsx');

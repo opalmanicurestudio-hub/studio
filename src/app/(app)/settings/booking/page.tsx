@@ -25,6 +25,7 @@ import { useFirebase } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { AppointmentAuthoritySettings } from '@/components/settings/AppointmentAuthoritySettings';
 import { BlockPolicySettings } from '@/components/settings/BlockPolicySettings';
+import { RulesByKind } from '@/components/settings/RulesByKind';
 import {
   DEFAULT_BOOKING_MODE, resolveBookingMode, resolveDepositPolicy, resolveRebookDeposit, resolveGuardian,
   type BookingMode, type RebookDepositMode,
@@ -224,6 +225,9 @@ export default function BookingSettingsPage() {
             </p>
           </CardContent>
         </Card>
+
+        <RulesByKind tenant={selectedTenant} firestore={(firestore as Firestore) || null} isMgr={isMgr}
+          onSaved={(ok, what) => toast(ok ? { title: 'Saved', description: what } : { variant: 'destructive', title: 'That didn’t save', description: `${what}. Check your connection and try again.` })} />
 
         <Section title="Booking rules" help="How online booking fills your day.">
           <Row label="Ask for a deposit from clients who often cancel or don’t show" help="On by default. Even on services that don’t usually take one." inline><Toggle checked={(selectedTenant as any)?.guardianProtocolEnabled !== false} disabled={!isMgr || busy === 'guardianProtocolEnabled'} onChange={(v) => void save('guardianProtocolEnabled', 'guardianProtocolEnabled', v, 'Ask for a deposit from clients who often cancel or don’t show')} label="Ask for a deposit from clients who often cancel or don’t show" /></Row>
