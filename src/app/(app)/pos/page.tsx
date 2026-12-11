@@ -7,7 +7,7 @@ import { visitActions } from '@/lib/visit-client';
 import { printVisitTicket } from '@/lib/visit-ticket-print';
 import { hourlyRate } from '@/lib/product-cost';
 import { printAppointmentTicket } from '@/lib/appointment-ticket';
-import { StaffBookSheet } from '@/components/pos/desk/StaffBookSheet';
+import { StaffBookSheet, type BookPrefill } from '@/components/pos/desk/StaffBookSheet';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import React, { useState, useEffect, Suspense } from 'react';
 import { DeskAvailabilityPanel } from '@/components/pos/DeskAvailabilityPanel';
@@ -83,6 +83,13 @@ function POSPage() {
     const on = (ev: any) => { setResumeDraft(ev?.detail || null); setIsQuickBookOpen(true); };
     window.addEventListener('cf:resume-callback', on as any);
     return () => window.removeEventListener('cf:resume-callback', on as any);
+  }, [setIsQuickBookOpen]);
+  // "Book again" on a booking let go today (Not confirmed yet, RX-02 R3): the booking sheet, filled in.
+  const [bookPrefill, setBookPrefill] = useState<BookPrefill | null>(null);
+  useEffect(() => {
+    const on = (ev: any) => { const p = ev?.detail; if (!p || typeof p !== 'object') return; setResumeDraft(null); setBookPrefill(p as BookPrefill); setIsQuickBookOpen(true); };
+    window.addEventListener('cf:book-again', on as any);
+    return () => window.removeEventListener('cf:book-again', on as any);
   }, [setIsQuickBookOpen]);
   if (isInventoryLoading) return <div className="h-screen w-full flex flex-col items-center justify-center gap-4 bg-background"><Loader className="h-10 w-10 animate-spin text-primary" /><p className="text-sm text-muted-foreground animate-pulse">Opening the front desk…</p></div>;
 
@@ -192,7 +199,7 @@ function POSPage() {
         </div>
       </Drawer>
 
-      <StaffBookSheet open={isQuickBookOpen} onClose={() => { setIsQuickBookOpen(false); setResumeDraft(null); }}
+      <StaffBookSheet open={isQuickBookOpen} onClose={() => { setIsQuickBookOpen(false); setResumeDraft(null); setBookPrefill(null); }} prefill={bookPrefill}
         tenantId={tenantId || ''} tenant={selectedTenant} clients={clients || []} services={services || []} staff={staff || []}
         appointments={appointmentsFromInventory || []} role={role} uid={currentUser?.uid || null} resume={resumeDraft} />
       <Drawer open={!!pendingRefund} onClose={() => setPendingRefund(null)} title="Refund the deposit?">

@@ -36,8 +36,8 @@ const src = (p: string) => readFileSync(p, 'utf8');
     /const tabsOn = !wide && mode === 'desk' && books;/.test(pos) && /const turnsTab = tabsOn && !solo && kioskOn && rulesOf\(tenant\?\.turns\)\.on && railState !== 'denied';/.test(pos)
     && /\['line', doorN \? `Line, \$\{doorN\}` : 'Line'\], \.\.\.\(turnsTab \? \[\['turns', 'Turns'\]\] : \[\]\), \['needs', needsTotal \? `Needs you, \$\{needsTotal\}` : 'Needs you'\]/.test(pos)
     && /role="tab" type="button" aria-selected=\{paneNow === k\}/.test(pos) && /min-h-\[44px\] flex-1/.test(pos) && /const paneNow = !tabsOn \? 'all' : pane === 'turns' && !turnsTab \? 'line' : pane;/.test(pos));
-  check('Needs you counts its cards, held bookings, running behind and a heads up, and says when nothing is waiting',
-    /const needsTotal = needsN \+ heldRows\.filter\(\(r\) => heldOf\(r\.appt, tenant, null, now\.getTime\(\), tz\)\)\.length \+ delays\.length \+ \(outages\.length \|\| disruptions\.length \? 1 : 0\);/.test(pos)
+  check('Needs you counts its cards, held bookings, ones let go today, running behind and a heads up, and says when nothing is waiting',
+    /const needsTotal = needsN \+ heldRows\.filter\(\(r\) => heldOf\(r\.appt, tenant, null, now\.getTime\(\), tz\)\)\.length \+ letGoRows\.length \+ delays\.length \+ \(outages\.length \|\| disruptions\.length \? 1 : 0\);/.test(pos)
     && /<div hidden=\{!needsOn\}><DeskNeedsYou openAttention=\{openAttention\} onCount=\{setNeedsN\} \/><\/div>/.test(pos) && />Nothing is waiting on you\.<\/p>/.test(pos)
     && /onCount\?: \(n: number\) => void/.test(src('src/components/pos/desk/DeskNeedsYou.tsx')));
   check('each part goes to its tab: the line’s things to Line, what needs you to Needs you, the rail the whole width to Turns',

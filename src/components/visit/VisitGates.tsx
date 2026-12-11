@@ -16,6 +16,7 @@ import { formMinutes, isPrivateForm, formRulesOf } from '@/lib/forms';
 import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitLabel, VisitChoice, VisitSelect, VisitInput, VisitCheckRow, VisitSaid, VisitCheck, type VisitBrand } from '@/components/booking/VisitShell';
 import { safeDate } from '@/components/visit/VisitStages';
 import { wallDate } from '@/lib/tenant-time';
+import { AGAIN_REASONS } from '@/lib/book-again';
 
 // v15 — CancelledView now optionally shows a self-service payment prompt
 // when bookingCompletions.status === 'fee_owed' (set by log-call-intent's
@@ -99,6 +100,15 @@ export const CancelledView = ({
         checkout_failed: 'The payment didn’t go through, so this time was released. Nothing has been charged.',
     };
     const why = WHY[String(reason || '')] || '';
+    // Let go before it was paid (RX-02 R3, lib/book-again): Book again opens the booking page with everything filled in.
+    const canAgain = AGAIN_REASONS.includes(String(reason || '')) && !!tenantId && !!token;
+    const [againBusy, setAgainBusy] = useState(false); const [againError, setAgainError] = useState<string | null>(null);
+    const bookAgain = async () => {
+        if (againBusy) return; setAgainBusy(true); setAgainError(null);
+        const r: any = await fetch('/api/book-again', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, visit: token }) }).then((x) => x.json()).catch(() => null);
+        if (r?.ok && typeof r.url === 'string' && r.url.startsWith('/book/')) { window.location.href = r.url; return; }
+        setAgainBusy(false); setAgainError(String(r?.error || 'That didn’t work. Choose a time on the booking page.'));
+    };
     return (
         <VisitShell brand={brand} chip="Canceled" title={<>This appointment is <b>canceled</b></>} subtitle={why || undefined}>
             {owesFee && (
@@ -120,7 +130,11 @@ export const CancelledView = ({
             {feeSettled && <VisitCard tone="ok"><p className="text-[15px]">Thank you. Your fee has been paid.</p></VisitCard>}
             <VisitCard>
                 <p className="text-[15px]">What happens next: {owesFee ? 'once the fee is paid, there’s nothing else you need to do.' : 'there’s nothing else you need to do.'} We’d love to see you another time.</p>
-                {brand.bookHref && <VisitButton href={brand.bookHref}>Book a new time</VisitButton>}
+                {canAgain ? <>
+                    <p className="text-[14px]">Your details and answers are saved. Book again and it’s all filled in, with this time first if it’s still open.</p>
+                    {againError && <p className="text-[14px] font-semibold" role="alert" style={{ color: 'var(--warn)' }}>{againError}</p>}
+                    <VisitButton onClick={bookAgain} disabled={againBusy}>{againBusy ? 'Opening' : 'Book again'}</VisitButton>
+                </> : brand.bookHref && <VisitButton href={brand.bookHref}>Book a new time</VisitButton>}
                             </VisitCard>
         </VisitShell>
     );

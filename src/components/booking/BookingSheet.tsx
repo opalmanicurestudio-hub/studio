@@ -102,6 +102,10 @@ interface BookingSheetProps {
   /** The signed-in client's answers on file (RX-01 S2b, lib/prep-questions): a kept question is asked as "anything
    *  changed?". Only from their own portal; the public page doesn't know who's booking until after the questions. */
   keptAnswers?: Record<string, any> | null;
+  /** Booking again a time that was let go (RX-02 R3, lib/book-again): the add-ons they chose and their answers, to start
+   *  with. Every one can still be changed. */
+  initialAddOnIds?: string[];
+  initialAnswers?: Record<string, any> | null;
   /** A time already chosen (a time an assistant held for this client): opens straight on the details step. */
   initialSlot?: { date: string; time: string; staffId?: string | null; /** The client asked for that person (an assistant's hold that named them). */ staffAsked?: boolean } | null;
   /** The business — from the page's web address (sturdier than the loaded record). */
@@ -155,7 +159,7 @@ export type SignedFormOut = { formId: string; formTitle: string; formData: Recor
 
 // ─── Component ────────────────────────────────────────────────────────────────
 export const BookingSheet: React.FC<BookingSheetProps> = ({
-  open, onOpenChange, service: serviceProp, staff, pricingTiers, initialStaffId, lockedStaffId, prefillClient, keptAnswers = null, initialSlot = null,
+  open, onOpenChange, service: serviceProp, staff, pricingTiers, initialStaffId, lockedStaffId, prefillClient, keptAnswers = null, initialSlot = null, initialAddOnIds, initialAnswers = null,
   scheduleProfiles, services, consentForms, tenant, onConfirm, tenantId: tenantIdProp, rescheduleOf = null, holdNote = null, look = null, partyOk = true, onReleaseHold, onSettled,
   bookingOutcome,
 }) => {
@@ -495,6 +499,9 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
       : me ? { clientName: me.name, clientEmail: me.email, clientPhone: phoneForField(me.phone) } as any : undefined);   // consent is always theirs to give on this booking
     setFormAnswers({}); setGuardians({}); setBookedStaffId(null); setInspoPhotos([]); setNowPhoto(null); setParty(emptyParty); setAnswers({}); setKeptChanged([]); lengthKey.current = `${serviceProp?.id || ''}|0`;
     resetPay(); setFlowNote(null); setExtraOffer(null); setAcceptExtraCents(0);
+    // Booking again (RX-02 R3): the add-ons they chose, if this service still offers them, and their answers.
+    if (initialAddOnIds?.length) { const offered = new Set(((services || []) as any[]).map((x: any) => String(x.id))); setAddOnIds(initialAddOnIds.filter((id) => offered.has(String(id))).slice(0, 8)); }
+    if (initialAnswers && typeof initialAnswers === 'object') setAnswers({ ...initialAnswers });
     if (initialSlot && /^\d{4}-\d{2}-\d{2}$/.test(initialSlot.date)) { const [y, m, d] = initialSlot.date.split('-').map(Number);
       setSelectedStaffId(lockedStaffId || initialSlot.staffId || 'any'); setStaffAsked(!!lockedStaffId || initialSlot.staffAsked === true); setDate(new Date(y, m - 1, d)); setSelectedTime(initialSlot.time); setStepName(askCheck ? 'service' : 'details'); }
     // The page passes a fresh copy of its details on every render: this runs when the sheet opens, or what it opens on changes.

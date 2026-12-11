@@ -95,14 +95,16 @@ export async function releaseUnpaidHolds(db: any, tenantId: string, opts: { orig
       const email = a.clientEmail || cl.email || null; const phone = a.clientPhone || cl.phone || null;
       const svc = a.serviceName || (a.serviceId ? ((((await db.doc(`${T}/services/${a.serviceId}`).get()).data()) || {}).name) : null) || 'appointment';
       const base = process.env.NEXT_PUBLIC_APP_URL || opts.origin || '';
-      const rebook = base ? `${base}/book/${tenantId}` : null;
+      // Book again, filled in (RX-02 R3, lib/book-again-server): 7 days, once; the plain booking page if it can't be made.
+      const { makeAgainLink } = await import('@/lib/book-again-server');
+      const rebook = await makeAgainLink(db, tenantId, { id: d.id, ...a }, base || null, now); const again = !!rebook && rebook.includes('?again=');
       const { sendNotification } = await import('@/lib/notify');
       const { brandedEmailHtml } = await import('@/lib/email-template');
       if (email) await sendNotification(db, { tenantId, channel: 'email', to: String(email), kind: 'payment_not_received',
         subject: `Your ${svc} appointment time has been released`,
         html: brandedEmailHtml({ studioName: t.name || 'Your studio', title: "We weren't able to hold your appointment",
-          bodyLines: [`Hi ${String(a.clientName || '').split(' ')[0] || 'there'},`, `We didn't receive the deposit for your ${svc} on ${when}, so we've had to release your appointment time. No payment has been taken.`, `We're sorry about that. What happens next: there's nothing you need to do. We'd still love to see you, and you're welcome to book a new time${rebook ? ' using the button below' : ''}.`, "If you have any questions, just reply to this email and we'll be happy to help.", 'Kind regards,', t.name || 'Your studio'],
-          ...(rebook ? { cta: { label: 'Book a new time', url: rebook } } : {}) }),
+          bodyLines: [`Hi ${String(a.clientName || '').split(' ')[0] || 'there'},`, `We didn't receive the deposit for your ${svc} on ${when}, so we've had to release your appointment time. No payment has been taken.`, `We're sorry about that. What happens next: there's nothing you need to do. We'd still love to see you${again ? '. Your details and answers are saved: book again and it’s all filled in, with your time first if it’s still open.' : `, and you're welcome to book a new time${rebook ? ' using the button below' : ''}.`}`, "If you have any questions, just reply to this email and we'll be happy to help.", 'Kind regards,', t.name || 'Your studio'],
+          ...(rebook ? { cta: { label: again ? 'Book again' : 'Book a new time', url: rebook } } : {}), ...(again ? { smallPrint: 'This button works for 7 days.' } : {}) }),
         recipientType: 'client', recipientId: a.clientId || null, recipientName: a.clientName || null, appointmentId: d.id, tokens: { link: rebook || '' } } as any).catch(() => null);   // (the link is booking again)
       if (phone) await sendNotification(db, { tenantId, channel: 'sms', to: String(phone), kind: 'payment_not_received',
         text: `Hi ${String(a.clientName || '').split(' ')[0] || 'there'}, we didn't receive the deposit for your ${svc} on ${when}, so we've had to release your appointment time. No payment has been taken. We're sorry about that. There's nothing you need to do.${rebook ? ` Whenever you're ready, you can book a new time here: ${rebook}` : ''}`,

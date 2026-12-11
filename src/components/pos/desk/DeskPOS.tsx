@@ -87,7 +87,8 @@ import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
 import { TurnsOverlay } from './TurnsOverlay';
 import { heldOf } from '@/lib/held-booking';
-import { tenantTimeZone } from '@/lib/tenant-time';
+import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
+import { letGoToday, deskAgainOf } from '@/lib/book-again';
 
 type Stage = 'arriving' | 'waiting' | 'service' | 'ready' | 'done';
 type View = 'day' | 'timeline' | 'lanes' | 'stations' | 'mix';
@@ -568,7 +569,15 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Opening the full sheet closes a ticket or a visit open beside the rail, so one Escape closes one thing.
   const openTurns = () => { setSel(null); e.setIsDetailsOpen?.(false); closeVisit(); setTurnsOpen(true); };
   const heldRows = active.filter((g) => g.awaitingDeposit && g.appt).map((g) => ({ appt: g.appt, name: g.name, service: g.service, staffName: g.staffName, at: g.at }));
-  const needsTotal = needsN + heldRows.filter((r) => heldOf(r.appt, tenant, null, now.getTime(), tz)).length + delays.length + (outages.length || disruptions.length ? 1 : 0);
+  // Let go today because the deposit didn't come (RX-02 R3, lib/book-again): kept in view for the rest of the day, with
+  // Book again (the booking sheet, filled in).
+  const letGoRows = useMemo(() => { const tzz = tz || tenantTimeZone(tenant);
+    // (This desk's location only, as the line is, and never a renter's booking: their money is their own.)
+    return letGoToday((e.appointmentsFromInventory || []) as any[], todayIn(tzz), tzz).filter((a: any) => a.isRenterBooking !== true && atLocation(a, e.staff || [], allLocations || [], loc)).slice(0, 12).map((a: any) => ({ appt: a, name: String(a.clientName || 'A client'),
+      service: String(a.serviceName || (e.services || []).find((x: any) => x.id === a.serviceId)?.name || 'Visit'), staffName: (e.staff || []).find((m: any) => m.id === a.staffId)?.name || null,
+      at: toDate(a.startTime), letGoAt: toDate(a.releasedAt || a.cancelledAt) })); }, [e.appointmentsFromInventory, e.services, e.staff, tz, tenant, now, allLocations, loc]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const bookAgain = (a: any) => { const tzz = tz || tenantTimeZone(tenant); window.dispatchEvent(new CustomEvent('cf:book-again', { detail: deskAgainOf(a, tzz) })); };
+  const needsTotal = needsN + heldRows.filter((r) => heldOf(r.appt, tenant, null, now.getTime(), tz)).length + letGoRows.length + delays.length + (outages.length || disruptions.length ? 1 : 0);
   const paneNow = !tabsOn ? 'all' : pane === 'turns' && !turnsTab ? 'line' : pane;
   const lineOn = paneNow === 'all' || paneNow === 'line', needsOn = paneNow === 'all' || paneNow === 'needs';
   // (Needs you's cards are counted even while its place isn't on screen, on the Turns tab or under Coming up: one
@@ -859,7 +868,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
           onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />}
         {mode === 'desk' && <div hidden={!needsOn}><DeskNeedsYou openAttention={openAttention} onCount={setNeedsN} /></div>}
-        {mode === 'desk' && needsOn && <HeldToday rows={heldRows} tenant={tenant} now={now.getTime()} tz={tz} onOpen={(id) => openVisit(id)} />}
+        {mode === 'desk' && needsOn && <HeldToday rows={heldRows} tenant={tenant} now={now.getTime()} tz={tz} onOpen={(id) => openVisit(id)} letGo={letGoRows} onBookAgain={bookAgain} />}
         {paneNow === 'needs' && needsTotal === 0 && <p className="rounded-2xl px-4 py-5 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>Nothing is waiting on you.</p>}
         {lineOn && mode === 'desk' && (shown !== 'day' || railOn) && <section aria-label="Today" className="mb-4">
           <button type="button" onClick={toggleToday} aria-expanded={todayOpen} className="mb-2 text-[13px] font-semibold" style={{ color: 'var(--muted)' }}><span className="inline-flex items-center gap-1">Today<Icon name="chevron" size={14} className={`transition-transform ${todayOpen ? '-rotate-90' : 'rotate-90'}`} /></span></button>

@@ -629,10 +629,23 @@ export async function POST(req: NextRequest) {
     // ── The race-proof core: check + write in ONE transaction ──
     const aptsRef = db.collection(`tenants/${tenantId}/appointments`);
 
+    // Booking again a time that was let go (RX-02 R3, lib/book-again): the email's link (once, 7 days) or the desk's
+    // Book again (staff). The old booking is marked so it leaves the desk's list and the link is used up, in this step.
+    const { againRefOf, againOpen, againUsable } = await import('@/lib/book-again-server');
+    const { letGoForDeposit, standing: stillBooked } = await import('@/lib/book-again');
+    const againRef = againRefOf(db, tenantId, body?.againToken);
+    const againOfId = staffSet && typeof body?.againOf === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(body.againOf) ? String(body.againOf) : null;
     const result = await db.runTransaction(async (tx: any) => {
       const nearby = await tx.get(
         aptsRef.where('startTime', '>=', prevDay).where('startTime', '<=', nextDayEnd),
       );
+      const againSnap = againRef ? await tx.get(againRef) : null; const againK: any = againSnap?.exists ? againSnap.data() : null;
+      // (A link used by a booking that was itself let go or cancelled can be used again, within its 7 days.)
+      const usedBySnap = againK && againOpen(againK) === 'used' && typeof againK.usedBy === 'string' && againK.usedBy ? await tx.get(aptsRef.doc(againK.usedBy)) : null;
+      const againId = againK && againUsable(againK, usedBySnap?.exists ? usedBySnap.data() : null) ? String(againK.appointmentId) : againOfId;
+      const againOld = againId ? await tx.get(aptsRef.doc(againId)) : null; const againOd: any = againOld?.exists ? againOld.data() : null;
+      const againPrev = againOd?.bookedAgainAs ? await tx.get(aptsRef.doc(String(againOd.bookedAgainAs))) : null;
+      const againFrom = againOd && letGoForDeposit(againOd) && (!againOd.bookedAgainAs || !againPrev?.exists || !stillBooked(againPrev.data())) ? againId : null;
       const liveAppointments: any[] = [];
       for (const d of nearby.docs) {
         const a = d.data() as any;
@@ -1062,6 +1075,8 @@ export async function POST(req: NextRequest) {
           ? { status: 'confirmed', depositStatus: 'scheduled', depositDueAt: new Date(Math.max(depScheduledMs, Date.now() + 3600000)).toISOString(), paymentDueAt: null }
           : { status: 'confirmed', depositStatus: 'covered', depositCoveredBy: String(body.depositCoveredBy || 'series').slice(0, 64), paymentDueAt: null });
       }
+      if (againFrom) { payload.bookedAgainFrom = againFrom; tx.set(aptsRef.doc(againFrom), { bookedAgainAs: aptId, bookedAgainAt: nowIso }, { merge: true });
+        if (againK && String(againK.appointmentId) === againFrom) tx.set(againRef, { usedAt: nowIso, usedBy: aptId }, { merge: true }); }
       if (ownHold) { payload.bookedVia = 'assistant'; payload.agentHoldId = ownHold.id;
         tx.set(db.doc(`tenants/${tenantId}/agentHolds/${ownHold.id}`), { status: 'booked', appointmentId: aptId, bookedAt: nowIso }, { merge: true }); }
       tx.set(aptsRef.doc(aptId), payload);

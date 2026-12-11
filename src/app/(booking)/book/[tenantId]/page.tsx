@@ -346,6 +346,30 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
   const [agentHold, setAgentHold] = useState<{ id: string; key: string; live: boolean; date: string; time: string; staffId: string | null; providerAsked: boolean; expiresAt: string; client: { name: string; phone: string; email: string } } | null>(null);
   useEffect(() => { if (!tenantId) return; try { const q = new URLSearchParams(window.location.search); const id = q.get('hold') || '', k = q.get('k') || ''; if (!id || !k) return;
     fetch(`/api/agents/${encodeURIComponent(tenantId)}/hold?id=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}`).then((x) => x.json()).then((h) => { if (h?.ok) setAgentHold({ id, key: k, live: !!h.live, date: h.date, time: h.time, staffId: h.staffId || null, providerAsked: h.providerAsked === true, expiresAt: h.expiresAt, client: h.client || {} }); }).catch(() => {}); } catch { /* no hold */ } }, [tenantId]);
+  // ?again=… — booking again a time that was let go (RX-02 R3, lib/book-again): the email's Book again opens the same
+  // service, add-ons and provider with their details and answers, on their old time when it's still open. Anything can
+  // be changed; the link works for 7 days, once, and is used up by the booking itself.
+  const [again, setAgain] = useState<{ token: string; serviceId: string; addOnIds: string[]; staffId: string | null; providerAsked: boolean; date: string; time: string; live: boolean;
+    client: { name: string; email: string; phone: string }; answers: Record<string, any> | null; answersFor: string | null } | null>(null);
+  const [againNote, setAgainNote] = useState<string | null>(null);
+  useEffect(() => { if (!tenantId) return; try { const tok = new URLSearchParams(window.location.search).get('again') || ''; if (!/^[A-Za-z0-9_-]{20,64}$/.test(tok)) return;
+    fetch(`/api/book-again?tenantId=${encodeURIComponent(tenantId)}&again=${encodeURIComponent(tok)}`).then((x) => x.json()).then((r) => {
+      if (r?.ok) setAgain({ token: tok, serviceId: String(r.serviceId || ''), addOnIds: Array.isArray(r.addOnIds) ? r.addOnIds.map(String) : [], staffId: r.staffId || null, providerAsked: r.providerAsked === true,
+        date: String(r.date || ''), time: String(r.time || ''), live: r.live === true, client: r.client || { name: '', email: '', phone: '' }, answers: r.answers && typeof r.answers === 'object' ? r.answers : null, answersFor: r.answersFor || null });
+      else if (r?.message) setAgainNote(String(r.message));
+    }).catch(() => {}); } catch { /* no link */ } }, [tenantId]);
+  const openedAgain = useRef(false);
+  useEffect(() => {
+    if (!again || openedAgain.current || !services.length) return; openedAgain.current = true;
+    const hit = services.find((sv: any) => sv.id === again.serviceId);
+    if (!hit || memberLocked(hit)) { setAgainNote('That service can’t be booked online right now. Choose a service below, and we’ll fill in your details.'); return; }
+    // (Only someone they asked for by name: "anyone" stays anyone, as the turn sheet counts it.)
+    if (again.providerAsked && again.staffId && /^[A-Za-z0-9_-]{1,80}$/.test(again.staffId)) setStudioStaffId(again.staffId);
+    setDialogService(hit); setDialogOpen(true);
+  }, [again, services]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // (Their old time, when it's still open, in words for the top of the sheet.)
+  const againWhen = again?.live && again.date && again.time ? (() => { try { const [y, m, d] = again.date.split('-').map(Number); const [h, mi] = again.time.split(':').map(Number);
+    return new Date(y, m - 1, d, h, mi).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' }); } catch { return null; } })() : null;
   // A link to one service (e.g. the school website's clinic menu:
   // /book/{t}?service={id}) opens the booking sheet for it — once.
   const openedServiceLink = useRef(false);
@@ -619,6 +643,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
             tenantId,
             source: 'booking-page',
             ...(agentHold?.live ? { holdId: agentHold.id, holdKey: agentHold.key } : {}),
+            ...(again ? { againToken: again.token } : {}),
             channel: channelFrom(new URLSearchParams(window.location.search).get('src')),   // where the link lived (website, instagram, google, qr…)
             ...(campaignRef ? { campaignId: campaignRef.campaignId, promoCode: campaignRef.code } : {}),
             ...(oppRef ? { opportunityId: oppRef } : {}),
@@ -738,12 +763,16 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
         <BookingSheet
           tenantId={tenantId}
           look={sheetLook}
-          holdNote={agentHold ? (agentHold.live ? `We’re holding this time for you until ${new Date(agentHold.expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Check your details and book it.` : 'The time your assistant held has been released. Please choose a time.') : null}
+          holdNote={again && dialogService?.id === again.serviceId ? (againWhen ? `Everything is filled in from before. Your time, ${againWhen}, is still open: book it, or change anything first.` : 'Everything is filled in from before. Your old time isn’t open any more, so pick another.')
+            : agentHold ? (agentHold.live ? `We’re holding this time for you until ${new Date(agentHold.expiresAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. Check your details and book it.` : 'The time your assistant held has been released. Please choose a time.') : null}
           initialStaffId={studioStaffId}
           rescheduleOf={reschedule ? { serviceName: reschedule.serviceName, startTime: reschedule.startTime, serviceId: reschedule.serviceId, extraMinutes: Number((reschedule as any).extraMinutes) || 0 } : null}
           lockedStaffId={sheetRenter ? providerId : undefined}
-          prefillClient={reschedule ? { clientName: reschedule.clientName, clientEmail: reschedule.clientEmail, clientPhone: reschedule.clientPhone } : agentHold ? { clientName: agentHold.client.name, clientEmail: agentHold.client.email, clientPhone: agentHold.client.phone } : null}
-          initialSlot={agentHold?.live ? { date: agentHold.date, time: agentHold.time, staffId: agentHold.staffId, staffAsked: agentHold.providerAsked } : null}
+          prefillClient={reschedule ? { clientName: reschedule.clientName, clientEmail: reschedule.clientEmail, clientPhone: reschedule.clientPhone } : again && dialogService?.id === again.serviceId ? { clientName: again.client.name, clientEmail: again.client.email, clientPhone: again.client.phone } : agentHold ? { clientName: agentHold.client.name, clientEmail: agentHold.client.email, clientPhone: agentHold.client.phone } : null}
+          initialSlot={agentHold?.live ? { date: agentHold.date, time: agentHold.time, staffId: agentHold.staffId, staffAsked: agentHold.providerAsked }
+            : again?.live && dialogService?.id === again.serviceId ? { date: again.date, time: again.time, staffId: again.staffId, staffAsked: again.providerAsked } : null}
+          initialAddOnIds={again && dialogService?.id === again.serviceId ? again.addOnIds : undefined}
+          initialAnswers={again && dialogService?.id === again.serviceId && (!again.answersFor || again.answersFor === again.serviceId) ? again.answers : null}
           open
           onOpenChange={o => { if (!o) { setDialogOpen(false); setDialogService(null); setStudioStaffId(undefined); } }}
           service={dialogService}
@@ -1183,7 +1212,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
       offer={offerShown} onOfferCode={previewOnly ? undefined : (code) => checkOffer(code)}
       member={studioMemberOk} onMember={previewOnly ? undefined : memberCheck} askFor={memberAsk} bought={bought}
       loadFailed={loadFailed} onRetry={() => { setLoadFailed(false); setLoadedFor(null); setLoadTry((n) => n + 1); }}
-      note={staleProvider ? 'The booking link you used isn’t active anymore, so here’s everyone you can book with.' : rescheduleNote || null}
+      note={staleProvider ? 'The booking link you used isn’t active anymore, so here’s everyone you can book with.' : againNote || rescheduleNote || null}
       onBook={(svc, staffId) => { if (previewOnly || memberLocked(svc)) return; setStudioStaffId(staffId); setDialogService(svc); setDialogOpen(true); }} />
     {sheet}</>
   );

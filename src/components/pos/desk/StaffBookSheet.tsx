@@ -67,7 +67,10 @@ const digits = (v: string) => String(v || '').replace(/\D/g, '');
 const money = (n: number) => `$${Number(n || 0).toFixed(2)}`;
 const addMinutes = (date: string, time: string, min: number) => new Date(new Date(`${date}T${time}:00`).getTime() + min * 60000);
 
-export type BookPrefill = { clientId?: string | null; serviceId?: string | null; staffId?: string | null; date?: string | null; time?: string | null; addOnIds?: string[]; mode?: Mode; guests?: { serviceId: string; staffId: string }[] };
+export type BookPrefill = { clientId?: string | null; serviceId?: string | null; staffId?: string | null; date?: string | null; time?: string | null; addOnIds?: string[]; mode?: Mode; guests?: { serviceId: string; staffId: string }[];
+  /** Book again (RX-02 R3, lib/book-again): the booking that was let go (it leaves Not confirmed yet once this is booked), and
+   *  who it was for when they have no client record yet. */
+  againOf?: string | null; newClient?: { name: string; phone: string; email: string } | null };
 export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, services, staff, appointments, role, uid, resume, prefill, onSwitch, onFindTime, away }: {
   open: boolean; onClose: () => void; tenantId: string; tenant: any; clients: any[]; services: any[]; staff: any[];
   appointments?: any[]; role?: string | null; uid?: string | null; resume?: any | null;
@@ -114,6 +117,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const [mode, setMode] = React.useState<Mode>('one');
   const [every, setEvery] = React.useState('2'); const [count, setCount] = React.useState('4');
   const [groupName, setGroupName] = React.useState(''); const [guests, setGuests] = React.useState<Guest[]>([]);
+  const [againOf, setAgainOf] = React.useState<string | null>(null);   // booking again a time that was let go (RX-02 R3)
   const [steps, setSteps] = React.useState<Step[]>([]);
   const [groupAfter, setGroupAfter] = React.useState(false);   // a group: everyone together, or one after another
   // ── payment & notes ──
@@ -144,7 +148,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
     setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setFromAssistant([]); setHeard(''); setFriend(null); setFq(''); setFFirst(''); setFPhone(''); setFByName(false); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
-    setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace('');
+    setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace(''); setAgainOf(null);
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
     draftRef.current = null; autoP.current = null; setAutoAt(null); setAutoMade(false); setAutoOff(false);
   }, []);
@@ -160,6 +164,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     if (!open) return;
     if (!resume) { reset();
       if (prefill) { if (prefill.clientId) pickClientById(prefill.clientId);
+        else if (prefill.newClient?.name) { setIsNew(true); setNName(prefill.newClient.name); setNPhone(prefill.newClient.phone || ''); setNEmail(prefill.newClient.email || ''); }
+        setAgainOf(prefill.againOf || null);
         if (prefill.serviceId) setServiceId(prefill.serviceId); if (prefill.addOnIds?.length) setAddOnIds(prefill.addOnIds); if (prefill.staffId) setStaffId(prefill.staffId);
         if (prefill.date && prefill.date >= todayStr()) setDate(prefill.date); if (prefill.time) setTime(prefill.time); if (prefill.mode) setMode(prefill.mode); if (prefill.guests?.length) setGuests(prefill.guests.map((g) => ({ name: '', phone: '', serviceId: g.serviceId, staffId: g.staffId }))); }
       return; }
@@ -330,6 +336,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   };
   const oneBody = (extra: any = {}) => ({
     tenantId, source: 'front-desk', ...(bookBy ? { channel: bookBy } : {}), serviceId, staffId, startTime: new Date(`${date}T${time}:00`).toISOString(), client: clientBody(), addOnIds,
+    ...(againOf ? { againOf } : {}),   // (the let-go booking this books again: it leaves Not confirmed yet)
     // Their answers, as told to the desk, with the service they were asked for (the engine works the effects out again).
     ...(askCheck && askedSvc ? { answers: answersOut(), answersFor: askedSvc.id, answersHow: 'spoken', ...(fromAssistant.length ? { answersFromAssistant: fromAssistant } : {}) } : {}),
     ...(turnsOn && staffId !== 'any' ? { askedFor } : {}),
