@@ -102,7 +102,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the booking route says whether they’re new, and lets a returning client off the card once their visits show it, before anything asks for it',
     /let beenIn: boolean \| null = !clientRecord \|\| clientNew \? false : clientRecord\.beenBefore === true \? true : null;/.test(br) && /isNewClient: beenIn === null \? null : !beenIn,/.test(br)
     && /if \(r\.plan\?\.cardOnlyIfNew && r\.clientId && !r\.clientNew && !r\.lookedUp\) \{/.test(br) && /r\.plan = \{ \.\.\.r\.plan, requiresCardOnFile: false, cardOnlyIfNew: false, \.\.\.\(r\.noticeIfReturning \? \{ clientNotice: r\.noticeIfReturning \} : \{\}\) \};/.test(br)
-    && /const noticeIfReturning = plan\.cardOnlyIfNew \? resolveBookingPlan\(\{ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false, groupSize: groupSizeOf\(body\) \}\)\.clientNotice : null;/.test(br)
+    && /const noticeIfReturning = plan\.cardOnlyIfNew \? resolveBookingPlan\(\{ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false, groupSize: groupSizeOf\(body\), groupRole: groupRoleOf\(body\) \}\)\.clientNotice : null;/.test(br)
     && br.indexOf('r.plan?.cardOnlyIfNew') < br.indexOf('requiresCardOnFile: !!r.plan?.requiresCardOnFile'));
   const sp = src('src/app/(app)/settings/booking/page.tsx');
   check('Settings › Booking asks everyone, new clients only or off, in 44px choices, kept with the older switch',

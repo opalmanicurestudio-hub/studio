@@ -29,6 +29,7 @@ import { getAuth } from 'firebase/auth';
 import { placeOf } from '@/lib/service-place';
 import { hasRealCard } from '@/lib/card-on-file';
 import { staffAuthHeader } from '@/lib/staff-fetch';
+import { GiveShareBack } from '@/components/planner/GiveShareBack';
 import { RequestDecisionPanel } from '@/components/appointments/RequestDecisionPanel';
 import { HeldBooking } from '@/components/planner/HeldBooking';
 import { isManagerRole } from '@/lib/permissions';
@@ -2600,7 +2601,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           <button type="button" onClick={() => setIsHandoffOpen(true)} className="inline-flex min-h-11 items-center text-[13.5px] font-semibold underline underline-offset-4">Hand off to someone else</button>
         </div>}
         {isCancelled
-          ? <CancellationRecord appointment={appointment} transactions={transactions} staff={staff || []} cancellationEvent={cancellationEvent} depositDecision={latestDepositDecision} onProcessRefund={handleProcessPendingRefund} onKeepAsCredit={handleKeepAsCredit} isProcessingRefund={isProcessingRefund} />
+          ? <div className="space-y-3">
+              <CancellationRecord appointment={appointment} transactions={transactions} staff={staff || []} cancellationEvent={cancellationEvent} depositDecision={latestDepositDecision} onProcessRefund={handleProcessPendingRefund} onKeepAsCredit={handleKeepAsCredit} isProcessingRefund={isProcessingRefund} />
+              {appointment.depositKeptFrom && <GiveShareBack tenantId={String(selectedTenant?.id || appointment?.tenantId || '')} appointment={appointment}
+                isManager={isManagerRole(selectedTenant, String(roleId || role || '').toLowerCase()) || String((selectedTenant as any)?.userId || '') === String(currentUser?.uid || '-')} />}
+            </div>
           : isCompleted
             ? <div className="space-y-3">
                 <CompletionReceipt appointment={appointment} transactions={transactions} staff={staff || []} providers={providers} />

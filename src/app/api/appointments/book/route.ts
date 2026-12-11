@@ -142,6 +142,8 @@ import { heardFromOk } from '@/lib/referrals';
 export const runtime = 'nodejs';
 /** How many people are booked together (RX-02 R2), from the group routes; 0 when it isn't a group. */
 const groupSizeOf = (body: any) => Math.max(0, Math.min(50, Math.round(Number(body?.groupSize) || 0)));
+/** Their place in a group, for the card a big group's organizer leaves when there's no deposit (lib/deposit-policy). */
+const groupRoleOf = (body: any): 'organizer' | 'guest' | null => (body?.groupRole === 'guest' ? 'guest' : body?.groupRole === 'organizer' ? 'organizer' : null);
 
 export const dynamic = 'force-dynamic';
 
@@ -929,8 +931,9 @@ export async function POST(req: NextRequest) {
         byStaff: staffSide,
         // A card from new clients only, and no deposit for returning clients (RX-01 S3a, S3c): from beenIn above.
         isNewClient: beenIn === null ? null : !beenIn,
-        // How many people are booked together (RX-02 R2): a big group always pays. It only ever asks for more.
-        groupSize: groupSizeOf(body),
+        // How many people are booked together (RX-02 R2): a big group always pays. It only ever asks for more. With
+        // nothing to pay, the organizer leaves a card (a guest doesn't).
+        groupSize: groupSizeOf(body), groupRole: groupRoleOf(body),
       });
       // ONLINE GROUPS AND MULTI-SERVICE VISITS ARRIVE AS ONE REQUEST: each part holds its slot (requests do), the studio
       // accepts the group together, and accepting is when the money is asked for. Only ever makes a public booking
@@ -945,7 +948,7 @@ export async function POST(req: NextRequest) {
         plan = { ...plan, status: 'pending_payment', reason: 'Caller requested a payment hold' };
       }
       // What a returning client is told when the card was asked for only in case they were new (RX-01 S3a, below).
-      const noticeIfReturning = plan.cardOnlyIfNew ? resolveBookingPlan({ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false, groupSize: groupSizeOf(body) }).clientNotice : null;
+      const noticeIfReturning = plan.cardOnlyIfNew ? resolveBookingPlan({ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false, groupSize: groupSizeOf(body), groupRole: groupRoleOf(body) }).clientNotice : null;
 
       // ── Write the appointment + scoped check-in (legacy mirror) ──
       const aptId = nanoid();

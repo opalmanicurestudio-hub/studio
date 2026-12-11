@@ -19,7 +19,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
 (async () => {
   const D = await import('../../src/lib/deposit-policy');
   const R = await import('../../src/lib/booking-rules');
-  check('both choices start as today', JSON.stringify(R.bookingRulesOf({})) === JSON.stringify({ returningDeposit: 'same', cautionPaysInFull: false, groupAlwaysPays: 4 })
+  check('both choices start as today', JSON.stringify(R.bookingRulesOf({})) === JSON.stringify({ returningDeposit: 'same', cautionPaysInFull: false, groupAlwaysPays: 4, groupDepositPercent: 0 })
     && R.bookingRulesOf({ bookingRules: { returningDeposit: 'none', cautionPaysInFull: true } }).returningDeposit === 'none' && R.bookingRulesOf({ bookingRules: { returningDeposit: 'x', cautionPaysInFull: 'yes' } }).cautionPaysInFull === false
     && R.bookingRulesOf === D.bookingRulesOf);
 

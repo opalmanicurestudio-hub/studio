@@ -316,7 +316,7 @@ async function partyTake(db: any, t: string, op0: any, token: string, guests: st
   const groupId = `grp_${now.toString(36)}${randomBytes(3).toString('hex')}`;
   for (let i = 0; i < opsAll.length; i++) { const o = opsAll[i]; const g = String(guests[i - 1] || '').trim().slice(0, 80);
     const client = i === 0 ? (entry.clientId ? { id: entry.clientId } : { name: entry.name || P.name, phone: entry.phone || P.phone, email: entry.email || '' }) : { name: g || `Guest ${i} of ${first(entry.name || P.name)}` };
-    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: P.serviceId, staffId: o.staffId, askedFor: i === 0 && askedOn(entry, o.staffId), startTime: o.start, notes: i === 0 ? `From the waitlist: a party of ${P.size}` : `Guest of ${entry.name || P.name} (waitlist party)`, holdUntil: payBy, client, quiet: i > 0, groupSize: opsAll.length });
+    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: P.serviceId, staffId: o.staffId, askedFor: i === 0 && askedOn(entry, o.staffId), startTime: o.start, notes: i === 0 ? `From the waitlist: a party of ${P.size}` : `Guest of ${entry.name || P.name} (waitlist party)`, holdUntil: payBy, client, quiet: i > 0, groupSize: opsAll.length, groupRole: i === 0 ? 'organizer' : 'guest' });
     if (!r?.ok) return back(r?.error || 'not bookable');
     made.push({ appointmentId: r.appointmentId, checkInToken: r.checkInToken, status: r.status, depositCents: Number(r.depositCents) || 0 }); }
   // The organizer pays the whole party's deposit up front, on the first booking, keeping each person's share so each

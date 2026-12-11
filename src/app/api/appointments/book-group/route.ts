@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
   if (!pol.sideBySide && parts.some((p, i) => i > 0 && !p.guest && p.startTime === parts[0].startTime)) return NextResponse.json({ ok: false, error: 'Two services at once isn’t offered here — choose “straight after”.' }, { status: 400 });
 
   const origin = internalOrigin(tenant, req.nextUrl.origin); const linkId = `grp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-  const isGroup = guests > 0; const made: { appointmentId: string; checkInToken?: string; clientId?: string; guest: boolean; hasContact: boolean; depositCents: number; photosLeftOut?: number }[] = [];
+  const isGroup = guests > 0; const made: { appointmentId: string; checkInToken?: string; clientId?: string; guest: boolean; hasContact: boolean; depositCents: number; photosLeftOut?: number; card?: boolean }[] = [];
   const undo = async () => { for (const m of made) { await db.doc(`${T}/appointments/${m.appointmentId}`).delete().catch(() => {}); if (m.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${m.checkInToken}`).delete().catch(() => {}), db.doc(`${T}/appointmentCheckIns/${m.checkInToken}`).delete().catch(() => {})]); } };
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i]; const g = p.guest ? { name: s(p.guest.name, 120), email: s(p.guest.email, 160), phone: s(p.guest.phone, 40) } : null;
@@ -62,12 +62,13 @@ export async function POST(req: NextRequest) {
     try { const res = await fetch(`${origin}/api/appointments/book`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(groupSig(p) ? { 'x-cf-group-sig': groupSig(p) } : {}) },   // NO staff or internal credentials: a public booking
         body: JSON.stringify({ tenantId, source: 'booking-page', channel: s(b.channel, 24) || undefined, serviceId: s(p.serviceId, 120), addOnIds: Array.isArray(p.addOnIds) ? p.addOnIds.slice(0, 8) : [], staffId: s(p.staffId, 120) || 'any', askedFor: p.askedFor === true, startTime: s(p.startTime, 40),
           client, ...own, notes: i === 0 ? s(b.notes, 1000) : (g ? `Guest of ${organizer.name}` : `Part of ${organizer.name}’s visit`), signedForms: i === 0 && Array.isArray(b.signedForms) ? b.signedForms : [], groupRequest: true, quiet: i > 0,
-          // How many people (RX-02 R2): a group at the business's size or more always pays, whoever they are.
-          ...(isGroup ? { groupSize: guests + 1 } : {}) }) });
+          // How many people (RX-02 R2): a group at the business's size or more always pays, whoever they are. With
+          // nothing to pay, the organizer leaves a card for the group; a guest doesn't.
+          ...(isGroup ? { groupSize: guests + 1, groupRole: g ? 'guest' : 'organizer' } : {}) }) });
       r = { status: res.status, data: await res.json().catch(() => ({})) }; } catch { r = { status: 0, data: { error: 'Couldn’t reach the booking system.' } }; }
     if (!r.data?.ok) { await undo(); const who = g ? g.name : i === 0 ? 'you' : `the ${i === 1 ? 'second' : 'next'} service`; const why = s(r.data?.error || 'that time isn’t free', 200).replace(/[.!]+$/, '');
       return NextResponse.json({ ok: false, failedIndex: i, error: `Couldn’t book ${who}: ${why}. Nothing was booked.` }, { status: r.status === 409 ? 409 : 400 }); }
-    made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken, clientId: r.data.clientId, guest: !!g, hasContact: !!(g ? g.email || g.phone : true), depositCents: Number(r.data.depositCents) || 0, photosLeftOut: Number(r.data.photosLeftOut) || 0 });
+    made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken, clientId: r.data.clientId, guest: !!g, hasContact: !!(g ? g.email || g.phone : true), depositCents: Number(r.data.depositCents) || 0, photosLeftOut: Number(r.data.photosLeftOut) || 0, card: r.data.requiresCardOnFile === true });
   }
   // Link the parts; settle who pays the deposits; mark name-only guests as the organiser's guests.
   const lead = made[0]; const batch = db.batch();
@@ -99,7 +100,11 @@ export async function POST(req: NextRequest) {
     for (let i = 1; i < made.length; i++) { const m = made[i]; if (!m.guest || !m.clientId || !lead.clientId || m.clientId === lead.clientId) continue;
       await matchOnBooking(db, tenantId, { clientId: String(m.clientId), appointmentId: m.appointmentId, broughtBy: String(lead.clientId), serviceIds: [String(parts[i]?.serviceId || '')] }); }
   } catch (e) { console.error('[book-group] referrals', e); }   // a bonus; the booking stands
+  // The organizer's card, when their booking asks for one (a big group with nothing to pay, or the business's own card
+  // rules): the booking page saves it against the organizer's booking, as a single booking does.
+  const card = isGroup && lead.card === true && !!lead.clientId && !!lead.checkInToken;
   return NextResponse.json({ ok: true, linkId, kind: isGroup ? 'group' : 'visit', booked: made.length, status: 'requested', depositCents: lead.depositCents + movedCents,
     ...(lead.photosLeftOut ? { photosLeftOut: lead.photosLeftOut } : {}),   // (the photos go with the first visit; any left out, the client is told)
-    clientNotice: `Your request for ${made.length} ${isGroup ? 'people' : 'services'} is in — we’ll confirm shortly${lead.depositCents + movedCents > 0 ? `, and the deposit is only asked for once we do` : ''}.` });
+    ...(card ? { requiresCardOnFile: true, clientId: lead.clientId, appointmentId: lead.appointmentId, checkInToken: lead.checkInToken } : {}),
+    clientNotice: `Your request for ${made.length} ${isGroup ? 'people' : 'services'} is in — we’ll confirm shortly${lead.depositCents + movedCents > 0 ? `, and the deposit is only asked for once we do` : ''}.${card && !(lead.depositCents + movedCents > 0) ? ' Your card is saved for your group, and nothing is charged now. It’s only used as our cancellation and no-show policy says, for anyone in your group.' : ''}` });
 }

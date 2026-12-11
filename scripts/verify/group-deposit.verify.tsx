@@ -107,8 +107,8 @@ const src = (p: string) => readFileSync(p, 'utf8');
   // ── Where groups are booked ──
   const book = src('src/app/api/appointments/book/route.ts'); const many = src('src/app/api/appointments/book-many/route.ts'); const online = src('src/app/api/appointments/book-group/route.ts');
   check('the booking engine hears the group’s size, from anyone (it only asks for more), and keeps it on a desk group',
-    /const groupSizeOf = \(body: any\) => Math\.max\(0, Math\.min\(50, Math\.round\(Number\(body\?\.groupSize\) \|\| 0\)\)\);/.test(book) && /        groupSize: groupSizeOf\(body\),\n      \}\);/.test(book)
-    && /isNewClient: false, groupSize: groupSizeOf\(body\) \}\)\.clientNotice/.test(book) && /\.\.\.\(groupSizeOf\(body\) \? \{ groupSize: groupSizeOf\(body\) \} : \{\}\)/.test(book));
+    /const groupSizeOf = \(body: any\) => Math\.max\(0, Math\.min\(50, Math\.round\(Number\(body\?\.groupSize\) \|\| 0\)\)\);/.test(book) && /        groupSize: groupSizeOf\(body\), groupRole: groupRoleOf\(body\),\n      \}\);/.test(book)
+    && /isNewClient: false, groupSize: groupSizeOf\(body\), groupRole: groupRoleOf\(body\) \}\)\.clientNotice/.test(book) && /\.\.\.\(groupSizeOf\(body\) \? \{ groupSize: groupSizeOf\(body\) \} : \{\}\)/.test(book));
   check('the desk: every person booked with the group’s size, then the organizer’s booking holds everyone’s deposit',
     /groupName: b\.groupName \|\| null, groupSize: items\.length \}/.test(many) && /depositCents: Math\.max\(0, Math\.round\(Number\(r\.data\.depositCents\) \|\| 0\)\) \}\);/.test(many)
     && /const g = organizerDeposit\(made\.map\(\(m\) => \(\{ appointmentId: m\.appointmentId, depositCents: m\.depositCents, organizerPays: true \}\)\), linkId\);/.test(many)
@@ -116,9 +116,9 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /batch\.set\(db\.doc\(`appointmentCheckIns\/\$\{m\.checkInToken\}`\), \{ depositAmountCents: 0 \}, \{ merge: true \}\)/.test(many)
     && /appointments: made, depositCents: groupDepositCents \}\);/.test(many) && /if \(kind === 'group' && made\.length > 1\) \{/.test(many));
   check('online: the group’s size goes to each person’s booking, and the organizer’s booking keeps the shares when they pay for others',
-    /\.\.\.\(isGroup \? \{ groupSize: guests \+ 1 \} : \{\}\) \}\) \}\);/.test(online) && /organizerPays: i > 0 && \(pol\.deposits === 'organizer' \|\| !m\.hasContact \|\| !m\.guest\)/.test(online)
+    /\.\.\.\(isGroup \? \{ groupSize: guests \+ 1, groupRole: g \? 'guest' : 'organizer' \} : \{\}\) \}\) \}\);/.test(online) && /organizerPays: i > 0 && \(pol\.deposits === 'organizer' \|\| !m\.hasContact \|\| !m\.guest\)/.test(online)
     && /batch\.set\(db\.doc\(`\$\{T\}\/appointments\/\$\{lead\.appointmentId\}`\), \{ \.\.\.g\.lead, \.\.\.st \}, \{ merge: true \}\);/.test(online) && !/movedCents \+=/.test(online));
-  check('a waitlist party too', /quiet: i > 0, groupSize: opsAll\.length \}\);/.test(src('src/lib/waitlist-server.ts')) && /organizerDeposit\(made\.map/.test(src('src/lib/waitlist-server.ts')));
+  check('a waitlist party too', /quiet: i > 0, groupSize: opsAll\.length, groupRole: i === 0 \? 'organizer' : 'guest' \}\);/.test(src('src/lib/waitlist-server.ts')) && /organizerDeposit\(made\.map/.test(src('src/lib/waitlist-server.ts')));
 
   // ── The desk's booking sheet ──
   const desk = src('src/components/pos/desk/StaffBookSheet.tsx');
@@ -133,8 +133,10 @@ const src = (p: string) => readFileSync(p, 'utf8');
   // ── Settings › Booking ──
   const base = { mode: 'instant', cardFor: 'new' as const, depositsLive: true, guardianOn: true, guardianPercent: 50, remotePayInFull: true, holdMinutes: 10, unpaidFeeRule: 'before_booking', rules: D.DEFAULT_BOOKING_RULES };
   const row = (o: any) => R.rulesByKind({ ...base, ...o }).find((r) => r.key === 'group')!;
-  check('the table’s group row: the service’s deposit for everyone, caution as their own',
-    row({}).label === 'In a group of 4 or more' && JSON.stringify(row({}).values) === JSON.stringify({ new: 'The service’s deposit', returning: 'The service’s deposit', caution: 'The service’s, or 50% when it has none', list: 'The service’s deposit' }));
+  const orCard = 'The service’s, or the organizer’s card when it has none';
+  check('the table’s group row: the service’s deposit for everyone, or the organizer’s card when it has none (Dec 11); caution as their own',
+    row({}).label === 'In a group of 4 or more' && JSON.stringify(row({}).values) === JSON.stringify({ new: orCard, returning: orCard, caution: 'The service’s, or 50% when it has none', list: orCard })
+    && row({ rules: { ...D.DEFAULT_BOOKING_RULES, groupDepositPercent: 25 } }).values.new === 'The service’s, or 25% when it has none');
   check('it follows the size, “off”, online payments and “They leave a card”',
     row({ rules: { ...D.DEFAULT_BOOKING_RULES, groupAlwaysPays: 6 } }).label === 'In a group of 6 or more' && Object.values(row({ rules: { ...D.DEFAULT_BOOKING_RULES, groupAlwaysPays: 0 } }).values).every((x) => x === 'As on their own')
     && Object.values(row({ depositsLive: false }).values).every((x) => x === 'Off') && row({ mode: 'card_on_file' }).values.list === 'None, they leave a card');
@@ -142,7 +144,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const html = (rules: any, isMgr = true) => renderToStaticMarkup(<RulesByKind tenant={{ id: 't1', depositsLive: true, bookingMode: { mode: 'instant' }, bookingRules: rules }} firestore={null} isMgr={isMgr} />);
   const h4 = html({});
   check('Settings: the choice, with the size, 44px, for a manager', /Groups always pay a deposit/.test(h4) && /role="radio" aria-checked="true"[^>]*>From a group size</.test(h4)
-    && /id="group-size"[^>]*value="4"/.test(h4) && /people or more/.test(h4) && /At the desk, the organizer pays one deposit that adds up everyone’s own, and each share comes off that person’s bill\. If a guest cancels or doesn’t come, their share stays with the organizer\./.test(h4) && /h-11 w-16/.test(h4));
+    && /id="group-size"[^>]*value="4"/.test(h4) && /people or more/.test(h4) && /At the desk, the organizer pays one deposit that adds up everyone’s own, and each share comes off that person’s bill\. If a guest doesn’t come or cancels late, you keep their share, as you would their own deposit\. Cancelled in time, it stays with the organizer’s deposit\./.test(h4) && /h-11 w-16/.test(h4));
   const off = html({ groupAlwaysPays: 0 });
   check('turned off: no size to fill in', /role="radio" aria-checked="true"[^>]*>Never, each person’s own rules</.test(off) && !/id="group-size"/.test(off));
   check('it saves where the plan reads it, kept to 2 to 20', /save\('bookingRules\.groupAlwaysPays', v === 'on' \? \(sizeOk \? sizeN : 4\) : 0,/.test(src('src/components/settings/RulesByKind.tsx'))

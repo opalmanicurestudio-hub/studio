@@ -316,16 +316,20 @@ export type BookingMode = 'instant' | 'deposit_required' | 'card_on_file' | 'app
 /** By kind of client (RX-01 S3c, lib/booking-rules): whether someone who's been in before pays the deposit ('same', as
  *  today, or 'none'), and whether extra caution pays the whole price when booking. Today's behaviour until changed.
  *  groupAlwaysPays (board RX-02 R2, her answer): a group of this many people or more always pays the deposit, whoever
- *  books, a returning client or someone on the no-deposit list included. 4 unless changed; 0 is off. */
+ *  books, a returning client or someone on the no-deposit list included. 4 unless changed; 0 is off.
+ *  groupDepositPercent (her answer, Dec 11): when that group books a service with no deposit of its own, nothing is
+ *  made up: the organizer leaves a card instead. A business that wants more can ask each person for this percent of
+ *  their price. 0 (off) unless the business sets it. */
 export type ReturningDeposit = 'same' | 'none';
-export type BookingRules = { returningDeposit: ReturningDeposit; cautionPaysInFull: boolean; groupAlwaysPays: number };
-export const DEFAULT_BOOKING_RULES: BookingRules = { returningDeposit: 'same', cautionPaysInFull: false, groupAlwaysPays: 4 };
+export type BookingRules = { returningDeposit: ReturningDeposit; cautionPaysInFull: boolean; groupAlwaysPays: number; groupDepositPercent: number };
+export const DEFAULT_BOOKING_RULES: BookingRules = { returningDeposit: 'same', cautionPaysInFull: false, groupAlwaysPays: 4, groupDepositPercent: 0 };
 export const GROUP_SIZE_MIN = 2, GROUP_SIZE_MAX = 20;
 export function bookingRulesOf(tenant: any): BookingRules {
   const r = (tenant && tenant.bookingRules) || {};
-  const g = Number(r.groupAlwaysPays);
+  const g = Number(r.groupAlwaysPays); const pct = Math.round(Number(r.groupDepositPercent));
   return { returningDeposit: r.returningDeposit === 'none' ? 'none' : 'same', cautionPaysInFull: r.cautionPaysInFull === true,
-    groupAlwaysPays: r.groupAlwaysPays === 0 ? 0 : Number.isFinite(g) && g > 0 ? Math.min(GROUP_SIZE_MAX, Math.max(GROUP_SIZE_MIN, Math.round(g))) : DEFAULT_BOOKING_RULES.groupAlwaysPays };
+    groupAlwaysPays: r.groupAlwaysPays === 0 ? 0 : Number.isFinite(g) && g > 0 ? Math.min(GROUP_SIZE_MAX, Math.max(GROUP_SIZE_MIN, Math.round(g))) : DEFAULT_BOOKING_RULES.groupAlwaysPays,
+    groupDepositPercent: Number.isFinite(pct) && pct > 0 ? Math.min(100, pct) : 0 };
 }
 /** A card on file for incidentals (RX-01 S3a): asked of everyone, of new clients only, or off (Settings › Booking).
  *  Asked even when a deposit is paid (paying one saves the card); a renter's clients use the renter's own payments. */
@@ -405,6 +409,9 @@ export interface BookingPlanInput {
   /** How many people are booked together (board RX-02 R2): at the business's group size or more, everyone pays their
    *  deposit, a returning client or someone on the no-deposit list included. Only ever asks for more, so it needs no trust. */
   groupSize?: number | null;
+  /** Their place in that group: the organizer leaves the card a big group gives when there's no deposit, never a guest.
+   *  Only ever takes back what groupSize added, so it needs no trust either. */
+  groupRole?: 'organizer' | 'guest' | null;
 }
 
 export interface BookingPlan {
@@ -428,6 +435,8 @@ export interface BookingPlan {
   reason: string;
   /** Video and phone visits: the whole price is paid when booking (not a deposit). */
   fullPayment?: boolean;
+  /** The card is asked for because a big group booked a service with no deposit (the organizer's): never "new clients only". */
+  groupCard?: boolean;
 }
 
 /**
@@ -458,7 +467,7 @@ function cautionPaysInFull(input: BookingPlanInput): boolean {
 export function resolveBookingPlan(input: BookingPlanInput): BookingPlan {
   const plan0 = resolveBookingPlanInner(input);
   const cfg0 = resolveBookingMode(input.tenant);
-  const onlyNew = plan0.requiresCardOnFile && !input.service?.collectsOwnPayment && cfg0.cardFor === 'new' && !cfg0.requireCardOnFile && input.service?.requireCardOnFile !== true && plan0.mode !== 'card_on_file';
+  const onlyNew = plan0.requiresCardOnFile && !plan0.groupCard && !input.service?.collectsOwnPayment && cfg0.cardFor === 'new' && !cfg0.requireCardOnFile && input.service?.requireCardOnFile !== true && plan0.mode !== 'card_on_file';
   const plan = onlyNew ? { ...plan0, cardOnlyIfNew: true } : plan0;
   if (!(remotePaidInFull(input.tenant, input.service, input.byStaff) || cautionPaysInFull(input)) || !(plan.depositCents > 0)) return plan;
   // Say "payment", not "deposit" — it's the whole price, and nothing is due later.
@@ -554,6 +563,11 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
   const listFree = onList && !bigGroup;   // (in a big group they pay, though they still never wait for a yes)
   if (listFree && !fullRemote && service?.depositType !== 'full') { depositCents = 0; returningFree = true; reason = 'On your no-deposit list'; }
   if (bigGroup && depositCents > 0 && (onList || (rules.returningDeposit === 'none' && input.isNewClient === false && !poorHistory))) reason = `A group of ${rules.groupAlwaysPays} or more pays the deposit`;
+  // A big group booking a service with no deposit of its own (her answer, Dec 11): the business's group percent when it
+  // set one, never a deposit the business didn't choose. Otherwise the organizer leaves a card, below.
+  if (bigGroup && depositCents === 0 && rules.groupDepositPercent > 0 && tenant?.depositsLive && !fullRemote && Number(price) > 0) {
+    depositCents = Math.round(Number(price) * rules.groupDepositPercent); reason = `A group of ${rules.groupAlwaysPays} or more pays ${rules.groupDepositPercent}% when the service has no deposit`;
+  }
   // Extra caution pays the whole price when booking, by the business's choice (a request is charged on acceptance).
   const cautionFull = !fullRemote && cautionPaysInFull(input);
   if (cautionFull) { depositCents = Math.round(Number(price) * 100); mode = cfg.mode === 'approval' ? 'approval' : 'deposit_required'; reason = 'Extra caution: paid in full when booked'; }
@@ -600,12 +614,19 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
    * — the card is the shop's protection, not a punishment to be waived. */
   const cardAlways = cfg.requireCardOnFile || service?.requireCardOnFile === true || mode === 'card_on_file';
   const cardNew = !cardAlways && cfg.cardFor === 'new' && input.isNewClient !== false && !onList;   // (on your list: someone you know)
-  const cardRequired = cardAlways || cardNew;
-  const cardLine = ' A card is saved on file to hold the appointment; nothing extra is charged today.';
+  // A big group with nothing to pay (her answer, Dec 11): the organizer leaves a card, used only as the business's
+  // cancellation and no-show policy says, which the organizer agrees to for everyone in the group. Online payments on.
+  const groupCard = bigGroup && depositCents === 0 && input.groupRole !== 'guest' && !!tenant?.depositsLive;
+  const cardRequired = cardAlways || cardNew || groupCard;
+  const cardLine = groupCard && !cardAlways && !cardNew
+    ? ' A card is saved on file for your group; nothing is charged today. It’s only used as our cancellation and no-show policy says, for anyone in your group.'
+    : ' A card is saved on file to hold the appointment; nothing extra is charged today.';
+  if (groupCard && !cardAlways && !cardNew) reason = `${reason}; a group of ${rules.groupAlwaysPays} or more leaves a card`;
+  const g = groupCard ? { groupCard: true } : {};
 
   switch (mode) {
     case 'approval':
-      return {
+      return { ...g,
         mode, status: 'requested', depositCents,
         chargeTiming: depositCents > 0 ? 'on_approval' : 'never',
         paymentBlocksConfirmation: false,
@@ -623,7 +644,7 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
       };
 
     case 'deposit_required':
-      return {
+      return { ...g,
         mode,
         status: depositCents > 0 ? 'pending_payment' : 'confirmed',
         depositCents,
@@ -653,7 +674,7 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
 
     case 'instant':
     default:
-      return {
+      return { ...g,
         mode: 'instant',
         status: depositCents > 0 ? 'pending_payment' : 'confirmed',
         depositCents,

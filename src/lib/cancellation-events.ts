@@ -125,7 +125,8 @@ export async function processCancellationEvent(db: any, stripe: any, tenantId: s
         let amt = Number(settledDeposit?.amount) || 0;
         if (!amt) { const q = await db.collection(`${T}/depositDecisions`).where('appointmentId', '==', String(data.appointmentId)).limit(1).get().catch(() => null); amt = Number(q?.docs?.[0]?.data()?.amountDollars) || 0; }
         const dMoney = amt > 0 ? `${money(amt)} ` : '';
-        depositText = disp === 'forfeited' ? `Under our deposit policy, your ${dMoney}deposit is kept.`
+        // (A guest the organizer paid for: their share of the group's deposit, which they didn't pay themselves.)
+        depositText = disp === 'forfeited' ? (ap.depositKeptFrom ? `Under our deposit policy, the ${dMoney}deposit paid for your visit is kept.` : `Under our deposit policy, your ${dMoney}deposit is kept.`)
           : disp === 'rolled_over' ? `Your ${dMoney}deposit has been saved as credit toward your next appointment.`
           : `Your ${dMoney}deposit will be refunded to your card. Once it's sent, it usually appears within 5 to 10 business days.`;
       }

@@ -463,7 +463,7 @@ export function StudioFlow({ c }: { c: any }) {
       {partyHasMore(c.party) && <p className="cf-note">Your guests and extra services go to {name || 'the business'} with this as one request. They confirm everything together, and nothing is charged until they do.</p>}
       {rule && <div className="cf-note"><Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><p>{rule}</p></div>}
       {policyLines.length > 0 && <details className="cf-more px-1">
-        <summary className="text-[13.5px]" style={{ color: 'var(--muted)' }}>By {isRequest ? 'sending this' : 'booking'}, you agree to {name ? `${name}’s` : 'these'} policies. <span className="cf-link inline">Read them</span></summary>
+        <summary className="text-[13.5px]" style={{ color: 'var(--muted)' }}>By {isRequest ? 'sending this' : 'booking'}, you agree to {name ? `${name}’s` : 'these'} policies{(c.party?.guests || []).length > 0 ? ' for everyone in your group' : ''}. <span className="cf-link inline">Read them</span></summary>
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{policyLines.map((l, i) => <li key={i}>{l}</li>)}</ul>
       </details>}
       {c.extraOffer && <div className="pub-card space-y-3 p-4" role="alertdialog" aria-label="A little more time">
@@ -472,7 +472,7 @@ export function StudioFlow({ c }: { c: any }) {
       </div>}
       {payOpen && <section className="space-y-3 pt-1" aria-label="Secure payment">
         <div className="px-1"><p className="text-[16px] font-semibold">{cardOnly ? 'Add a card' : dueCents / 100 >= (Number(c.price) || Infinity) ? `Pay ${money(dueCents / 100)}` : `Pay the ${money(dueCents / 100)} deposit`}</p>
-          <p className="mt-0.5 text-[13.5px]" style={{ color: 'var(--muted)' }}>{cardOnly ? 'Nothing is charged today. It’s kept on file for this booking.' : dueCents / 100 >= (Number(c.price) || Infinity) ? 'Paid in full now.' : 'It comes off your total at your visit.'}</p></div>
+          <p className="mt-0.5 text-[13.5px]" style={{ color: 'var(--muted)' }}>{cardOnly ? ((c.party?.guests || []).length > 0 ? 'Nothing is charged today. It’s kept on file for your group, and only used as the policies say.' : 'Nothing is charged today. It’s kept on file for this booking.') : dueCents / 100 >= (Number(c.price) || Infinity) ? 'Paid in full now.' : 'It comes off your total at your visit.'}</p></div>
         {c.pay.error ? <div className="cf-note cf-warn" role="alert"><p className="flex-1">{c.pay.error}</p><button type="button" onClick={c.pay.retry} className="cf-link shrink-0">Try again</button></div> : <>
           {c.pay.gift}
           <div className="cf-payframe"><span className="cf-paywait" aria-hidden>Opening the secure form…</span><div ref={c.pay.mountRef} className="relative" /></div>

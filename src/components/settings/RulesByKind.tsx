@@ -31,6 +31,10 @@ export function RulesByKind({ tenant, firestore, isMgr, onSaved }: { tenant: any
   const [size, setSize] = React.useState(String(savedSize || 4));
   React.useEffect(() => { if (savedSize) setSize(String(savedSize)); }, [savedSize]);
   const sizeN = Math.round(Number(size));
+  const savedPct = bookingRulesOf(tenant).groupDepositPercent;
+  const [pct, setPct] = React.useState(String(savedPct || 20));
+  React.useEffect(() => { if (savedPct) setPct(String(savedPct)); }, [savedPct]);
+  const pctN = Math.round(Number(pct)); const pctOk = Number.isFinite(pctN) && pctN >= 1 && pctN <= 100;
   const sizeOk = Number.isFinite(sizeN) && sizeN >= GROUP_SIZE_MIN && sizeN <= GROUP_SIZE_MAX;
   const bm = resolveBookingMode(tenant); const gp = resolveGuardian(tenant); const rules = bookingRulesOf(tenant);
   const depositsLive = tenant?.depositsLive === true; const guardianOn = tenant?.guardianProtocolEnabled !== false;
@@ -80,7 +84,7 @@ export function RulesByKind({ tenant, firestore, isMgr, onSaved }: { tenant: any
       </div>
       <div className="space-y-2.5 px-5 py-4" style={{ borderTop: `1px solid ${LINE}` }}>
         <p className="text-[15px] font-medium">Groups always pay a deposit</p>
-        <p className="text-[13.5px] leading-snug" style={MUTED}>Whoever books: a returning client, or someone on your no-deposit list. At the desk, the organizer pays one deposit that adds up everyone’s own, and each share comes off that person’s bill. If a guest cancels or doesn’t come, their share stays with the organizer. Under this size, each person follows their own rules.</p>
+        <p className="text-[13.5px] leading-snug" style={MUTED}>Whoever books: a returning client, or someone on your no-deposit list. At the desk, the organizer pays one deposit that adds up everyone’s own, and each share comes off that person’s bill. If a guest doesn’t come or cancels late, you keep their share, as you would their own deposit. Cancelled in time, it stays with the organizer’s deposit. Under this size, each person follows their own rules.</p>
         <Choice label="Groups always pay a deposit" value={rules.groupAlwaysPays > 0 ? 'on' : 'off'} disabled={!isMgr || !!busy || !depositsLive}
           options={[['on', 'From a group size'], ['off', 'Never, each person’s own rules']]}
           onPick={(v) => void save('bookingRules.groupAlwaysPays', v === 'on' ? (sizeOk ? sizeN : 4) : 0, 'Groups always pay a deposit')} />
@@ -95,6 +99,24 @@ export function RulesByKind({ tenant, firestore, isMgr, onSaved }: { tenant: any
             {!sizeOk && size !== '' && <span className="text-[13px]" style={{ color: 'var(--warn-ink, #b45309)' }}>{`From ${GROUP_SIZE_MIN} to ${GROUP_SIZE_MAX} people.`}</span>}
           </div>)}
       </div>
+      {rules.groupAlwaysPays > 0 && (
+        <div className="space-y-2.5 px-5 py-4" style={{ borderTop: `1px solid ${LINE}` }}>
+          <p className="text-[15px] font-medium">When a group’s service has no deposit</p>
+          <p className="text-[13.5px] leading-snug" style={MUTED}>{`A group of ${rules.groupAlwaysPays} or more booking a service with no deposit: the organizer leaves a card, used only as your cancellation and no-show policy says, which they agree to for everyone in the group. Nothing is charged when they book. You can ask each person for part of their price instead.`}</p>
+          <Choice label="When a group’s service has no deposit" value={rules.groupDepositPercent > 0 ? 'percent' : 'card'} disabled={!isMgr || !!busy || !depositsLive}
+            options={[['card', 'The organizer leaves a card'], ['percent', 'Each person pays part']]}
+            onPick={(v) => void save('bookingRules.groupDepositPercent', v === 'percent' ? (pctOk ? pctN : 20) : 0, 'When a group’s service has no deposit')} />
+          {rules.groupDepositPercent > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-[14.5px]">
+              <label htmlFor="group-percent">Each person pays</label>
+              <input id="group-percent" inputMode="numeric" value={pct} disabled={!isMgr || !depositsLive} onChange={(e) => setPct(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                className="h-11 w-16 rounded-xl border text-center text-[15px] font-semibold" style={{ borderColor: LINE, background: 'var(--surface, #fff)' }} />
+              <span>percent of their price</span>
+              <button type="button" disabled={!isMgr || !!busy || !depositsLive || !pctOk || pctN === rules.groupDepositPercent} onClick={() => void save('bookingRules.groupDepositPercent', pctN, 'The percent a group pays')}
+                className="min-h-[44px] rounded-full px-4 text-[14px] font-medium disabled:opacity-40" style={{ background: 'var(--surface-soft, #f5f5f7)', color: 'var(--ink, #16171a)' }}>Save</button>
+              {!pctOk && pct !== '' && <span className="text-[13px]" style={{ color: 'var(--warn-ink, #b45309)' }}>From 1 to 100 percent.</span>}
+            </div>)}
+        </div>)}
       <p className="px-5 pb-4 text-[13px] leading-snug" style={MUTED}>
         {depositsLive ? 'The card and Guardian’s percent are set on this page; the hold time, paid in full, policies and an unpaid fee in Booking policies; questions and forms in Forms.'
           : 'Online payments are off, so no deposit is taken from anyone. Turn them on above to choose these.'}

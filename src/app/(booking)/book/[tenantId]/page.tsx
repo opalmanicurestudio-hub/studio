@@ -617,7 +617,15 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
           ...((restDetails as any).place ? { place: (restDetails as any).place } : {}), ...(Array.isArray((restDetails as any).inspirationPhotos) ? { inspirationPhotos: (restDetails as any).inspirationPhotos } : {}), ...((restDetails as any).nowPhoto ? { nowPhoto: (restDetails as any).nowPhoto } : {}),
           ...((restDetails as any).answers && typeof (restDetails as any).answers === 'object' ? { answers: (restDetails as any).answers, answersFor: (restDetails as any).answersFor || restDetails.serviceId } : {}) }) }).then((x) => x.json()).catch(() => null);
         if (!gr?.ok) return { requiresPayment: true, error: gr?.error || 'We couldn’t send that request — please try again. Nothing was booked.' };
-        setBookingOutcome({ status: 'requested', notice: String(gr.clientNotice || ''), depositCents: Number(gr.depositCents) || 0, cardOnFile: false, photosLeftOut: Number(gr.photosLeftOut) || 0 } as any);
+        setBookingOutcome({ status: 'requested', notice: String(gr.clientNotice || ''), depositCents: Number(gr.depositCents) || 0, cardOnFile: gr.requiresCardOnFile === true, photosLeftOut: Number(gr.photosLeftOut) || 0 } as any);
+        // A big group with nothing to pay: the organizer's card, saved against their own booking (as a single booking's is).
+        if (gr.requiresCardOnFile === true && gr.clientId && gr.appointmentId && gr.checkInToken) {
+          try {
+            const cardOut: any = await fetch('/api/stripe/booking-card', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tenantId, clientId: gr.clientId, appointmentId: gr.appointmentId, checkInToken: gr.checkInToken, clientEmail: formData.clientEmail, clientName: formData.clientName, serviceName: restDetails?.serviceName || '' }) }).then((x) => x.json()).catch(() => null);
+            if (cardOut?.clientSecret) return { requiresPayment: true, clientSecret: cardOut.clientSecret, stripeAccountId: cardOut.stripeAccountId };
+          } catch { /* the request stands; accepting it asks for the card instead */ }
+        }
         return { requiresPayment: false };
       }
       const holdKey = holdKeyOf({ ...restDetails, notes: formData.notes }, { name: formData.clientName, email: formData.clientEmail, phone: formData.clientPhone }, signedForms);

@@ -20,7 +20,7 @@ const all = (v: string): Record<Kind, string> => ({ new: v, returning: v, cautio
  *  (the resolved settings), so it says exactly what the booking plan will do. */
 export function rulesByKind(s: {
   mode: string; cardFor: 'everyone' | 'new' | 'off'; depositsLive: boolean; guardianOn: boolean; guardianPercent: number;
-  remotePayInFull: boolean; holdMinutes: number; unpaidFeeRule: string; rules: Omit<BookingRules, 'groupAlwaysPays'> & { groupAlwaysPays?: number };
+  remotePayInFull: boolean; holdMinutes: number; unpaidFeeRule: string; rules: Omit<BookingRules, 'groupAlwaysPays' | 'groupDepositPercent'> & { groupAlwaysPays?: number; groupDepositPercent?: number };
   /** Requests from a proven regular are accepted for you after this many visits (0: never). */ autoApproveAfter?: number;
   /** Groups are taken online: a group, or one client's several services, always arrives as one request (api/appointments/book-group). */ groupsOnline?: boolean;
 }): RuleRow[] {
@@ -47,11 +47,13 @@ export function rulesByKind(s: {
     : s.unpaidFeeRule === 'with_deposit' ? { new: 'With the next deposit', returning: s.rules.returningDeposit === 'none' || leaveCard ? 'Added to the next visit' : 'With the next deposit', caution: leaveCard && !cautionFull ? 'Added to the next visit' : 'With the next deposit', list: 'Added to the next visit' }
       : all('Added to the next visit');
   // A group at the business's size or more (board RX-02 R2): everyone's own deposit counts, the list's and a returning
-  // client's too. At the desk the organizer pays it all as one deposit.
-  const gMin = Math.max(0, Number(s.rules.groupAlwaysPays) || 0);
+  // client's too. At the desk the organizer pays it all as one deposit. A service with no deposit (her answer, Dec 11):
+  // the business's group percent when it set one; otherwise the organizer leaves a card.
+  const gMin = Math.max(0, Number(s.rules.groupAlwaysPays) || 0); const p0 = Math.round(Number(s.rules.groupDepositPercent) || 0); const gPct = p0 > 100 ? 100 : p0 > 0 ? p0 : 0;
+  const orNone = `The service’s, or ${gPct ? `${gPct}% when it has none` : 'the organizer’s card when it has none'}`;
   const group: Record<Kind, string> = !gMin ? all('As on their own') : !s.depositsLive ? all('Off')
     : leaveCard ? { new: deposit.new, returning: deposit.returning, caution: deposit.caution, list: 'None, they leave a card' }
-      : { new: svc, returning: svc, caution: deposit.caution, list: svc };
+      : { new: orNone, returning: orNone, caution: s.guardianOn ? deposit.caution : orNone, list: orNone };
   return [
     { key: 'card', label: 'A card on file, for incidentals', values: card },
     { key: 'deposit', label: 'Deposit', values: deposit },

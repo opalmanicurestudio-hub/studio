@@ -736,6 +736,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                     <div className="flex justify-between gap-3 border-t pt-1.5 text-[14.5px] font-semibold" style={{ borderColor: 'var(--line)' }}><span>{`${payerFirst} pays for the group`}</span><span className="tabular-nums">{money(groupDeps.total / 100)}</span></div>
                     <p className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{groupDeps.big ? `A group of ${groupDeps.gMin} or more always pays, whoever they are.` : 'Each person’s own deposit, by their own rules, worked out again for each when you book.'} Each share comes off that person’s bill at checkout.</p>
                   </div>}
+                  {groupDeps && groupDeps.big && planNow?.groupCard && <p className="rounded-2xl p-3 text-[13px] leading-snug" style={{ background: 'var(--soft)' }}>{hasRealCard(client) ? `${payerFirst}’s saved card covers the group, since there’s no deposit to pay.` : `${payerFirst} leaves a card for the group, since there’s no deposit to pay.`} Nothing is charged now. It’s only used as your cancellation and no-show policy says, for anyone in the group.</p>}
                 </div>}
                 {mode === 'steps' && <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2"><H>{`${steps.length + 1} services, one after another`}</H><button type="button" className="min-h-11 text-[13px] underline" onClick={backToOne}>Remove the added ones</button></div>

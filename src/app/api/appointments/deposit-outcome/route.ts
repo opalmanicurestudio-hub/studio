@@ -3,10 +3,12 @@
 // kept, rolled over to their next visit, or set aside to refund, once. Deposits are changed only on the server (the
 // database lets only managers change them from a screen), so this works for everyone who can cancel a booking.
 //   POST { tenantId, appointmentId, outcome: 'forfeit' | 'rollover' | 'refund_pending', reason? }
+//   POST { tenantId, appointmentId, action: 'return_share', reason } — a manager gives a guest's kept share of the
+//        group's deposit back to the organizer, afterwards (lib/deposit-outcome returnGuestShare).
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/route-guard';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { settleCancelledDeposit, type DepositOutcome } from '@/lib/deposit-outcome';
+import { returnGuestShare, settleCancelledDeposit, type DepositOutcome } from '@/lib/deposit-outcome';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +16,12 @@ export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({} as any));
   const tenantId = String(b.tenantId || '').trim(); const appointmentId = String(b.appointmentId || '').trim();
   const outcome = String(b.outcome || '') as DepositOutcome;
+  if (b.action === 'return_share') {
+    if (!tenantId || !/^[A-Za-z0-9_-]{1,160}$/.test(appointmentId)) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
+    const m = await requireRole(req, tenantId, 'manager'); if (m.deny) return m.deny;
+    const r = await returnGuestShare(getAdminDb(), tenantId, { appointmentId, reason: String(b.reason || ''), by: String(m.actor?.name || 'Manager') });
+    return NextResponse.json(r, { status: r.ok ? 200 : 409 });
+  }
   if (!tenantId || !/^[A-Za-z0-9_-]{1,160}$/.test(appointmentId) || !['forfeit', 'rollover', 'refund_pending'].includes(outcome)) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
   const g = await requireRole(req, tenantId, 'staff'); if (g.deny) return g.deny;
   const actor: any = g.actor || {};
@@ -26,7 +34,7 @@ export async function POST(req: NextRequest) {
   if (ap.status !== 'cancelled') return NextResponse.json({ ok: false, error: 'This booking hasn’t been cancelled.' }, { status: 409 });
   const actorType = String(ap.cancellationAudit?.actorType || '');
   const r = await settleCancelledDeposit(db, tenantId, {
-    appointmentId, outcome, reason: String(b.reason || (actorType === 'no_show' ? 'no_show' : 'front_desk')).slice(0, 80),
+    appointmentId, outcome, reason: String(b.reason || (actorType === 'no_show' ? 'no_show' : 'front_desk')).slice(0, 200),
     trigger: actorType === 'no_show' ? 'no_show' : actorType === 'client' ? 'client_cancel' : 'front_desk', by: String(actor.name || 'Front desk'),
   });
   return NextResponse.json({ ok: true, ...r });

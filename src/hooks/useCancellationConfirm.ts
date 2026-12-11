@@ -113,6 +113,8 @@ interface CancellationConfirmPayload {
   notifiedByServer?: boolean | 'skip';
   /** The front desk's plan for the deposit (planCancellation) — when given, the save does exactly this. */
   depositOutcome?: 'forfeit' | 'applied' | 'rollover' | 'store_credit' | 'refund' | null;
+  /** A manager giving a guest's share of the group's deposit back to the organizer: why (kept on the deposit's record). */
+  depositReason?: string | null;
   reason: string;
   chargeFee: boolean;
   feeAmount: number;
@@ -156,6 +158,7 @@ export function useCancellationConfirm(
         alreadyChargedPaymentIntentId = null,
         notifiedByServer = false,
         depositOutcome = null,
+        depositReason = null,
       } = payload;
 
       const isStudioCancel = cancellationAudit?.actorType === 'studio';
@@ -340,7 +343,7 @@ export function useCancellationConfirm(
           const hrs = hoursToDeadline(selectedTenant, appointment);
           const planned = depositOutcome === 'forfeit' || depositOutcome === 'applied' ? 'forfeit' : depositOutcome === 'rollover' || depositOutcome === 'store_credit' ? 'rollover' : depositOutcome === 'refund' ? 'refund' : null;
           const resolved: any = planned ? { outcome: planned, reason: 'front_desk_plan' } : resolveDepositOutcome({ trigger: 'client_cancel', hoursUntilStart: hrs, policy });
-          depositPlan = { outcome: resolved.outcome === 'refund' ? 'refund_pending' : resolved.outcome === 'rollover' ? 'rollover' : 'forfeit', reason: String(resolved.reason || 'client_cancel'), by: 'Front desk' };
+          depositPlan = { outcome: resolved.outcome === 'refund' ? 'refund_pending' : resolved.outcome === 'rollover' ? 'rollover' : 'forfeit', reason: String((resolved.outcome === 'rollover' && depositReason) || resolved.reason || 'client_cancel').slice(0, 200), by: 'Front desk' };
         }
       }
 
@@ -440,7 +443,9 @@ export function useCancellationConfirm(
             body: JSON.stringify({ tenantId, appointmentId: appointmentDocId, outcome: depositPlan.outcome, reason: depositPlan.reason }) });
           const d: any = await res.json().catch(() => ({}));
           const amt = Number(d?.amount) || 0;
-          if (d?.outcome === 'forfeit') depositNote = `$${amt.toFixed(2)} deposit kept${isNoShowCancel ? ' — no-show' : ''}.`;
+          if (d?.outcome === 'forfeit' && d?.share) depositNote = `Their $${amt.toFixed(2)} share of the group’s deposit was kept.`;
+          else if (d?.withOrganizer) depositNote = `Their $${amt.toFixed(2)} share stays with the organizer’s deposit.`;
+          else if (d?.outcome === 'forfeit') depositNote = `$${amt.toFixed(2)} deposit kept${isNoShowCancel ? ' — no-show' : ''}.`;
           else if (d?.outcome === 'rollover') depositNote = `$${amt.toFixed(2)} deposit rolled over to their next visit.`;
           else if (d?.outcome === 'refund_pending') depositNote = `$${amt.toFixed(2)} deposit ready to refund — pending staff confirmation.`;
         } catch (e) {

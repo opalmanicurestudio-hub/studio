@@ -38,6 +38,8 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
   const [waiveWhy, setWaiveWhy] = useState(''); const [tell, setTell] = useState(true);
   const [grace, setGrace] = useState<any>(null); const [graceOn, setGraceOn] = useState(false); // the client's grace allowance for this event
   const [emergency, setEmergency] = useState(false); // an emergency uses its OWN allowance, not their ordinary grace
+  // A guest the organizer paid for (lib/group-deposit): a manager may give their kept share back, with a reason.
+  const [giveBack, setGiveBack] = useState(false); const [giveWhy, setGiveWhy] = useState('');
   const [done, setDone] = useState<{ lines: string[]; told: boolean } | null>(null); const [err, setErr] = useState('');
   const [snap, setSnap] = useState<any>(null); // outcome computed at confirm time
   // A repeat series: how many later visits, and whether to cancel them too.
@@ -70,9 +72,12 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
     // On-time cancel of the visit holding a series' deposit → keep it as credit; it moves to the next visit.
     const depPlan = o.outcome.deposit?.outcome || null;
     const moveSeries = !!appt.seriesId && appt.depositStatus === 'paid' && e.selectedTenant?.bookingPolicies?.seriesMoveDeposit !== false && ['refund', 'rollover', 'store_credit'].includes(String(depPlan));
+    const returning = giveBack && shareKept && !!giveWhy.trim();
     await e.handleCancellationConfirm({ ...data, feeAmount: o.outcome.who === 'studio' ? 0 : o.due, chargeFee: o.outcome.who !== 'studio' && o.due > 0 && collected !== 'waived',
       paymentMethod: collected === 'waived' ? 'waived' : paymentMethod, alreadyChargedPaymentIntentId: intentId, notifiedByServer: tell ? true : 'skip',   // unticked “Send” means no message at all
-      depositOutcome: moveSeries ? 'rollover' : (o.outcome.deposit?.outcome || null) });
+      depositOutcome: returning ? 'rollover' : moveSeries ? 'rollover' : (o.outcome.deposit?.outcome || null), ...(returning ? { depositReason: `Share given back: ${giveWhy.trim()}` } : {}) });
+    if (returning) logAuditClient(e.firestore, e.tenantId, { action: 'deposit.share_returned', targetType: 'appointment', targetId: appt.id, amount: share,
+      summary: `${money(share)} share of the group’s deposit given back to the organizer: ${giveWhy.trim()}`, actor: { type: 'user', id: e.currentUser?.uid || null, name: e.currentUser?.displayName || currentStaff?.name || 'Manager', role: e.role || 'manager', via: 'front desk' } } as any).catch(() => {});
     let seriesLines: string[] = [];
     if (appt.seriesId && (moveSeries || cancelLater)) {
       const sr: any = await staffPost('/api/appointments/series', { tenantId: e.tenantId, appointmentId: appt.id, action: 'after_cancel', moveDeposit: moveSeries, cancelLater });
@@ -103,6 +108,10 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
     lateConsequence: resolvePolicy(e.selectedTenant).cancel.lateConsequence.value, transferDeposit: graceOn && grace?.rule?.permits === 'transfer_deposit' }),
   [who, r.finalFeeAmount, policyFee, r.chargeFee, r.hasDeposit, r.depositDollars, Math.round(hrsToDeadline), r.depositDisposition, collect, r.hasCardOnFile, card?.last4, r.additionalCreditValue, graceOn, grace?.rule?.permits]); // eslint-disable-line react-hooks/exhaustive-deps
   const { outcome, due, applied, waived, fee } = plan;
+  // A guest the organizer paid for: their share of her deposit, kept as their own deposit would be (missed, or cancelled
+  // late under a policy that keeps deposits), otherwise left with her deposit. The server settles it (lib/deposit-outcome).
+  const share = who !== 'studio' && appt?.depositPaidBy === 'organizer' && typeof appt?.depositLeadId === 'string' ? Math.max(0, Number(appt?.depositShareCents) || 0) / 100 : 0;
+  const shareKept = share > 0 && (who === 'no_show' || ((hrsToDeadline >= dp.refundWindowHours ? dp.onEarlyCancel : dp.onLateCancel) === 'forfeit' && resolvePolicy(e.selectedTenant).cancel.lateConsequence.value !== 'fee'));
   useEffect(() => { setSnap({ outcome, due }); }, [outcome, due]);
   const graceEvent = emergency ? 'emergency' : who === 'no_show' ? 'no_show' : 'late_cancellation';
   useEffect(() => {
@@ -117,7 +126,7 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
     if (p === 'reduce_fee' && who === 'client') { r.setChargeFee(true); r.setFeeValue(on ? Math.round(policyFee * (100 - (Number(grace?.rule?.reducePercent) || 50))) / 100 : policyFee); setWaiveWhy(''); }
     else { r.setChargeFee(!on); setWaiveWhy(on ? 'Grace allowance' : ''); }
   };
-  useEffect(() => { if (appt) { setCollect(r.hasCardOnFile ? 'card' : 'balance'); setDone(null); setErr(''); setWaiveWhy(''); setTell(true); } }, [appt?.id, r.hasCardOnFile]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (appt) { setCollect(r.hasCardOnFile ? 'card' : 'balance'); setDone(null); setErr(''); setWaiveWhy(''); setTell(true); setGiveBack(false); setGiveWhy(''); } }, [appt?.id, r.hasCardOnFile]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!appt) return <Drawer accent={accent} open={false} onClose={close} title="Cancel">{null}</Drawer>;
 
   const first = String(appt.clientName || r.client?.name || 'the client').split(' ')[0];
@@ -127,7 +136,8 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
   const reasons = who === 'studio' ? STUDIO_REASON_OPTIONS : who === 'client' ? CLIENT_REASON_OPTIONS : [];
   const reasonVal = who === 'studio' ? r.studioReason : r.clientReason;
   const needWaiveWhy = waived && !waiveWhy.trim();
-  const canConfirm = !r.isSubmitting && !(r.isOtherSelected && !String(r.customReason || '').trim()) && !needWaiveWhy;
+  const needGiveWhy = giveBack && shareKept && !giveWhy.trim();
+  const canConfirm = !r.isSubmitting && !(r.isOtherSelected && !String(r.customReason || '').trim()) && !needWaiveWhy && !needGiveWhy;
 
   if (done) return (
     <Drawer accent={accent} open onClose={close} title={who === 'no_show' ? 'Marked as a no-show' : 'Cancelled'}>
@@ -178,6 +188,13 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
             {collect === 'card' && r.hasCardOnFile && <p className="text-[12px]" style={{ color: 'var(--muted)' }}>If the card is declined, it’s added to what they owe instead.</p>}</div>}
         </Card>}
 
+        {share > 0 && <Card><p className="text-[14px] font-semibold">Their {money(share)} share of the group’s deposit</p>
+          <p className="text-[14px]">{shareKept && !giveBack ? 'Kept under your policy, out of the organizer’s deposit, as their own deposit would be.' : 'It stays with the organizer’s deposit and comes back to her with it.'}</p>
+          {shareKept && (isMgr ? <div className="space-y-2">
+            <label className="flex min-h-[44px] items-center gap-2 text-[14px]"><input type="checkbox" checked={giveBack} onChange={(ev) => { setGiveBack(ev.target.checked); if (!ev.target.checked) setGiveWhy(''); }} /> Give it back to the organizer</label>
+            {giveBack && <input value={giveWhy} onChange={(ev) => setGiveWhy(ev.target.value)} placeholder="Reason for giving it back (required)" className="h-11 w-full rounded-xl px-3 text-[14px] outline-none" style={{ background: 'var(--soft)' }} />}
+          </div> : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>Only a manager can give it back.</p>)}</Card>}
+
         {who === 'studio' && depDollars > 0 && <Card><p className="text-[14px] font-semibold">Their {money(depDollars)} deposit</p>
           <div className="flex flex-wrap gap-1.5"><Btn quiet={r.depositDisposition !== 'refund'} onClick={() => r.setDepositDisposition('refund')}>Refund to their card</Btn><Btn quiet={r.depositDisposition !== 'store_credit'} onClick={() => r.setDepositDisposition('store_credit')}>Save as credit</Btn></div>
           {r.depositDisposition === 'store_credit' && <label className="flex items-center gap-2 text-[13px]"><span style={{ color: 'var(--muted)' }}>Plus a little extra to say sorry</span><input type="number" min={0} step="1" value={r.additionalCreditValue} onChange={(ev) => r.setAdditionalCreditValue(Number(ev.target.value) || 0)} className="h-9 w-24 rounded-full px-3 text-[14px]" style={{ background: 'var(--soft)' }} /></label>}</Card>}
@@ -196,6 +213,7 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
           <Btn big className="w-full" disabled={!canConfirm} onClick={async () => { setErr(''); try { await r.handleAction(); } catch (x: any) { setErr(x?.message || 'That didn’t save — please try again.'); } }}>
             {r.isSubmitting ? 'Working…' : who === 'no_show' ? `Mark as no-show${due > 0 ? ` · ${collect === 'card' && r.hasCardOnFile ? 'charge' : 'owe'} ${money(due)}` : ''}` : `Cancel appointment${due > 0 ? ` · ${collect === 'card' && r.hasCardOnFile ? 'charge' : 'owe'} ${money(due)}` : ''}`}</Btn>
           {needWaiveWhy && <p className="mt-1 text-center text-[12px]" style={{ color: 'var(--warn)' }}>Add a reason for waiving the fee.</p>}
+          {needGiveWhy && <p className="mt-1 text-center text-[12px]" style={{ color: 'var(--warn)' }}>Add a reason for giving the share back.</p>}
         </div>
       </div>
     </Drawer>

@@ -7,9 +7,12 @@
 // way. The desk's groups (api/appointments/book-many), online groups when the organizer pays
 // (api/appointments/book-group) and a waitlist party (lib/waitlist-server) all write it this way. Pure.
 //
-// A share stays the organizer's money: a guest who cancels leaves theirs on the organizer's deposit, which comes back to
-// her as any deposit does once her visit is done (refunded, or used on her next visit); the organizer cancelling settles
-// the whole deposit by her cancellation, and then no share comes off a guest's bill.
+// A guest who doesn't come or cancels late (her answer, Dec 11): the business keeps that guest's share, as it would their
+// own deposit under the same policy, out of the organizer's deposit (lib/deposit-outcome); everyone else's share still
+// goes to their own visit. Cancelled in time, the share stays on the organizer's deposit, which comes back to her as any
+// deposit does once her visit is done (refunded, or used on her next visit). A manager can give a kept share back, with
+// a reason. The organizer cancelling settles the whole deposit by her cancellation, and then no share comes off a
+// guest's bill.
 
 export type GroupPart = { appointmentId: string; depositCents: number; organizerPays: boolean };
 
@@ -32,6 +35,13 @@ export function organizerDeposit(parts: GroupPart[], linkId: string): {
   const total = Object.values(shares).reduce((s, n) => s + n, 0);
   if (!Object.keys(covered).length) return { total: shares[first.appointmentId], lead: null, covered };
   return { total, lead: { depositAmountCents: total, groupDepositCents: total, depositShares: shares }, covered };
+}
+
+/** A guest's share of the organizer's deposit, when the organizer paid for them: the share and whose booking holds it.
+ *  null for anyone else (their own deposit, or none). */
+export function coveredShare(a: any): { leadId: string; cents: number } | null {
+  const cents = c0(a?.depositShareCents); const leadId = typeof a?.depositLeadId === 'string' ? a.depositLeadId : '';
+  return a?.depositPaidBy === 'organizer' && cents > 0 && leadId && leadId !== String(a?.id || '') ? { leadId, cents } : null;
 }
 
 /** The organizer's booking by its id, from the bookings at hand. */

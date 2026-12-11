@@ -9,9 +9,10 @@
 // record is named after the booking, so a retry, a second tap or the five-minute job does nothing more.
 import { creditLeftCents, isDepositCredit, pickDeposit } from '@/lib/credit-pools';
 import { resolveDepositPolicy, rolloverExpiryISO } from '@/lib/deposit-policy';
+import { coveredShare, stillHeld } from '@/lib/group-deposit';
 
 export type DepositOutcome = 'forfeit' | 'rollover' | 'refund_pending';
-export type Settled = { outcome: DepositOutcome; amount: number; creditId: string } | { none: true } | { already: true };
+export type Settled = { outcome: DepositOutcome; amount: number; creditId: string; share?: true } | { withOrganizer: true; amount: number } | { none: true } | { already: true };
 
 const safe = (s: any) => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120);
 const expired = (c: any) => !!c?.expiresAt && Date.parse(String(c.expiresAt)) <= Date.now();
@@ -30,6 +31,112 @@ async function findDeposit(db: any, tenantId: string, appointmentId: string, ap:
     || null;
 }
 
+/** A guest the organizer paid for (lib/group-deposit, her answer, Dec 11). Missed, or cancelled when the business's
+ *  deposit policy keeps a deposit, the business keeps that guest's share out of the organizer's deposit: it comes off
+ *  what's left on her deposit and is named as kept, so it neither comes off her bill nor back to her. A client's own
+ *  cancellation is judged here from the policy itself, as their own deposit would be (the guest has none of their own
+ *  for a cancel screen to plan with): the deposit policy's outcome for that much notice, and never under "the fee only"
+ *  (the deposit comes back). Anything the caller didn't ask to keep (in time, or given back by a manager with a reason)
+ *  stays with the organizer's deposit. Once, in one step, like any deposit. */
+async function settleGuestShare(db: any, tenantId: string, ap: any, share: { leadId: string; cents: number }, o: {
+  appointmentId: string; outcome: DepositOutcome; reason: string; trigger: 'client_cancel' | 'no_show' | 'front_desk'; by: string;
+}): Promise<Settled> {
+  const T = `tenants/${tenantId}`; const aRef = db.doc(`${T}/appointments/${o.appointmentId}`); const now = new Date().toISOString();
+  let keep = o.outcome === 'forfeit';
+  if (keep && o.trigger === 'client_cancel') {
+    try { const [{ resolvePolicy }, { hoursToDeadline }] = await Promise.all([import('@/lib/booking-policies'), import('@/lib/change-rules')]);
+      const [t, sv] = await Promise.all([db.doc(T).get(), ap.serviceId ? db.doc(`${T}/services/${String(ap.serviceId)}`).get() : Promise.resolve(null)]);
+      const tenant = t?.data() || {}; const service = sv?.data?.() || undefined; const dp = resolveDepositPolicy(tenant);
+      // (The notice they gave: when they cancelled, not when this runs, which may be the five-minute job later.)
+      const at = Date.parse(String(ap.cancelledAt || ap.cancellationAudit?.timestamp || '')) || Date.now();
+      const hrs = hoursToDeadline(tenant, ap, service, at);
+      keep = (hrs >= dp.refundWindowHours ? dp.onEarlyCancel : dp.onLateCancel) === 'forfeit' && resolvePolicy(tenant, service).cancel.lateConsequence.value !== 'fee';
+    } catch { /* the outcome as passed */ }
+  }
+  const lead: any = (await db.doc(`${T}/appointments/${share.leadId}`).get()).data() || null;
+  let found: any = null;
+  if (lead && stillHeld(lead) && lead.clientId) {
+    const docs = (await db.collection(`${T}/depositCredits`).where('status', '==', 'available').where('clientId', '==', String(lead.clientId)).get()).docs;
+    const list = docs.map((d: any) => ({ ref: d.ref, id: d.id, ...(d.data() || {}) })).filter((c: any) => !expired(c) && isDepositCredit(c));
+    found = pickDeposit(list, [share.leadId], () => true);
+  }
+  const ofLead = Math.round(Number(lead?.depositShares?.[o.appointmentId]) || 0);
+  const want = ofLead > 0 ? Math.min(share.cents, ofLead) : share.cents;
+  return db.runTransaction(async (tx: any) => {
+    const as = await tx.get(aRef); const a: any = as.data() || {};
+    if (a.depositSettledAt) return { already: true } as Settled;
+    const cs = found ? await tx.get(found.ref) : null; const c: any = cs?.exists ? { ...(cs.data() || {}), id: found.id } : null;
+    const cents = c && c.status === 'available' && isDepositCredit(c) ? Math.min(want, creditLeftCents(c)) : 0;
+    if (cents <= 0) { tx.set(aRef, { depositSettledAt: now, depositDisposition: 'none' }, { merge: true }); return { none: true } as Settled; }
+    const amount = cents / 100;
+    const decisionRef = db.doc(`${T}/depositDecisions/${safe(c.id)}_${safe(o.appointmentId)}`);
+    const decision = { id: decisionRef.id, tenantId, creditId: c.id, appointmentId: o.appointmentId, clientId: a.clientId || null, clientName: a.clientName || 'Client',
+      trigger: o.trigger, reason: o.reason, amountDollars: amount, decidedAt: now, decidedBy: o.by, groupShare: true, leadAppointmentId: share.leadId };
+    if (!keep) {
+      tx.set(decisionRef, { ...decision, outcome: 'with_organizer' });
+      tx.set(aRef, { depositSettledAt: now, depositDisposition: 'with_organizer', depositDispositionAt: now }, { merge: true });
+      return { withOrganizer: true, amount } as Settled;
+    }
+    tx.set(found.ref, { usedCents: Math.round(Number(c.usedCents) || 0) + cents, keptShares: { [o.appointmentId]: cents }, lastDecisionReason: o.reason }, { merge: true });
+    const lineRef = db.doc(`${T}/transactions/depositkept_${safe(c.id)}_${safe(o.appointmentId)}`);
+    tx.set(lineRef, {
+      id: lineRef.id, tenantId, appointmentId: o.appointmentId, clientId: a.clientId || null, clientName: a.clientName || 'Client',
+      clientOrVendor: a.clientName || 'Client', staffId: a.staffId || null,
+      date: now, type: 'income', context: 'Business', category: o.trigger === 'no_show' ? 'No-Show Revenue' : 'Cancellation Revenue',
+      amount, amountCents: cents, paymentMethod: 'Deposit', hasReceipt: false, alreadyCounted: true, depositCreditId: c.id, groupShare: true, leadAppointmentId: share.leadId,
+      description: o.trigger === 'no_show' ? 'Group deposit share kept, no-show' : 'Group deposit share kept, late cancellation',
+      notes: 'Counted as a sale when the organizer paid the group’s deposit; this line names it, without counting it again.',
+    });
+    tx.set(decisionRef, { ...decision, outcome: 'forfeit' });
+    tx.set(aRef, { depositSettledAt: now, depositForfeited: true, depositForfeitedAt: now, depositForfeitedReason: o.reason, depositForfeitedCents: cents, depositKeptFrom: share.leadId, depositKeptCreditId: c.id, depositDisposition: 'forfeited' }, { merge: true });
+    return { outcome: 'forfeit', amount, creditId: c.id, share: true } as Settled;
+  });
+}
+
+/** A manager gives a kept share back to the organizer, afterwards (her answer, Dec 11: a manager can give it back, with
+ *  a reason), however it was kept: the no-show screen or job, the client's own late cancel, the desk. It goes back on
+ *  her deposit (available again, as credit for her if her visit is done), a line undoes the kept line for that guest's
+ *  provider, and the decision says why. Once. */
+export async function returnGuestShare(db: any, tenantId: string, o: { appointmentId: string; reason: string; by: string }):
+  Promise<{ ok: true; amount: number } | { ok: false; error: string }> {
+  const T = `tenants/${tenantId}`; const aRef = db.doc(`${T}/appointments/${o.appointmentId}`); const now = new Date().toISOString();
+  const reason = String(o.reason || '').trim().slice(0, 200); if (!reason) return { ok: false, error: 'Add a reason for giving it back.' };
+  const a0: any = (await aRef.get()).data() || null;
+  if (!a0 || !a0.depositKeptFrom || !a0.depositKeptCreditId) return { ok: false, error: 'No share of a group’s deposit was kept for this visit.' };
+  if (a0.depositShareReturnedAt) return { ok: false, error: 'That share was already given back.' };
+  const cRef = db.doc(`${T}/depositCredits/${safe(a0.depositKeptCreditId)}`);
+  return db.runTransaction(async (tx: any) => {
+    const a: any = (await tx.get(aRef)).data() || {}; const c: any = (await tx.get(cRef)).data() || null;
+    if (a.depositShareReturnedAt) return { ok: false, error: 'That share was already given back.' } as const;
+    const kept = Math.round(Number(c?.keptShares?.[o.appointmentId]) || 0);
+    if (!c || kept <= 0) return { ok: false, error: 'That share isn’t on the organizer’s deposit any more.' } as const;
+    // Exactly the share comes back, whatever happened to the rest of her deposit since. Still open or spent at checkout:
+    // it's taken off what was used. Kept or refunded since: that deposit stays closed (a refund or a kept line is made
+    // once per deposit), and the share comes back as a deposit of its own for her, from the same payment, so it can be
+    // used, kept or refunded on its own. A refund still going through: not now.
+    const st = String(c.status || '');
+    if (!['available', 'consumed', 'forfeited', 'refunded'].includes(st)) return { ok: false, error: 'Something is still being settled on the organizer’s deposit. Try again once it’s done.' } as const;
+    const amount = kept / 100; const closed = st === 'forfeited' || st === 'refunded';
+    if (closed) {
+      const nRef = db.doc(`${T}/depositCredits/${safe(a0.depositKeptCreditId)}_back_${safe(o.appointmentId)}`);
+      const copy = Object.fromEntries(['clientId', 'clientEmail', 'clientName', 'kind', 'sourceAppointmentId', 'stripePaymentIntentId', 'stripeChargeId', 'stripeAccountId', 'paymentMethod', 'expiresAt', 'tenantId'].filter((k) => c[k] !== undefined).map((k) => [k, c[k]]));
+      tx.set(nRef, { ...copy, id: nRef.id, amountCents: kept, usedCents: 0, status: 'available', createdAt: now, reopenedFrom: st, givenBackFrom: a0.depositKeptCreditId, givenBackFor: o.appointmentId, lastDecisionReason: reason });
+      tx.set(cRef, { keptShares: { [o.appointmentId]: 0 }, lastDecisionReason: reason }, { merge: true });
+    } else {
+      tx.set(cRef, { usedCents: Math.max(0, Math.round(Number(c.usedCents) || 0) - kept), keptShares: { [o.appointmentId]: 0 }, status: 'available', lastDecisionReason: reason }, { merge: true });
+    }
+    const back = db.doc(`${T}/transactions/depositkeptback_${safe(a0.depositKeptCreditId)}_${safe(o.appointmentId)}`);
+    tx.set(back, { id: back.id, tenantId, appointmentId: o.appointmentId, clientId: a.clientId || null, clientName: a.clientName || 'Client', clientOrVendor: a.clientName || 'Client', staffId: a.staffId || null,
+      date: now, type: 'income', context: 'Business', category: String(a.cancellationAudit?.actorType || '') === 'no_show' || /no_show/.test(String(a.depositForfeitedReason || '')) ? 'No-Show Revenue' : 'Cancellation Revenue',
+      amount: -amount, amountCents: -kept, paymentMethod: 'Deposit', hasReceipt: false, alreadyCounted: true, depositCreditId: a0.depositKeptCreditId, groupShare: true, leadAppointmentId: a.depositKeptFrom,
+      description: 'Group deposit share given back to the organizer', notes: `Undoes the kept share: ${reason}` });
+    const dRef = db.doc(`${T}/depositDecisions/${safe(a0.depositKeptCreditId)}_${safe(o.appointmentId)}`);
+    tx.set(dRef, { outcome: 'with_organizer', returnedAt: now, returnedBy: o.by, returnedReason: reason }, { merge: true });
+    tx.set(aRef, { depositForfeited: false, depositDisposition: 'with_organizer', depositShareReturnedAt: now, depositShareReturnedBy: o.by, depositShareReturnedReason: reason }, { merge: true });
+    return { ok: true, amount } as const;
+  });
+}
+
 export async function settleCancelledDeposit(db: any, tenantId: string, o: {
   appointmentId: string; outcome: DepositOutcome; reason: string; trigger: 'client_cancel' | 'no_show' | 'front_desk';
   by: string; creditId?: string | null; clientEmail?: string | null; policy?: any;
@@ -40,6 +147,9 @@ export async function settleCancelledDeposit(db: any, tenantId: string, o: {
   const ap: any = a0.exists ? a0.data() || {} : null;
   if (!ap) return { none: true };
   if (ap.depositSettledAt) return { already: true };
+  // A guest the organizer paid for: their share of her deposit, not a deposit of their own.
+  const share = coveredShare({ ...ap, id: o.appointmentId });
+  if (share) return settleGuestShare(db, tenantId, ap, share, o);
   const found: any = await findDeposit(db, tenantId, o.appointmentId, ap, { creditId: o.creditId, clientEmail: o.clientEmail });
   const tenant: any = o.outcome === 'rollover' && !o.policy ? ((await db.doc(T).get()).data() || {}) : null;
   const policy = o.policy || (tenant ? resolveDepositPolicy(tenant) : null);
