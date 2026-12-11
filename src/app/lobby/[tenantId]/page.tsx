@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 import { getApp } from 'firebase/app';
 import { getFirestore, collection, query, where, onSnapshot } from 'firebase/firestore';
+import { isOpenWalkIn, isWorkingWalkIn, lineOrder } from '@/lib/walkin-line';
 
 /* ── timings ────────────────────────────────────────────────────────────── */
 const CLOCK_MS        = 20 * 1000;
@@ -147,12 +148,11 @@ const estimateWaitMin = (aheadCount: number, workingCount: number, freeCount: nu
 };
 
 /* ── Firestore status constants ─────────────────────────────────────────── */
-const OPEN_STATUSES    = new Set(['waiting', 'notified', 'arrived']);
-const WORKING_STATUSES = new Set(['in_service', 'servicing']);
+// Who's in line and who's with a client: the one list every screen reads (lib/walkin-line), held included.
 const STALE_FLOOR_MS   = 90 * 60 * 1000;
 const STALE_MULTIPLE   = 2;
 const isStale = (row: any, nowMs: number): boolean => {
-  if (!WORKING_STATUSES.has(String(row?.status||''))) return false;
+  if (!isWorkingWalkIn(row?.status)) return false;
   const started = Math.max(safeMs(row?.serviceStartTime), safeMs(row?.notifiedAt), safeMs(row?.checkInTime));
   if (!started) return false;
   return nowMs - started > Math.max(STALE_FLOOR_MS, (Number(row?.estimatedDuration)||30)*60000*STALE_MULTIPLE);
@@ -217,8 +217,8 @@ export default function LobbyBoardPage() {
   const { queue, working, floor, inServiceCount, studioName, enabled, closingTime } = useMemo(() => {
     const nowMs2 = Date.now();
     const live = walkInRows.filter(r=>!isStale(r,nowMs2));
-    const queue = live.filter(r=>OPEN_STATUSES.has(String(r?.status||''))).sort((a,b)=>safeMs(a.checkInTime)-safeMs(b.checkInTime));
-    const working = live.filter(r=>WORKING_STATUSES.has(String(r?.status||'')));
+    const queue = lineOrder(live.filter(r=>isOpenWalkIn(r?.status)));   // (the server's order: held first, then arrival, a party together)
+    const working = live.filter(r=>isWorkingWalkIn(r?.status));
     const floor = staffRows
       .filter(s=>s?.isActive!==false&&s?.active!==false)
       .map(s=>({

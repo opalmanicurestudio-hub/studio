@@ -166,7 +166,8 @@ import { curbsideOn, moduleEnabled } from '@/lib/modules';
 import { HereForYou } from '@/components/visit/HereForYou';
 import { isFoodBusiness } from '@/lib/food-setup';
 import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
-import { byRank, rulesOf, SKIP_REASONS } from '@/lib/turns';
+import { rulesOf, SKIP_REASONS } from '@/lib/turns';
+import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
 import { turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
@@ -2064,7 +2065,7 @@ const ClockButton = StaffStatusButton;
 
 // ─── WALK-IN QUEUE PANEL ─────────────────────────────────────────────────────
 // Shows the full walk-in turn order, highlights the tech's assigned walk-ins,
-// and provides Accept / Pass actions. Position = checkInTime sort order.
+// and provides Accept / Pass actions. Position = the one line (lib/walkin-line), the same the desk and kiosk show.
 // ─── WALK-IN LEADERBOARD ─────────────────────────────────────────────────────
 // Two views:
 //   ALL TECHS  — every tech on shift, their current status, accepting toggle
@@ -2076,30 +2077,14 @@ const CANCEL_REASONS = [
 ];
 
 // ─── WALK-IN STATUS VOCABULARY ────────────────────────────────────────────────
-// TWO SCREENS IN THIS APP WRITE "IN THE CHAIR" WITH TWO DIFFERENT WORDS.
-//
-//   /staff-portal  this file's startService writes 'in_service'.
-//   /pos           the Terminal's walk-in queue panel calls handleStartService,
-//                  which writes 'servicing'.
-//
-// Both land on the SAME tenants/{t}/walkIns/{id} document. So anything here that
-// recognises only 'in_service' loses the guest the instant service is started
-// from the Terminal: the row is not open (it isn't 'waiting') and not working
-// (it isn't 'in_service'), so it drops out of the queue list, out of the
-// "in service" count, out of the wait-time average, and off the tech's badge —
-// while the guest is sitting right there in the chair.
-//
-// Read BOTH words. Keep WRITING 'in_service' from this file, because renaming
-// what this screen writes would orphan every row already stored under it.
-const WALKIN_OPEN    = ['waiting', 'notified', 'arrived'];
-const WALKIN_WORKING = ['in_service', 'servicing'];
-// 5 values — Firestore allows up to 30 in an `in` filter, so this is safe.
-const WALKIN_ACTIVE  = [...WALKIN_OPEN, ...WALKIN_WORKING];
-const isWorkingWalkIn = (status: any): boolean => WALKIN_WORKING.includes(String(status || ''));
+// One list for everyone (lib/walkin-line): in line is waiting, called, here or called with no answer (held); with a
+// client is 'servicing', which this screen now writes like the desk does. 'in_service' is still read, so rows stored
+// under it never drop out. 6 values here; Firestore allows up to 30 in an `in` filter.
+const WALKIN_ACTIVE: string[] = [...WALKIN_OPEN, ...WALKIN_WORKING];
 
 function WalkInLeaderboard({
   allWalkIns, allStaff, allShifts, services,
-  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn,
+  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows,
 }: any) {
   // Turns (lib/turns): while the business has them on, the line goes by the day's turns, as the desk and kiosk do.
   const standing = useTurnStanding(tenantId, turnsOn === true);
@@ -2121,12 +2106,8 @@ function WalkInLeaderboard({
   const today = bizNow();
   const todayStr = format(today, 'yyyy-MM-dd');
 
-  // ── Queue: waiting + notified + arrived, sorted by checkInTime ──
-  const queue = useMemo(() => {
-    return (allWalkIns || [])
-      .filter((w: any) => WALKIN_OPEN.includes(w.status))
-      .sort((a: any, b: any) => safeDate(a.checkInTime).getTime() - safeDate(b.checkInTime).getTime());
-  }, [allWalkIns]);
+  // ── The line, in the same order the desk, the kiosk and the wall show (lib/walkin-line) ──
+  const queue = useMemo(() => lineOrder<any>((allWalkIns || []).filter((w: any) => (WALKIN_OPEN as readonly string[]).includes(String(w.status || '')))), [allWalkIns]);
 
   // In-service walk-ins — either spelling. See WALKIN_WORKING above.
   const inService = useMemo(() => {
@@ -2146,20 +2127,20 @@ function WalkInLeaderboard({
     return durations.length ? durations.reduce((a: number, b: number) => a + b, 0) / durations.length : 30;
   }, [allWalkIns, services]);
 
-  // Turn order: techs accepting walk-ins, by the day's turns when they're on, else by lastWalkInCompletedAt asc
+  // Who's next: techs on today taking walk-ins, by the one rule (lib/walkin-line): by turns when they're on, else
+  // longest since their last walk-in, then the id. The same order the desk and the kiosk use.
   const turnOrder = useMemo(() => {
     const onShift = (allShifts || [])
       .filter((s: any) => s.date === todayStr && s.status !== 'cancelled' && s.status !== 'draft')
       .map((s: any) => s.staffId);
     return (allStaff || [])
-      .filter((t: any) => onShift.includes(t.id) && t.acceptingWalkIns !== false)
-      .sort((a: any, b: any) => {
-        const tn = byRank(standing, String(a.id), String(b.id)); if (tn) return tn;
-        const aLast = a.lastWalkInCompletedAt ? safeDate(a.lastWalkInCompletedAt).getTime() : 0;
-        const bLast = b.lastWalkInCompletedAt ? safeDate(b.lastWalkInCompletedAt).getTime() : 0;
-        return aLast - bLast;
-      });
-  }, [allStaff, allShifts, todayStr, standing]);
+      // With turns on, only people working now (clocked in or at roll call, not on a break), as the desk and the kiosk
+      // offer; with them off, whoever's on today's schedule.
+      .filter((t: any) => t.acceptingWalkIns !== false && (standing ? standing[String(t.id)]?.working === true : onShift.includes(t.id)))
+      // (givenRows: since yesterday, any status, so a walk-in just finished still counts as their last, as the desk and
+      // the kiosk count it.)
+      .sort(nextOrder({ ranks: standing, rows: givenRows || allWalkIns || [] }));
+  }, [allStaff, allShifts, todayStr, standing, allWalkIns, givenRows]);
 
   // ── Actions ──────────────────────────────────────────────────
   const startService = async (walkIn: any) => {
@@ -2175,7 +2156,7 @@ function WalkInLeaderboard({
         // w.staffId) never lit up, and the lobby board had no provider to show.
         // Whoever pressed the button is the provider — record that.
         staffId: walkIn.staffId || currentStaffId,
-        status: 'in_service', serviceStartTime: now,
+        status: WALKIN_STARTED, serviceStartTime: now,
       });
       if (walkInAptId(walkIn) && (await getDoc(doc(firestore, `tenants/${tenantId}/appointments`, walkInAptId(walkIn)))).exists()) {
         // The visit gets the provider too (not just the line's row): the turn sheet, the day's books and the desk read
@@ -2456,6 +2437,7 @@ function WalkInLeaderboard({
                   const isMe       = w.staffId === currentStaffId;
                   const isArrived  = w.status === 'arrived';
                   const isNotified = w.status === 'notified';
+                  const isHeld     = w.status === 'held';
                   const assignedT  = w.staffId ? (allStaff || []).find((s: any) => s.id === w.staffId) : null;
                   const svcName    = w.serviceId
                     ? (services || []).find((s: any) => s.id === w.serviceId)?.name
@@ -2492,6 +2474,11 @@ function WalkInLeaderboard({
                             {isArrived && (
                               <span className="text-[11px] font-semibold bg-green-500 text-white rounded px-1.5 py-0.5 shrink-0 animate-pulse">
                                 HERE
+                              </span>
+                            )}
+                            {isHeld && (
+                              <span className="text-[11px] font-semibold rounded px-1.5 py-0.5 shrink-0" style={{ background: 'var(--surface-soft)', color: 'var(--warn-ink)' }}>
+                                Called, no answer
                               </span>
                             )}
                             {isNotified && !isArrived && (
@@ -3917,6 +3904,10 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   // she vanished off this board mid-service — and 'arrived' was never fetched
   // either, leaving the "★ Client arrived" branches below permanently dead code.
   const allWalkInsQ     = useMemoFirebase(() => (!firestore||!tenantId||isRenterUser) ? null : query(collection(firestore,`tenants/${tenantId}/walkIns`), where('status','in',WALKIN_ACTIVE)), [firestore,tenantId,refreshKey,isRenterUser]);
+  // Walk-ins since yesterday of any status, only for who's next (lib/walkin-line): a walk-in just finished still counts
+  // as that person's last, as the desk and the kiosk read it.
+  const walkInsSince = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return new Date(d.getTime() - 86_400_000).toISOString(); }, []);
+  const recentWalkInsQ  = useMemoFirebase(() => (!firestore||!tenantId||isRenterUser) ? null : query(collection(firestore,`tenants/${tenantId}/walkIns`), where('checkInTime','>=',walkInsSince)), [firestore,tenantId,refreshKey,isRenterUser,walkInsSince]);
   // Staff blocks (sequential add-on time holds)
   const staffBlocksQ    = useMemoFirebase(() => (!firestore||!tenantId||isRenterUser) ? null : collection(firestore,`tenants/${tenantId}/staffBlocks`), [firestore,tenantId,refreshKey,isRenterUser]);
   // Events (studio-wide blocked time, staff meetings, etc.)
@@ -3964,6 +3955,8 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
     [legacyCheckInsRaw, scopedCheckInsRaw]);
   const { data: allTodayApptsRaw }                      = useCollection<any>(allTodayApptsQ);
   const { data: allWalkInsRaw }                         = useCollection<any>(allWalkInsQ);
+  const { data: recentWalkInsRaw }                      = useCollection<any>(recentWalkInsQ);
+  const givenWalkIns = useMemo(() => { const m = new Map<string, any>(); for (const w of [...(recentWalkInsRaw || []), ...(allWalkInsRaw || [])]) m.set(String(w.id), w); return [...m.values()]; }, [recentWalkInsRaw, allWalkInsRaw]);
   const { data: staffBlocksRaw }                        = useCollection<any>(staffBlocksQ);
   const { data: allEventsRaw }                          = useCollection<any>(eventsQ);
   const { data: myRequests }                            = useCollection<any>(myRequestsQ);
@@ -4453,7 +4446,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <button onClick={() => setViewingWalkIns(false)} className="text-[14px] font-semibold text-[#6d7075]">‹ Today</button>
               <h2 className="text-[22px] font-extrabold">Walk-ins</h2>
               {floorPicker}
-              <WalkInLeaderboard allWalkIns={todaysWalkIns} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} />
+              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} />
             </div>
           )}
           {activeTab==='today' && !viewingWalkIns && (
@@ -4542,7 +4535,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                 {(takesWalkIns || todayView === 'floor') && floorPicker}
                 {takesWalkIns && <WalkInLeaderboard
                   compact onOpen={() => setViewingWalkIns(true)}
-                  allWalkIns={todaysWalkIns}
+                  allWalkIns={todaysWalkIns} givenRows={givenWalkIns}
                   allStaff={floorStaff}
                   allShifts={allShiftsRaw || []}
                   services={services || []}

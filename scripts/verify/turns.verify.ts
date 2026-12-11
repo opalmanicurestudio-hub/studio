@@ -217,14 +217,14 @@ const src = (f: string) => readFileSync(f, 'utf8');
     /const dayTurns = requestedStaffId === 'any' \? await turnStanding\(db, tenantId, tenant, dateStr\) : null;/.test(bookR) && /turns: dayTurns,/.test(bookR)
     && bookR.indexOf('const dayTurns') < bookR.indexOf('db.runTransaction(') && /const tn = byTurns\(input\.turns, String\(a\.staff\.id\), String\(b\.staff\.id\)\);/.test(src('src/lib/availability.ts'))
     && /staffId: 'any', turns: provider \? null : await pickTurns\(db, tenantId, t, date\)/.test(pub) && /Date\.now\(\) - c\.at < 20000/.test(pub));
-  check('walk-ins: the kiosk and the desk’s line hand guests to whoever’s next by turns', /byTurns\(standing, String\(a\.id\), String\(b\.id\)\) \|\| turnKey\(a\) - turnKey\(b\)/.test(walkR)
-    && (walkR.match(/rotate\(providers, rows, busyIds, await todayStanding\(db, tenantId, tenant\)\)/g) || []).length === 2);
+  check('walk-ins: the kiosk and the desk’s line hand guests to whoever’s next by turns (the one rule, lib/walkin-line)', /const ranks = turns \? ranksOf\(turns\.standing, turns\.working\) : null;/.test(walkR) && /\.sort\(nextOrder\(\{ ranks, rows \}\)\);/.test(walkR)
+    && (walkR.match(/rotate\(providers, rows, busyIds, await todayTurns\(db, tenantId, tenant\)\)/g) || []).length === 2);
   const eng2 = src('src/components/pos/usePosEngine.tsx');
   check('the desk: assign-next, its suggestions and the team list go by turns while they’re on; the staff board’s line too',
-    (eng2.match(/if \(turnStanding\) return byRank\(turnStanding, String\(a\.id\), String\(b\.id\)\)/g) || []).length === 2 && /noteTurnGiven\(staffId\);/.test(eng2)
-    && /e\.turnStanding\[String\(s\.id\)\]\?\.working === true/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /e\.turnStanding\s+\? byRank\(e\.turnStanding/.test(src('src/components/pos/desk/DeskPOS.tsx'))
-    && /turnStanding \? byRank\(turnStanding/.test(src('src/components/pos/TeamStatus.tsx'))
-    && /const tn = byRank\(standing, String\(a\.id\), String\(b\.id\)\); if \(tn\) return tn;/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx'))
+    /nextOrder\(\{ ranks: turnStanding, rows: walkIns \}\)/.test(eng2) && (eng2.match(/\.sort\(byNext\)\[0\]/g) || []).length === 2 && /noteTurnGiven\(staffId\);/.test(eng2)
+    && /e\.turnStanding\[String\(s\.id\)\]\?\.working === true/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /nextOrder\(\{ ranks: e\.turnStanding, rows: e\.walkIns \|\| \[\] \}\)/.test(src('src/components/pos/desk/DeskPOS.tsx'))
+    && /nextOrder\(\{ ranks: turnStanding, rows: walkIns \|\| \[\] \}\)/.test(src('src/components/pos/TeamStatus.tsx'))
+    && /\.sort\(nextOrder\(\{ ranks: standing, rows: givenRows \|\| allWalkIns \|\| \[\] \}\)\)/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx'))
     && /visibilityState === 'hidden'\) return;/.test(src('src/components/turns/useTurnStanding.ts'))
     && /turnStanding=\{__engine\.turnStanding\}/.test(src('src/app/(app)/pos/page.tsx')));
   check('the team’s sheet: "Next in turns", who that is right now, and asked-for or given in every booking mode',

@@ -11,9 +11,9 @@ import { Clock, MoreHorizontal, ArrowUp, ArrowDown, MapPin, Car, HardHat, Buildi
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { format, differenceInMinutes, parseISO, isSameDay, startOfDay } from 'date-fns';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/select';
 import { useTenant } from '@/context/TenantContext';
-import { byRank, type TurnRanks } from '@/lib/turns';
+import { type TurnRanks } from '@/lib/turns';
+import { nextOrder } from '@/lib/walkin-line';
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../ui/tooltip';
 
 const safeDate = (val: any): Date => {
@@ -160,9 +160,11 @@ interface TeamStatusProps {
     services: Service[] | null;
     /** Turns (lib/turns): today's standing while the business has turns on; next up is whoever's next by turns. */
     turnStanding?: TurnRanks | null;
+    /** Today's walk-in rows, so "next up" counts who was just given one (lib/walkin-line). */
+    walkIns?: any[];
 }
 
-export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, resources, onReorder, assignmentMode, onAssignmentModeChange, onForceIdle, services, turnStanding }) => {
+export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, resources, onReorder, onForceIdle, services, turnStanding, walkIns }) => {
     const { role, can } = useTenant();
     const canManage = can('time.approve');
 
@@ -262,13 +264,15 @@ export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, res
     
     const activeStaff = useMemo(() => enrichedStaff.filter(s => s.active), [enrichedStaff]);
     const nextUpStaffId = useMemo(() => {
-        const candidates = activeStaff.filter(s => !s.onBreak && s.status !== 'busy');
+        // The same people the desk and the kiosk offer: taking walk-ins, free, and with turns on, working now (clocked in
+        // or at roll call); with them off, clocked in.
+        const candidates = (turnStanding ? enrichedStaff.filter(s => turnStanding[String(s.id)]?.working === true) : activeStaff)
+            .filter(s => !s.onBreak && s.status !== 'busy' && (s as any).acceptingWalkIns !== false);
         if (candidates.length === 0) return null;
-        const sorted = [...candidates].sort((a, b) => turnStanding ? byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || '')) : assignmentMode === 'fair_play' 
-            ? (a.lastServedTimestamp ? parseISO(a.lastServedTimestamp).getTime() : 0) - (b.lastServedTimestamp ? parseISO(b.lastServedTimestamp).getTime() : 0)
-            : (a.turnOrder || 0) - (b.turnOrder || 0));
+        // The one rule (lib/walkin-line), the same the kiosk, the desk's assign-next and the staff app use.
+        const sorted = [...candidates].sort(nextOrder({ ranks: turnStanding, rows: walkIns || [] }));
         return sorted[0].id;
-    }, [activeStaff, assignmentMode, turnStanding]);
+    }, [activeStaff, enrichedStaff, turnStanding, walkIns]);
 
     return (
         <div className="space-y-8">
@@ -280,15 +284,7 @@ export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, res
                     </h3>
                     <p className="text-[10px] font-bold text-muted-foreground uppercase opacity-60">Turn rotation and expertise pulse.</p>
                 </div>
-                <Select value={assignmentMode} onValueChange={onAssignmentModeChange as any}>
-                    <SelectTrigger className="h-11 border-2 rounded-2xl w-full sm:w-64 bg-card/50 backdrop-blur-sm font-black uppercase text-[10px] tracking-widest shadow-sm">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-2xl border-2 shadow-2xl">
-                        <SelectItem value="fair_play" className="font-bold">AUTOMATIC (FAIR PLAY)</SelectItem>
-                        <SelectItem value="ordered_list" className="font-bold">MANUAL (ORDERED LIST)</SelectItem>
-                    </SelectContent>
-                </Select>
+                <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{turnStanding ? 'Next up goes by turns' : 'Next up is whoever’s waited longest since their last walk-in'}</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-5 gap-6">
@@ -333,7 +329,7 @@ export const TeamStatus: React.FC<TeamStatusProps> = ({ staff, appointments, res
                                 onMoveDown={(id) => handleMove(id, 'down')} 
                                 isFirst={index === 0} 
                                 isLast={index === activeStaff.length - 1} 
-                                assignmentMode={assignmentMode} 
+                                assignmentMode="fair_play" 
                                 nextAppointment={member.nextApt} 
                                 onForceIdle={onForceIdle} 
                                 canManage={canManage} 

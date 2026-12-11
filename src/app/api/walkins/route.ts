@@ -100,8 +100,9 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { searchFields } from '@/lib/client-search';
 import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
-import { byTurns, type TurnStanding } from '@/lib/turns';
-import { turnStanding } from '@/lib/turns-server';
+import { ranksOf, type TurnStanding } from '@/lib/turns';
+import { isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 
@@ -432,39 +433,17 @@ async function dispatchCallForwards(
 }
 
 /**
- * A row still occupies a place in line.
- *
- * `arrived` is included because the staff board's queue filter includes it —
- * if this list and that list disagreed, the kiosk would quote a position that
- * doesn't match the board the front desk is looking at.
+ * A row still occupies a place in line: waiting, called, here, or called with no answer (held). One list in
+ * lib/walkin-line, read by the kiosk, the desk, the wall and the staff app, so a position quoted here matches every
+ * board.
  */
-const OPEN_STATUSES = ['waiting', 'notified', 'arrived', 'held'];
-const isOpenRow = (status: any): boolean => OPEN_STATUSES.includes(String(status || 'waiting'));
+const isOpenRow = isOpenWalkIn;
 
 /**
- * A row is in the chair right now.
- *
- * TWO SCREENS IN THIS APP WRITE THIS STATE WITH TWO DIFFERENT WORDS.
- *
- *   /staff-portal  StaffPortalPage's Start Service writes 'in_service', and its
- *                  own walk-in query filters on 'in_service'.
- *   /pos           the Terminal's walk-in queue panel calls handleStartService,
- *                  which writes 'servicing' onto the same walkIns document.
- *
- * Recognising only one of them is how a guest disappears: start the service
- * from the Terminal and the row is neither open (it isn't 'waiting') nor
- * working (it isn't 'in_service'), so it falls out of every derived list. The
- * lobby board shows an empty chair panel, inServiceCount reads 0, and the wait
- * estimate is computed as though nobody at all were being served — which quotes
- * every guest in the room a longer wait than the truth.
- *
- * Accepting both words is not tidy, but it is correct against the app as it is
- * actually written, and it is the only change here that fixes all three
- * symptoms at once. Renaming one screen's vocabulary would silently orphan
- * every row already sitting in Firestore under the other spelling.
+ * A row is with a client right now. Every screen now writes 'servicing'; 'in_service' (what the staff app used to
+ * write) is still read, so rows already stored under it never drop out of the line, the in-service count or the wait.
  */
-const WORKING_STATUSES = ['in_service', 'servicing'];
-const isWorking = (status: any): boolean => WORKING_STATUSES.includes(String(status || ''));
+const isWorking = isWorkingWalkIn;
 
 const toMs = (v: any): number => {
   if (!v) return 0;
@@ -653,11 +632,8 @@ async function readFloor(db: any, tenantId: string, service: any) {
   const rows = allRows.filter((r: any) => !staleIds.has(String(r.id)));
 
   const providers = eligibleProviders(staff, shifts, service);
-  const queue = rows.filter((r: any) => isOpenRow(r.status)).sort((a: any, b: any) => {
-    const ah = String(a?.status||'')==='held'?0:1, bh = String(b?.status||'')==='held'?0:1;
-    if (ah!==bh) return ah-bh;
-    return toMs(a.checkInTime)-toMs(b.checkInTime);
-  });
+  // The one line (lib/walkin-line): held first, then arrival, a party together. Every position quoted comes from here.
+  const queue = lineOrder(rows.filter((r: any) => isOpenRow(r.status)));
   const working = rows.filter((r: any) => isWorking(r.status));
   return { staff, shifts, rows, stale, providers, queue, working, nowMs };
 }
@@ -975,7 +951,7 @@ export async function GET(req: NextRequest) {
           return {
             rows: rs.map((d: any) => { const r: any = d.data() || {}; return { id: d.id, status: r.status || null, clientName: fn(r.customerName || r.clientName), customerName: fn(r.customerName || r.clientName),
               staffId: r.staffId || null, assignedStaffId: r.assignedStaffId || null, staffName: firstName(r.staffName) || null, serviceId: r.serviceId || null, serviceIds: Array.isArray(r.serviceIds) ? r.serviceIds : [],
-              serviceName: str(r.serviceName, 60), groupId: r.groupId || null, checkInTime: r.checkInTime || null, serviceStartTime: r.serviceStartTime || null, checkInStatus: r.checkInStatus || null,
+              serviceName: str(r.serviceName, 60), groupId: r.groupId || null, groupIndex: Number.isFinite(Number(r.groupIndex)) ? Number(r.groupIndex) : null, checkInTime: r.checkInTime || null, serviceStartTime: r.serviceStartTime || null, checkInStatus: r.checkInStatus || null,
               notifiedAt: r.notifiedAt || null, isRequested: r.isRequested === true, estimatedDuration: r.estimatedDuration || null }; }),
             staff: (staff || []).map((m: any) => ({ id: m.id, name: str(m.name, 80), avatarUrl: m.avatarUrl || m.photoUrl || null, status: m.status || null, isActive: m.isActive, active: m.active, acceptingWalkIns: m.acceptingWalkIns })),
             services: ((await db.collection(`tenants/${tenantId}/services`).get().catch(() => ({ docs: [] as any[] }))).docs as any[]).map((d: any) => ({ id: d.id, name: str((d.data() || {}).name, 80), duration: (d.data() || {}).duration || null })),
@@ -1625,7 +1601,7 @@ async function handleOptions(db: any, tenantId: string, body: any, tenant: any) 
   const { staff, rows, providers, queue, working, nowMs } = await readFloor(db, tenantId, service);
 
   const busyIds = busySet(rows, nowMs);
-  const nextFree = rotate(providers, rows, busyIds, await todayStanding(db, tenantId, tenant))[0] || null;
+  const nextFree = rotate(providers, rows, busyIds, await todayTurns(db, tenantId, tenant))[0] || null;
 
   const found = (phone || email) ? await findClient(db, tenantId, phone, email) : null;
   const reqs = await readRequirements(db, tenantId, service, found?.id || '', found?.data || null);
@@ -1733,25 +1709,20 @@ function busySet(rows: any[], nowMs: number): Set<string> {
  * people actually ask for. The complete action skips the stamp for the same
  * reason.
  */
-function rotate(providers: any[], rows: any[], busyIds: Set<string>, standing: TurnStanding | null = null): any[] {
-  const lastServed = new Map<string, number>();
-  for (const r of rows) {
-    if (r?.isRequested === true) continue;
-    const sid = String(r?.staffId || '');
-    if (!sid) continue;
-    const t = Math.max(toMs(r.serviceStartTime), toMs(r.notifiedAt), toMs(r.checkInTime));
-    if (t > (lastServed.get(sid) || 0)) lastServed.set(sid, t);
-  }
-  const turnKey = (p: any) => Math.max(toMs(p.lastWalkInCompletedAt), lastServed.get(String(p.id)) || 0);
-
-  return providers
-    .filter((p: any) => !busyIds.has(String(p.id)))
-    // With turns on (lib/turns), whoever's next by the day's turns; the rotation only breaks a tie.
-    .sort((a: any, b: any) => byTurns(standing, String(a.id), String(b.id)) || turnKey(a) - turnKey(b) || String(a.id).localeCompare(String(b.id)));
+type TodayTurns = { standing: TurnStanding; working: string[] } | null;
+function rotate(providers: any[], rows: any[], busyIds: Set<string>, turns: TodayTurns = null): any[] {
+  // The one rule (lib/walkin-line), the same the desk and the staff app sort by: by turns when they're on (the same
+  // ranks those screens read, and only people working now, as the desk offers), else longest since their last
+  // walk-in, then the id.
+  const ranks = turns ? ranksOf(turns.standing, turns.working) : null;
+  const on = turns ? new Set(turns.working) : null;
+  return providers.filter((p: any) => !busyIds.has(String(p.id)) && (!on || on.has(String(p.id)))).sort(nextOrder({ ranks, rows }));
 }
 
-/** Today's turn standing where the business is, or null when turns are off (lib/turns-server). */
-const todayStanding = (db: any, tenantId: string, tenant: any) => turnStanding(db, tenantId, tenant, ymdIn(new Date(), zoneOf(tenant)));
+/** Today's turns where the business is (the standing and who's working), or null when turns are off (lib/turns-server). */
+const todayTurns = async (db: any, tenantId: string, tenant: any): Promise<TodayTurns> => {
+  const l = await turnLine(db, tenantId, tenant, ymdIn(new Date(), zoneOf(tenant))); return l ? { standing: l.standing, working: l.working } : null;
+};
 
 // ── Capacity helpers ─────────────────────────────────────────────────────────
 function closingMs(tenant: any, nowMs: number): number | null {
@@ -1889,7 +1860,8 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
       return false;
     });
   if (dupe) {
-    const ahead = queue.filter((q: any) => toMs(q.checkInTime) < toMs(dupe.checkInTime));
+    const at = queue.findIndex((q: any) => String(q.id) === String(dupe.id));
+    const ahead = at >= 0 ? queue.slice(0, at) : queue.filter((q: any) => toMs(q.checkInTime) < toMs(dupe.checkInTime));
     return NextResponse.json({
       ok: true, alreadyInLine: true,
       walkInId: String(dupe.id),
@@ -2050,7 +2022,7 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
 
   // ── Who takes them ───────────────────────────────────────────────────────
   const busyIds = busySet(rows, nowMs);
-  const free = rotate(providers, rows, busyIds, await todayStanding(db, tenantId, tenant));
+  const free = rotate(providers, rows, busyIds, await todayTurns(db, tenantId, tenant));
 
   // A requested provider who has since gone off shift, switched their own
   // accepting toggle off, or turned out not to be certified for this service

@@ -69,6 +69,7 @@ import { Switch } from '../ui/switch';
 import { Badge } from '../ui/badge';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
+import { nextOrder } from '@/lib/walkin-line';
 
 interface AssignStaffDialogProps {
   open: boolean;
@@ -134,7 +135,7 @@ export const AssignStaffDialog: React.FC<AssignStaffDialogProps> = ({
    *   2. acceptingWalkIns !== false
    *   3. clocked in (active) and not on break
    *   4. 'idle', 'available' or 'busy' — busy meaning finishing up
-   *   5. sorted by lastWalkInCompletedAt ascending (fair-play rotation)
+   *   5. in the one order (lib/walkin-line): longest since their last walk-in, then the id
    *
    * KNOWN DIVERGENCE: requirement 1 is stricter than the POS terminal's
    * handleAssignNext, which does not consult shifts at all and excludes 'busy'.
@@ -158,13 +159,7 @@ export const AssignStaffDialog: React.FC<AssignStaffDialogProps> = ({
         !s.onBreak &&
         (s as any).acceptingWalkIns !== false
       )
-      .sort((a, b) => {
-        const aLast = (a as any).lastWalkInCompletedAt
-          ? new Date((a as any).lastWalkInCompletedAt).getTime() : 0;
-        const bLast = (b as any).lastWalkInCompletedAt
-          ? new Date((b as any).lastWalkInCompletedAt).getTime() : 0;
-        return aLast - bLast;
-      });
+      .sort(nextOrder());
   }, [staff, shifts, todayStr]);
 
   /**

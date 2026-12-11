@@ -82,7 +82,8 @@ import { opsStatus, paymentOutstanding } from '@/lib/appointment-ops';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
-import { byRank, turnWords, rulesOf } from '@/lib/turns';
+import { turnWords, rulesOf } from '@/lib/turns';
+import { lineOrder, nextOrder } from '@/lib/walkin-line';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
 import { TurnsOverlay } from './TurnsOverlay';
@@ -529,16 +530,15 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
 
 
   // ── The Day view ───────────────────────────────────────────────────────
-  // Walk-in turns, the same rule the engine's "assign next" uses: with turns on (lib/turns), whoever's next by the
-  // day's turns; else the business's order (ordered list) or whoever has gone longest without a walk-in (fair play).
-  const lastServed = (s: any) => toDate(s.lastWalkInCompletedAt || s.lastServedTimestamp)?.getTime() || 0;
+  // Who's next for walk-ins, the one rule (lib/walkin-line) the engine's "assign next", the kiosk, the wall and the
+  // staff app all use: by turns when they're on; else longest since their last walk-in.
   // (By turns, only people working now are in line: someone off today never comes up as next.)
-  const rotation = staffList.filter((s) => s.acceptingWalkIns !== false && (!e.turnStanding || e.turnStanding[String(s.id)]?.working === true)).sort((a, b) => (e.turnStanding
-    ? byRank(e.turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''))
-    : e.assignmentMode === 'fair_play' ? lastServed(a) - lastServed(b) : (a.turnOrder || 999) - (b.turnOrder || 999)));
+  const rotation = staffList.filter((s) => s.acceptingWalkIns !== false && (!e.turnStanding || e.turnStanding[String(s.id)]?.working === true))
+    .sort(nextOrder({ ranks: e.turnStanding, rows: e.walkIns || [] }));
   const turnOf = (sid: string) => rotation.findIndex((s) => s.id === sid) + 1;
   const busyNow = (sid: string) => active.some((g) => g.staffId === sid && g.stage === 'service');
-  const walkQueue = active.filter((g) => g.kind === 'walkin' && g.stage === 'waiting');
+  // The line in the server's order (lib/walkin-line): a party together, then arrival.
+  const walkQueue = lineOrder(active.filter((g) => g.kind === 'walkin' && g.stage === 'waiting'), (g) => g.walkIn);
   const kioskTaking = tenant?.walkInKiosk?.enabled === true;
   // Who each unassigned walk-in would go to: first free provider in turn, else whoever frees up first.
   // A guest who chose to wait for one provider is only ever suggested that provider.

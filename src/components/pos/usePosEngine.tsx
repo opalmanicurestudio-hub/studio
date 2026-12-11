@@ -60,6 +60,7 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { useOpenTill } from '@/hooks/use-till';
 import { noteTurnGiven, turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 import { byRank, rulesOf } from '@/lib/turns';
+import { lineOrder, nextOrder } from '@/lib/walkin-line';
 import { moduleEnabled } from '@/lib/modules';
 
 // Opens the ticket in a fresh, chrome-free browser window and auto-prints.
@@ -296,7 +297,8 @@ export function usePosEngine() {
   const liveSelectedAppointment = useMemo(() => (selectedAppointment ? ((appointmentsFromInventory || []).find((a: any) => a.id === selectedAppointment.id) || selectedAppointment) : null), [selectedAppointment, appointmentsFromInventory]);
   const [appointmentToReview, setAppointmentToReview] = useState<Appointment | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [assignmentMode, setAssignmentMode] = useState<'fair_play' | 'ordered_list'>('ordered_list');
+  // Who's next always goes by the one rule (lib/walkin-line), the same on every screen; nothing offers another order now.
+  const [assignmentMode, setAssignmentMode] = useState<'fair_play' | 'ordered_list'>('fair_play');
   // Turns (lib/turns): while the business has them on, assign-next and the desk's suggestions go to whoever's next.
   const turnStanding = useTurnStanding(tenantId, rulesOf((selectedTenant as any)?.turns).on && moduleEnabled(selectedTenant, 'kiosk'));
   const [pendingCheckInItem, setPendingCheckInItem] = useState<any | null>(null);
@@ -1011,30 +1013,9 @@ export function usePosEngine() {
   const handleAssignNext = useCallback(() => {
     if (!firestore || !tenantId || !walkIns || !staff || !services) return;
 
-    // ONE comparator, matching the floor board's exactly. This used to be a
-    // second, independent sort, and BOTH of them mixed `queueOrder` (a small
-    // counting number: 1, 2, 3) with `checkInTime` epoch milliseconds
-    // (~1.75e12) inside a single expression:
-    //
-    //     (a.queueOrder || safeDate(a.checkInTime).getTime())
-    //
-    // Any row that had ever been manually reordered therefore sorted a
-    // trillion places ahead of every row that had not — and because the board
-    // ran its own copy of this, the board and this button could disagree about
-    // who was next. That is the worst disagreement a queue can have.
-    const OVERRIDE_CEILING = 1000000;
-    const overrideRank = (val: any): number => {
-      const n = Number(val);
-      return Number.isFinite(n) && n > 0 && n < OVERRIDE_CEILING ? n : Number.MAX_SAFE_INTEGER;
-    };
-    const waitingQueue = [...walkIns]
-      .filter(w => w.status === 'waiting')
-      .sort((a, b) => {
-        const oa = overrideRank((a as any).queueOrder);
-        const ob = overrideRank((b as any).queueOrder);
-        if (oa !== ob) return oa - ob;
-        return safeDate(a.checkInTime).getTime() - safeDate(b.checkInTime).getTime();
-      });
+    // The one line (lib/walkin-line), the same the server, the wall and the staff app read: held first, then arrival,
+    // a party together. Only guests still waiting are seated here (anyone called already has someone).
+    const waitingQueue = lineOrder([...walkIns].filter(w => w.status === 'waiting'));
     if (waitingQueue.length === 0) return;
 
     const idleStaff = staff.filter((s: any) => s.active && !s.onBreak && (s.status === 'idle' || s.status === 'available' || !s.status) && s.acceptingWalkIns !== false);
@@ -1080,13 +1061,9 @@ export function usePosEngine() {
 
       if (qualified.length === 0) continue;
 
-      const selected = [...qualified].sort((a: any, b: any) => {
-        if (turnStanding) return byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''));
-        if (assignmentMode === 'ordered_list') return (a.turnOrder || 999) - (b.turnOrder || 999);
-        const aTime = a.lastWalkInCompletedAt ? safeDate(a.lastWalkInCompletedAt).getTime() : a.lastServedTimestamp ? safeDate(a.lastServedTimestamp).getTime() : 0;
-        const bTime = b.lastWalkInCompletedAt ? safeDate(b.lastWalkInCompletedAt).getTime() : b.lastServedTimestamp ? safeDate(b.lastServedTimestamp).getTime() : 0;
-        return aTime - bTime;
-      })[0];
+      // Who's next, by the one rule (lib/walkin-line): by turns when they're on, else longest since their last walk-in.
+      const byNext = nextOrder({ ranks: turnStanding, rows: walkIns });
+      const selected = [...qualified].sort(byNext)[0];
 
       // Seat the lead.
       handleAssignStaff(guest, selected.id);
@@ -1134,13 +1111,7 @@ export function usePosEngine() {
             const mHoldingOut = !!(m.preferredStaffId && (m.waitForPreferred === true || m.waitingForRequested === true));
             const mPool = (mHoldingOut ? mQualified.filter((s: any) => String(s.id) === String(m.preferredStaffId)) : mQualified).filter((s: any) => !(Array.isArray(m.skippedBy) ? m.skippedBy.map(String) : []).includes(String(s.id)));
             if (mPool.length === 0) continue;
-            const mSelected = [...mPool].sort((a: any, b: any) => {
-              if (turnStanding) return byRank(turnStanding, String(a.id), String(b.id)) || String(a.name || '').localeCompare(String(b.name || ''));
-              if (assignmentMode === 'ordered_list') return (a.turnOrder || 999) - (b.turnOrder || 999);
-              const aT = a.lastWalkInCompletedAt ? safeDate(a.lastWalkInCompletedAt).getTime() : 0;
-              const bT = b.lastWalkInCompletedAt ? safeDate(b.lastWalkInCompletedAt).getTime() : 0;
-              return aT - bT;
-            })[0];
+            const mSelected = [...mPool].sort(byNext)[0];
             takenIds.add(String(mSelected.id));
             remainingPool = remainingPool.filter((s: any) => !takenIds.has(String(s.id)));
             handleAssignStaff(member, mSelected.id);
@@ -1151,7 +1122,7 @@ export function usePosEngine() {
     }
 
     toast({ title: 'Nobody can be seated yet', description: 'Everyone waiting either needs a skill nobody free has, or is holding out for a provider who is still busy.' });
-  }, [firestore, tenantId, walkIns, staff, services, assignmentMode, turnStanding, appointmentsFromInventory, handleAssignStaff, toast]);
+  }, [firestore, tenantId, walkIns, staff, services, turnStanding, appointmentsFromInventory, handleAssignStaff, toast]);
 
   const handleUpdateStatus = (id: string, isWalkIn: boolean, status: string, lateMinutes?: number) => {
     if (!firestore || !tenantId || !selectedTenant) return;

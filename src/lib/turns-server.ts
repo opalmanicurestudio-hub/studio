@@ -163,13 +163,14 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
 export async function turnStanding(db: any, tenantId: string, tenant: any, day: string, now = new Date()): Promise<TurnStanding | null> {
   return (await turnLine(db, tenantId, tenant, day, now))?.standing || null;
 }
-/** The standing, and who's next with why (today only; another day has no line yet): Find a Time says who a booking for
- *  anyone goes to (RX-01 S2c). Null when turns are off or it can't be worked out. */
-export async function turnLine(db: any, tenantId: string, tenant: any, day: string, now = new Date()): Promise<{ standing: TurnStanding; next: { staffId: string; name: string; turns: number; busy: boolean; why: string }[] } | null> {
+/** The standing, who's working, and who's next with why (today only; another day has no line yet): Find a Time says who
+ *  a booking for anyone goes to (RX-01 S2c); the walk-in line hands guests only to people working (lib/walkin-line).
+ *  Null when turns are off or it can't be worked out. */
+export async function turnLine(db: any, tenantId: string, tenant: any, day: string, now = new Date()): Promise<{ standing: TurnStanding; working: string[]; next: { staffId: string; name: string; turns: number; busy: boolean; why: string }[] } | null> {
   if (!tenant || !rulesOf(tenant.turns).on || !moduleEnabled(tenant, 'kiosk')) return null;
   try { const t = await computeTurnDay(db, tenantId, tenant, day, now); if (!t) return null;
     const nameOf = (id: string) => t.rows.find((r) => r.staffId === id)?.name || t.rollTeam.find((p: any) => p.id === id)?.name || 'Team member';
-    return { standing: standingOf(t.rows, t.working), next: t.next.map((n) => ({ ...n, name: nameOf(n.staffId) })) }; }
+    return { standing: standingOf(t.rows, t.working), working: t.working.map((w) => w.id), next: t.next.map((n) => ({ ...n, name: nameOf(n.staffId) })) }; }
   catch { return null; }
 }
 
