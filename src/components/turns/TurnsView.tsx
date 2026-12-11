@@ -17,7 +17,8 @@ import { printVisitTicket } from '@/lib/visit-ticket-print';
 import { useWedgeScanner } from '@/lib/use-wedge-scanner';
 import { parseScan } from '@/lib/scan-codes';
 import { STAFF_LANGS, deviceStaffLang, setDeviceStaffLang, staffLangOf, type StaffLang } from '@/lib/staff-words';
-import { DEFAULT_TURN_RULES, turnWords, type TurnBand, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
+import { DEFAULT_TURN_RULES, bandsFromPrices, turnsFor, turnWords, type TurnBand, type TurnCell, type TurnRow, type TurnRules } from '@/lib/turns';
+import { useInventory } from '@/context/InventoryContext';
 
 const muted = { color: 'var(--muted)' } as React.CSSProperties;
 const btn = 'inline-flex min-h-[44px] items-center justify-center rounded-full px-4 text-[14px] font-semibold disabled:opacity-50';
@@ -37,9 +38,20 @@ function Sheet({ label, onClose, children }: { label: string; onClose: () => voi
     </div>);
 }
 
-const STEPS = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
-function RulesForm({ start, busy, onSave }: { start: TurnRules; busy: boolean; onSave: (r: TurnRules) => void }) {
+const STEPS = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
+/** The menu's services with a price, for working out the bands (board RX-03, T1): the business's own, bookable, not add-ons. */
+export function pricedServices(services: any[]): { id: string; name: string; price: number }[] {
+  return (services || []).filter((x: any) => x && x.isActive !== false && x.status !== 'archived' && x.type !== 'addon' && !x.isAddon && !x.renterProviderId && !x.renterId && x.ownerType !== 'renter' && Number(x.price) > 0)
+    .map((x: any) => ({ id: String(x.id), name: String(x.name || 'Service'), price: Math.round(Number(x.price) * 100) / 100 })).sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
+}
+const usd0 = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
+export function RulesForm({ start, busy, onSave, services = [] }: { start: TurnRules; busy: boolean; onSave: (r: TurnRules) => void; services?: any[] }) {
   const [r, setR] = React.useState<TurnRules>(start);
+  // Bands from the menu's prices (RX-03 T1): filled in to check; nothing is saved until Save the rules.
+  const priced = React.useMemo(() => pricedServices(services), [services]);
+  const [worked, setWorked] = React.useState<{ base: number; common: boolean } | null>(null);
+  const work = () => { const w = bandsFromPrices(priced.map((x) => x.price)); if (!w) return; setR((x) => ({ ...x, method: 'ticket', bands: w.bands })); setWorked({ base: w.base, common: w.common }); };
   const setBand = (i: number, b: Partial<TurnBand>) => setR((x) => ({ ...x, bands: x.bands.map((y, k) => (k === i ? { ...y, ...b } : y)) }));
   const seg = <T extends string | number>(opts: [T, string][], on: T, set: (v: T) => void, label: string) => (
     <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-full p-1" style={soft}>
@@ -53,6 +65,13 @@ function RulesForm({ start, busy, onSave }: { start: TurnRules; busy: boolean; o
       </label>
       <div className="flex flex-col gap-2"><p className="text-[13px] font-semibold" style={muted}>How turns are counted</p>
         {seg<TurnRules['method']>([['each', 'One each'], ['ticket', 'By the ticket'], ['dollar', 'By the dollar']], r.method, (v) => setR({ ...r, method: v }), 'How turns are counted')}</div>
+      {r.method === 'ticket' && priced.length > 0 && <div className="flex flex-col gap-2 rounded-2xl p-4" style={{ border: '1.5px solid var(--line)' }}>
+        <div className="flex items-center justify-between gap-3"><span className="text-[15px] font-semibold">From your prices</span>
+          <button type="button" onClick={work} className={btn} style={solid}>{worked ? 'Work them out again' : 'Work them out'}</button></div>
+        <p className="text-[13px] leading-snug" style={muted}>{worked
+          ? `Your ${worked.common ? 'most common' : 'middle'} price, ${usd0(worked.base)}, is one turn, and each service gets the nearest half turn for its price. Check the bands below, then save.`
+          : 'Fills in the bands from your menu: your most common price is one turn, and each service gets the nearest half turn for its price. Nothing changes until you save.'}</p>
+      </div>}
       {r.method === 'ticket' && <div className="rounded-2xl px-4 py-1" style={{ border: '1px solid var(--line)' }}>
         {r.bands.map((b, i) => (
           <div key={i} className="flex min-h-[52px] items-center gap-2" style={i ? { borderTop: '1px solid var(--line)' } : undefined}>
@@ -65,6 +84,13 @@ function RulesForm({ start, busy, onSave }: { start: TurnRules; busy: boolean; o
             {r.bands.length > 1 && i < r.bands.length - 1 && <button type="button" onClick={() => setR({ ...r, bands: r.bands.filter((_, k) => k !== i) })} className={btn} style={soft} aria-label={`Take out band ${i + 1}`}>Take out</button>}
           </div>))}
         {r.bands.length < 8 && <button type="button" onClick={() => setR({ ...r, bands: [...r.bands.slice(0, -1), { upTo: Number(r.bands[r.bands.length - 2]?.upTo ?? 0) + 50, turns: 1 }, r.bands[r.bands.length - 1]] })} className={`${btn} my-2`} style={soft}>Add a band</button>}
+      </div>}
+      {r.method === 'ticket' && worked && <div className="rounded-2xl px-4 py-2" style={{ border: '1px solid var(--line)' }} aria-label="What each service counts">
+        <p className="py-1 text-[13px] font-semibold" style={muted}>What each service counts, by these bands</p>
+        {priced.map((x, i) => <div key={x.id} className="flex min-h-[44px] items-center gap-3 text-[14.5px]" style={i ? { borderTop: '1px solid var(--line)' } : undefined}>
+          <span className="min-w-0 flex-1 truncate">{x.name}</span><span className="tabular-nums" style={muted}>{usd0(x.price)}</span>
+          <span className="w-[86px] text-right font-semibold">{turnWords(turnsFor(x.price, r))}</span></div>)}
+        <p className="py-1 text-[12.5px]" style={muted}>A ticket with add-ons counts its total{r.addOnsCount ? '' : ' without them'}, as now. Prices you change later don’t move the bands.</p>
       </div>}
       {r.method === 'dollar' && <label className="flex items-center gap-2 text-[14.5px]">A turn for every $<input type="number" inputMode="decimal" min={1} value={r.dollarPerTurn} onChange={(e) => setR({ ...r, dollarPerTurn: Number(e.target.value) || 1 })} className={`${field} w-[96px]`} style={{ border: '1px solid var(--line)' }} /></label>}
       <div className="flex flex-col gap-2"><p className="text-[13px] font-semibold" style={muted}>A client who asks for someone by name</p>
@@ -144,6 +170,7 @@ function Reopen({ busy, onReopen }: { busy: boolean; onReopen: (reason: string) 
 
 export function TurnsView({ onClose, scan = true }: { onClose?: () => void; scan?: boolean } = {}) {
   const { selectedTenant } = useTenant() as any;
+  const inv: any = useInventory(); const invServices: any[] = inv?.services || [];   // (the menu, for working out turn bands)
   const tenantId: string | null = selectedTenant?.id || null;
   const { toast } = useToast();
   const [day, setDay] = React.useState('');
@@ -242,6 +269,6 @@ export function TurnsView({ onClose, scan = true }: { onClose?: () => void; scan
       {sheet === 'roll' && d && <Sheet label="Roll call" onClose={() => setSheet('')}><RollCall team={dd.rollTeam || []} zone={d.zone} busy={busy} onMark={(id, here) => void act({ action: 'roll', staffId: id, here }, here ? 'Marked here' : 'Marked out today')} /></Sheet>}
       {sheet === 'close' && d && <Sheet label="Close the day" onClose={() => setSheet('')}><CloseDay d={dd} busy={busy} onClose={() => void act({ action: 'close', date: d.day }, 'The day is closed').then((ok) => ok && setSheet(''))} /></Sheet>}
       {sheet === 'reopen' && d && <Sheet label="Reopen the day" onClose={() => setSheet('')}><Reopen busy={busy} onReopen={(reason) => void act({ action: 'reopen', date: d.day, reason }, 'The day is open again').then((ok) => ok && setSheet(''))} /></Sheet>}
-      {rules && d && <Sheet label="Turn rules" onClose={() => setRules(false)}><RulesForm start={d.rules.on ? d.rules : { ...(d.rules || DEFAULT_TURN_RULES), on: true }} busy={busy} onSave={(r) => void saveRules(r)} /></Sheet>}
+      {rules && d && <Sheet label="Turn rules" onClose={() => setRules(false)}><RulesForm start={d.rules.on ? d.rules : { ...(d.rules || DEFAULT_TURN_RULES), on: true }} busy={busy} onSave={(r) => void saveRules(r)} services={invServices} /></Sheet>}
     </div>);
 }

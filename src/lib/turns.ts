@@ -75,6 +75,35 @@ export function turnsFor(ticket: number, rules: TurnRules, asked = false): numbe
   return band ? band.turns : 0;
 }
 
+/** Bands worked out from a menu's prices (board RX-03, round T1; her answer, Dec 11: suggested, and she approves). The
+ *  most common price (two or more services at it, and not a cluster at the cheap or dear end: its place in the menu is
+ *  in the middle half) is one turn, else the middle price. Every price gets the nearest half
+ *  turn, from half a turn to three and a half: each band ends halfway to the next step, to the dollar ($55.99; to the
+ *  cent for prices under $8), so a service lands in the band of its own nearest half. Nothing is saved: the turn rules screen shows them to check. */
+export function bandsFromPrices(prices: number[]): { base: number; common: boolean; bands: TurnBand[] } | null {
+  const ps = (prices || []).map(Number).filter((p) => Number.isFinite(p) && p > 0 && p <= 100000).map(c2).sort((a, b) => a - b);
+  if (!ps.length) return null;
+  const mid = ps[Math.floor((ps.length - 1) / 2)];
+  const counts = new Map<number, number>(); for (const p of ps) counts.set(p, (counts.get(p) || 0) + 1);
+  // (Where a price sits in the menu, cheapest 0 to dearest 1, by the middle of its run.)
+  const place = (p: number) => { const a = ps.indexOf(p), b = ps.lastIndexOf(p); return ps.length > 1 ? (a + b) / 2 / (ps.length - 1) : 0.5; };
+  let best: number | null = null; let bestN = 1;
+  for (const [p, n] of counts) {
+    if (n < 2 || place(p) < 0.25 || place(p) > 0.75) continue;
+    if (n > bestN || (n === bestN && best !== null && (Math.abs(p - mid) < Math.abs(best - mid) || (Math.abs(p - mid) === Math.abs(best - mid) && p < best)))) { best = p; bestN = n; }
+  }
+  const base = best ?? mid;
+  const half = (p: number) => Math.min(3.5, Math.max(0.5, Math.round((p / base) * 2) / 2));
+  const lo = half(ps[0]), hi = half(ps[ps.length - 1]);
+  const bands: TurnBand[] = [{ upTo: 0, turns: 0 }]; let last = 0;
+  // (To the dollar, unless the prices are so small a dollar would blur the steps: then to the cent.)
+  const unit = base >= 8 ? 1 : 0.01;
+  for (let s = lo; s < hi; s += 0.5) { const up = c2(Math.max(last + unit, Math.round((base * (s + 0.25)) / unit) * unit) - 0.01); bands.push({ upTo: up, turns: s }); last = c2(up + 0.01); }
+  bands.push({ upTo: null, turns: hi });
+  const ok = cleanBands(bands);
+  return ok ? { base, common: best !== null, bands: ok } : null;
+}
+
 /** Which band a ticket falls in, in words ("$75 to $124.99"), by the ticket only. */
 export function bandWords(ticket: number, rules: TurnRules): string {
   if (rules.method === 'each') return 'One each';
