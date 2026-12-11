@@ -139,6 +139,7 @@ import { AftercareNote } from '@/components/staff-portal/AftercareNote';
 import { PrepSummary } from '@/components/staff-portal/PrepSummary';
 import { DayChange } from '@/components/staff-portal/DayChange';
 import { MyNumbers } from '@/components/staff-portal/MyNumbers';
+import { BringClients } from '@/components/staff-portal/BringClients';
 import { isSoloTeam } from '@/lib/solo';
 import { shapeOf } from '@/lib/business-shape';
 import { BottomNav, Segments, navOf, type NavKey } from '@/components/staff-portal/PortalChrome';
@@ -3847,6 +3848,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   const [viewingRefunds, setViewingRefunds] = useState(false);
   const [viewingWork, setViewingWork] = useState(false);
   const [viewingNumbers, setViewingNumbers] = useState(false);
+  const [viewingBring, setViewingBring] = useState(false);   // Me → Bring in a new client (RX-03 F2)
   const [openDocId, setOpenDocId] = useState<string | null>(null);
   // A station's QR sign opens the staff app with ?station=… — after the PIN, go straight to that station's documents.
   const [stationId, setStationId] = useState<string | null>(null);
@@ -4702,6 +4704,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
           {activeTab==='me' && viewingWork && !viewingRefunds && (
             <MyWork firestore={firestore} tenantId={tenantId} staff={{ id: staffMember.id, role: staffMember.role }} accent={accentColor} onBack={() => setViewingWork(false)} onOpen={(w, docId) => { setViewingWork(false); if (docId) setOpenDocId(docId); setActiveTab(w); }} />
           )}
+          {activeTab==='me' && viewingBring && !viewingNumbers && (
+            <BringClients tenantId={tenantId} onBack={() => setViewingBring(false)} />
+          )}
           {activeTab==='me' && viewingNumbers && (
             <MyNumbers tenantId={tenantId} accent={accentColor} tz={(portalTenant as any)?.timezone} onBack={() => setViewingNumbers(false)} />
           )}
@@ -4711,7 +4716,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
           {activeTab==='me' && viewingCases && !editingDetails && !editingAlerts && !viewingRefunds && !viewingWork && (
             <MyCases firestore={firestore} tenantId={tenantId} staffId={staffMember.id} accent={accentColor} onBack={() => setViewingCases(false)} isRenter={isRenter} />
           )}
-          {activeTab==='me' && !editingDetails && !editingAlerts && !viewingCases && !viewingRefunds && !viewingWork && !viewingNumbers && (
+          {activeTab==='me' && !editingDetails && !editingAlerts && !viewingCases && !viewingRefunds && !viewingWork && !viewingNumbers && !viewingBring && (
             <div className="space-y-4 pt-1">
               <div className="flex items-center gap-4 rounded-[24px] border border-[#ececee] bg-white p-4">
                 <div className="h-16 w-16 shrink-0 rounded-full p-[3px]" style={{ background: `conic-gradient(${accentColor}, #d7e6e4, ${accentColor})` }}>
@@ -4727,6 +4732,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   { k: 'alerts', label: 'Alerts', sub: 'What buzzes your phone, quiet hours, away', show: true },
                   { k: 'work', label: 'My work', sub: 'Tasks, SOPs to sign and checklist turns', show: !isRenter },
                   { k: 'numbers', label: 'My numbers', sub: 'Rebooking, average visit, retail — and your next one-on-one', show: !isRenter && !retailOnly },
+                  { k: 'bring', label: 'Bring in a new client', sub: 'Your own link, and the new clients you’ve brought in', show: !isRenter && !retailOnly },
                   { k: 'refunds', label: 'Refunds to give', sub: 'Cash pickups and refunds to send', show: canRefunds },
                   { k: 'cases', label: 'Client cases', sub: 'Complaints and incidents on your visits — add your side', show: !isRenter && !retailOnly },
                   { k: 'documents', label: 'Handbook and documents', sub: 'Things to read and sign, checklists, your forms', show: true },
@@ -4736,7 +4742,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   { k: 'earnings', label: 'Pay', sub: 'Your hours, earnings and pay stubs', show: packer || driver },
                   { k: 'requests', label: 'My requests', sub: 'Time off, swaps and early finishes', show: !isRenter },
                 ].filter((r) => r.show).map((r) => (
-                  <button key={r.k} type="button" onClick={() => (r.k === 'details' ? setEditingDetails(true) : r.k === 'alerts' ? setEditingAlerts(true) : r.k === 'cases' ? setViewingCases(true) : r.k === 'refunds' ? setViewingRefunds(true) : r.k === 'work' ? setViewingWork(true) : r.k === 'numbers' ? setViewingNumbers(true) : setActiveTab(r.k as any))} className="flex w-full items-center gap-3 px-4 py-3.5 text-left">
+                  <button key={r.k} type="button" onClick={() => (r.k === 'details' ? setEditingDetails(true) : r.k === 'alerts' ? setEditingAlerts(true) : r.k === 'cases' ? setViewingCases(true) : r.k === 'refunds' ? setViewingRefunds(true) : r.k === 'work' ? setViewingWork(true) : r.k === 'numbers' ? setViewingNumbers(true) : r.k === 'bring' ? setViewingBring(true) : setActiveTab(r.k as any))} className="flex w-full items-center gap-3 px-4 py-3.5 text-left">
                     <span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold">{r.label}</span><span className="block text-[13px] text-[#6d7075]">{r.sub}</span></span>
                     <ChevronRight className="h-4 w-4 text-[#9a9ca1]" />
                   </button>))}

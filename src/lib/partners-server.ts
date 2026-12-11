@@ -6,10 +6,12 @@
 //   listPartners / savePartner / setPartnerActive / partnerOverview → Referrals › Partners
 //   partnerOfCode / partnerOfSlug   → a code typed at booking, or their link
 //   sentOnBooking                   → called first by matchOnBooking, whether or not the friends' program is on
+//   teamLinkFor / myTeamLink / sourcesOverview → round F2: each person on the team's own link, the staff app's view of
+//                                     it, and where new clients came from (private/teamCodes: slug → staff id)
 // Nothing is ever given to a partner by the app: no credit, no payout, no message. The client gets the same welcome
 // offer a friend's referral gives, when the program is on (the approved discount; prices never change).
-import { cleanPartner, partnerSlug, isPartnerSlug, codeOfSlug, partnerCode, codeOk, type Partner } from '@/lib/partners';
-import { WELCOME_ID, WELCOME_CODE, referralSettingsOf, type ReferralSettings } from '@/lib/referrals';
+import { cleanPartner, partnerSlug, isPartnerSlug, codeOfSlug, partnerCode, codeOk, teamSlugFor, isTeamSlug, bringsClients, type Partner } from '@/lib/partners';
+import { WELCOME_ID, WELCOME_CODE, referralSettingsOf, firstOf, last10, type ReferralSettings } from '@/lib/referrals';
 
 const T = (t: string) => `tenants/${t}`;
 const recs = (t: string) => `${T(t)}/private/partners/records`;
@@ -85,15 +87,19 @@ export async function partnerOfSlug(db: any, t: string, slug: unknown) {
   return isPartnerSlug(slug) ? partnerOfCode(db, t, codeOfSlug(String(slug))) : null;
 }
 
-/** At booking (matchOnBooking calls this first). Returns null when no partner had a part in it and the client wasn't
- *  already sent by someone, so a friend's referral can carry on. A partner counts only a new client: anyone with a
- *  finished visit before this booking was already yours. */
+/** At booking (matchOnBooking calls this first). Returns null when no partner or teammate had a part in it and the client
+ *  wasn't already sent by someone, so a friend's referral can carry on. Only a new client counts: anyone with a finished
+ *  visit before this booking was already yours. */
 export async function sentOnBooking(db: any, t: string, tenant: any, S: ReferralSettings, o: { clientId: string; appointmentId: string; slug?: string | null; code?: string | null;
-  deskPartner?: string | null; serviceIds?: string[] }, now = Date.now()) {
+  deskPartner?: string | null; deskTeam?: string | null; serviceIds?: string[] }, now = Date.now()) {
+  // Who sent them: a partner (their link, their code, the desk's pick) or someone on the team (their link, the desk's pick).
   let p: any = null; let via: 'link' | 'code' | 'desk' = 'link';
-  if (o.deskPartner) { const s = await db.doc(`${recs(t)}/${String(o.deskPartner).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || 'none'}`).get(); if (s.exists) { p = view({ id: s.id, ...(s.data() || {}) }); via = 'desk'; } }
-  if (!p && isPartnerSlug(o.slug)) { p = await partnerOfSlug(db, t, o.slug); via = 'link'; }
-  if (!p && o.code) { p = await partnerOfCode(db, t, o.code); via = 'code'; }
+  const teamOf = (id: string, s: any) => ({ kind: 'team', id, name: firstOf(s.name) || 'Someone on the team', active: bringsClients(s), email: String(s.email || '').toLowerCase(), phone: last10(s.phone), full: String(s.name || '').trim().toLowerCase().replace(/\s+/g, ' ') });
+  if (o.deskPartner) { const s = await db.doc(`${recs(t)}/${String(o.deskPartner).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || 'none'}`).get(); if (s.exists) { p = { ...view({ id: s.id, ...(s.data() || {}) }), kind: 'partner' }; via = 'desk'; } }
+  if (!p && o.deskTeam) { const s = await db.doc(`${T(t)}/staff/${String(o.deskTeam).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120) || 'none'}`).get(); if (s.exists) { p = teamOf(s.id, s.data() || {}); via = 'desk'; } }
+  if (!p && isPartnerSlug(o.slug)) { const x = await partnerOfSlug(db, t, o.slug); if (x) { p = { ...x, kind: 'partner' }; via = 'link'; } }
+  if (!p && isTeamSlug(o.slug)) { const x = await staffOfSlug(db, t, String(o.slug)); if (x) { p = teamOf(x.id, x); via = 'link'; } }
+  if (!p && o.code) { const x = await partnerOfCode(db, t, o.code); if (x) { p = { ...x, kind: 'partner' }; via = 'code'; } }
   const sRef = db.doc(`${sentCol(t)}/${o.clientId}`); const prev = await sRef.get();
   if (prev.exists) {
     // Someone already sent them. That stands while it led anywhere: a finished visit, or a booking still on. A claim whose
@@ -106,17 +112,22 @@ export async function sentOnBooking(db: any, t: string, tenant: any, S: Referral
     await sRef.delete();
   }
   if (!p) return null;
-  if (!p.active) return { ok: true, skipped: 'partner paused' };
+  if (!p.active) return { ok: true, skipped: p.kind === 'team' ? 'not on the team' : 'partner paused' };
   const fSnap = await db.doc(`${T(t)}/clients/${o.clientId}`).get(); if (!fSnap.exists) return { ok: true, skipped: 'no client' };
   const friend: any = { id: fSnap.id, ...(fSnap.data() || {}) };
+  // Booking yourself with your own link isn't bringing anyone in (the same email, phone or full name as their team record).
+  if (p.kind === 'team' && ((p.email && String(friend.email || '').toLowerCase() === p.email) || (p.phone.length === 10 && last10(friend.phone) === p.phone)
+    || (p.full.includes(' ') && String(friend.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === p.full))) return { ok: true, skipped: 'self' };
   // A friend's referral already counted them: the first one wins.
   const refs = rows(await db.collection(`${T(t)}/referrals`).where('friendClientId', '==', friend.id).get());
   if (refs.some((r: any) => ['booked', 'held', 'rewarded'].includes(r.status))) return { ok: true, skipped: 'already referred' };
   const before = rows(await db.collection(`${T(t)}/appointments`).where('clientId', '==', friend.id).get()).filter((a: any) => a.id !== o.appointmentId && DONE.includes(String(a.status || '')));
   if (before.length) return { ok: true, skipped: 'existing' };
-  await sRef.set({ clientId: friend.id, clientName: short(friend.name || friend.firstName), source: 'partner', partnerId: p.id, partnerName: p.name, via, appointmentId: o.appointmentId, at: iso(now) });
+  const who = p.kind === 'team' ? { staffId: p.id, staffName: p.name } : { partnerId: p.id, partnerName: p.name };
+  await sRef.set({ clientId: friend.id, clientName: short(friend.name || friend.firstName), source: p.kind, ...who, via, appointmentId: o.appointmentId, at: iso(now) });
   const aRef = db.doc(`${T(t)}/appointments/${o.appointmentId}`); const a: any = (await aRef.get()).data() || {};
-  const sentBy: any = { kind: 'partner', id: p.id, name: p.name };
+  const sentBy: any = { kind: p.kind, id: p.id, name: p.name };
+  const done = (offer: boolean) => ({ ok: true, sent: p.kind, ...(p.kind === 'team' ? { staffId: p.id } : { partnerId: p.id }), via, offer });
   // The same welcome offer a friend's link gives, when the program is on and nothing else is already on the visit.
   if (S.on && S.friendCents > 0 && !a.pendingDiscountCode) {
     let weekday: number | null = null;
@@ -127,20 +138,15 @@ export async function sentOnBooking(db: any, t: string, tenant: any, S: Referral
     if (dz && dz.isActive !== false && !offerProblem(dz, { clientId: friend.id, serviceIds: o.serviceIds || [], weekday, now })) {
       sentBy.offerCents = Math.round((Number(dz.value) || 0) * 100);
       await aRef.set({ sentBy, pendingDiscountCode: dz.code || WELCOME_CODE }, { merge: true });
-      return { ok: true, sent: 'partner', partnerId: p.id, via, offer: true };
+      return done(true);
     }
   }
   await aRef.set({ sentBy }, { merge: true });
-  return { ok: true, sent: 'partner', partnerId: p.id, via, offer: false };
+  return done(false);
 }
 
-/** Referrals › Partners: each partner with the new clients they sent, what those clients spent (finished visits only)
- *  and how many came back; and this year's totals. */
-export async function partnerOverview(db: any, t: string, now = Date.now()) {
-  const tenant = ((await db.doc(T(t)).get()).data() as any) || {};
-  const list = await listPartners(db, t);
-  const sent = rows(await db.collection(sentCol(t)).get()).filter((r: any) => r.source === 'partner' && r.partnerId);
-  const ids: string[] = [...new Set<string>(sent.map((r: any) => String(r.clientId || r.id)))];
+/** Where each sent client stands: finished visits, what they spent (paid visits only), and whether a booking is still on. */
+async function standingOf(db: any, t: string, ids: string[]) {
   const appts: any[] = [];
   for (let i = 0; i < ids.length; i += 30) appts.push(...rows(await db.collection(`${T(t)}/appointments`).where('clientId', 'in', ids.slice(i, i + 30)).get()));
   const money = (a: any) => Number(a.revenue ?? a.totalPrice ?? a.price ?? 0) || 0;
@@ -150,6 +156,17 @@ export async function partnerOverview(db: any, t: string, now = Date.now()) {
     const done = mine.filter((a: any) => DONE.includes(String(a.status || '')));
     of.set(id, { visits: done.length, spentCents: Math.round(done.reduce((n: number, a: any) => n + money(a), 0) * 100), live: mine.some((a: any) => !DEAD.includes(String(a.status || ''))) });
   }
+  return of;
+}
+const idOf = (r: any) => String(r.clientId || r.id);
+
+/** Referrals › Partners: each partner with the new clients they sent, what those clients spent (finished visits only)
+ *  and how many came back; and this year's totals. */
+export async function partnerOverview(db: any, t: string, now = Date.now()) {
+  const tenant = ((await db.doc(T(t)).get()).data() as any) || {};
+  const list = await listPartners(db, t);
+  const sent = rows(await db.collection(sentCol(t)).get()).filter((r: any) => r.source === 'partner' && r.partnerId);
+  const of = await standingOf(db, t, [...new Set<string>(sent.map(idOf))]);
   const year = String(new Date(now).getUTCFullYear());
   const counted = sent.filter((r: any) => { const x = of.get(String(r.clientId || r.id)); return !!x && (x.visits > 0 || x.live); });
   const partners = await Promise.all(list.map(async (p: any) => {
@@ -170,3 +187,63 @@ export async function partnersForDesk(db: any, t: string) {
   return (await listPartners(db, t)).filter((p: any) => p.active).map((p: any) => ({ id: p.id, name: p.name, kind: p.kind }));
 }
 
+
+// ── Your team (RX-03 F2) ────────────────────────────────────────────────────────────────────────────────────────
+// Each person's own link (private/teamCodes: slug → staff id, and teamSlug on their record). Anyone new who books with it,
+// or whom the desk says they sent, is counted on their numbers: counted only, never paid.
+const teamDoc = (t: string) => `${T(t)}/private/teamCodes`;
+const rand4 = () => Math.random().toString(36).slice(2, 6);
+
+export async function staffOfSlug(db: any, t: string, slug: string): Promise<any | null> {
+  if (!isTeamSlug(slug)) return null;
+  const id = (((await db.doc(teamDoc(t)).get()).data() || {}) as any)[slug]; if (!id) return null;
+  const s = await db.doc(`${T(t)}/staff/${id}`).get(); return s.exists ? { id: s.id, ...(s.data() || {}) } : null;
+}
+
+/** Their own link to the welcome page, made the first time they ask and kept. Null for a renter or someone who's left. */
+export async function teamLinkFor(db: any, t: string, staffId: string, tenant?: any): Promise<{ slug: string; link: string } | null> {
+  const ref = db.doc(`${T(t)}/staff/${String(staffId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120) || 'none'}`);
+  const s: any = (await ref.get()).data(); if (!bringsClients(s)) return null;
+  let slug = isTeamSlug(s.teamSlug) ? String(s.teamSlug) : '';
+  if (!slug) slug = await db.runTransaction(async (tx: any) => {
+    const map: any = (await tx.get(db.doc(teamDoc(t)))).data() || {}; const slugs: any = (await tx.get(db.doc(`${T(t)}/private/referralCodes`))).data() || {};
+    let x = teamSlugFor(s.name, rand4()); for (let i = 0; i < 8 && (map[x] || slugs[x]); i++) x = teamSlugFor(s.name, rand4());
+    tx.set(db.doc(teamDoc(t)), { [x]: ref.id }, { merge: true }); tx.set(ref, { teamSlug: x }, { merge: true }); return x;
+  });
+  const td = tenant || ((await db.doc(T(t)).get()).data() as any) || {};
+  const { linkOrigin } = await import('@/lib/app-origin');
+  return { slug, link: `${linkOrigin(td, '')}/ref/${encodeURIComponent(t)}/${slug}` };
+}
+
+/** The staff app's "Bring in a new client": their link, who they've brought in this month and in all, and the offer. */
+export async function myTeamLink(db: any, t: string, staffId: string, now = Date.now()) {
+  const tenant = ((await db.doc(T(t)).get()).data() as any) || {};
+  const l = await teamLinkFor(db, t, staffId, tenant);
+  if (!l) return { ok: false as const, error: 'Links are for people on the team. Ask a manager if this looks wrong.' };
+  const mine = rows(await db.collection(sentCol(t)).where('staffId', '==', String(staffId)).get()).filter((r: any) => r.source === 'team');
+  const of = await standingOf(db, t, [...new Set<string>(mine.map(idOf))]);
+  const counted = mine.filter((r: any) => { const x = of.get(idOf(r)); return !!x && (x.visits > 0 || x.live); }).sort((a: any, b: any) => String(b.at || '').localeCompare(String(a.at || '')));
+  const month = iso(now).slice(0, 7); const S = referralSettingsOf(tenant);
+  return { ok: true as const, link: l.link, business: String(tenant.name || tenant.businessName || 'us'), offerCents: S.on ? S.friendCents : 0,
+    thisMonth: counted.filter((r: any) => String(r.at || '').startsWith(month)).length, total: counted.length,
+    recent: counted.slice(0, 5).map((r: any) => ({ name: String(r.clientName || 'Client'), at: r.at || null })) };
+}
+
+/** The Referrals page: where new clients came from in the period (friends, partners, the team), and each person on the
+ *  team with the new clients they brought in and what those clients spent. */
+export async function sourcesOverview(db: any, t: string, now = Date.now(), period: 'month' | '3m' | 'year' = 'month') {
+  const n = period === 'year' ? 12 : period === '3m' ? 3 : 1; const d = new Date(now);
+  const months: string[] = []; for (let i = n - 1; i >= 0; i--) months.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+  const inRange = (v: any) => months.includes(String(v || '').slice(0, 7));
+  const friends = rows(await db.collection(`${T(t)}/referrals`).get()).filter((r: any) => r.referrerId && ['booked', 'held', 'rewarded'].includes(r.status) && inRange(r.bookedAt || r.createdAt)).length;
+  const sent = rows(await db.collection(sentCol(t)).get()).filter((r: any) => inRange(r.at));
+  const of = await standingOf(db, t, [...new Set<string>(sent.map(idOf))]);
+  const counted = sent.filter((r: any) => { const x = of.get(idOf(r)); return !!x && (x.visits > 0 || x.live); });
+  const by = new Map<string, { staffId: string; name: string; clients: number; spentCents: number }>();
+  for (const r of counted.filter((x: any) => x.source === 'team' && x.staffId)) {
+    const m = by.get(String(r.staffId)) || { staffId: String(r.staffId), name: String(r.staffName || 'Someone on the team'), clients: 0, spentCents: 0 };
+    m.clients++; m.spentCents += of.get(idOf(r))?.spentCents || 0; by.set(m.staffId, m);
+  }
+  const team = [...by.values()].sort((a, b) => b.clients - a.clients || b.spentCents - a.spentCents);
+  return { ok: true as const, period, friends, partners: counted.filter((r: any) => r.source === 'partner').length, teamTotal: team.reduce((s, m) => s + m.clients, 0), team };
+}

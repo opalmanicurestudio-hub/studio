@@ -30,9 +30,10 @@ export type Provider = { id: string; first: string; photo: string | null; title:
 export type Welcome = { firstName: string; business: string; logo: string | null; offerCents: number; layout: string; sections: string[]; motion: boolean; who: 'theirs' | 'first';
   favorite: { id: string; name: string; minutes: number | null; price: number | null; image: string | null } | null; provider: Provider | null; providers: Provider[]; times: Slot[]; anyTimes: Slot[];
   steps: { icon: string; title: string; sub: string }[]; address: string | null; policy: string | null; loved: number; review: { text: string; first: string | null } | null; photos: string[];
-  /** A partner's link (RX-03 F1): firstName is the partner business, which gives nothing; the welcome is the business's own. */ partner?: boolean };
-/** Who the welcome is from, and the line under it: a friend's gift, or a partner who sent them (the offer is the business's). */
-export const giftFrom = (d: Welcome) => (d.partner ? `A welcome from ${d.business}` : `A gift from ${d.firstName}`);
+  /** A partner's link (RX-03 F1): firstName is the partner business, which gives nothing; the welcome is the business's own. */ partner?: boolean;
+  /** Someone on the team's link (F2): firstName is theirs; the welcome is the business's own too. */ team?: boolean };
+/** Who the welcome is from, and the line under it: a friend's gift, or a partner or teammate who sent them (the offer is the business's). */
+export const giftFrom = (d: Welcome) => (d.partner || d.team ? `A welcome from ${d.business}` : `A gift from ${d.firstName}`);
 export const loveLine = (d: Welcome) => (d.partner ? `${d.firstName} sent you our way.` : `${d.firstName} thinks you’ll love it here.`);
 
 /** Everything a layout needs: the data, who's picked, their times, and the link that books it with the gift. */
@@ -82,10 +83,10 @@ const BookBtn = ({ c, light, label }: { c: Ctx; light?: boolean; label?: string 
 export function GiftCard({ c, go = true }: { c: Ctx; go?: boolean }) {
   const { d, still, offer } = c;
   return <motion.div className="relative overflow-hidden rounded-[22px] p-5 text-white" style={{ background: 'linear-gradient(135deg,#3a3d44 0%,#16171a 100%)', boxShadow: '0 18px 40px -18px rgba(22,23,26,.7)', transformPerspective: 700 }}
-    initial={still ? false : { rotateY: 75, opacity: 0 }} animate={go ? { rotateY: 0, opacity: 1 } : {}} transition={{ duration: 0.55, ease }} aria-label={`${d.partner ? `A welcome from ${d.business}` : `Your gift from ${d.firstName}`}: ${money(offer)} off your first visit`}>
+    initial={still ? false : { rotateY: 75, opacity: 0 }} animate={go ? { rotateY: 0, opacity: 1 } : {}} transition={{ duration: 0.55, ease }} aria-label={`${d.partner || d.team ? `A welcome from ${d.business}` : `Your gift from ${d.firstName}`}: ${money(offer)} off your first visit`}>
     <div aria-hidden="true" className="absolute -right-8 -top-8 h-36 w-36 rounded-full" style={{ background: 'rgba(255,255,255,.08)' }} />
     {!still && go && <motion.div aria-hidden="true" className="absolute inset-0" style={{ background: 'linear-gradient(105deg, transparent 30%, rgba(255,255,255,.28) 45%, transparent 60%)' }} initial={{ x: '-100%' }} animate={{ x: '120%' }} transition={{ duration: 0.9, ease, delay: 0.5 }} />}
-    <p className="text-[11px] tracking-[0.2em] opacity-85">{(d.partner ? `A welcome from ${d.business}` : `Your gift from ${d.firstName}`).toUpperCase()}</p>
+    <p className="text-[11px] tracking-[0.2em] opacity-85">{(d.partner || d.team ? `A welcome from ${d.business}` : `Your gift from ${d.firstName}`).toUpperCase()}</p>
     <p className="mt-2 text-[44px] font-light leading-none tracking-[-0.03em]">{go ? <CountUp to={offer} still={still} /> : money(offer)} off</p>
     <p className="mt-1 pb-6 text-[13px] opacity-90">your first visit · already applied</p>
     <p className="absolute bottom-4 right-5 text-[11px] tracking-[0.3em] opacity-80">{String(d.business).toUpperCase().slice(0, 18)}</p>
@@ -209,7 +210,7 @@ export function Invitation({ c }: { c: Ctx }) {
           <motion.span className="block" initial={still ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.4 }}>{d.partner ? `${d.firstName} sent you` : `${d.firstName} thinks`}</motion.span>
           <motion.span className="block" initial={still ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease, delay: 0.65 }}>{d.partner ? 'our way.' : 'you’ll love it here.'}</motion.span></h1>
         <motion.button type="button" onClick={() => { setOpen(true); window.scrollTo({ top: 0 }); }} className={`mt-8 ${btnCls}`} style={c.hero ? { background: '#fff', color: INK } : { background: INK, color: '#fff' }}
-          initial={still ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease, delay: 1.1 }}>Open your gift</motion.button>
+          initial={still ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease, delay: 1.1 }}>{d.partner || d.team ? 'Open your welcome' : 'Open your gift'}</motion.button>
       </div></motion.section>}</AnimatePresence>
     <Split c={c}><div className="min-h-screen" style={{ background: SOFT }}><div className="mx-auto max-w-[520px] space-y-5 px-5 pb-32 pt-10">
       <GiftCard c={c} go={open} />
@@ -252,7 +253,7 @@ export function Postcard({ c }: { c: Ctx }) {
     <motion.div className="overflow-hidden rounded-[22px] bg-white" style={{ boxShadow: '0 24px 50px -26px rgba(22,23,26,.45)' }} initial={still ? false : { opacity: 0, y: 24, rotate: 0 }} animate={{ opacity: 1, y: 0, rotate: -1.2 }} transition={{ duration: 0.6, ease }}>
       {img && <div className="h-40 bg-cover bg-center" style={{ backgroundImage: `url(${img})` }} role="img" aria-label={d.business} />}
       <div className="space-y-3 p-4">
-        <div className="flex justify-between text-[11px] tracking-[0.14em]" style={{ color: MUTED }}><span>FROM {String(d.partner ? d.business : d.firstName).toUpperCase()}</span><span>TO YOU</span></div>
+        <div className="flex justify-between text-[11px] tracking-[0.14em]" style={{ color: MUTED }}><span>FROM {String(d.partner || d.team ? d.business : d.firstName).toUpperCase()}</span><span>TO YOU</span></div>
         <p className="text-[44px] font-light leading-none tracking-[-0.03em]"><CountUp to={c.offer} still={still} /> off</p><p className="text-[12.5px]" style={{ color: MUTED }}>your first visit · already applied</p>
         {c.has('favorite') && d.favorite && <div className="space-y-3 border-t border-dashed pt-3" style={{ borderColor: LINE }}>
           <div className="flex items-baseline justify-between gap-3"><span className="text-[15px] font-bold">{d.firstName}’s favorite: {d.favorite.name}</span><span className="shrink-0 text-[12.5px]" style={{ color: MUTED }}>{d.favorite.minutes ? `${d.favorite.minutes} min · ` : ''}{money(c.priceAfter ?? d.favorite.price)}</span></div>

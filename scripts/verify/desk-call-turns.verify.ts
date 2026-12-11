@@ -68,12 +68,12 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /Their number is on their record\./.test(src('src/components/ops/CallbackQueue.tsx')) && /Saved on its own during a call, in case it dropped\./.test(src('src/components/ops/CallbackQueue.tsx')));
   // ── How they heard, and the friend
   const R = await import('../../src/lib/referrals');
-  check('the choices are the client form’s own, a partner (RX-03 F1), plus something else; anything else is refused', R.HEARD_FROM.map(([k]) => k).join() === 'client-referral,partner,social-media,online-search,walk-in,other'
+  check('the choices are the client form’s own, a partner or a teammate (RX-03 F1, F2), plus something else; anything else is refused', R.HEARD_FROM.map(([k]) => k).join() === 'client-referral,partner,team,social-media,online-search,walk-in,other'
     && R.heardFromOk('walk-in') === 'walk-in' && R.heardFromOk('tiktok') === null && R.heardFromOk(undefined) === null);
   check('the desk sends it only for a new client, the friend by their record or by first name and mobile, and only on a series’ first visit',
     /\.\.\.\(isNew && !client && heard \? \{ heardFrom: heard \} : \{\}\),/.test(sb) && /\.\.\.\(isNew && !client && heard === 'client-referral' && friend \? \{ referrerClientId: friend\.id \} : \{\}\),/.test(sb)
     && /heard === 'client-referral' && !friend && fFirst\.trim\(\) && digits\(fPhone\)\.length >= 10 \? \{ referredBy: \{ firstName: fFirst\.trim\(\)\.slice\(0, 40\), phone: fPhone\.trim\(\) \} \}/.test(sb)
-    && /delete b\.heardFrom; delete b\.referrerClientId; delete b\.referrerPartnerId; delete b\.referredBy;/.test(sb) && /heard, friend, partner, fFirst, fPhone, fromAssistant \}\);/.test(sb));
+    && /delete b\.heardFrom; delete b\.referrerClientId; delete b\.referrerPartnerId; delete b\.referrerStaffId; delete b\.referredBy;/.test(sb) && /heard, friend, partner, mate, fFirst, fPhone, fromAssistant \}\);/.test(sb));
   check('the desk asks with 44px choices, finds the friend on the list (never the client themselves), and takes a name only when referrals are on',
     /<p id="heard-label" className="text-\[13\.5px\] font-semibold">How did they hear about you\?<\/p>/.test(sb) && /role="radio" aria-checked=\{heard === k\}/.test(sb) && /if \(c\?\.id && c\.id !== client\?\.id\) m\.set\(c\.id, c\)/.test(sb)
     && /\{referralSettingsOf\(tenant\)\.on && <button type="button" className="min-h-\[44px\] text-\[13px\] underline" onClick=\{\(\) => setFByName\(true\)\}>Not on your list\? Take their first name and mobile<\/button>\}/.test(sb)
@@ -81,13 +81,13 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const br = src('src/app/api/appointments/book/route.ts');
   check('the server keeps it on the visit and, when their profile doesn’t say yet, on their profile; a friend picked at the desk only from the team’s own booking',
     /\.\.\.\(staffSet && heardFromOk\(body\?\.heardFrom\) \? \{ heardFrom: heardFromOk\(body\.heardFrom\) \} : \{\}\),/.test(br)
-    && /if \(!c\.intel\?\.referralSource && body\.heardFrom !== 'other' && body\.heardFrom !== 'partner'\) patch\.intel = \{ referralSource: heardFromOk\(body\.heardFrom\) \};/.test(br)
+    && /if \(!c\.intel\?\.referralSource && body\.heardFrom !== 'other' && body\.heardFrom !== 'partner' && body\.heardFrom !== 'team'\) patch\.intel = \{ referralSource: heardFromOk\(body\.heardFrom\) \};/.test(br)
     && /body\.referrerClientId !== r\.clientId && !c\.referringClientId\) patch\.referringClientId/.test(br)
     && /deskPicked: staffSet && typeof body\.referrerClientId === 'string' && body\.referrerClientId \? body\.referrerClientId\.slice\(0, 120\) : null/.test(br)
     && /if \(!referrer && o\.deskPicked && o\.deskPicked !== friend\.id\)/.test(src('src/lib/referrals-server.ts')));
   const bm = src('src/app/api/appointments/book-many/route.ts');
   check('a group or several services booked at the desk still records the friend once everything is booked (each part was booked quietly); the friend isn’t told on a tap alone',
-    /if \(made\[0\]\?\.clientId && \(\(typeof lead\.referrerClientId === 'string' && lead\.referrerClientId\) \|\| \(typeof lead\.referrerPartnerId === 'string' && lead\.referrerPartnerId\) \|\| \(lead\.referredBy && typeof lead\.referredBy === 'object'\)\)\)/.test(bm)
+    /if \(made\[0\]\?\.clientId && \(\(typeof lead\.referrerClientId === 'string' && lead\.referrerClientId\) \|\| \(typeof lead\.referrerPartnerId === 'string' && lead\.referrerPartnerId\) \|\| \(typeof lead\.referrerStaffId === 'string' && lead\.referrerStaffId\) \|\| \(lead\.referredBy && typeof lead\.referredBy === 'object'\)\)\)/.test(bm)
     && /await matchOnBooking\(db, tenantId, \{ clientId: String\(made\[0\]\.clientId\), appointmentId: made\[0\]\.appointmentId/.test(bm) && bm.indexOf('matchOnBooking') > bm.indexOf('Undo the parts already made')
     && /if \(via !== 'brought' && via !== \('desk' as any\)\) await textTo\(/.test(src('src/lib/referrals-server.ts')));
   const ui = [fat, sb].join('\n');

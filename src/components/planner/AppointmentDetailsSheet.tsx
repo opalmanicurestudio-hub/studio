@@ -3489,11 +3489,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     </div>
   );
 
-  // Who sent this new client: one of the business's partners (RX-03 F1).
+  // Who sent this new client: one of the business's partners (RX-03 F1) or someone on the team (F2).
   const sentBy = (appointment as any)?.sentBy;
-  const SentLine = sentBy?.kind === 'partner' && sentBy.name ? (
+  const SentLine = (sentBy?.kind === 'partner' || sentBy?.kind === 'team') && sentBy.name ? (
     <div className="mx-4 mt-2 rounded-2xl px-4 py-3 text-[13px]" style={{ background: 'var(--surface-soft)', color: 'var(--ink)' }}>
-      <span className="font-semibold">Sent by {String(sentBy.name)}</span>, one of your partners. New client.
+      <span className="font-semibold">Sent by {String(sentBy.name)}</span>{sentBy.kind === 'team' ? ', on your team' : ', one of your partners'}. New client.
     </div>) : null;
   const OfferLine = ((appointment as any)?.pendingDiscountCode || (appointment as any)?.renterOfferLine) ? (
     <div className="mx-4 mt-2 rounded-2xl px-4 py-3 text-[13px] font-semibold" style={{ background: 'var(--ok-soft)', color: 'var(--ok-ink)' }}>

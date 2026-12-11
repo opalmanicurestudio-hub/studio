@@ -2,8 +2,10 @@
 // in her community (a gym, a barber, a bridal shop) each get their own link and code. A new client who books with
 // either, or whom the desk says a partner sent, is kept as sent by that partner: who they sent, what those clients
 // spent (paid visits only) and who came back. Nothing is given to the partner by the app: the thank-you is hers. The
-// client gets the same welcome offer a friend's referral gives. Pure: the server half is lib/partners-server.
+// client gets the same welcome offer a friend's referral gives. Round F2 adds the team: each person's own link, counted
+// on their numbers the same way. Pure: the server half is lib/partners-server.
 import { normalizeCode } from '@/lib/circle';
+import { onTeam } from '@/lib/team-member';
 
 export const PARTNER_KINDS: [string, string][] = [['gym', 'Gym'], ['hair', 'Hair or barber'], ['bridal', 'Bridal'], ['spa', 'Spa'], ['other', 'Something else']];
 export const kindLabel = (k: any) => PARTNER_KINDS.find(([v]) => v === k)?.[1] || 'Something else';
@@ -38,3 +40,11 @@ export function partnerLine(s: { clients: number; spentCents: number; cameBack: 
   const money = `$${Math.round(s.spentCents / 100).toLocaleString('en-US')}`;
   return `${s.clients} new ${s.clients === 1 ? 'client' : 'clients'}, ${money} spent${s.cameBack ? `, ${s.cameBack} came back` : ''}`;
 }
+
+// ── Your team (RX-03 F2) ────────────────────────────────────────────────────────────────────────────────────────
+/** A team member's own link: t-, their first name and four letters ("t-linh-x3k9"); never a client's or a partner's. */
+export const teamSlugFor = (name: unknown, rand: string) =>
+  `t-${(String(name || '').trim().split(/\s+/)[0] || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '').slice(0, 16) || 'team'}-${String(rand || '').toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(4, '0').slice(0, 4)}`;
+export const isTeamSlug = (slug: unknown) => typeof slug === 'string' && /^t-[a-z]{1,16}-[a-z0-9]{4}$/.test(slug);
+/** Someone who can bring in clients: on the team (lib/team-member) and not a renter (a renter's clients are their own). */
+export const bringsClients = (s: any) => onTeam(s) && s.isRenter !== true && s.employmentModel !== 'renter' && s.role !== 'renter';

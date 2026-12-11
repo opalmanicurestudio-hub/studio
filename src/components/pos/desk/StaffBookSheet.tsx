@@ -32,6 +32,7 @@ import { moduleEnabled } from '@/lib/modules';
 import { checkOf, stageCheck, questionsFor, quoteFor, keptFor, withKept, type Answers } from '@/lib/prep-questions';
 import { canSeeCareNoteContents } from '@/lib/privacy';
 import { HEARD_FROM, referralSettingsOf } from '@/lib/referrals';
+import { bringsClients } from '@/lib/partners';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { DeskQuestions } from '@/components/pos/desk/DeskQuestions';
@@ -108,6 +109,9 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // "A partner" (RX-03 F1): the business's partners, fetched the first time it's picked.
   const [partner, setPartner] = React.useState<{ id: string; name: string } | null>(null); const [partners, setPartners] = React.useState<{ id: string; name: string }[] | null>(null);
   const [partnersErr, setPartnersErr] = React.useState(false);
+  // "Someone on the team" (F2): picked from the team the desk already has; renters' clients are their own.
+  const [mate, setMate] = React.useState<{ id: string; name: string } | null>(null);
+  const mates = React.useMemo(() => (staff || []).filter((m: any) => bringsClients(m)).map((m: any) => ({ id: String(m.id), name: String(m.name || 'Someone') })).sort((a: any, b: any) => a.name.localeCompare(b.name)), [staff]);
   React.useEffect(() => { if (heard !== 'partner' || partners !== null || partnersErr || !tenantId) return; let live = true;
     void staffJson('/api/partners', { tenantId, action: 'list' }).then((r: any) => { if (!live) return; if (r?.ok && Array.isArray(r.partners)) setPartners(r.partners); else setPartnersErr(true); });
     return () => { live = false; }; }, [heard, partners, partnersErr, tenantId]);
@@ -153,7 +157,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
   const reset = React.useCallback(() => {
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
-    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setFromAssistant([]); setHeard(''); setFriend(null); setPartner(null); setFq(''); setFFirst(''); setFPhone(''); setFByName(false); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
+    setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setFromAssistant([]); setHeard(''); setFriend(null); setPartner(null); setMate(null); setFq(''); setFFirst(''); setFPhone(''); setFByName(false); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
     setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace(''); setAgainOf(null);
     setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
     draftRef.current = null; autoP.current = null; setAutoAt(null); setAutoMade(false); setAutoOff(false);
@@ -186,7 +190,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       setNotes(s.notes || ''); setPrivateNotes(s.privateNotes || ''); setPromo(s.promo || ''); setPlace(s.place || '');
       if (s.answers && typeof s.answers === 'object') setAnswers(s.answers); if (s.askedSvcId) setAskedSvcId(String(s.askedSvcId)); if (Array.isArray(s.keptChanged)) setKeptChanged(s.keptChanged.map(String).slice(0, 40));
       if (Array.isArray(s.fromAssistant)) setFromAssistant(s.fromAssistant.map(String).slice(0, 20));
-      if (typeof s.heard === 'string') setHeard(s.heard); if (s.friend?.id) setFriend({ id: String(s.friend.id), name: String(s.friend.name || '') }); if (s.partner?.id) setPartner({ id: String(s.partner.id), name: String(s.partner.name || '') }); if (typeof s.fFirst === 'string') setFFirst(s.fFirst); if (typeof s.fPhone === 'string') setFPhone(s.fPhone); if (s.fFirst || s.fPhone) setFByName(true); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
+      if (typeof s.heard === 'string') setHeard(s.heard); if (s.friend?.id) setFriend({ id: String(s.friend.id), name: String(s.friend.name || '') }); if (s.partner?.id) setPartner({ id: String(s.partner.id), name: String(s.partner.name || '') }); if (s.mate?.id) setMate({ id: String(s.mate.id), name: String(s.mate.name || '') }); if (typeof s.fFirst === 'string') setFFirst(s.fFirst); if (typeof s.fPhone === 'string') setFPhone(s.fPhone); if (s.fFirst || s.fPhone) setFByName(true); if (s.bookBy === 'in_person' || s.bookBy === 'phone') setBookBy(s.bookBy);
     } else {
       // The old quick-book form's snapshot — carry over what maps.
       if (resume.clientId) pickClientById(resume.clientId); else { setIsNew(true); setNName(resume.callerName && resume.callerName !== 'Unknown caller' ? resume.callerName : (s.newClientName || '')); setNPhone(resume.callerPhone || s.newClientPhone || ''); setNEmail(resume.callerEmail || s.newClientEmail || ''); }
@@ -356,6 +360,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     ...(isNew && !client && heard ? { heardFrom: heard } : {}),
     ...(isNew && !client && heard === 'client-referral' && friend ? { referrerClientId: friend.id } : {}),
     ...(isNew && !client && heard === 'partner' && partner ? { referrerPartnerId: partner.id } : {}),
+    ...(isNew && !client && heard === 'team' && mate ? { referrerStaffId: mate.id } : {}),
     ...(isNew && !client && heard === 'client-referral' && !friend && fFirst.trim() && digits(fPhone).length >= 10 ? { referredBy: { firstName: fFirst.trim().slice(0, 40), phone: fPhone.trim() } } : {}),
     // (Always with a pay link: the server keeps it only when something's to pay, which it decides for this client.)
     ...(deposit === 'link' ? { holdUntil: new Date(Date.now() + 24 * 3600000).toISOString() } : {}),
@@ -373,7 +378,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       const n = Math.max(2, Math.min(26, Number(count) || 2)), w = Math.max(1, Math.min(12, Number(every) || 1));
       // Their answers describe how things are now, so they go on the first visit only (later visits keep their own length).
       const items = Array.from({ length: n }, (_, i) => { const st = new Date(new Date(`${date}T${time}:00`).getTime() + i * w * 7 * 864e5); const b: any = oneBody({ startTime: st.toISOString() }); delete b.tenantId;
-        if (i > 0) { delete b.answers; delete b.answersFor; delete b.answersHow; delete b.heardFrom; delete b.referrerClientId; delete b.referrerPartnerId; delete b.referredBy; if (lenAdj) b.durationMinutes = Math.min(600, length); else delete b.durationMinutes; } return b; });
+        if (i > 0) { delete b.answers; delete b.answersFor; delete b.answersHow; delete b.heardFrom; delete b.referrerClientId; delete b.referrerPartnerId; delete b.referrerStaffId; delete b.referredBy; if (lenAdj) b.durationMinutes = Math.min(600, length); else delete b.durationMinutes; } return b; });
       out = await staffJson('/api/appointments/book-many', { tenantId, kind: 'series', items, ...(allNow ? { seriesDeposit: 'all_now' } : {}) });
       if (!out?.ok && out?.needsCard) { setBusy(false); setError(out.error); return; }
     } else if (mode === 'group') {
@@ -452,7 +457,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   //  asked again, or shown as on file to the people who can see care notes.)
   const keepIds = (askCheck?.questions || []).filter((x) => x.keep).map((x) => x.id);
   const snapNow = () => ({ clientId: client?.id || null, isNew, nName, nPhone, nEmail, serviceId, addOnIds, lenAdj, price, staffId, date, time, mode, every, count, guests, steps, groupName, notes, privateNotes, promo, place,
-    answers: Object.fromEntries(Object.entries(answers).filter(([k]) => !keepIds.includes(k))), askedSvcId, keptChanged, bookBy, heard, friend, partner, fFirst, fPhone, fromAssistant });
+    answers: Object.fromEntries(Object.entries(answers).filter(([k]) => !keepIds.includes(k))), askedSvcId, keptChanged, bookBy, heard, friend, partner, mate, fFirst, fPhone, fromAssistant });
   // Saved on its own (one save at a time, each after the last, so there's only ever one call-back for the call).
   const autoSave = () => {
     const before = autoP.current;
@@ -557,7 +562,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                     <div className="space-y-2 pt-1">
                       <p id="heard-label" className="text-[13.5px] font-semibold">How did they hear about you?</p>
                       <div role="radiogroup" aria-labelledby="heard-label" className="flex flex-wrap gap-1.5">
-                        {HEARD_FROM.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={heard === k} onClick={() => { setHeard(heard === k ? '' : k); setFriend(null); setPartner(null); setFq(''); }}
+                        {HEARD_FROM.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={heard === k} onClick={() => { setHeard(heard === k ? '' : k); setFriend(null); setPartner(null); setMate(null); setFq(''); }}
                           className="min-h-[44px] rounded-full px-4 text-[14px] font-medium" style={heard === k ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
                       </div>
                       {heard === 'partner' && (partner ? <div className="flex items-center gap-2 rounded-2xl px-3 py-2" style={{ background: 'var(--soft)' }}>
@@ -569,6 +574,11 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                         : partners.length ? <div role="radiogroup" aria-label="Which partner sent them?" className="flex flex-wrap gap-1.5">
                           {partners.map((p) => <button key={p.id} type="button" role="radio" aria-checked={false} onClick={() => setPartner({ id: p.id, name: p.name })} className="min-h-[44px] rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)', color: 'var(--ink)' }}>{p.name}</button>)}</div>
                         : <p className="text-[13px]" style={{ color: 'var(--muted)' }}>No partners yet. A manager adds them in Referrals, under Partners.</p>)}
+                      {heard === 'team' && (mate ? <div className="flex items-center gap-2 rounded-2xl px-3 py-2" style={{ background: 'var(--soft)' }}>
+                          <span className="min-w-0 flex-1 text-[14px]"><b>{mate.name.split(' ')[0]}</b> sent them. Counted on {mate.name.split(' ')[0]}’s numbers.</span>
+                          <button type="button" onClick={() => setMate(null)} className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold">Change</button></div>
+                        : <div role="radiogroup" aria-label="Who on the team sent them?" className="flex flex-wrap gap-1.5">
+                          {mates.map((m) => <button key={m.id} type="button" role="radio" aria-checked={false} onClick={() => setMate(m)} className="min-h-[44px] rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)', color: 'var(--ink)' }}>{m.name}</button>)}</div>)}
                       {heard === 'client-referral' && (friend ? <div className="flex items-center gap-2 rounded-2xl px-3 py-2" style={{ background: 'var(--soft)' }}>
                           <span className="min-w-0 flex-1 text-[14px]"><b>{friend.name}</b> sent them.{referralSettingsOf(tenant).on ? ' Their thank-you follows your referral rules.' : ' Kept on the new client’s profile.'}</span>
                           <button type="button" onClick={() => setFriend(null)} className="min-h-[44px] rounded-full px-3 text-[13px] font-semibold">Change</button></div>

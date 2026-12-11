@@ -1200,7 +1200,7 @@ export async function POST(req: NextRequest) {
     if (staffSet && r.clientId && heardFromOk(body?.heardFrom)) {
       try { const cRef = db.doc(`tenants/${tenantId}/clients/${r.clientId}`); const c: any = ((await cRef.get()).data() as any) || {};
         const patch: any = {};
-        if (!c.intel?.referralSource && body.heardFrom !== 'other' && body.heardFrom !== 'partner') patch.intel = { referralSource: heardFromOk(body.heardFrom) };   // (the client form's own choices; a partner is kept in Referrals › Partners)
+        if (!c.intel?.referralSource && body.heardFrom !== 'other' && body.heardFrom !== 'partner' && body.heardFrom !== 'team') patch.intel = { referralSource: heardFromOk(body.heardFrom) };   // (the client form's own choices; a partner or a teammate is kept in Referrals)
         if (body.heardFrom === 'client-referral' && typeof body.referrerClientId === 'string' && body.referrerClientId && body.referrerClientId !== r.clientId && !c.referringClientId) patch.referringClientId = body.referrerClientId.slice(0, 120);
         if (Object.keys(patch).length) await cRef.set(patch, { merge: true });
       } catch (e) { console.error('[book] heard from', e); }
@@ -1521,17 +1521,19 @@ export async function POST(req: NextRequest) {
               named: body.referredBy && typeof body.referredBy === 'object' ? { firstName: String(body.referredBy.firstName || ''), phone: String(body.referredBy.phone || '') } : null,
               serviceIds: [String(serviceId || '')], code: typeof body.referralTypedCode === 'string' ? body.referralTypedCode.slice(0, 20) : null, cp: typeof body.referralCampaign === 'string' ? body.referralCampaign.slice(0, 90) : null,
               deskPicked: staffSet && typeof body.referrerClientId === 'string' && body.referrerClientId ? body.referrerClientId.slice(0, 120) : null,
-              deskPartner: staffSet && typeof body.referrerPartnerId === 'string' && body.referrerPartnerId ? body.referrerPartnerId.slice(0, 80) : null });
+              deskPartner: staffSet && typeof body.referrerPartnerId === 'string' && body.referrerPartnerId ? body.referrerPartnerId.slice(0, 80) : null,
+              deskTeam: staffSet && typeof body.referrerStaffId === 'string' && body.referrerStaffId ? body.referrerStaffId.slice(0, 120) : null });
           } catch (e) { console.error('[book] referral', e); }   // a bonus; the booking stands
         }
-        // A request (the business approves it first) still counts for the partner who sent them (RX-03 F1); a friend's
+        // A request (the business approves it first) still counts for the partner or teammate who sent them (RX-03 F1, F2); a friend's
         // referral isn't made for a request, as before.
         if (r.clientId && !renterSvc && isRequest) {
           try {
             const { sentOnBooking } = await import('@/lib/partners-server'); const { referralSettingsOf } = await import('@/lib/referrals');
             await sentOnBooking(db, tenantId, tenant, referralSettingsOf(tenant), { clientId: String(r.clientId), appointmentId: String(r.aptId), slug: typeof body.referralCode === 'string' ? body.referralCode : null,
               code: typeof body.referralTypedCode === 'string' ? body.referralTypedCode.slice(0, 20) : null, serviceIds: [String(serviceId || '')],
-              deskPartner: staffSet && typeof body.referrerPartnerId === 'string' && body.referrerPartnerId ? body.referrerPartnerId.slice(0, 80) : null });
+              deskPartner: staffSet && typeof body.referrerPartnerId === 'string' && body.referrerPartnerId ? body.referrerPartnerId.slice(0, 80) : null,
+              deskTeam: staffSet && typeof body.referrerStaffId === 'string' && body.referrerStaffId ? body.referrerStaffId.slice(0, 120) : null });
           } catch (e) { console.error('[book] partner', e); }   // a bonus; the booking stands
         }
 

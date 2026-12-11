@@ -11,6 +11,7 @@ import { payPost } from '@/components/pay/pay-client';
 import { CircleBoard } from '@/components/referrals/CircleBoard';
 import { CampaignsBoard } from '@/components/referrals/CampaignsBoard';
 import { PartnersBoard } from '@/components/referrals/PartnersBoard';
+import { SourcesCard } from '@/components/referrals/SourcesCard';
 
 const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', SOFT = 'hsl(var(--secondary))', GREEN = '#1f7a4d', MINT = '#7fd1a5', AMBER = '#b45309', RED = '#b42318';
 const ease = [0.22, 1, 0.36, 1] as const;
@@ -123,6 +124,7 @@ function Overview({ tenantId }: { tenantId: string }) {
         <Link href="/referrals/settings" className={btn(true)} style={{ background: INK, display: 'inline-flex', alignItems: 'center' }}>Set up referrals</Link></div>}
       {note && <p className="text-[13.5px] font-semibold" style={{ color: note.ok ? GREEN : RED }}>{note.t}</p>}
       <Story d={d} still={still} />
+      <SourcesCard tenantId={tenantId} period={period} />
 
       <div className="grid items-start gap-5 lg:grid-cols-[1fr_340px]">
         <section className="min-w-0 space-y-3" aria-label="Referrals to look at">
