@@ -60,7 +60,7 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { useOpenTill } from '@/hooks/use-till';
 import { noteTurnGiven, turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 import { byRank, rulesOf } from '@/lib/turns';
-import { atWorkToday, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, awayOf, lineOrder, nextOrder } from '@/lib/walkin-line';
 import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
 import { moduleEnabled } from '@/lib/modules';
 
@@ -1046,6 +1046,8 @@ export function usePosEngine() {
     // behind her, indefinitely, and the button just did nothing when pressed.
     for (const guest of waitingQueue) {
       const g = guest as any;
+      // Stepped out (from their link): they keep their place, but nobody is given them until they're back.
+      if (awayOf(g, now.getTime())) continue;
       const duration = (guest.serviceIds || []).reduce((acc: number, sid: string) => {
         const svc = services.find((ser: Service) => ser.id === sid);
         return acc + (svc?.duration || 0) + (svc?.padBefore || 0) + (svc?.padAfter || 0);
@@ -1096,7 +1098,7 @@ export function usePosEngine() {
       const groupId = (guest as any).groupId;
       if (groupId) {
         const groupMembers = waitingQueue.filter(
-          w => (w as any).groupId === groupId && w.id !== guest.id && w.status === 'waiting',
+          w => (w as any).groupId === groupId && w.id !== guest.id && w.status === 'waiting' && !awayOf(w, now.getTime()),
         );
         if (groupMembers.length > 0) {
           const takenIds = new Set<string>([selected.id]);

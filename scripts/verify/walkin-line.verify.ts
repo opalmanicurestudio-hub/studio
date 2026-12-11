@@ -60,7 +60,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
 
   console.log('Every screen reads it');
   const walkR = src('src/app/api/walkins/route.ts');
-  check('the server: the line, who’s in it and who’s next come from lib/walkin-line; by turns, only people working now, as the desk offers', /import \{ atWorkToday, isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder \} from '@\/lib\/walkin-line';/.test(walkR)
+  check('the server: the line, who’s in it and who’s next come from lib/walkin-line; by turns, only people working now, as the desk offers', ['atWorkToday', 'isOpenWalkIn', 'isWorkingWalkIn', 'lineOrder', 'nextOrder'].every((n) => new RegExp(`import \\{[^}]*\\b${n}\\b[^}]*\\} from '@/lib/walkin-line';`).test(walkR))
     && /const isOpenRow = isOpenWalkIn;/.test(walkR) && /const isWorking = isWorkingWalkIn;/.test(walkR)
     && /const queue = lineOrder\(rows\.filter\(\(r: any\) => isOpenRow\(r\.status\)\)\);/.test(walkR)
     && /const ranks = turns \? ranksOf\(turns\.standing, turns\.working\) : null;\n  const on = turns \? new Set\(turns\.working\) : null;\n  return providers\.filter\(\(p: any\) => !busyIds\.has\(String\(p\.id\)\) && \(!on \|\| on\.has\(String\(p\.id\)\)\)\)\.sort\(nextOrder\(\{ ranks, rows \}\)\);/.test(walkR)
@@ -88,7 +88,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the assign dialog', /\.sort\(nextOrder\(\)\);/.test(src('src/components/pos/AssignStaffDialog.tsx')) && !/lastWalkInCompletedAt\n?\s*\?/.test(src('src/components/pos/AssignStaffDialog.tsx')));
   const portal = src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');
   check('the staff app: the same line (held included), the same who’s next from the same people, and it writes ‘servicing’',
-    /import \{ WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, atWorkToday, isWorkingWalkIn, lineOrder, nextOrder \} from '@\/lib\/walkin-line';/.test(portal)
+    ['WALKIN_OPEN', 'WALKIN_WORKING', 'WALKIN_STARTED', 'atWorkToday', 'isWorkingWalkIn', 'lineOrder', 'nextOrder'].every((n) => new RegExp(`import \\{[^}]*\\b${n}\\b[^}]*\\} from '@/lib/walkin-line';`).test(portal))
     && /const WALKIN_ACTIVE: string\[\] = \[\.\.\.WALKIN_OPEN, \.\.\.WALKIN_WORKING\];/.test(portal) && /where\('status','in',WALKIN_ACTIVE\)/.test(portal)
     && /const queue = useMemo\(\(\) => lineOrder<any>\(/.test(portal) && /\.sort\(nextOrder\(\{ ranks: standing, rows: givenRows \|\| allWalkIns \|\| \[\] \}\)\);/.test(portal)
     && /where\('checkInTime','>=',walkInsSince\)/.test(portal)

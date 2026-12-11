@@ -109,3 +109,76 @@ export function atWorkToday(staff: any[] = [], shifts: any[] = [], o: { day: str
     return !usesClock || !anyOnClock;
   }).map((s) => String(s.id)));
 }
+
+/** Minutes until a guest is seen, from the guests ahead of them: each one's booked time (else `fallbackMins`), plus
+ *  half a service for everyone with a client now, shared across who can take them. Rounded to a friendly 5, never zero
+ *  when there's a line. The wall, the kiosk and the guest's own link all quote this one number. */
+export function estimateWait(ahead: any[], workingCount: number, providerCount: number, fallbackMins: number): number {
+  if (providerCount <= 0) return 0;
+  const load = ahead.reduce((sum: number, w: any) => sum + (Number(w?.estimatedDuration) || fallbackMins || 30), 0);
+  const inFlight = workingCount * (fallbackMins || 30) * 0.5;
+  const mins = (load + inFlight) / providerCount;
+  if (mins <= 0) return 0;
+  return Math.max(5, Math.round(mins / 5) * 5);
+}
+
+/** Who's free right now, of the providers who could take a walk-in: not switched off under either spelling (isActive,
+ *  active), not on a break, not marked busy, and not with a client (`rows`: the walk-in rows, stale ones already
+ *  dropped). The wall's "free now" and the guest's own wait both divide by this. */
+export function freeNowOf(providers: any[] = [], rows: any[] = []): any[] {
+  const busy = new Set(rows.filter((r) => isWorkingWalkIn(r?.status)).map((r) => String(r?.staffId || '')).filter(Boolean));
+  return providers.filter((p) => p?.isActive !== false && p?.active !== false && p?.onBreak !== true && String(p?.status || '') !== 'busy' && !busy.has(String(p?.id || '')));
+}
+
+/** A service that has run implausibly long is treated as over: twice its booked time, and at least 90 minutes. */
+export const STALE_FLOOR_MS = 90 * 60 * 1000;
+export const STALE_MULTIPLE = 2;
+export function isStaleWalkIn(row: any, nowMs: number): boolean {
+  if (!isWorkingWalkIn(row?.status)) return false;
+  const started = Math.max(msOf(row?.serviceStartTime), msOf(row?.notifiedAt), msOf(row?.checkInTime));
+  if (!started) return false;
+  const booked = (Number(row?.estimatedDuration) || 30) * 60 * 1000;
+  return nowMs - started > Math.max(STALE_FLOOR_MS, booked * STALE_MULTIPLE);
+}
+
+// ── The guest's own answers, from their link (W2d) ────────────────────────────────────────────────────────────────
+//
+// Called: "I'm on my way" or "I need 5 more minutes" (once a call). Each answer belongs to the call it answered, so
+// calling them again starts fresh. Either one holds off "called, no answer" until its time is up.
+// Waiting: "I'm stepping out" holds their place for 20 minutes, "I need 10 more minutes" once, "I'm back" ends it.
+// While they're out, nobody is handed them: the next guest who's here goes first and they keep their place.
+// (Hold times come to Settings, Walk-ins with the hold rules; these are the defaults until then.)
+export const NEED_MINUTE_MIN = 5;
+export const ON_MY_WAY_MIN = 10;
+export const STEP_OUT_MIN = 20;
+export const MORE_TIME_MIN = 10;
+
+/** Which call this is: when they were called, as a string, or '' when they haven't been. */
+export const callKeyOf = (r: any): string => { const t = msOf(r?.notifiedAt) || msOf(r?.notifiedTimestamp); return t ? String(t) : ''; };
+
+export type CallReply = { kind: 'on_my_way' | 'need_minute'; at: number; until: number };
+/** Their answer to this call, with when its time is up. Null when they haven't answered this call. */
+export function callReplyOf(r: any): CallReply | null {
+  const key = callKeyOf(r); const kind = String(r?.callReply || ''); const at = msOf(r?.callReplyAt);
+  if (!key || !at || String(r?.callReplyFor || '') !== key || (kind !== 'on_my_way' && kind !== 'need_minute')) return null;
+  return { kind, at, until: at + (kind === 'need_minute' ? NEED_MINUTE_MIN : ON_MY_WAY_MIN) * 60000 };
+}
+
+/** Has a called guest gone unanswered long enough to become "called, no answer"? `skipMins` is the business's wait
+ *  after a call (10 minutes unless set); an answer holds it off until the answer's own time is up. */
+export function callOverdue(r: any, skipMins: number, nowMs: number): boolean {
+  if (String(r?.status || '') !== 'notified') return false;
+  const called = msOf(r?.notifiedAt) || msOf(r?.notifiedTimestamp); if (!called) return false;
+  if (nowMs - called <= (Number(skipMins) || 10) * 60000) return false;
+  const reply = callReplyOf(r);
+  return !reply || nowMs > reply.until;
+}
+
+export type Away = { since: number; until: number; extended: boolean; over: boolean };
+/** A guest who stepped out, still in line: since when, until when, whether they took the extra time, and whether the
+ *  hold has run out. Null when they're here (the desk saying "They're here" counts, as does "I'm back"). */
+export function awayOf(r: any, nowMs: number = Date.now()): Away | null {
+  const since = msOf(r?.steppedOutAt), until = msOf(r?.awayUntil);
+  if (!since || !until || !isOpenWalkIn(r?.status) || String(r?.status || '') === 'arrived') return null;
+  return { since, until, extended: r?.awayExtended === true, over: nowMs > until };
+}

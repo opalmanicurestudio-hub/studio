@@ -101,7 +101,7 @@ import { searchFields } from '@/lib/client-search';
 import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
 import { ranksOf, type TurnStanding } from '@/lib/turns';
-import { atWorkToday, isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, callOverdue, estimateWait, freeNowOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, nextOrder, STEP_OUT_MIN } from '@/lib/walkin-line';
 import { publicStation, stationFor } from '@/lib/where-to-go';
 import { roomsOf, todayStations, turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
@@ -125,12 +125,8 @@ const DISPATCH_PER_POLL = 5;
 /** PATCH_TEST_VALIDITY_MONTHS in QuickBookForm. Same reason. */
 const PATCH_TEST_VALIDITY_MONTHS = 6;
 
-/** A row that has been "in service" for longer than this is treated as
- *  finished. 2x the booked duration with a 90-minute floor: long enough that a
- *  genuinely long service is never cut off, short enough that a chair isn't
- *  lost for the whole day because nobody tapped anything. */
-const STALE_MULTIPLE = 2;
-const STALE_FLOOR_MS = 90 * 60 * 1000;
+// A row "in service" for longer than 2x its booked time (at least 90 minutes) is treated as finished: long enough that a
+// genuinely long service is never cut off, short enough that a chair isn't lost all day (lib/walkin-line isStaleWalkIn).
 
 const str = (v: any, cap = 200): string => (typeof v === 'string' ? v.slice(0, cap) : '');
 const digits = (v: any): string => str(v, 40).replace(/\D/g, '');
@@ -267,17 +263,27 @@ function queuedMessage(o: {
     bits.push(`${softWaitText(o.estWaitMin)}.`);
   }
   bits.push('We will message you as soon as it’s your turn. Thank you for your patience.');
+  // Stepping out is on their link (lib/walkin-guest-server): their place is held while they're out.
+  if (o.link && !o.providerName && !o.needsFrontDesk) bits.push(`If you’d like to step out, open your link and we’ll hold your place for ${STEP_OUT_MIN} minutes.`);
   if (o.link) bits.push(o.link);
   return { subject: `You are on the waitlist at ${studio}`, text: bits.join(' ') };
 }
 
 function readyMessage(o: {
   studioName: string; guestName: string; providerName: string; link: string; see?: string;
+  station?: { name: string; findIt?: string } | null;
 }): GuestMessage {
   const who = firstName(o.guestName) || 'there';
   const studio = o.studioName || 'the studio';
   const by = firstName(o.providerName);
-  const bits = [
+  // With a station (lib/where-to-go, the same one the wall and their link show), where to go and how to find it.
+  const place = str(o.station?.name, 60).trim();
+  const find = str(o.station?.findIt, 120).trim();
+  const bits = place ? [
+    `Hi ${who}, it’s your turn at ${studio}.`,
+    by ? `${by} is ready for you at ${place}.` : `We’re ready for you at ${place}.`,
+    ...(find ? [`${find.charAt(0).toUpperCase()}${find.slice(1)}${/[.!?]$/.test(find) ? '' : '.'}`] : []),
+  ] : [
     `Hi ${who}, it’s your turn at ${studio}.`,
     by ? `${by} is ready for you.` : 'We’re ready for you.',
     !o.see || o.see === 'the front desk' ? 'Please come to the front desk at your earliest convenience.' : 'Please come in at your earliest convenience.',
@@ -385,6 +391,7 @@ async function dispatchCallForwards(
   const studioName = str(tenant?.name || tenant?.businessName, 80);
   const see = await seeWho(db, tenantId, tenant);
   let sent = 0;
+  const { rowStation } = await import('@/lib/walkin-guest-server');
 
   for (const row of pending) {
     const id = str(row?.id, 200);
@@ -416,6 +423,7 @@ async function dispatchCallForwards(
         providerName: str(row?.staffName, 80),
         link: base && token ? `${base}/check-in/${token}` : '',
         see,
+        station: await rowStation(db, tenantId, tenant, row).catch(() => null),
       }),
       phone: str(row?.phone, 40),
       email: str(row?.email, 160),
@@ -468,11 +476,7 @@ const toMs = (v: any): number => {
  * healStale) — reads just stop counting it.
  */
 function isStale(row: any, nowMs: number): boolean {
-  if (!isWorking(row?.status)) return false;
-  const started = Math.max(toMs(row?.serviceStartTime), toMs(row?.notifiedAt), toMs(row?.checkInTime));
-  if (!started) return false;
-  const booked = (Number(row?.estimatedDuration) || 30) * 60 * 1000;
-  return nowMs - started > Math.max(STALE_FLOOR_MS, booked * STALE_MULTIPLE);
+  return isStaleWalkIn(row, nowMs);   // (lib/walkin-line: the same rule on the guest's link)
 }
 
 /**
@@ -558,17 +562,7 @@ function eligibleProviders(staff: any[], atWork: Set<string>, service: any): any
   });
 }
 
-/** Minutes, rounded to a friendly 5, never promising zero when there IS a line. */
-function estimateWait(ahead: any[], workingCount: number, providerCount: number, fallbackMins: number): number {
-  if (providerCount <= 0) return 0;
-  const load = ahead.reduce((sum: number, w: any) => sum + (Number(w.estimatedDuration) || fallbackMins || 30), 0);
-  // Everyone mid-service is a chair that frees up before the line moves twice,
-  // so count them as roughly half a service each rather than a whole one.
-  const inFlight = workingCount * (fallbackMins || 30) * 0.5;
-  const mins = (load + inFlight) / providerCount;
-  if (mins <= 0) return 0;
-  return Math.max(5, Math.round(mins / 5) * 5);
-}
+// (estimateWait: lib/walkin-line, so the guest's own link quotes the same number.)
 
 /**
  * How long before THIS provider specifically could start.
@@ -766,9 +760,8 @@ export async function GET(req: NextRequest) {
       // ── Auto-demote: notified → held on timeout ───────────────────────────
       try {
         const skipMins = Number(tenant?.queueSkipTimeMinutes) || 10;
-        const lateNotified = rows.filter((r: any) =>
-          String(r?.status||'')==='notified' && r?.notifiedAt &&
-          nowMs - new Date(r.notifiedAt).getTime() > skipMins * 60000);
+        // (A guest who answered from their link, "on my way" or "I need 5 more minutes", is given that time first.)
+        const lateNotified = rows.filter((r: any) => !!r?.notifiedAt && callOverdue(r, skipMins, nowMs));
         if (lateNotified.length) {
           const hBatch = db.batch();
           for (const r of lateNotified.slice(0,20))
@@ -857,11 +850,8 @@ export async function GET(req: NextRequest) {
       // provider who is FALSE under either one does not belong in a count of who
       // is free, so testing both is correct no matter which is which. It can only
       // ever remove someone the old count wrongly included.
-      const isDeactivated = (p: any) => p?.isActive === false || p?.active === false;
-      const isUnavailable = (p: any) => p?.onBreak === true
-        || busyStaff.has(String(p?.id || ''))
-        || String(p?.status || '') === 'busy';
-      const freeNow = (providers || []).filter((p: any) => !isDeactivated(p) && !isUnavailable(p));
+      // (lib/walkin-line freeNowOf: the same test the guest's own link divides by.)
+      const freeNow = freeNowOf(providers || [], working);
 
       // ── A party occupies one row, not four ────────────────────────────────
       //
@@ -2998,6 +2988,7 @@ async function handleNotify(db: any, tenantId: string, tenant: any, body: any, b
       providerName: str(row.staffName, 80) || str(body?.staffName, 80),
       link: base && token ? `${base}/check-in/${token}` : '',
       see: await seeWho(db, tenantId, tenant),
+      station: await import('@/lib/walkin-guest-server').then((W) => W.rowStation(db, tenantId, tenant, row)).catch(() => null),
     }),
     phone,
     email,

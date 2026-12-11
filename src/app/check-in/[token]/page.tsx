@@ -14,6 +14,7 @@ import { usePublicStaff } from '@/lib/use-public-staff';
 
 import { TooEarlyView, CompletedView, CheckedInView, AllSetView, VisitLoading, VisitNotFound } from '@/components/visit/VisitStages';
 import { VisitLounge } from '@/components/visit/VisitLounge';
+import { WalkInLine, LeftLineView, useWalkInLine, isWalkInVisit } from '@/components/visit/WalkInLine';
 import { VisitPay } from '@/components/visit/VisitPay';
 import { CancelledView, NotificationPreferencesView, StaleAppointmentView, CompletionGateView, CancelGateView, RescheduleGateView } from '@/components/visit/VisitGates';
 import { freeUntilWords } from '@/lib/policy-copy';
@@ -117,6 +118,11 @@ export default function CheckInPage() {
 
     const tenantId = appointmentData?.tenantId;
     const clientId = appointmentData?.clientId;
+    // A walk-in still in line (W2d): their place, who they're with and where, and their answers (components/visit/WalkInLine).
+    const walkInVisit = isWalkInVisit(appointmentData);
+    const lineLive = walkInVisit && !['completed', 'cancelled', 'canceled'].includes(String((appointmentData as any)?.status || ''));
+    const line = useWalkInLine(token, lineLive);
+    const [lineFinish, setLineFinish] = useState(false);
     // A contact not confirmed or used in a year: the server sent only the business and the date until this phone confirms.
     const verifyFirst = !!(liveView as any)?.verifyFirst;
     const followAsked = React.useRef(false);
@@ -466,6 +472,12 @@ export default function CheckInPage() {
         );
     }
 
+    if (appointmentData?.status === 'cancelled' && walkInVisit) {
+        return withFooter(<LeftLineView brand={brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null)}
+            first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null}
+            see={line.view?.see || inPerson((appointmentData as any)?.shape)} byGuest={(appointmentData as any)?.cancellationReason === 'left_line'} />);
+    }
+
     if (appointmentData?.status === 'cancelled') {
         return withFooter(
             <CancelledView brand={brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null)} 
@@ -476,6 +488,17 @@ export default function CheckInPage() {
                 firestore={firestore}
             />
         );
+    }
+
+    // A walk-in in line sees the line first; anything left to finish for the visit opens from there.
+    if (lineLive && !lineFinish) {
+        if (!line.tried) return <VisitLoading />;
+        if (line.view && (line.view.inLine || line.view.state === 'left')) {
+            const lb = brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null);
+            return withFooter(line.view.state === 'left'
+                ? <LeftLineView brand={lb} first={line.view.first || null} see={line.view.see} byGuest={line.view.byGuest} />
+                : <WalkInLine brand={lb} view={line.view} act={line.act} finish={isCompletionPending && completionJustDone === null ? () => setLineFinish(true) : null} />);
+        }
     }
 
     // v2 -- NEW: completion gate. Sits before the arrival flow. If the
@@ -493,7 +516,7 @@ export default function CheckInPage() {
                 token={token}
                 completion={{ ...completion, appointmentStartTime: appointmentData.startTime }}
                 forms={requiredForms}
-                onDone={(startsToday) => setCompletionJustDone(startsToday)}
+                onDone={(startsToday) => { setCompletionJustDone(startsToday); setLineFinish(false); }}
                 visit={visitForms}
                 allForms={allConsentForms || []}
                 onChanged={() => setFormsNonce((n) => n + 1)}

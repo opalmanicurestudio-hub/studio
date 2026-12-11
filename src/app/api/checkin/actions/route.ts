@@ -17,6 +17,8 @@
 //   health_same { token, formId }                       "nothing's changed" on a form on file that asks it
 //   photos    { token, photos: [{ url, note }] }         new inspiration photos, when the team asked for different ones
 //   photos_reply { token, answer: 'ok' | 'reply', text? }  "Looks good", or a reply, to the team's marks on their photos
+//   line      { token, op?, device }                    a walk-in's place in line, and their answers (op: on_my_way,
+//                                                       need_minute, step_out, more_time, back, anyone, leave)
 //   complete  { token, tenantId, signedForms, fileSubmissions, policyAcceptance,
 //               guardianByForm, profileDocuments, marketingConsent,
 //               emergencyContact, acknowledgments, skipCardStep }
@@ -56,6 +58,24 @@ export async function POST(req: NextRequest) {
   const action = String(b.action || ''), token = String(b.token || '');
   if (!TOKEN.test(token)) return bad('This link isn’t valid.');
   const db = getAdminDb(); const nowIso = new Date().toISOString();
+
+  // A walk-in's own link (lib/walkin-guest-server): their place in the line, who they're with and where, and their
+  // answers. The token must be the walk-in row's own, and the same "Not you?" and "Is this you?" rules hold.
+  if (action === 'line') {
+    const W = await import('@/lib/walkin-guest-server');
+    const g = await W.walkInOfToken(db, token); if (!g) return bad('This link isn’t valid.', 404);
+    { const { visitLinkOpen } = await import('@/lib/client-verify'); const open = await visitLinkOpen(db, g.tenantId, g.visit || { clientId: g.row.clientId || null }, str(b.device, 120));
+      if (open === 'revoked') return bad(await turnedOff(db, g.tenantId), 410);
+      if (open === 'verify') return bad('Please confirm it’s you first, with the code we send.', 403); }
+    const op = String(b.op || 'view');
+    if (op !== 'view') {
+      if (!(W.GUEST_OPS as readonly string[]).includes(op)) return bad('That isn’t something this link can do.');
+      const r = await W.guestLineAct(db, g, op as any);
+      if (!r.ok) return bad(r.error, r.status);
+      g.row = { ...((await g.ref.get()).data() || {}), id: g.walkInId };
+    }
+    return NextResponse.json(await W.guestLineView(db, g), { headers: { 'Cache-Control': 'no-store' } });
+  }
 
   if (action === 'review') {
     const x = await fromCheckIn(db, token); if (!x) return bad('This link isn’t valid.', 404);

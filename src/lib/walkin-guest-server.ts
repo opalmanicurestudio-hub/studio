@@ -1,0 +1,195 @@
+// src/lib/walkin-guest-server.ts — THE WALK-IN'S OWN LINK (W2d), on the server.
+//
+// A walk-in's link is /check-in/{checkInToken}. Its check-in copy points at the walk-in row (walkInId), and the row
+// carries the same token, so the token alone proves which guest this is. From it the guest sees what the desk and the
+// wall see: their place in the one line, about how long, who they're with and their station once they're given to
+// someone, and "It's your turn" when they're called. And they can answer:
+//   called      → I'm on my way · I need 5 more minutes (once a call)
+//   waiting     → I'm stepping out (their place held 20 minutes) · I need 10 more minutes (once) · I'm back
+//               → See whoever's free first (when they asked for someone)
+//   in line     → Leave the line
+// Every answer is checked against the row as it is now, in one transaction, so two taps or a desk change in between
+// can't leave it half done. Nothing private goes back: first names, a photo, the station's label, the service's name.
+
+import { FieldValue } from 'firebase-admin/firestore';
+import { logAuditAdmin } from '@/lib/audit';
+import { inPersonFromDb } from '@/lib/business-shape';
+import { roomsOf, todayStations } from '@/lib/turns-server';
+import { publicStation, stationFor } from '@/lib/where-to-go';
+import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
+import { ymdIn } from '@/lib/life';
+import {
+  atWorkToday, awayOf, callKeyOf, callReplyOf, estimateWait, freeNowOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder,
+  MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, STEP_OUT_MIN,
+} from '@/lib/walkin-line';
+
+const ID = /^[A-Za-z0-9_-]{1,200}$/;
+const MIRROR = 'apt-walkin-';
+const firstOf = (v: unknown) => String(v ?? '').trim().split(/\s+/)[0]?.slice(0, 40) || '';
+const photoOf = (s: any): string | null => { const u = String(s?.avatarUrl || s?.photoUrl || ''); return /^https:\/\//.test(u) ? u.slice(0, 600) : null; };
+
+export type GuestWalkIn = { tenantId: string; walkInId: string; ref: any; row: any; visitRef: any; visit: any | null; tenant: any };
+
+/** The walk-in behind a link, or null. The check-in copy names the walk-in; the row must carry this very token. */
+export async function walkInOfToken(db: any, token: string): Promise<GuestWalkIn | null> {
+  const copy: any = (await db.doc(`appointmentCheckIns/${token}`).get()).data();
+  const tenantId = String(copy?.tenantId || ''); if (!tenantId || tenantId.length > 200 || tenantId.includes('/')) return null;
+  const named = String(copy?.id || copy?.appointmentId || '');
+  const walkInId = String(copy?.walkInId || '') || (named.startsWith(MIRROR) ? named.slice(MIRROR.length) : copy?.isWalkIn === true ? named : '');
+  if (!walkInId || !ID.test(walkInId)) return null;
+  const ref = db.doc(`tenants/${tenantId}/walkIns/${walkInId}`);
+  const row: any = (await ref.get()).data();
+  if (!row || String(row.checkInToken || '') !== token) return null;
+  const visitRef = db.doc(`tenants/${tenantId}/appointments/${MIRROR}${walkInId}`);
+  const visit: any = (await visitRef.get()).data() || null;
+  if (visit?.checkInToken && visit.checkInToken !== token) return null;
+  const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+  return { tenantId, walkInId, ref, row: { ...row, id: walkInId }, visitRef, visit, tenant };
+}
+
+/** Where a walk-in goes once they're given to someone (lib/where-to-go): this visit's station, else their provider's
+ *  for today, else their usual. Null with no provider yet or no stations. `staff` saves a read when it's in hand. */
+export async function rowStation(db: any, tenantId: string, tenant: any, row: any, nowMs = Date.now(), staff?: any[]) {
+  const sid = String(row?.staffId || row?.assignedStaffId || ''); if (!sid || !ID.test(sid)) return null;
+  const rooms = await roomsOf(db, tenantId, tenant); if (!rooms.size) return null;
+  const todayAt = await todayStations(db, tenantId, ymdIn(new Date(nowMs), zoneOf(tenant)));
+  const person: any = staff ? staff.find((s: any) => String(s?.id) === sid) : (await db.doc(`tenants/${tenantId}/staff/${sid}`).get().catch(() => null))?.data?.();
+  return publicStation(stationFor({ visit: row, todayId: todayAt[sid], usualId: String(person?.usualStationId || '') }, rooms));
+}
+
+export type GuestState = 'waiting' | 'called' | 'held' | 'with' | 'done' | 'left';
+export function guestStateOf(row: any): GuestState {
+  const st = String(row?.status || 'waiting');
+  if (isWorkingWalkIn(st)) return 'with';
+  if (st === 'held') return 'held';
+  if (st === 'notified' || st === 'arrived') return 'called';
+  if (isOpenWalkIn(st)) return 'waiting';
+  return ['cancelled', 'canceled', 'left', 'no_show'].includes(st) ? 'left' : 'done';
+}
+
+/** Is this guest waiting for one person by name (and not handed to anyone yet)? */
+const holdingFor = (r: any): string => {
+  const asked = String(r?.requestedStaffId || r?.preferredStaffId || (r?.waitingForRequested === true ? r?.staffId : '') || '');
+  return asked && (r?.waitingForRequested === true || r?.waitForPreferred === true) ? asked : '';
+};
+
+const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
+  return { ok: true as const, state, inLine: state === 'waiting' || state === 'called' || state === 'held', byGuest: state === 'left' && String(me?.leftBy || '') === 'guest', see,
+    first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
+const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
+  canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN });
+
+/** What their link shows, read fresh: the one line in the server's order, who's at work, and their station. */
+export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now()) {
+  const { tenantId, tenant } = g; const tz = zoneOf(tenant); const day = ymdIn(new Date(nowMs), tz);
+  // Not in line any more (with someone, done or left): their own row says so, with nothing else to read.
+  if (!['waiting', 'called', 'held'].includes(guestStateOf(g.row))) return outOfLine(g.row, await inPersonFromDb(db, tenantId, tenant));
+  const [staffSnap, shiftSnap, rowSnap] = await Promise.all([
+    db.collection(`tenants/${tenantId}/staff`).get(),
+    db.collection(`tenants/${tenantId}/shifts`).where('date', '>=', day).where('date', '<', `${day}~`).get().catch(() => ({ docs: [] })),
+    (async () => { try { return await db.collection(`tenants/${tenantId}/walkIns`).where('checkInTime', '>=', new Date(nowMs - 48 * 3600e3).toISOString()).get(); }
+      catch { return db.collection(`tenants/${tenantId}/walkIns`).get(); } })(),
+  ]);
+  const staff = staffSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) }));
+  const shifts = shiftSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) }));
+  const rows = rowSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) })).filter((r: any) => !isStaleWalkIn(r, nowMs));
+  const me: any = rows.find((r: any) => String(r.id) === g.walkInId) || g.row;
+  const see = await inPersonFromDb(db, tenantId, tenant);
+  const state = guestStateOf(me);
+  if (!['waiting', 'called', 'held'].includes(state)) return outOfLine(me, see);
+  const base = baseOf(me, see);
+
+  // The line, the same way the board and the desk read it (lib/walkin-line), and who could take the guests in it.
+  const queue = lineOrder(rows.filter((r: any) => isOpenWalkIn(r.status)));
+  const working = rows.filter((r: any) => isWorkingWalkIn(r.status));
+  const atWork = atWorkToday(staff, shifts, { day, tz, now: nowMs, autoOutHours: Number(tenant.autoClockOutHours) || 12 });
+  const providers = staff.filter((s: any) => s.isActive !== false && s.acceptingWalkIns !== false && atWork.has(String(s.id)));
+  const freeNow = freeNowOf(providers, working);   // (the wall's own "free now", so both quote the same wait)
+  const i = queue.findIndex((r: any) => String(r.id) === g.walkInId);
+  const waitMin = state === 'waiting' && i >= 0 && providers.length ? estimateWait(queue.slice(0, i), working.length, freeNow.length || providers.length, 30) : null;
+  const party = me.groupId ? Math.max(1, queue.filter((r: any) => String(r.groupId || '') === String(me.groupId)).length) : 1;
+
+  const person = (id: string) => { const s: any = staff.find((m: any) => String(m.id) === id); return s ? { first: firstOf(s.name) || 'Your provider', photo: photoOf(s) } : null; };
+  const askedId = holdingFor(me);
+  const withId = !askedId || state !== 'waiting' ? String(me.staffId || me.assignedStaffId || '') : '';
+  const station = withId ? await rowStation(db, tenantId, tenant, me, nowMs, staff) : null;
+  const reply = state === 'called' || state === 'held' ? callReplyOf(me) : null;
+  const away = awayOf(me, nowMs);
+  return {
+    ...base, place: i >= 0 ? i + 1 : null, ahead: Math.max(0, i), waitMin, party,
+    with: withId ? person(withId) : null, asked: askedId && state === 'waiting' ? person(askedId) : null, station,
+    here: String(me.status) === 'arrived',
+    reply: reply ? { kind: reply.kind, until: new Date(reply.until).toISOString() } : null,
+    canNeedMinute: state === 'called' && String(me.status) !== 'arrived' && reply?.kind !== 'need_minute',
+    away: away ? { until: new Date(away.until).toISOString(), extended: away.extended, over: away.over } : null,
+    canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && !!askedId,
+    holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
+  };
+}
+
+export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'leave'] as const;
+export type GuestOp = typeof GUEST_OPS[number];
+type Act = { ok: true } | { ok: false; error: string; status: number };
+const no = (error: string, status = 409): Act => ({ ok: false, error, status });
+
+/** One answer from their link, checked against the row as it is now. */
+export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now()): Promise<Act> {
+  const iso = new Date(nowMs).toISOString();
+  const r = await db.runTransaction(async (tx: any): Promise<Act> => {
+    const cur: any = (await tx.get(g.ref)).data();
+    if (!cur || String(cur.checkInToken || '') !== String(g.row.checkInToken || '')) return no('This link isn’t valid.', 404);
+    const state = guestStateOf(cur); const away = awayOf(cur, nowMs); const reply = callReplyOf(cur);
+    const stamp = { updatedAt: iso };
+    if (op === 'on_my_way' || op === 'need_minute') {
+      if (state !== 'called' && state !== 'held') return no('It isn’t your turn yet. We’ll let you know.');
+      if (String(cur.status) === 'arrived') return no('The team already knows you’re here.');
+      if (op === 'need_minute' && (state !== 'called' || reply?.kind === 'need_minute')) return no(`You’ve already asked for ${NEED_MINUTE_MIN} more minutes. Please come up when you can.`);
+      tx.set(g.ref, { callReply: op, callReplyAt: iso, callReplyFor: callKeyOf(cur), ...stamp }, { merge: true });
+      return { ok: true };
+    }
+    if (op === 'step_out') {
+      if (state !== 'waiting') return no(state === 'called' || state === 'held' ? 'It’s your turn now, so please come up.' : 'You’re not in line right now.');
+      if (away) return { ok: true };
+      tx.set(g.ref, { steppedOutAt: iso, awayUntil: new Date(nowMs + STEP_OUT_MIN * 60000).toISOString(), backAt: null, ...stamp }, { merge: true });
+      return { ok: true };
+    }
+    if (op === 'more_time') {
+      if (!away) return no('You’re not stepped out right now.');
+      if (away.extended) return no(`You’ve already had ${MORE_TIME_MIN} more minutes. Please head back when you can.`);
+      tx.set(g.ref, { awayUntil: new Date(Math.max(away.until, nowMs) + MORE_TIME_MIN * 60000).toISOString(), awayExtended: true, ...stamp }, { merge: true });
+      return { ok: true };
+    }
+    if (op === 'back') {
+      if (!away) return { ok: true };
+      tx.set(g.ref, { steppedOutAt: null, awayUntil: null, backAt: iso, ...stamp }, { merge: true });
+      return { ok: true };
+    }
+    if (op === 'anyone') {
+      const asked = holdingFor(cur);
+      if (state !== 'waiting') return no('You’re already with someone, so this can’t change now.');
+      if (!asked) return { ok: true };
+      const visit: any = g.visit ? (await tx.get(g.visitRef)).data() : null;
+      tx.set(g.ref, { waitingForRequested: false, waitForPreferred: false, isRequested: false, requestedStaffId: null, requestedStaffName: null, preferredStaffId: null,
+        ...(String(cur.staffId || '') === asked ? { staffId: null, staffName: null } : {}), anyoneAt: iso, ...stamp }, { merge: true });
+      if (visit && !visit.staffId) tx.set(g.visitRef, { requestedStaffId: null, askedForStaffId: null, updatedAt: iso }, { merge: true });
+      return { ok: true };
+    }
+    // leave
+    if (state !== 'waiting' && state !== 'called' && state !== 'held') return state === 'left' ? { ok: true } : no('You’re not in line right now.');
+    const visit: any = g.visit ? (await tx.get(g.visitRef)).data() : null;
+    tx.set(g.ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'guest', ...stamp }, { merge: true });
+    const closed = { status: 'cancelled', cancelledAt: iso, cancellationReason: 'left_line', updatedAt: iso };
+    if (visit) tx.set(g.visitRef, { ...closed, timeline: FieldValue.arrayUnion({ at: iso, kind: 'note', text: 'Left the line from their link', by: firstOf(cur.customerName || cur.clientName) || 'Guest', via: 'walk-in' }) }, { merge: true });
+    const token = String(cur.checkInToken || '');
+    if (token) { tx.set(db.doc(`appointmentCheckIns/${token}`), closed, { merge: true }); tx.set(db.doc(`tenants/${g.tenantId}/appointmentCheckIns/${token}`), closed, { merge: true }); }
+    return { ok: true };
+  });
+  if (r.ok && op === 'leave') {
+    const name = String(g.row.customerName || g.row.clientName || 'A walk-in');
+    const waited = Math.max(0, Math.round((nowMs - msOf(g.row.checkInTime)) / 60000));
+    await logAuditAdmin(db, g.tenantId, { action: 'walkin.left', targetType: 'walkIn', targetId: g.walkInId,
+      summary: `${name} left the line from their link after ${waited} ${waited === 1 ? 'minute' : 'minutes'}`,
+      actor: { type: 'user', name, role: 'client', via: 'check-in link' } } as any).catch(() => {});
+  }
+  return r;
+}

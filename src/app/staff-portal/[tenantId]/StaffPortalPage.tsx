@@ -167,7 +167,7 @@ import { HereForYou } from '@/components/visit/HereForYou';
 import { isFoodBusiness } from '@/lib/food-setup';
 import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
 import { rulesOf, SKIP_REASONS } from '@/lib/turns';
-import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, atWorkToday, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, NEED_MINUTE_MIN, atWorkToday, awayOf, callReplyOf, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
 import { turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
@@ -2436,6 +2436,9 @@ function WalkInLeaderboard({
                   const isArrived  = w.status === 'arrived';
                   const isNotified = w.status === 'notified';
                   const isHeld     = w.status === 'held';
+                  // From their link (lib/walkin-line): stepped out (nobody starts with them until they're back), or their answer to being called.
+                  const away       = awayOf(w, Date.now());
+                  const answer     = isNotified || isHeld ? callReplyOf(w) : null;
                   const assignedT  = w.staffId ? (allStaff || []).find((s: any) => s.id === w.staffId) : null;
                   const svcName    = w.serviceId
                     ? (services || []).find((s: any) => s.id === w.serviceId)?.name
@@ -2479,6 +2482,16 @@ function WalkInLeaderboard({
                                 Called, no answer
                               </span>
                             )}
+                            {away && (
+                              <span className="text-[11px] font-semibold rounded px-1.5 py-0.5 shrink-0" style={{ background: 'var(--surface-soft)', color: 'var(--warn-ink)' }}>
+                                {away.over ? `Stepped out, due back ${format(new Date(away.until), 'h:mm')}` : `Stepped out until ${format(new Date(away.until), 'h:mm')}`}
+                              </span>
+                            )}
+                            {answer && (
+                              <span className="text-[11px] font-semibold rounded px-1.5 py-0.5 shrink-0" style={{ background: 'var(--surface-soft)', color: answer.kind === 'on_my_way' ? 'var(--ok-ink)' : 'var(--warn-ink)' }}>
+                                {answer.kind === 'on_my_way' ? 'On their way' : `Needs ${NEED_MINUTE_MIN} minutes, until ${format(new Date(answer.until), 'h:mm')}`}
+                              </span>
+                            )}
                             {isNotified && !isArrived && (
                               <span className="text-[11px] font-semibold bg-blue-500 text-white rounded px-1.5 py-0.5 shrink-0">
                                 Notified
@@ -2509,7 +2522,7 @@ function WalkInLeaderboard({
                                 {processing === w.id ? <Loader className="w-3 h-3 animate-spin" /> : <><Play className="w-2.5 h-2.5" />Start</>}
                               </button>
                             ) : (
-                              <button onClick={() => startService(w)} disabled={!!processing}
+                              <button onClick={() => startService(w)} disabled={!!processing || !!away} title={away ? 'They stepped out. They keep their place until they’re back.' : undefined}
                                 className="h-9 px-3 rounded-xl bg-teal-500 text-white font-semibold text-[11px] flex items-center gap-1 active:scale-95 disabled:opacity-50 shadow-sm shadow-teal-500/20">
                                 {processing === w.id ? <Loader className="w-3 h-3 animate-spin" /> : <><Play className="w-2.5 h-2.5" />Accept</>}
                               </button>
