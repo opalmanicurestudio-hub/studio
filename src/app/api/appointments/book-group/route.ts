@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { internalOrigin } from '@/lib/message-policy';
 import { groupPolicy } from '@/lib/group-policy';
+import { organizerDeposit } from '@/lib/group-deposit';
 export const dynamic = 'force-dynamic';
 const s = (v: any, n = 200) => String(v ?? '').trim().slice(0, n);
 
@@ -60,22 +61,34 @@ export async function POST(req: NextRequest) {
     let r: any = null;
     try { const res = await fetch(`${origin}/api/appointments/book`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(groupSig(p) ? { 'x-cf-group-sig': groupSig(p) } : {}) },   // NO staff or internal credentials: a public booking
         body: JSON.stringify({ tenantId, source: 'booking-page', channel: s(b.channel, 24) || undefined, serviceId: s(p.serviceId, 120), addOnIds: Array.isArray(p.addOnIds) ? p.addOnIds.slice(0, 8) : [], staffId: s(p.staffId, 120) || 'any', askedFor: p.askedFor === true, startTime: s(p.startTime, 40),
-          client, ...own, notes: i === 0 ? s(b.notes, 1000) : (g ? `Guest of ${organizer.name}` : `Part of ${organizer.name}’s visit`), signedForms: i === 0 && Array.isArray(b.signedForms) ? b.signedForms : [], groupRequest: true, quiet: i > 0 }) });
+          client, ...own, notes: i === 0 ? s(b.notes, 1000) : (g ? `Guest of ${organizer.name}` : `Part of ${organizer.name}’s visit`), signedForms: i === 0 && Array.isArray(b.signedForms) ? b.signedForms : [], groupRequest: true, quiet: i > 0,
+          // How many people (RX-02 R2): a group at the business's size or more always pays, whoever they are.
+          ...(isGroup ? { groupSize: guests + 1 } : {}) }) });
       r = { status: res.status, data: await res.json().catch(() => ({})) }; } catch { r = { status: 0, data: { error: 'Couldn’t reach the booking system.' } }; }
     if (!r.data?.ok) { await undo(); const who = g ? g.name : i === 0 ? 'you' : `the ${i === 1 ? 'second' : 'next'} service`; const why = s(r.data?.error || 'that time isn’t free', 200).replace(/[.!]+$/, '');
       return NextResponse.json({ ok: false, failedIndex: i, error: `Couldn’t book ${who}: ${why}. Nothing was booked.` }, { status: r.status === 409 ? 409 : 400 }); }
     made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken, clientId: r.data.clientId, guest: !!g, hasContact: !!(g ? g.email || g.phone : true), depositCents: Number(r.data.depositCents) || 0, photosLeftOut: Number(r.data.photosLeftOut) || 0 });
   }
   // Link the parts; settle who pays the deposits; mark name-only guests as the organiser's guests.
-  const lead = made[0]; const batch = db.batch(); let movedCents = 0;
-  made.forEach((m, i) => { const link: any = isGroup ? { groupId: linkId, groupRole: i === 0 ? 'organizer' : 'guest', groupName: s(b.groupName, 80) || null, groupSize: made.length } : { visitId: linkId, visitStep: i };
-    const organiserPays = i > 0 && m.depositCents > 0 && (pol.deposits === 'organizer' || !m.hasContact || !m.guest);
-    if (organiserPays) { movedCents += m.depositCents; Object.assign(link, { depositAmountCents: 0, depositCoveredBy: linkId, depositPaidBy: 'organizer' }); }
+  const lead = made[0]; const batch = db.batch();
+  // Who pays: the organizer pays for everyone (or, by the business's choice, each guest who gave contact details pays
+  // their own). The organizer's booking keeps each share, so each comes off that person's bill (lib/group-deposit).
+  const g = organizerDeposit(made.map((m, i) => ({ appointmentId: m.appointmentId, depositCents: m.depositCents, organizerPays: i > 0 && (pol.deposits === 'organizer' || !m.hasContact || !m.guest) })), linkId);
+  const movedCents = g.lead ? g.total - lead.depositCents : 0;
+  made.forEach((m, i) => { const link: any = isGroup ? { groupId: linkId, groupRole: i === 0 ? 'organizer' : 'guest', groupName: s(b.groupName, 80) || null, groupSize: guests + 1 } : { visitId: linkId, visitStep: i };
+    if (g.covered[m.appointmentId]) Object.assign(link, g.covered[m.appointmentId]);
     batch.set(db.doc(`${T}/appointments/${m.appointmentId}`), { ...link, onlineGroupRequest: true }, { merge: true });
     if (m.guest && !m.hasContact && m.clientId && lead.clientId) batch.set(db.doc(`${T}/clients/${m.clientId}`), { guestOf: lead.clientId, guestOnly: true }, { merge: true });
     // Every guest is linked to the organiser ("Organises for" / "Guest of"), with an organiser's limited permissions.
     if (m.guest && m.clientId && lead.clientId && m.clientId !== lead.clientId) batch.set(db.collection(`${T}/clientRelationships`).doc(`org_${linkId}_${i}`), { fromId: lead.clientId, toId: m.clientId, kind: 'organizer', permissions: ['book', 'readiness', 'reminders'], note: s(b.groupName, 80) || 'Booked together online', createdAt: new Date().toISOString(), createdBy: 'online booking', endedAt: null, startsAt: null, endsAt: null }, { merge: true }); });
-  if (movedCents > 0) batch.set(db.doc(`${T}/appointments/${lead.appointmentId}`), { depositAmountCents: lead.depositCents + movedCents, groupDepositCents: lead.depositCents + movedCents }, { merge: true });
+  if (g.lead) {
+    // (An organizer with nothing of their own to pay now owes the group's deposit, asked for once the request is accepted.)
+    const cur: any = ((await db.doc(`${T}/appointments/${lead.appointmentId}`).get()).data() as any) || {};
+    const st = String(cur.depositStatus || 'none') === 'none' ? { depositStatus: 'pending' } : {};
+    batch.set(db.doc(`${T}/appointments/${lead.appointmentId}`), { ...g.lead, ...st }, { merge: true });
+    if (lead.checkInToken) for (const p of [`${T}/appointmentCheckIns/${lead.checkInToken}`, `appointmentCheckIns/${lead.checkInToken}`]) batch.set(db.doc(p), { depositAmountCents: g.total, ...st }, { merge: true });
+    for (const m of made.slice(1)) if (g.covered[m.appointmentId] && m.checkInToken) for (const p of [`${T}/appointmentCheckIns/${m.checkInToken}`, `appointmentCheckIns/${m.checkInToken}`]) batch.set(db.doc(p), { depositAmountCents: 0 }, { merge: true });
+  }
   await batch.commit();
   // Referrals: the organiser may have come from a friend's link (or named who recommended them), and each new guest
   // they bring along counts as their referral (Bring a friend). Credit still waits for each guest's first paid visit.

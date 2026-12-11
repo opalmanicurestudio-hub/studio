@@ -1,5 +1,6 @@
 'use client';
 
+import { depositCredit } from '@/lib/group-deposit';
 import { can as canDo } from '@/lib/permissions';
 import { posTaxOf } from '@/lib/pos-tax';
 import { doc, updateDoc } from 'firebase/firestore';
@@ -384,6 +385,7 @@ export const CheckoutHub = ({
   appointmentsData,
   onSelectAppointment,
   groupRest,
+  groupLeadOf,
   clients,
   isGroupCheckout,
   payerOptions,
@@ -719,17 +721,11 @@ export const CheckoutHub = ({
   // ── Credit for already-paid deposits ────────────────────────────────────────
   // Only credits deposits whose service hasn't been explicitly marked
   // depositAppliesToBalance: false (e.g. non-refundable booking fees, or
-  // deposits that belong to a booth renter rather than the studio).
-  const totalPaidDeposits = useMemo(() => {
-    return (appointmentsData || []).reduce((sum: number, data: any) => {
-      const apt = data.appointment;
-      const appliesToBalance = data.service?.depositAppliesToBalance !== false;
-      if (apt?.depositStatus === 'paid' && apt?.depositAmountCents > 0 && appliesToBalance) {
-        return sum + (apt.depositAmountCents / 100);
-      }
-      return sum;
-    }, 0);
-  }, [appointmentsData]);
+  // deposits that belong to a booth renter rather than the studio). A group's
+  // deposit, paid by the organizer, comes off each person's own bill: only the
+  // shares of the people on this bill, whoever is checked out first
+  // (lib/group-deposit, RX-02 R2).
+  const totalPaidDeposits = useMemo(() => depositCredit(appointmentsData || [], groupLeadOf, (id: string) => (services || []).find((x: any) => x.id === id)), [appointmentsData, groupLeadOf, services]);
 
   // Store credit comes off what's owed (never more than that); it's used when the sale is paid (lib/store-credit).
   const owedBeforeCredit = isFullyComped ? Math.max(0, tipAmount) : Math.max(0, subtotal - totalWithRecovery + (Number(tax) || 0) + tipAmount - totalPaidDeposits);

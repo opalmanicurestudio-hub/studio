@@ -316,14 +316,16 @@ async function partyTake(db: any, t: string, op0: any, token: string, guests: st
   const groupId = `grp_${now.toString(36)}${randomBytes(3).toString('hex')}`;
   for (let i = 0; i < opsAll.length; i++) { const o = opsAll[i]; const g = String(guests[i - 1] || '').trim().slice(0, 80);
     const client = i === 0 ? (entry.clientId ? { id: entry.clientId } : { name: entry.name || P.name, phone: entry.phone || P.phone, email: entry.email || '' }) : { name: g || `Guest ${i} of ${first(entry.name || P.name)}` };
-    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: P.serviceId, staffId: o.staffId, askedFor: i === 0 && askedOn(entry, o.staffId), startTime: o.start, notes: i === 0 ? `From the waitlist: a party of ${P.size}` : `Guest of ${entry.name || P.name} (waitlist party)`, holdUntil: payBy, client, quiet: i > 0 });
+    const r: any = await D.book(tenant, { tenantId: t, source: 'waitlist', serviceId: P.serviceId, staffId: o.staffId, askedFor: i === 0 && askedOn(entry, o.staffId), startTime: o.start, notes: i === 0 ? `From the waitlist: a party of ${P.size}` : `Guest of ${entry.name || P.name} (waitlist party)`, holdUntil: payBy, client, quiet: i > 0, groupSize: opsAll.length });
     if (!r?.ok) return back(r?.error || 'not bookable');
     made.push({ appointmentId: r.appointmentId, checkInToken: r.checkInToken, status: r.status, depositCents: Number(r.depositCents) || 0 }); }
-  // The organizer pays the whole party's deposit up front, on the first booking.
-  const total = made.reduce((s, m) => s + m.depositCents, 0); const batch = db.batch();
+  // The organizer pays the whole party's deposit up front, on the first booking, keeping each person's share so each
+  // comes off their own bill (lib/group-deposit).
+  const { organizerDeposit } = await import('@/lib/group-deposit');
+  const g = organizerDeposit(made.map((m) => ({ appointmentId: m.appointmentId, depositCents: m.depositCents, organizerPays: true })), groupId); const batch = db.batch();
   made.forEach((m, i) => batch.set(db.doc(`${T(t)}/appointments/${m.appointmentId}`), { groupId, groupRole: i === 0 ? 'organizer' : 'guest', groupSize: made.length, fromWaitlist: { openingId: opsAll[i].id, kind: 'party', at: iso(now) },
-    ...(i > 0 && m.depositCents ? { depositAmountCents: 0, depositCoveredBy: groupId, depositPaidBy: 'organizer' } : {}) }, { merge: true }));
-  if (total && made.length > 1) batch.set(db.doc(`${T(t)}/appointments/${made[0].appointmentId}`), { depositAmountCents: total, groupDepositCents: total }, { merge: true });
+    ...(i > 0 && g.covered[m.appointmentId] ? g.covered[m.appointmentId] : {}) }, { merge: true }));
+  if (g.lead && made.length > 1) batch.set(db.doc(`${T(t)}/appointments/${made[0].appointmentId}`), g.lead, { merge: true });
   await batch.commit();
   let payUrl: string | null = null; if (made[0].status === 'pending_payment' && made[0].checkInToken) { const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(tenant, ''); payUrl = base ? `${base}/check-in/${made[0].checkInToken}` : null; }
   for (let i = 0; i < opsAll.length; i++) await db.doc(`${T(t)}/openings/${opsAll[i].id}`).update({ status: 'filled', filledAt: iso(now), partyLock: null, filledBy: { token, entryId: P.entryId, kind: 'party', appointmentId: made[i].appointmentId, name: P.name, payUrl: i === 0 ? payUrl : null, payBy: i === 0 && payUrl ? payBy : null } });

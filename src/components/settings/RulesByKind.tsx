@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { doc, updateDoc, type Firestore } from 'firebase/firestore';
 import { KINDS, bookingRulesOf, rulesByKind } from '@/lib/booking-rules';
-import { resolveBookingMode, resolveGuardian } from '@/lib/deposit-policy';
+import { resolveBookingMode, resolveGuardian, GROUP_SIZE_MIN, GROUP_SIZE_MAX } from '@/lib/deposit-policy';
 import { unpaidFeeRuleOf } from '@/lib/booking-policies';
 import { Section } from '@/components/settings/settings-ui';
 
@@ -27,6 +27,11 @@ function Choice<T extends string>({ label, value, options, onPick, disabled }: {
 
 export function RulesByKind({ tenant, firestore, isMgr, onSaved }: { tenant: any; firestore: Firestore | null; isMgr: boolean; onSaved?: (ok: boolean, what: string) => void }) {
   const [busy, setBusy] = React.useState<string | null>(null);
+  const savedSize = bookingRulesOf(tenant).groupAlwaysPays;
+  const [size, setSize] = React.useState(String(savedSize || 4));
+  React.useEffect(() => { if (savedSize) setSize(String(savedSize)); }, [savedSize]);
+  const sizeN = Math.round(Number(size));
+  const sizeOk = Number.isFinite(sizeN) && sizeN >= GROUP_SIZE_MIN && sizeN <= GROUP_SIZE_MAX;
   const bm = resolveBookingMode(tenant); const gp = resolveGuardian(tenant); const rules = bookingRulesOf(tenant);
   const depositsLive = tenant?.depositsLive === true; const guardianOn = tenant?.guardianProtocolEnabled !== false;
   const rows = rulesByKind({ mode: bm.mode, cardFor: bm.cardFor, depositsLive, guardianOn, guardianPercent: gp.percent,
@@ -72,6 +77,23 @@ export function RulesByKind({ tenant, firestore, isMgr, onSaved }: { tenant: any
         </p>
         <Choice label="What extra caution pays" value={rules.cautionPaysInFull ? 'full' : 'deposit'} disabled={!isMgr || !!busy || !depositsLive || !guardianOn}
           options={[['deposit', 'A deposit'], ['full', 'The whole price']]} onPick={(v) => void save('bookingRules.cautionPaysInFull', v === 'full', 'What extra caution pays')} />
+      </div>
+      <div className="space-y-2.5 px-5 py-4" style={{ borderTop: `1px solid ${LINE}` }}>
+        <p className="text-[15px] font-medium">Groups always pay a deposit</p>
+        <p className="text-[13.5px] leading-snug" style={MUTED}>Whoever books: a returning client, or someone on your no-deposit list. At the desk, the organizer pays one deposit that adds up everyone’s own, and each share comes off that person’s bill. If a guest cancels or doesn’t come, their share stays with the organizer. Under this size, each person follows their own rules.</p>
+        <Choice label="Groups always pay a deposit" value={rules.groupAlwaysPays > 0 ? 'on' : 'off'} disabled={!isMgr || !!busy || !depositsLive}
+          options={[['on', 'From a group size'], ['off', 'Never, each person’s own rules']]}
+          onPick={(v) => void save('bookingRules.groupAlwaysPays', v === 'on' ? (sizeOk ? sizeN : 4) : 0, 'Groups always pay a deposit')} />
+        {rules.groupAlwaysPays > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-[14.5px]">
+            <label htmlFor="group-size">A group of</label>
+            <input id="group-size" inputMode="numeric" value={size} disabled={!isMgr || !depositsLive} onChange={(e) => setSize(e.target.value.replace(/\D/g, '').slice(0, 2))}
+              className="h-11 w-16 rounded-xl border text-center text-[15px] font-semibold" style={{ borderColor: LINE, background: 'var(--surface, #fff)' }} />
+            <span>people or more</span>
+            <button type="button" disabled={!isMgr || !!busy || !depositsLive || !sizeOk || sizeN === rules.groupAlwaysPays} onClick={() => void save('bookingRules.groupAlwaysPays', sizeN, 'Group size that always pays')}
+              className="min-h-[44px] rounded-full px-4 text-[14px] font-medium disabled:opacity-40" style={{ background: 'var(--surface-soft, #f5f5f7)', color: 'var(--ink, #16171a)' }}>Save</button>
+            {!sizeOk && size !== '' && <span className="text-[13px]" style={{ color: 'var(--warn-ink, #b45309)' }}>{`From ${GROUP_SIZE_MIN} to ${GROUP_SIZE_MAX} people.`}</span>}
+          </div>)}
       </div>
       <p className="px-5 pb-4 text-[13px] leading-snug" style={MUTED}>
         {depositsLive ? 'The card and Guardian’s percent are set on this page; the hold time, paid in full, policies and an unpaid fee in Booking policies; questions and forms in Forms.'

@@ -140,6 +140,9 @@ import { movedVisitOf } from '@/lib/prep-questions';
 import { heardFromOk } from '@/lib/referrals';
 
 export const runtime = 'nodejs';
+/** How many people are booked together (RX-02 R2), from the group routes; 0 when it isn't a group. */
+const groupSizeOf = (body: any) => Math.max(0, Math.min(50, Math.round(Number(body?.groupSize) || 0)));
+
 export const dynamic = 'force-dynamic';
 
 const MAX_FIELD = 300;
@@ -913,6 +916,8 @@ export async function POST(req: NextRequest) {
         byStaff: staffSide,
         // A card from new clients only, and no deposit for returning clients (RX-01 S3a, S3c): from beenIn above.
         isNewClient: beenIn === null ? null : !beenIn,
+        // How many people are booked together (RX-02 R2): a big group always pays. It only ever asks for more.
+        groupSize: groupSizeOf(body),
       });
       // ONLINE GROUPS AND MULTI-SERVICE VISITS ARRIVE AS ONE REQUEST: each part holds its slot (requests do), the studio
       // accepts the group together, and accepting is when the money is asked for. Only ever makes a public booking
@@ -927,7 +932,7 @@ export async function POST(req: NextRequest) {
         plan = { ...plan, status: 'pending_payment', reason: 'Caller requested a payment hold' };
       }
       // What a returning client is told when the card was asked for only in case they were new (RX-01 S3a, below).
-      const noticeIfReturning = plan.cardOnlyIfNew ? resolveBookingPlan({ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false }).clientNotice : null;
+      const noticeIfReturning = plan.cardOnlyIfNew ? resolveBookingPlan({ tenant, service: svcAsBooked, price: depositBase, client: clientRecord, byStaff: staffSide, isNewClient: false, groupSize: groupSizeOf(body) }).clientNotice : null;
 
       // ── Write the appointment + scoped check-in (legacy mirror) ──
       const aptId = nanoid();
@@ -943,7 +948,7 @@ export async function POST(req: NextRequest) {
         ...(staffSet && typeof body.internalNotes === 'string' && body.internalNotes.trim() ? { internalNotes: body.internalNotes.trim().slice(0, 2000) } : {}),
         // Linked bookings: a repeat series, a group, or one guest's visit with several providers.
         ...(staffSet && typeof body.seriesId === 'string' ? { seriesId: body.seriesId.slice(0, 64), seriesIndex: Number(body.seriesIndex) || 0 } : {}),
-        ...(staffSet && typeof body.groupId === 'string' ? { groupId: body.groupId.slice(0, 64), groupRole: body.groupRole === 'organizer' ? 'organizer' : 'guest', ...(body.groupName ? { groupName: String(body.groupName).slice(0, 80) } : {}) } : {}),
+        ...(staffSet && typeof body.groupId === 'string' ? { groupId: body.groupId.slice(0, 64), groupRole: body.groupRole === 'organizer' ? 'organizer' : 'guest', ...(body.groupName ? { groupName: String(body.groupName).slice(0, 80) } : {}), ...(groupSizeOf(body) ? { groupSize: groupSizeOf(body) } : {}) } : {}),
         ...(staffSet && typeof body.visitId === 'string' ? { visitId: body.visitId.slice(0, 64), visitStep: Number(body.visitStep) || 0 } : {}),
         ...(placeOpts.length > 1 ? { place: placeChoice } : {}),   // their choice (in person / video / phone …)
         id: aptId, tenantId,

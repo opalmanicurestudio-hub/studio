@@ -8,6 +8,7 @@
 // new POS will too. Do not fork logic into a layout — add it here.
 
 
+import { leadFinder } from '@/lib/group-deposit';
 import { hourlyRate } from '@/lib/product-cost';
 import { closeOf, inClosedMonth, monthName } from '@/lib/books-close';
 import { useToday, useTransactionsInRange } from '@/hooks/use-transactions';
@@ -1775,6 +1776,7 @@ export function usePosEngine() {
     setScanMode('checkin'); setScanQuery(hit.value); resolveScanCode(hit.value); setIsScanLookupOpen(true);   // not in today's list — ask the server
   }, [inventory, appointmentsFromInventory, walkIns, addProductChecked, readyForCheckoutAppointments, selectedAppointmentIds, handleSelectAppointment, resolveScanCode, toast, selectedTenant]);
 
+  const groupLeadOf = useMemo(() => leadFinder((appointmentsFromInventory || []) as any[]), [appointmentsFromInventory]);
   const checkoutHubProps = {
     cart: retailItems, onCartChange: setRetailItems, appointmentsData: readyForCheckoutAppointments.filter(a => selectedAppointmentIds.has(a.id)), onSelectAppointment: handleSelectAppointment,
     // A group or multi-service visit: the rest of it, ready to pay but not on this ticket yet → "add them, one bill".
@@ -1782,6 +1784,9 @@ export function usePosEngine() {
       if (!keys.size) return null; const rest = readyForCheckoutAppointments.filter((a: any) => !selectedAppointmentIds.has(a.id) && keys.has(a.appointment?.groupId || a.appointment?.visitId));
       if (!rest.length) return null; const lead: any = on.find((a: any) => a.appointment?.groupId || a.appointment?.visitId)?.appointment || {};
       return { label: lead.groupName || (lead.groupId ? 'This group' : 'This visit'), names: rest.map((a: any) => a.client?.name || a.appointment?.clientName || 'Guest'), add: () => { const next = new Set(selectedAppointmentIds); rest.forEach((a: any) => next.add(a.id)); setSelectedAppointmentIds(next); } }; })(),
+    // The organizer's booking for a group whose deposit they paid (lib/group-deposit), so each guest's share comes off
+    // their own bill when they're checked out apart from the organizer.
+    groupLeadOf: groupLeadOf,
     clients: clients || [], isGroupCheckout: selectedAppointmentIds.size > 1, payerOptions: payerOptions || [], selectedClientId, setSelectedClientId,
     onAddClientClick: () => setIsAddClientOpen(true),
     onScanClick: () => { setScanMode('checkout'); setScanQuery(''); setScanResult(null); setScanNotFound(false); setIsCameraScanOpen(true); },

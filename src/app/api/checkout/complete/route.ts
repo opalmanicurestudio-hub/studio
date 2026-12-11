@@ -964,8 +964,12 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
       let cs = await db.collection(`${T}/depositCredits`).where('status', '==', 'available').where('clientId', '==', clientId).get();
       if (cs.empty && client.email) cs = await db.collection(`${T}/depositCredits`).where('status', '==', 'available').where('clientEmail', '==', String(client.email).toLowerCase().trim()).get();
       // The visits' own deposits too, whoever is paying (a parent paying for her daughter's visit uses the daughter's deposit).
+      // A guest whose deposit the organizer paid as one for the group (RX-02 R2, lib/group-deposit): the organizer's deposit,
+      // for that guest's share only (below).
+      const leadIds = [...new Set(visits.map((v: any) => v.appointment).filter((a: any) => a?.depositPaidBy === 'organizer' && typeof a.depositLeadId === 'string'
+        && /^[A-Za-z0-9_-]{1,160}$/.test(a.depositLeadId) && !apptIds.includes(a.depositLeadId)).map((a: any) => String(a.depositLeadId)))].slice(0, 10);
       const byId = new Map<string, any>(); for (const d of cs.docs) byId.set(d.id, d);
-      const own = await db.collection(`${T}/depositCredits`).where('sourceAppointmentId', 'in', apptIds.slice(0, 30)).get().catch(() => null);
+      const own = await db.collection(`${T}/depositCredits`).where('sourceAppointmentId', 'in', [...apptIds, ...leadIds].slice(0, 30)).get().catch(() => null);
       for (const d of own?.docs || []) byId.set(d.id, d);
       const found = [...byId.values()].map((d: any) => ({ ref: d.ref, id: d.id, updateTime: d.updateTime, ...(d.data() as any) })).filter((c: any) => isDepositCredit(c) && spendable(c) && !isCreditExpired(c.expiresAt));
       const noCount = new Set(visits.filter((v: any) => v.service?.depositAppliesToBalance === false).map((v: any) => String(v.appointment.id)));
@@ -977,7 +981,20 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
         if (sa && svc(sa.serviceId)?.depositAppliesToBalance === false) otherNoCount.add(String(c.sourceAppointmentId));
       }
       const all = found.filter((c: any) => !noCount.has(String(c.sourceAppointmentId || '')) && !otherNoCount.has(String(c.sourceAppointmentId || '')));
-      const mine = all.filter((c: any) => apptIds.includes(String(c.sourceAppointmentId || '')));
+      const mine = all.filter((c: any) => apptIds.includes(String(c.sourceAppointmentId || '')) || leadIds.includes(String(c.sourceAppointmentId || '')));
+      // A group's deposit comes off this bill only for the shares of the people on it, whoever is checked out first
+      // (lib/group-deposit shareCap: the same as the checkout screen). A deposit without shares: as before.
+      const { shareCap, stillHeld } = await import('@/lib/group-deposit');
+      for (const c of mine) {
+        const src = String(c.sourceAppointmentId || '');
+        const lead: any = visits.find((v: any) => String(v.appointment?.id) === src)?.appointment || (leadIds.includes(src) ? { ...((await db.doc(`${T}/appointments/${src}`).get()).data() || {}), id: src } : null);
+        const cap = lead ? shareCap(lead, apptIds) : null;
+        // (Reached only through a guest: never more than their share, and nothing when there are no shares to go by.)
+        if (cap !== null) c.shareCapCents = cap; else if (!apptIds.includes(src)) c.shareCapCents = 0;
+        // (Nor once her cancellation settled her deposit some other way: rolled over, a refund on its way. The same test
+        // as the screen's.)
+        if (!apptIds.includes(src) && !(lead && stillHeld(lead))) c.shareCapCents = 0;
+      }
       let picked: any[] = mine;
       if (!picked.length) {
         // A deposit from another booking is used only when that booking isn't still to come.
@@ -989,7 +1006,7 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
         }
         const one = pickDeposit(all, [], (id) => upcoming.has(id)); picked = one ? [one] : [];
       }
-      depositsUsing = picked.map((c: any) => ({ ref: c.ref, id: c.id, data: c, updateTime: c.updateTime, left: creditLeftCents(c) })).filter((x) => x.left > 0);
+      depositsUsing = picked.map((c: any) => ({ ref: c.ref, id: c.id, data: c, updateTime: c.updateTime, left: Math.min(creditLeftCents(c), typeof c.shareCapCents === 'number' ? c.shareCapCents : Infinity) })).filter((x) => x.left > 0);
     } catch (e) { console.warn('[checkout] deposit credit lookup', e); depositsUsing = []; depositsKept = []; }
   }
   const depositCredit: any = depositsUsing[0] || null;

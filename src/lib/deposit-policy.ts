@@ -314,13 +314,18 @@ function toDate(val: any): Date {
 
 export type BookingMode = 'instant' | 'deposit_required' | 'card_on_file' | 'approval';
 /** By kind of client (RX-01 S3c, lib/booking-rules): whether someone who's been in before pays the deposit ('same', as
- *  today, or 'none'), and whether extra caution pays the whole price when booking. Today's behaviour until changed. */
+ *  today, or 'none'), and whether extra caution pays the whole price when booking. Today's behaviour until changed.
+ *  groupAlwaysPays (board RX-02 R2, her answer): a group of this many people or more always pays the deposit, whoever
+ *  books, a returning client or someone on the no-deposit list included. 4 unless changed; 0 is off. */
 export type ReturningDeposit = 'same' | 'none';
-export type BookingRules = { returningDeposit: ReturningDeposit; cautionPaysInFull: boolean };
-export const DEFAULT_BOOKING_RULES: BookingRules = { returningDeposit: 'same', cautionPaysInFull: false };
+export type BookingRules = { returningDeposit: ReturningDeposit; cautionPaysInFull: boolean; groupAlwaysPays: number };
+export const DEFAULT_BOOKING_RULES: BookingRules = { returningDeposit: 'same', cautionPaysInFull: false, groupAlwaysPays: 4 };
+export const GROUP_SIZE_MIN = 2, GROUP_SIZE_MAX = 20;
 export function bookingRulesOf(tenant: any): BookingRules {
   const r = (tenant && tenant.bookingRules) || {};
-  return { returningDeposit: r.returningDeposit === 'none' ? 'none' : 'same', cautionPaysInFull: r.cautionPaysInFull === true };
+  const g = Number(r.groupAlwaysPays);
+  return { returningDeposit: r.returningDeposit === 'none' ? 'none' : 'same', cautionPaysInFull: r.cautionPaysInFull === true,
+    groupAlwaysPays: r.groupAlwaysPays === 0 ? 0 : Number.isFinite(g) && g > 0 ? Math.min(GROUP_SIZE_MAX, Math.max(GROUP_SIZE_MIN, Math.round(g))) : DEFAULT_BOOKING_RULES.groupAlwaysPays };
 }
 /** A card on file for incidentals (RX-01 S3a): asked of everyone, of new clients only, or off (Settings › Booking).
  *  Asked even when a deposit is paid (paying one saves the card); a renter's clients use the renter's own payments. */
@@ -397,6 +402,9 @@ export interface BookingPlanInput {
   /** For "a card from new clients only" and "no deposit for returning clients" (RX-01 S3a, S3c): false for someone
    *  who's been in before; unknown counts as new (the booking route checks their visits when either rule applies). */
   isNewClient?: boolean | null;
+  /** How many people are booked together (board RX-02 R2): at the business's group size or more, everyone pays their
+   *  deposit, a returning client or someone on the no-deposit list included. Only ever asks for more, so it needs no trust. */
+  groupSize?: number | null;
 }
 
 export interface BookingPlan {
@@ -533,15 +541,19 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
   // full, and never past a service set to take a deposit itself or paid in full when booked. Not known to have been in
   // counts as new.
   const rules = bookingRulesOf(tenant);
+  // A group at the business's size or more always pays (board RX-02 R2): no free pass by kind of client or the list.
+  const bigGroup = rules.groupAlwaysPays > 0 && (Number(input.groupSize) || 0) >= rules.groupAlwaysPays;
   let returningFree = false;
-  if (rules.returningDeposit === 'none' && input.isNewClient === false && !poorHistory && !fullRemote && service?.bookingMode !== 'deposit_required' && service?.depositType !== 'full' && depositCents > 0) {
+  if (rules.returningDeposit === 'none' && input.isNewClient === false && !poorHistory && !fullRemote && !bigGroup && service?.bookingMode !== 'deposit_required' && service?.depositType !== 'full' && depositCents > 0) {
     depositCents = 0; returningFree = true; reason = 'Returning client: no deposit, by your rules';
   }
   // Your no-deposit list (board RX-02, lib/no-deposit): a manager said this client never pays one. Even with a poor
   // history (they stay on the list; Needs you asks), but never a video or phone visit paid in full, a service paid in
   // full when booked, or past a manager's "ask this client for a deposit". They don't wait for approval either.
   const onList = client?.noDeposit?.on === true && !flagged;
-  if (onList && !fullRemote && service?.depositType !== 'full') { depositCents = 0; returningFree = true; reason = 'On your no-deposit list'; }
+  const listFree = onList && !bigGroup;   // (in a big group they pay, though they still never wait for a yes)
+  if (listFree && !fullRemote && service?.depositType !== 'full') { depositCents = 0; returningFree = true; reason = 'On your no-deposit list'; }
+  if (bigGroup && depositCents > 0 && (onList || (rules.returningDeposit === 'none' && input.isNewClient === false && !poorHistory))) reason = `A group of ${rules.groupAlwaysPays} or more pays the deposit`;
   // Extra caution pays the whole price when booking, by the business's choice (a request is charged on acceptance).
   const cautionFull = !fullRemote && cautionPaysInFull(input);
   if (cautionFull) { depositCents = Math.round(Number(price) * 100); mode = cfg.mode === 'approval' ? 'approval' : 'deposit_required'; reason = 'Extra caution: paid in full when booked'; }
@@ -561,7 +573,7 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
       reason = 'Trusted client — books instantly';
     }
   }
-  if (guardianActive && poorHistory && mode === 'instant' && depositCents > 0 && !onList) {
+  if (guardianActive && poorHistory && mode === 'instant' && depositCents > 0 && !listFree) {
     mode = 'deposit_required';
     reason = 'Booking history requires the deposit up front';
   }

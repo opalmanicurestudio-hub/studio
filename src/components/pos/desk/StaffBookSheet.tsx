@@ -19,7 +19,7 @@ import { placeOptionsOf, PLACE_LABEL } from '@/lib/service-place';
 import { useClientIntelligence } from '@/hooks/useClientIntelligence';
 import { ClientIntelligencePanel } from '@/components/pos/ClientIntelligencePanel';
 import { unpaidFeeRuleOf, seriesDepositOf, seriesDepositDaysOf } from '@/lib/booking-policies';
-import { resolveBookingPlan } from '@/lib/deposit-policy';
+import { resolveBookingPlan, bookingRulesOf } from '@/lib/deposit-policy';
 import { hasRealCard } from '@/lib/card-on-file';
 import { callbackReasonsFor, callbackReason } from '@/lib/callback-reasons';
 import { pageAccent } from '@/lib/studio-page';
@@ -276,9 +276,21 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // returning client when the business chose that, Guardian's for a poor history, or the whole price for extra
   // caution. The server decides on booking; this is the same plan, so the sheet says the same. ("Collected with the
   // deposit" rides it too.)
+  // A group (RX-02 R2): how many people, so a group at your size or more always pays.
+  const groupN = mode === 'group' ? guests.length + 1 : 0;
   const planNow = svc ? resolveBookingPlan({ tenant, service: svc, price: Number(price) || Number(svc.price) || 0, client: isNew ? null : client, byStaff: true,
-    isNewClient: isNew || !client ? true : client.beenBefore === true ? false : null } as any) : null;
-  const depCentsNow = planNow?.depositCents || 0;
+    isNewClient: isNew || !client ? true : client.beenBefore === true ? false : null, groupSize: groupN } as any) : null;
+  // The organizer pays one deposit that adds up everyone's own (her answer, Dec 10). Guests are worked out here as new
+  // clients; the server works out each person's real rules when booking, and the sheet goes by what it asked.
+  const groupDeps = mode === 'group' && svc ? (() => {
+    const rows = [{ name: String(client?.name || nName.trim() || 'Organizer'), cents: planNow?.depositCents || 0 },
+      ...guests.map((g) => { const sv: any = (services || []).find((x: any) => x.id === g.serviceId);
+        return { name: g.name.trim() || 'Guest', cents: sv ? resolveBookingPlan({ tenant, service: sv, price: Number(sv.price) || 0, client: null, byStaff: true, isNewClient: true, groupSize: groupN } as any).depositCents || 0 : 0 }; })];
+    const gMin = bookingRulesOf(tenant).groupAlwaysPays;
+    return { rows, total: rows.reduce((t, r) => t + r.cents, 0), big: gMin > 0 && groupN >= gMin, gMin };
+  })() : null;
+  const depCentsNow = groupDeps ? groupDeps.total : planNow?.depositCents || 0;
+  const payerFirst = String(client?.name || nName.trim() || 'The organizer').split(' ')[0];
   const withDeposit = owes > 0 && owesRule === 'with_deposit' && !owesOk && mode === 'one' && depCentsNow > 0 && deposit !== 'waive';
   const cardLabel = hasRealCard(client) ? `Charge ${client?.cardOnFile?.last4 ? `•••• ${client.cardOnFile.last4}` : 'their saved card'}` : null;
   const seriesPolicy = seriesDepositOf(tenant); const seriesDays = seriesDepositDaysOf(tenant);
@@ -379,11 +391,15 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     // Which bookings owe a deposit now: every visit for "all now"; otherwise just the first (the rest are covered or scheduled).
     const dueNow: string[] = mode === 'repeat' && (allNow || out.depositPolicy === 'all_now') ? (out.results || []).filter((x: any) => x.ok).map((x: any) => x.appointmentId) : firstId ? [firstId] : [];
     // (One booking: what the server asked for is the truth. A returning client may owe nothing; extra caution the whole price.)
-    const depDue = mode === 'one' ? Math.max(0, Number(out.depositCents) || 0) : null;
+    // (A group: the server's total for everyone, on the organizer's booking, RX-02 R2.)
+    const depDue = mode === 'one' || mode === 'group' ? Math.max(0, Number(out.depositCents) || 0) : null;
     const owesDep = depDue === null ? hasDeposit : depDue > 0;
+    // A group's deposit is only taken the way the desk chose it on the sheet; one the sheet didn't show is left on the
+    // organizer's booking, and said.
+    const chose = mode !== 'group' || hasDeposit;
     const payWord = out.fullPayment ? 'Payment' : 'Deposit';
     if (hasDeposit && depDue === 0) depositNote = 'No deposit was due for them, by your rules, so nothing was taken or sent.';
-    if (owesDep && deposit !== 'link' && dueNow.length) {
+    if (owesDep && deposit !== 'link' && dueNow.length && chose) {
       const action = deposit === 'charge' ? 'charge' : deposit === 'paid' ? 'settled' : 'waive';
       let okCount = 0; let lastErr = ''; let notice = '';
       for (const id of dueNow) {
@@ -395,8 +411,10 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
       const what = deposit === 'charge' ? 'charged to their card' : deposit === 'paid' ? 'marked as paid' : 'waived';
       depositNote = notice || (okCount === dueNow.length ? `${dueNow.length > 1 ? `${dueNow.length} deposits` : payWord} ${what}.` : `Booked — but ${dueNow.length - okCount} deposit${dueNow.length - okCount === 1 ? '' : 's'} didn’t go through${lastErr ? `: ${lastErr}` : ''}. Take it from the booking.`);
     } else if (owesDep && deposit === 'link') depositNote = `They’ve been sent a link to pay the ${out.fullPayment ? 'whole price' : 'deposit'}. The time is held for 24 hours.`;
+    else if (owesDep && !chose) depositNote = `Booked, with ${money((depDue || 0) / 100)} due for the group. Take it from ${payerFirst}’s booking.`;
     if (hasDeposit && mode === 'repeat' && !(allNow || out.depositPolicy === 'all_now')) depositNote = `${depositNote ? `${depositNote} ` : ''}${out.depositPolicy === 'before_each' ? `Each later visit’s deposit is taken ${seriesDays} days before it.` : 'Later visits are held by their card on file — no more deposits.'}`;
-    if (hasDeposit && (mode === 'group' || mode === 'steps')) depositNote = `${depositNote ? `${depositNote} ` : ''}One deposit covers the whole ${mode === 'group' ? 'group' : 'visit'}.`;
+    if (hasDeposit && mode === 'steps') depositNote = `${depositNote ? `${depositNote} ` : ''}One deposit covers the whole visit.`;
+    if (mode === 'group' && (depDue || 0) > 0 && chose) depositNote = `${depositNote ? `${depositNote} ` : ''}One deposit for everyone, ${money((depDue || 0) / 100)}, on ${payerFirst}’s booking. Each person’s share comes off their own bill at checkout.`;
     setBusy(false);
     setDone({ ...out, firstId, depositNote, when: new Date(`${date}T${time}:00`), who: client?.name || nName.trim() });
   };
@@ -680,6 +698,11 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                   <Btn quiet onClick={() => setGuests((x) => [...x, { name: '', phone: '', serviceId: serviceId, staffId: 'any' }])}>Add someone</Btn>
                   {!solo && <Seg label="Start" value={groupAfter ? 'after' : 'together'} onChange={(v) => setGroupAfter(v === 'after')} options={[['together', 'Together'], ['after', 'One after another']]} />}
                   <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{solo ? 'Just you, so everyone is booked one after another, in the order listed here.' : after ? 'Each person starts when the one before ends.' : 'Everyone starts at the same time.'} All or nothing: if anyone can’t be booked, nobody is.</p>
+                  {groupDeps && groupDeps.total > 0 && <div className="space-y-1.5 rounded-2xl p-3" style={{ background: 'var(--soft)' }} aria-label="The group’s deposit">
+                    {groupDeps.rows.map((r, i) => <div key={i} className="flex justify-between gap-3 text-[13.5px]"><span className="min-w-0 truncate">{r.name}</span><span className="tabular-nums">{money(r.cents / 100)}</span></div>)}
+                    <div className="flex justify-between gap-3 border-t pt-1.5 text-[14.5px] font-semibold" style={{ borderColor: 'var(--line)' }}><span>{`${payerFirst} pays for the group`}</span><span className="tabular-nums">{money(groupDeps.total / 100)}</span></div>
+                    <p className="text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{groupDeps.big ? `A group of ${groupDeps.gMin} or more always pays, whoever they are.` : 'Each person’s own deposit, by their own rules, worked out again for each when you book.'} Each share comes off that person’s bill at checkout.</p>
+                  </div>}
                 </div>}
                 {mode === 'steps' && <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2"><H>{`${steps.length + 1} services, one after another`}</H><button type="button" className="min-h-11 text-[13px] underline" onClick={backToOne}>Remove the added ones</button></div>
@@ -694,7 +717,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
 
               {svc && <Card>
                 <H>Payment &amp; notes</H>
-                {hasDeposit && <><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{planNow?.fullPayment ? `They pay the whole price, ${money(depCentsNow / 100)}, to book: your rule for extra caution.` : `This booking takes a ${money(depCentsNow / 100)} deposit.`}</p>
+                {hasDeposit && <><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{groupDeps ? `${payerFirst} pays one deposit for everyone, ${money(depCentsNow / 100)}.` : planNow?.fullPayment ? `They pay the whole price, ${money(depCentsNow / 100)}, to book: your rule for extra caution.` : `This booking takes a ${money(depCentsNow / 100)} deposit.`}</p>
                   <Seg label="Deposit" value={deposit} onChange={(v) => { depBefore.current = null; setDeposit(v); }} options={[
                     ...((mode === 'group' || mode === 'steps' || (mode === 'repeat' && (allNow || seriesPolicy === 'all_now'))) ? [] : [['link', 'Send a pay link'] as ['link', string]]),
                     ['charge', 'Charge card on file'], ['paid', 'Paid at the desk'], ...(isManager ? [['waive', 'Waive'] as ['waive', string]] : [])]} />

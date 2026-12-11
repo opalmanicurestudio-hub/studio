@@ -19,7 +19,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
 (async () => {
   const D = await import('../../src/lib/deposit-policy');
   const R = await import('../../src/lib/booking-rules');
-  check('both choices start as today', JSON.stringify(R.bookingRulesOf({})) === JSON.stringify({ returningDeposit: 'same', cautionPaysInFull: false })
+  check('both choices start as today', JSON.stringify(R.bookingRulesOf({})) === JSON.stringify({ returningDeposit: 'same', cautionPaysInFull: false, groupAlwaysPays: 4 })
     && R.bookingRulesOf({ bookingRules: { returningDeposit: 'none', cautionPaysInFull: true } }).returningDeposit === 'none' && R.bookingRulesOf({ bookingRules: { returningDeposit: 'x', cautionPaysInFull: 'yes' } }).cautionPaysInFull === false
     && R.bookingRulesOf === D.bookingRulesOf);
 
@@ -71,7 +71,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const desk = src('src/components/pos/desk/StaffBookSheet.tsx'); const pl = src('src/components/planner/AddAppointmentDialog.tsx');
   check('the desk’s booking sheet shows what the plan takes, and after booking goes by what the server asked: nothing taken or sent when nothing’s due',
     /const planNow = svc \? resolveBookingPlan\(\{ tenant, service: svc,/.test(desk) && /const hasDeposit = depCentsNow > 0;/.test(desk) && !/computeDepositCents/.test(desk)
-    && /const depDue = mode === 'one' \? Math\.max\(0, Number\(out\.depositCents\) \|\| 0\) : null;/.test(desk) && /if \(owesDep && deposit !== 'link' && dueNow\.length\)/.test(desk)
+    && /const depDue = mode === 'one' \|\| mode === 'group' \? Math\.max\(0, Number\(out\.depositCents\) \|\| 0\) : null;/.test(desk) && /if \(owesDep && deposit !== 'link' && dueNow\.length && chose\)/.test(desk)
     && /No deposit was due for them, by your rules, so nothing was taken or sent\./.test(desk) && /They pay the whole price, \$\{money\(depCentsNow \/ 100\)\}, to book/.test(desk));
   check('a desk pay link always asks for the day’s hold (the server keeps it only when something’s to pay); a repeat booking asks for a card only when this client owes a deposit',
     /\.\.\.\(deposit === 'link' \? \{ holdUntil: new Date\(Date\.now\(\) \+ 24 \* 3600000\)\.toISOString\(\) \} : \{\}\),/.test(desk)
@@ -88,7 +88,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the table, today: card for new clients only, the service’s deposit for all with Guardian’s percent for caution, video and phone in full, 10 minutes',
     JSON.stringify(v(r0, 'card')) === JSON.stringify({ new: 'Needed', returning: 'Not asked', caution: 'Saved when they pay online', list: 'Not asked' })
     && v(r0, 'deposit').returning === 'The service’s deposit' && v(r0, 'deposit').caution === 'The service’s, or 50% when it has none'
-    && v(r0, 'full').new === 'Video and phone, online' && v(r0, 'owed').caution === 'Paid before booking' && v(r0, 'hold').returning === '10 minutes' && r0.length === 8);
+    && v(r0, 'full').new === 'Video and phone, online' && v(r0, 'owed').caution === 'Paid before booking' && v(r0, 'hold').returning === '10 minutes' && r0.length === 9);
   const r1 = R.rulesByKind({ ...base, cardFor: 'everyone', rules: { returningDeposit: 'none', cautionPaysInFull: true } });
   check('the table follows the choices', v(r1, 'card').returning === 'Needed' && v(r1, 'deposit').returning === 'None' && v(r1, 'deposit').caution === 'The whole price' && v(r1, 'full').caution === 'Every booking');
   const r2 = R.rulesByKind({ ...base, depositsLive: false });
@@ -104,7 +104,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const mgr = html({ id: 't1', depositsLive: true, bookingMode: { mode: 'instant', cardFor: 'new' }, bookingRules: { returningDeposit: 'none' } }, true);
   check('Settings › Booking: one table with a column for each kind of client and a row for each rule',
     /What it takes to confirm, by kind of client/.test(mgr) && /<th scope="col"[^>]*>New clients<\/th>/.test(mgr) && /<th scope="col"[^>]*>Returning<\/th>/.test(mgr) && /<th scope="col"[^>]*>Extra caution<\/th>/.test(mgr)
-    && (mgr.match(/<th scope="row"/g) || []).length === 8 && /<th scope="col"[^>]*>On your list<\/th>/.test(mgr) && /A card on file, for incidentals/.test(mgr) && /<td[^>]*>None<\/td>/.test(mgr));
+    && (mgr.match(/<th scope="row"/g) || []).length === 9 && /<th scope="col"[^>]*>On your list<\/th>/.test(mgr) && /A card on file, for incidentals/.test(mgr) && /<td[^>]*>None<\/td>/.test(mgr));
   check('the two choices beside it, with today’s picked, 44px, for a manager only',
     /role="radio" aria-checked="true"[^>]*>No deposit</.test(mgr) && /role="radio" aria-checked="true"[^>]*>A deposit</.test(mgr) && /min-h-\[44px\]/.test(mgr)
     && !/disabled=""[^>]*>No deposit/.test(mgr) && /disabled=""[^>]*>No deposit/.test(html({ id: 't1', depositsLive: true }, false)));

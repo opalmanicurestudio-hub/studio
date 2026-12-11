@@ -16,6 +16,7 @@ import { hasRealCard } from '@/lib/card-on-file';
 import { seriesDepositOf, seriesDepositDaysOf } from '@/lib/booking-policies';
 import { bookingRulesOf, resolveBookingPlan } from '@/lib/deposit-policy';
 import { listedClient } from '@/lib/no-deposit-server';
+import { organizerDeposit } from '@/lib/group-deposit';
 
 // Whether this client's repeat booking takes a deposit at all: the same plan the booking applies (RX-01 S3c), so a
 // returning client under "no deposit for returning clients", or a business not taking deposits, isn't asked for a card.
@@ -78,10 +79,11 @@ export async function POST(req: NextRequest) {
   }
 
   // group / visit — all or nothing
-  const made: { appointmentId: string; checkInToken?: string; clientId?: string | null }[] = [];
+  const made: { appointmentId: string; checkInToken?: string; clientId?: string | null; depositCents: number }[] = [];
   for (let i = 0; i < items.length; i++) {
-    const link = kind === 'group' ? { groupId: linkId, groupRole: i === 0 ? 'organizer' : 'guest', groupName: b.groupName || null } : { visitId: linkId, visitStep: i };
-    // One deposit for the whole group / visit, held on the first booking (who pays per guest comes with the group rebuild).
+    const link = kind === 'group' ? { groupId: linkId, groupRole: i === 0 ? 'organizer' : 'guest', groupName: b.groupName || null, groupSize: items.length } : { visitId: linkId, visitStep: i };
+    // One deposit, held on the first booking. A group (RX-02 R2): each person's own deposit, by their own rules and the
+    // group's size, added up below for the organizer to pay. A visit: one person, the first service's deposit.
     const r = await book({ ...items[i], ...link, quiet: true, ...(i > 0 ? { depositCovered: true, depositCoveredBy: linkId } : {}) });
     if (!r.ok) {
       // Undo the parts already made — nothing was sent for them.
@@ -93,7 +95,29 @@ export async function POST(req: NextRequest) {
       const why = String(r.data?.error || 'not available').trim().replace(/[.!]+$/, '');
       return NextResponse.json({ ok: false, failedIndex: i, error: `Couldn’t book ${who}: ${why}. Nothing was booked.` }, { status: r.status === 409 ? 409 : 400 });
     }
-    made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken, clientId: r.data.clientId || null });
+    made.push({ appointmentId: r.data.appointmentId, checkInToken: r.data.checkInToken, clientId: r.data.clientId || null, depositCents: Math.max(0, Math.round(Number(r.data.depositCents) || 0)) });
+  }
+  // The organizer pays everyone's deposit as one (RX-02 R2): their booking holds the total and each person's share, and
+  // each guest's holds its share with nothing to pay itself, so checkout takes each share off that person's own bill.
+  let groupDepositCents = made[0]?.depositCents || 0;
+  if (kind === 'group' && made.length > 1) {
+    const g = organizerDeposit(made.map((m) => ({ appointmentId: m.appointmentId, depositCents: m.depositCents, organizerPays: true })), linkId);
+    groupDepositCents = g.total;
+    if (g.lead) {
+      const leadRef = db.doc(`${T}/appointments/${made[0].appointmentId}`); const cur: any = ((await leadRef.get()).data() as any) || {};
+      // (An organizer with nothing of their own to pay now owes the group's deposit.)
+      const leadPatch = { ...g.lead, ...(['none', 'covered'].includes(String(cur.depositStatus || 'none')) ? { depositStatus: 'pending' } : {}) };
+      const copy = { depositAmountCents: g.total, depositStatus: leadPatch.depositStatus || cur.depositStatus || 'pending' };
+      const batch = db.batch();
+      batch.set(leadRef, leadPatch, { merge: true });
+      if (made[0].checkInToken) { batch.set(db.doc(`${T}/appointmentCheckIns/${made[0].checkInToken}`), copy, { merge: true }); batch.set(db.doc(`appointmentCheckIns/${made[0].checkInToken}`), copy, { merge: true }); }
+      for (const m of made.slice(1)) {
+        const patch = g.covered[m.appointmentId]; if (!patch) continue;
+        batch.set(db.doc(`${T}/appointments/${m.appointmentId}`), patch, { merge: true });
+        if (m.checkInToken) { batch.set(db.doc(`${T}/appointmentCheckIns/${m.checkInToken}`), { depositAmountCents: 0 }, { merge: true }); batch.set(db.doc(`appointmentCheckIns/${m.checkInToken}`), { depositAmountCents: 0 }, { merge: true }); }
+      }
+      await batch.commit();
+    }
   }
   // The new client's friend, when the desk said who sent them (RX-01 S2d): each part was booked quietly, which holds the
   // referral with the messages, so it's matched here once everything is booked (the first part is theirs).
@@ -111,5 +135,5 @@ export async function POST(req: NextRequest) {
     await fetch(`${origin}/api/notifications/resend-confirmation`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cf-internal': process.env.CRON_SECRET || '' }, body: JSON.stringify({ tenantId, appointmentId: m.appointmentId }) }).catch(() => {});
   }
   await logAuditAdmin(db, tenantId, { action: kind === 'group' ? 'appointment.group_booked' : 'appointment.visit_booked', targetType: kind, targetId: linkId, summary: kind === 'group' ? `Group booking — ${made.length} guests${b.groupName ? ` (${b.groupName})` : ''}` : `Visit with ${made.length} providers`, actor }).catch(() => {});
-  return NextResponse.json({ ok: true, linkId, booked: made.length, appointments: made });
+  return NextResponse.json({ ok: true, linkId, booked: made.length, appointments: made, depositCents: groupDepositCents });
 }
