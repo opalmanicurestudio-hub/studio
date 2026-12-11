@@ -40,3 +40,12 @@ export function cameInOf(a: any): CameIn {
   if (LINK_NAMES[ch]) return { key: 'online', label: `booked online from ${LINK_NAMES[ch]}`, group: 'online', via: ch };
   return { key: 'online', label: 'booked online', group: 'online' };
 }
+
+/** A short tag for how it came in: the feed's line and the turn sheet's cell ("Instagram", "Phone call", "Referral"). */
+export function cameTagOf(a: any): string {
+  const c = cameInOf(a);
+  const T: Record<string, string> = { partner: 'Partner', team: 'Your team', friend: 'Referral', waitlist: 'Waitlist', again: 'Booked again', assistant: 'Phone assistant', phone: 'Phone call',
+    'in-person': 'In person', staff: 'The team', portal: 'Client page', campaign: 'Campaign', 'walk-in': 'Walk-in' };
+  if (c.key === 'online') return c.via === 'instagram' ? 'Instagram' : c.via === 'google' ? 'Google' : c.via === 'website' ? 'Your website' : c.via === 'qr' ? 'QR code' : c.via === 'email' ? 'Email' : c.via === 'sms' ? 'Text' : 'Online';
+  return T[c.key] || 'Online';
+}

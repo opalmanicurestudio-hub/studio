@@ -268,7 +268,8 @@ export async function matchOnBooking(db: any, t: string, o: { clientId: string; 
   await ref.set({ ...base, status: 'booked', bookedAt: iso(now) }, { merge: true });
   // The welcome offer rides the visit like any offer — unless they already have one on it.
   const aRef = db.doc(`${T(t)}/appointments/${o.appointmentId}`); const a: any = (await aRef.get()).data() || {};
-  const patch: any = { referralId: ref.id, referralBookedAt: iso(now) };
+  // (Who sent them, by name on the visit, so the turns feed and Reports needn't look it up: TM-06.)
+  const patch: any = { referralId: ref.id, referralBookedAt: iso(now), referrerName: String(referrer.name || referrer.firstName || '').slice(0, 60) || null };
   // Their friend's tier (or creator offer) decides what they get; each amount is its own approved discount.
   const { circleOf, friendOfferFor, welcomeIdFor, creatorOf: crOf } = await import('@/lib/circle'); const C = circleOf(tenant);
   const offerCents = C.on ? friendOfferFor(S, C, (referrer.circle?.tier || null) as any, crOf(referrer.circle?.creator)) : S.friendCents;

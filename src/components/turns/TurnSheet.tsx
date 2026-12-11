@@ -42,11 +42,11 @@ const Cell = React.memo(function Cell({ c, money, zone, onOpen, mark = '', n = 0
     : { background: 'var(--soft)', border: '1px solid transparent', color: 'var(--muted)' };
   return (
     <button type="button" onClick={onOpen} className={`flex min-h-[92px] w-[118px] shrink-0 flex-col items-start rounded-xl px-2.5 py-2 text-left ${mark}`} style={{ background: tone.background, border: tone.border }}
-      aria-label={`${n ? `Turn ${n}, ` : ''}${order ? `number ${order} today, ` : ''}${timeOf(c.at, zone)}, ${c.service || 'a visit'}${money ? `, ${usd(c.ticket)}` : ''}, ${turnWords(c.turns)}, ${c.asked ? 'asked for by name' : KIND[c.kind]}, ${SOURCE[c.source]}`}>
+      aria-label={`${n ? `Turn ${n}, ` : ''}${order ? `number ${order} today, ` : ''}${timeOf(c.at, zone)}, ${c.service || 'a visit'}${money ? `, ${usd(c.ticket)}` : ''}, ${turnWords(c.turns)}, ${c.asked ? 'asked for by name' : KIND[c.kind]}, ${c.came || SOURCE[c.source]}`}>
       {(n > 0 || order > 0) && <span className="flex w-full items-center justify-between text-[11px] font-semibold" style={muted} aria-hidden="true"><span>{n > 0 ? `Turn ${n}` : ''}</span>{order > 0 && <span className="tabular-nums">#{order}</span>}</span>}
       <span className="text-[15px] font-semibold leading-tight" style={{ color: 'var(--ink)' }}>{money ? usd(c.ticket) : (c.service || 'Visit')}</span>
       <span className="text-[12px] font-semibold" style={{ color: tone.color }}>{turnWords(c.turns)}</span>
-      <span className="text-[11.5px]" style={muted}>{timeOf(c.at, zone)}, {c.addOn ? 'add-on' : SOURCE[c.source]}</span>
+      <span className="max-w-full truncate text-[11.5px]" style={muted}>{timeOf(c.at, zone)}, {c.addOn ? 'add-on' : c.tag || SOURCE[c.source]}</span>
       <span className="max-w-full truncate text-[11.5px]" style={{ color: c.asked ? 'var(--muted)' : tone.color }}>{c.asked ? 'Asked for' : KIND[c.kind]}</span>
     </button>);
 });
@@ -208,11 +208,12 @@ export function CellDetail({ c, rules, money, name, zone, onPrint, onOpen }: { c
 }
 
 const FILTERS: [string, string, (k: ActivityLine['kind']) => boolean][] = [
-  ['all', 'Everything', () => true], ['turns', 'Turns', (k) => k === 'turn' || k === 'given'],
-  ['skips', 'Skips', (k) => k === 'skip'], ['changes', 'Changes', (k) => k === 'change'], ['clock', 'Team', (k) => k === 'clock']];
+  ['all', 'Everything', () => true], ['bookings', 'Bookings', (k) => k === 'booking'], ['turns', 'Turns', (k) => k === 'turn' || k === 'given'], ['walkins', 'Walk-ins', (k) => k === 'walkin'],
+  ['cancels', 'Cancellations', (k) => k === 'cancel'], ['skips', 'Skips', (k) => k === 'skip'], ['changes', 'Changes', (k) => k === 'change'], ['clock', 'Team', (k) => k === 'clock']];
 const TONE: Record<ActivityLine['kind'], { bg: string; fg: string }> = {
   turn: { bg: 'var(--ok-bg)', fg: 'var(--ok)' }, given: { bg: 'var(--blue-bg)', fg: 'var(--blue)' }, skip: { bg: 'var(--warn-bg)', fg: 'var(--warn)' },
-  change: { bg: 'var(--soft)', fg: 'var(--ink)' }, clock: { bg: 'var(--soft)', fg: 'var(--muted)' } };
+  change: { bg: 'var(--soft)', fg: 'var(--ink)' }, clock: { bg: 'var(--soft)', fg: 'var(--muted)' },
+  booking: { bg: 'var(--blue-bg)', fg: 'var(--blue)' }, walkin: { bg: 'var(--ok-bg)', fg: 'var(--ok)' }, cancel: { bg: 'var(--soft)', fg: 'var(--muted)' } };
 const initials = (name?: string) => String(name || '').trim().split(/\s+/).slice(0, 2).map((w) => w.charAt(0)).join('') || '·';
 /** "Just now", "4 minutes ago" within the hour today; the time otherwise. */
 const whenOf = (iso: string, d: TurnDay, now: number) => {
@@ -223,8 +224,9 @@ const whenOf = (iso: string, d: TurnDay, now: number) => {
 const hourOf = (iso: string, zone: string) => { const x = new Date(iso); if (isNaN(x.getTime())) return '';
   try { return x.toLocaleTimeString('en-US', { hour: 'numeric', timeZone: zone }); } catch { return x.toLocaleTimeString('en-US', { hour: 'numeric' }); } };
 
-/** THE DAY AS IT HAPPENS, beside the turn chart (lib/turns activityOf): who was given each client, who took what,
- *  skips, changes by hand, clocking in and roll call, newest first and grouped by the hour; anything new since the last
+/** THE DAY AS IT HAPPENS, beside the turn chart (lib/turns activityOf): every booking the moment it's made, with how
+ *  it came in and who took it, people joining the line, cancellations (lib/booking-feed, TM-06), who was given each
+ *  client, who took what, skips, changes by hand, clocking in and roll call, newest first and grouped by the hour; anything new since the last
  *  refresh slides in and glows for a moment. Pointing at a line marks that person (or that turn) on the chart, and a
  *  line about a visit opens its turn. Filter by kind or person. */
 export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = '', bare = false }: { d: TurnDay; updatedAt?: Date | null; onOpenCell?: (cellId: string) => void; onPoint?: (key: string | null) => void; className?: string;
@@ -277,7 +279,8 @@ export function ActivityFeed({ d, updatedAt, onOpenCell, onPoint, className = ''
                   {l.sub && <span className="text-[13px] leading-snug" style={muted}>{l.sub}</span>}
                   {!!l.chips?.length && <span className="mt-1 flex flex-wrap gap-1">{l.chips.map((c) => <span key={c} className="inline-flex min-h-[24px] items-center rounded-full px-2.5 text-[12px] font-semibold" style={{ background: tone.bg, color: tone.fg }}>{c}</span>)}</span>}
                 </span>
-                <span className="shrink-0 pt-0.5 text-[12px] tabular-nums" style={muted}><span aria-hidden="true">{whenOf(l.at, d, now)}</span><span className="sr-only">{timeOf(l.at, d.zone)}</span></span>
+                <span className="flex shrink-0 flex-col items-end gap-0.5 pt-0.5 text-[12px] tabular-nums" style={muted}><span aria-hidden="true">{whenOf(l.at, d, now)}</span><span className="sr-only">{timeOf(l.at, d.zone)}</span>
+                  {d.money && l.cents && !bare ? <span className="font-semibold" style={{ color: 'var(--ink)' }}>{usd(l.cents / 100)}</span> : null}</span>
               </span>);
             return (
               <React.Fragment key={l.id}>

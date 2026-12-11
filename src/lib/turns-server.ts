@@ -5,6 +5,7 @@
 // Only people who take clients and walk-ins are in who's next. Changes by hand are kept beside the day, server only
 // (tenants/{t}/private/turns_{day}), each with who made it and why; the rules on the business (tenant.turns).
 import { tenantTimeZone } from '@/lib/tenant-time';
+import { bookingLinesOf } from '@/lib/booking-feed';
 import { ymdIn } from '@/lib/life';
 import { zonedInstant } from '@/lib/event-schedule';
 import { logAuditAdmin } from '@/lib/audit';
@@ -93,7 +94,7 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   const range = dayRange(d, zone); if (!range) return null;
   const rules = rulesOn(tenant.turns, d);
   const safe = (p: Promise<any>) => p.catch(() => ({ docs: [] }));
-  const [staffSnap, aptSnap, svcSnap, logSnap, adjSnap, shiftSnap, offSnap, profSnap, walkSnap] = await Promise.all([
+  const [staffSnap, aptSnap, svcSnap, logSnap, adjSnap, shiftSnap, offSnap, profSnap, walkSnap, madeSnap, cancelSnap] = await Promise.all([
     db.collection(`tenants/${tenantId}/staff`).get(),
     db.collection(`tenants/${tenantId}/appointments`).where('startTime', '>=', range.from).where('startTime', '<', range.to).get(),
     db.collection(`tenants/${tenantId}/services`).get(),
@@ -103,6 +104,9 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
     safe(db.collection(`tenants/${tenantId}/shiftDayOffBlocks`).where('date', '==', d).get()),
     safe(db.collection(`tenants/${tenantId}/scheduleProfiles`).get()),
     safe(db.collection(`tenants/${tenantId}/walkIns`).where('checkInTime', '>=', range.from).where('checkInTime', '<', range.to).get()),
+    // (The day's bookings as they were made, for any day, and the day's cancellations: the feed, TM-06.)
+    safe(db.collection(`tenants/${tenantId}/appointments`).where('createdAt', '>=', range.from).where('createdAt', '<', range.to).get()),
+    safe(db.collection(`tenants/${tenantId}/appointments`).where('cancelledAt', '>=', range.from).where('cancelledAt', '<', range.to).get()),
   ]);
   const all = staffSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) }));
   const team = all.filter(onSheetTeam);
@@ -136,7 +140,10 @@ export async function computeTurnDay(db: any, tenantId: string, tenant: any, day
   const rows = sheetOf(onSheet.map((s: any) => ({ id: s.id, name: String(s.name || 'Team member') })), cells, adjustments, now.toISOString());
   const events: TurnEvent[] = (Array.isArray(adjSnap.data()?.events) ? adjSnap.data().events : []).filter((x: any) => x && x.type && x.at);
   const people: Record<string, string> = Object.fromEntries(all.map((s: any) => [s.id, String(s.name || 'Team member')]));
-  const activity = activityOf(rows, events, logs.filter((l: any) => team.some((s: any) => s.id === String(l.staffId || ''))), people, now.toISOString());
+  const booked = bookingLinesOf({ made: madeSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })), cancelled: cancelSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })),
+    joined: walkSnap.docs.map((x: any) => ({ id: x.id, ...(x.data() || {}) })), names: people, zone, today: d, rules });
+  const activity = [...activityOf(rows, events, logs.filter((l: any) => team.some((s: any) => s.id === String(l.staffId || ''))), people, now.toISOString()), ...booked.filter((l) => l.at <= now.toISOString())]
+    .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   const mark = dayData.closed && typeof dayData.closed === 'object' ? dayData.closed : null;
   const kept: any = mark ? (Array.isArray(mark.rows) ? mark : ((await closedDoc(db, tenantId, d).get().catch(() => null))?.data() || null)) : null;
   const closed = mark && kept && Array.isArray(kept.rows) ? { ...kept, at: mark.at, by: mark.by } : null;
@@ -164,6 +171,14 @@ export async function turnLine(db: any, tenantId: string, tenant: any, day: stri
   catch { return null; }
 }
 
+/** A closed day keeps its activity as it was, but bookings, cancellations and people joining the line still come in, so
+ *  the feed stays live (TM-06), as who's next and roll call do. */
+const FEED_KINDS = ['booking', 'cancel', 'walkin'];
+function keptWithBookings(kept: any[], now: any[]) {
+  const have = new Set((kept || []).map((l: any) => l.id));
+  return [...(kept || []), ...(now || []).filter((l: any) => FEED_KINDS.includes(l.kind) && !have.has(l.id))].sort((a: any, b: any) => String(b.at).localeCompare(String(a.at)) || String(a.id).localeCompare(String(b.id)));
+}
+
 /** The day's sheet: each person's turns, who's next, and the rules it went by. */
 export async function readTurnDay(db: any, tenantId: string, day: unknown, viewer: TurnViewer, now = new Date()) {
   if (!seesTurns(viewer)) return { ok: false as const, error: 'The turn sheet is for managers and the front desk.' };
@@ -177,7 +192,7 @@ export async function readTurnDay(db: any, tenantId: string, day: unknown, viewe
   const shown = money ? rows : rows.map((r) => ({ ...r, services: 0, askedFor: 0, cells: r.cells.map((x) => ({ ...x, ticket: 0 })) }));
   return { ok: true as const, day: t.d, today: t.today, zone: t.zone, rules: money ? rules : { ...rules, bands: [], dollarPerTurn: 0 }, money, canManage: viewer.isManager,
     // (Closed today, the line still goes on: who's next and roll call stay live; only the sheet is kept as it was.)
-    timeClock: t.timeClock, rows: shown, next: t.next.map((n) => ({ ...n, name: t.rows.find((r) => r.staffId === n.staffId)?.name || t.rollTeam.find((p) => p.id === n.staffId)?.name || 'Team member' })), working: t.working.map((w) => w.id), activity: c ? c.activity : t.activity,
+    timeClock: t.timeClock, rows: shown, next: t.next.map((n) => ({ ...n, name: t.rows.find((r) => r.staffId === n.staffId)?.name || t.rollTeam.find((p) => p.id === n.staffId)?.name || 'Team member' })), working: t.working.map((w) => w.id), activity: (c ? keptWithBookings(c.activity, t.activity) : t.activity).map((l: any) => (money || !l.cents ? l : { ...l, cents: undefined })),
     closed: c ? { at: c.at, by: c.by } : null, check: !c && t.d <= t.today ? closeCheck(t.rows) : null, rollTeam: t.d === t.today ? t.rollTeam : [],
     langs: Object.fromEntries(rows.filter((r) => t.langs[r.staffId]).map((r) => [r.staffId, t.langs[r.staffId]])),
     // (Right now, for live timers and "free about": today only. Client first names only for those who see the sheet.)

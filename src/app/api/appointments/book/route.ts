@@ -988,6 +988,10 @@ export async function POST(req: NextRequest) {
         // page when the client chose someone themselves (not "anyone available", which it settles before sending), the
         // team's booking sheet. Never worked out from the staff id. Moved to someone else later, it's a turn given.
         askedForStaffId: requestedStaffId !== 'any' && body.askedFor === true ? staffId : null,
+        // For anyone (they didn't pick someone), and who on the team took it: the turns feed says both (TM-06).
+        ...(requestedStaffId === 'any' ? { forAnyone: true } : {}),
+        ...(beenIn === false ? { isNewClient: true } : {}),   // (known to be their first visit: the feed says so)
+        ...(staffSet && (body as any).__staffActor ? { bookedBy: { id: String((body as any).__staffActor.uid || (body as any).__staffActor.staffId || '').slice(0, 128) || null, name: String((body as any).__staffActor.name || '').slice(0, 60) || null } } : {}),
         startTime: placedStart.toISOString(),
         endTime: placedEnd.toISOString(),
         padBefore, padAfter,
