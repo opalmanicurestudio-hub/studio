@@ -60,7 +60,8 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { useOpenTill } from '@/hooks/use-till';
 import { noteTurnGiven, turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 import { byRank, rulesOf } from '@/lib/turns';
-import { lineOrder, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
 import { moduleEnabled } from '@/lib/modules';
 
 // Opens the ticket in a fresh, chrome-free browser window and auto-prints.
@@ -371,6 +372,16 @@ export function usePosEngine() {
   // under the floor board; a waitlist client offered a Thursday slot was
   // rendered ON the floor board as though she were standing in the lobby.
   // Separate lists, separate collections.
+  // Today's roster, for who's at work while turns are off (lib/walkin-line atWorkToday): the kiosk, the wall and the staff
+  // app read the same, on the business's own day. Dates are stored as the day or a full time on it, so both fall in
+  // [day, day + '~').
+  const shiftTz = tenantTimeZone(selectedTenant);
+  const shiftDay = todayIn(shiftTz);
+  const { data: shiftsTodayRaw } = useCollection<any>(useMemoFirebase(
+    () => (!firestore || !tenantId) ? null : query(collection(firestore, 'tenants', tenantId, 'shifts'), where('date', '>=', shiftDay), where('date', '<', `${shiftDay}~`)),
+    [firestore, tenantId, shiftDay],
+  ));
+  const shiftsToday = useMemo(() => shiftsTodayRaw || [], [shiftsTodayRaw]);
   const { data: waitlistRaw } = useCollection<any>(useMemoFirebase(
     () => (!firestore || !tenantId) ? null : collection(firestore, 'tenants', tenantId, 'waitlist'),
     [firestore, tenantId],
@@ -1018,7 +1029,10 @@ export function usePosEngine() {
     const waitingQueue = lineOrder([...walkIns].filter(w => w.status === 'waiting'));
     if (waitingQueue.length === 0) return;
 
-    const idleStaff = staff.filter((s: any) => s.active && !s.onBreak && (s.status === 'idle' || s.status === 'available' || !s.status) && s.acceptingWalkIns !== false);
+    // Who can be given one: by turns, whoever the turn sheet says is working; else whoever's at work today (lib/walkin-line),
+    // the same people the kiosk, the wall, the desk's suggestions and the staff app offer.
+    const atWork = atWorkToday(staff as any[], shiftsToday, { day: shiftDay, tz: shiftTz, autoOutHours: Number((selectedTenant as any)?.autoClockOutHours) || 12 });
+    const idleStaff = staff.filter((s: any) => (turnStanding ? turnStanding[String(s.id)]?.working === true : atWork.has(String(s.id))) && !s.onBreak && (s.status === 'idle' || s.status === 'available' || !s.status) && s.acceptingWalkIns !== false);
     if (idleStaff.length === 0) {
       toast({ title: 'Nobody is free', description: 'Every provider is mid-service, on a break, or not taking walk-ins.' });
       return;
@@ -1122,7 +1136,7 @@ export function usePosEngine() {
     }
 
     toast({ title: 'Nobody can be seated yet', description: 'Everyone waiting either needs a skill nobody free has, or is holding out for a provider who is still busy.' });
-  }, [firestore, tenantId, walkIns, staff, services, turnStanding, appointmentsFromInventory, handleAssignStaff, toast]);
+  }, [firestore, tenantId, walkIns, staff, services, turnStanding, shiftsToday, shiftDay, shiftTz, selectedTenant, appointmentsFromInventory, handleAssignStaff, toast]);
 
   const handleUpdateStatus = (id: string, isWalkIn: boolean, status: string, lateMinutes?: number) => {
     if (!firestore || !tenantId || !selectedTenant) return;
@@ -1825,7 +1839,7 @@ export function usePosEngine() {
 
   return {
     addRentToCart, addTuitionToCart,
-    isMobile, inventory, services, appointmentsFromInventory, clients, walkIns, staff, transactions,
+    isMobile, inventory, services, appointmentsFromInventory, clients, walkIns, staff, transactions, shiftsToday, shiftDay, shiftTz,
     memberships, packages, resources, discounts, tillSessions, isInventoryLoading, firestore, currentUser,
     selectedTenant, role, tenantId, toast, selectedAppointmentIds, setSelectedAppointmentIds, selectedClientId, setSelectedClientId,
     retailItems, setRetailItems, tipAmount, setTipAmount, tipAllocations, setTipAllocations, paymentTab, setPaymentTab,

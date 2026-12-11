@@ -83,7 +83,8 @@ import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
 import { turnWords, rulesOf } from '@/lib/turns';
-import { lineOrder, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
 import { TurnsOverlay } from './TurnsOverlay';
@@ -93,7 +94,7 @@ import { letGoToday, deskAgainOf } from '@/lib/book-again';
 
 type Stage = 'arriving' | 'waiting' | 'service' | 'ready' | 'done';
 type View = 'day' | 'timeline' | 'lanes' | 'stations' | 'mix';
-type Guest = { awaitingDeposit?: boolean; key: string; kind: 'appt' | 'walkin'; appt?: any; walkIn?: any; name: string; service: string; staffId: string | null; staffName: string | null; at: Date | null; stage: Stage; lateMin: number };
+type Guest = { awaitingDeposit?: boolean; held?: boolean; key: string; kind: 'appt' | 'walkin'; appt?: any; walkIn?: any; name: string; service: string; staffId: string | null; staffName: string | null; at: Date | null; stage: Stage; lateMin: number };
 
 const toDate = (v: any): Date | null => { if (!v) return null; try { const d = v?.toDate ? v.toDate() : v instanceof Date ? v : typeof v === 'string' ? parseISO(v) : new Date(v); return isNaN(d.getTime()) ? null : d; } catch { return null; } };
 const STAGES: [Exclude<Stage, 'done'>, string][] = [['arriving', 'Arriving'], ['waiting', 'Waiting'], ['service', 'In service'], ['ready', 'Ready to pay']];
@@ -292,7 +293,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     const mirrors = new Set(appts.map((a: any) => a.id));
     // T3: walk-ins are visits from arrival. While they're still waiting, the queue entry leads (assign, skip, remove,
     // notify) with the visit attached; once service starts, the visit leads like any other.
-    const PRE = ['waiting', 'notified', 'arrived', 'held'];   // held (called, didn't come up) stays out of sight, as before
+    const PRE = ['waiting', 'notified', 'arrived', 'held'];
     const rowOf = (a: any) => (a?.isWalkIn && a?.walkInId ? (e.walkIns || []).find((w: any) => w.id === a.walkInId) : null);
     const queued = (a: any) => { const w: any = rowOf(a); return !!w && PRE.includes(String(w.status || '')) && !['servicing', 'in_service', 'ready_for_checkout', 'completed'].includes(String(a.status || '')); };
     const apptById = new Map<string, any>(appts.map((a: any) => [a.id, a]));
@@ -306,10 +307,12 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     for (const w of e.walkIns || []) {
       const st = String(w.status || '');
       const mirror = apptById.get(`apt-walkin-${w.id}`);
-      if (!['waiting', 'notified', 'arrived', 'servicing', 'in_service'].includes(st) || (mirror && !queued(mirror))) continue;
+      // Everyone in the one line (lib/walkin-line), called-with-no-answer (held) included, so the desk's places match
+      // the kiosk's and the wall's; and anyone with a client.
+      if (!(isOpenWalkIn(st) || isWorkingWalkIn(st)) || (mirror && !queued(mirror))) continue;
       const wd = toDate(w.checkInTime || w.createdAt); if (!wd || !isToday(wd)) continue; // yesterday's walk-ins aren't here today
       const sid = w.staffId || w.assignedStaffId || null;
-      out.push({ key: `w:${w.id}`, kind: 'walkin', walkIn: w, ...(mirror ? { appt: mirror } : {}), name: w.clientName || w.customerName || 'Walk-in', service: (w.serviceIds || []).map(svcName).filter(Boolean).join(' + ') || 'Walk-in', staffId: sid, staffName: staffName(sid), at: toDate(w.createdAt || w.checkInTime), stage: st === 'servicing' || st === 'in_service' ? 'service' : 'waiting', lateMin: 0 });
+      out.push({ key: `w:${w.id}`, kind: 'walkin', walkIn: w, held: st === 'held', ...(mirror ? { appt: mirror } : {}), name: w.clientName || w.customerName || 'Walk-in', service: (w.serviceIds || []).map(svcName).filter(Boolean).join(' + ') || 'Walk-in', staffId: sid, staffName: staffName(sid), at: toDate(w.createdAt || w.checkInTime), stage: isWorkingWalkIn(st) ? 'service' : 'waiting', lateMin: 0 });
     }
     return out.filter((g) => atLocation(g.walkIn || g.appt, e.staff || [], allLocations || [], loc)).sort((x, y) => (x.at?.getTime() || 0) - (y.at?.getTime() || 0));
   }, [e.appointmentsFromInventory, e.walkIns, e.services, e.staff, now, loc, allLocations]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -343,7 +346,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const delays = useDelays(todaysAppts, e.services || [], e.selectedTenant || tenant);
   const delayMargin = delaySettings(e.selectedTenant || tenant).marginMin;
   const pushedBack = (id: string) => { let m = 0; for (const d of delays) for (const k of d.next) if (k.id === id && k.lateMin > m) m = k.lateMin; return m >= delayMargin ? m : 0; };
-  const hereNow = useMemo(() => buildHereNow({ guests, door: doorWaiting || [], clients: e.clients || [], services: e.services || [], now, tenant: e.selectedTenant, extraMinutesFor, kits: kits || [], lateFor: pushedBack, setAsideFor: (id: string) => { const v = hk.plan?.visits.find((x: any) => x.visitId === id); const codes = (v?.items || []).filter((i: any) => i.code && (i.state === 'ready' || i.state === 'in_time')).map((i: any) => i.code); return codes.length ? `Set aside: ${codes.join(' · ')}` : null; } }), [hk.plan, delays, guests, doorWaiting, e.clients, e.services, now, kits, e.selectedTenant]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (Held walk-ins, called with no answer, aren't here: they stay in the line, not in Here now.)
+  const hereNow = useMemo(() => buildHereNow({ guests: guests.filter((g: Guest) => !g.held), door: doorWaiting || [], clients: e.clients || [], services: e.services || [], now, tenant: e.selectedTenant, extraMinutesFor, kits: kits || [], lateFor: pushedBack, setAsideFor: (id: string) => { const v = hk.plan?.visits.find((x: any) => x.visitId === id); const codes = (v?.items || []).filter((i: any) => i.code && (i.state === 'ready' || i.state === 'in_time')).map((i: any) => i.code); return codes.length ? `Set aside: ${codes.join(' · ')}` : null; } }), [hk.plan, delays, guests, doorWaiting, e.clients, e.services, now, kits, e.selectedTenant]); // eslint-disable-line react-hooks/exhaustive-deps
   const requests = (e.appointmentsFromInventory || []).filter((a: any) => a.status === 'requested').length;
   // ── At-a-glance facts ────────────────────────────────────────────────
   const staffOf = (id: string | null) => (id ? (e.staff || []).find((s: any) => s.id === id) : null);
@@ -474,6 +478,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       (g.stage === 'arriving' || g.stage === 'waiting') && { label: 'Cancel or no-show…', tone: 'danger' as const, onSelect: () => e.handleCancelAction(g.appt.id, false) },
     ] : [
       aboutItem,
+      // Called with no answer (held): they keep their place at the front of the line until they're back.
+      g.held && { label: 'They’re here', hint: 'Their provider can start', onSelect: () => setWalkIn(g, { status: 'arrived', arrivedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }) },
+      g.held && { label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: () => { const t = new Date().toISOString(); setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t }); } },
       ph && { label: 'Text', onSelect: () => { window.location.href = `sms:${ph}`; } },
       { label: 'Skip for now', hint: 'Leaves the queue; they can be returned later', onSelect: () => setWalkIn(g, { status: 'skipped' }) },
       { label: 'Remove from the queue…', tone: 'danger' as const, onSelect: () => e.handleCancelAction(g.walkIn.id, true) },
@@ -486,7 +493,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       time={tm ? tm.text : (!hideTime && g.at ? format(g.at, 'h:mm a') : undefined)} timeTone={tm?.tone}
       progress={g.stage === 'service' && startedAt(g) ? (now.getTime() - startedAt(g)!.getTime()) / 60000 / Math.max(1, minsOf(g)) : null}
       meta={tm?.sub}
-      flags={[...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.awaitingDeposit ? [{ label: heldLabel(g), tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))]}
+      flags={[...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.held ? [{ label: 'Called, no answer', tone: 'warn' as const }] : []), ...(g.awaitingDeposit ? [{ label: heldLabel(g), tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))]}
       badge={<Menu items={menuFor(g)} label={`More for ${g.name}`} />} action={actionFor(g)} />
   ); };
 
@@ -533,7 +540,11 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Who's next for walk-ins, the one rule (lib/walkin-line) the engine's "assign next", the kiosk, the wall and the
   // staff app all use: by turns when they're on; else longest since their last walk-in.
   // (By turns, only people working now are in line: someone off today never comes up as next.)
-  const rotation = staffList.filter((s) => s.acceptingWalkIns !== false && (!e.turnStanding || e.turnStanding[String(s.id)]?.working === true))
+  // Who can be given one: by turns, whoever the turn sheet says is working; else whoever's at work today (lib/walkin-line:
+  // clocked in when you use the time clock, else today's roster, else everyone), as the kiosk and the staff app offer.
+  const atWork = atWorkToday(e.staff || [], e.shiftsToday || [], { day: e.shiftDay || todayIn(tz), tz, now: now.getTime(), autoOutHours: Number(tenant?.autoClockOutHours) || 12 });
+  const onToday = (s: any) => (e.turnStanding ? e.turnStanding[String(s.id)]?.working === true : atWork.has(String(s.id)));
+  const rotation = staffList.filter((s) => s.acceptingWalkIns !== false && onToday(s))
     .sort(nextOrder({ ranks: e.turnStanding, rows: e.walkIns || [] }));
   const turnOf = (sid: string) => rotation.findIndex((s) => s.id === sid) + 1;
   const busyNow = (sid: string) => active.some((g) => g.staffId === sid && g.stage === 'service');
@@ -587,7 +598,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const setTaking = (s: any, v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'staff', s.id), { acceptingWalkIns: v }); };
   const setKioskTaking = (v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId), { walkInKiosk: { ...(tenant?.walkInKiosk || {}), enabled: v } }); };
   // NOW FIRST (solo): the one guest who needs you now leads the day — with you, ready to pay, here, or next to arrive.
-  const heroGuest: Guest | null = solo ? (active.find((g) => g.stage === 'service') || active.find((g) => g.stage === 'ready') || active.find((g) => g.stage === 'waiting') || active.find((g) => g.stage === 'arriving') || null) : null;
+  const heroGuest: Guest | null = solo ? (active.find((g) => g.stage === 'service') || active.find((g) => g.stage === 'ready') || active.find((g) => g.stage === 'waiting' && !g.held) || active.find((g) => g.stage === 'arriving') || active.find((g) => g.stage === 'waiting') || null) : null;
   const matches = (g: Guest) => { const t = q.trim().toLowerCase(); if (!t && heroGuest && g.key === heroGuest.key) return false; return !t || `${g.name} ${g.service} ${g.staffName || ''} ${g.walkIn?.shortCode || ''}`.toLowerCase().includes(t); };
   const pick = (g: Guest) => setSel((cur) => (cur === g.key && wide ? null : g.key));
   const lead = (g: Guest, size = 40) => g.stage === 'service'
@@ -597,24 +608,33 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const stop = (ev: any) => ev.stopPropagation();
   // What's still outstanding for a guest who's here (forms, deposit, balance, kit, set-aside items) — the Here-now rules.
   const owedOf = (g: Guest) => (hereNow.find((r) => r.kind === 'guest' && (r.key === `g:${g.appt?.id || g.walkIn?.id}` || (!!g.appt?.id && r.appointmentId === g.appt.id)))?.outstanding || []).filter((o) => o.key !== 'provider');
+  // Their place in the one line, and the line under a walk-in's name: service, party, and who they asked for (WK-03).
+  const lineSpot = (g: Guest) => walkQueue.findIndex((x) => x.key === g.key) + 1;
+  const walkLine = (g: Guest) => { const w = g.walkIn || {}; const asked = w.requestedStaffId || w.preferredStaffId || null;
+    const party = w.groupId ? walkQueue.filter((x) => x.walkIn?.groupId === w.groupId).length : 1;
+    return [g.service, party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone'].filter(Boolean).join(', '); };
   const row = (g: Guest, i: number) => { const tm = timerFor(g); const on = sel === g.key; const sug = suggested.get(g.key); const w = g.walkIn || {};
     const code = w.shortCode || w.ticketCode || null; const queued = g.kind === 'walkin' && g.stage === 'waiting';
     return (
       <motion.div layout="position" key={g.key} transition={{ type: 'spring', stiffness: 420, damping: 38 }}
-        role="button" tabIndex={0} aria-pressed={on} aria-label={`Open ${g.name}`} onClick={() => pick(g)} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(g); } }}
+        role="button" tabIndex={0} aria-pressed={on} aria-label={queued ? `Open ${g.name}, number ${lineSpot(g)} in line${g.held ? ', called, no answer' : ''}` : `Open ${g.name}`} onClick={() => pick(g)} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(g); } }}
         className="d-row d-rise flex cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5"
         style={{ animationDelay: `${Math.min(i, 8) * 35}ms`, background: on ? 'var(--soft)' : undefined, border: `1px ${queued ? 'dashed' : 'solid'} ${on ? 'var(--ink)' : queued ? 'color-mix(in srgb, var(--ok) 50%, transparent)' : 'transparent'}` }}>
+        {queued && <span aria-label={`Number ${lineSpot(g)} in line`} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold tabular-nums" style={{ background: lineSpot(g) === 1 ? 'var(--ink)' : 'var(--soft)', color: lineSpot(g) === 1 ? 'var(--card)' : 'var(--ink)' }}>{lineSpot(g)}</span>}
         {lead(g)}
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-2 text-[14.5px] font-semibold"><span className="truncate">{g.name}</span>
             {code && <span className="shrink-0 rounded-md px-1.5 text-[11px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{code}</span>}
+            {g.held && <Pill tone="warn">Called, no answer</Pill>}
             {g.awaitingDeposit && <Pill tone="warn">{(g.appt && heldOf(g.appt, tenant, null, now.getTime(), tz)?.cardText) || 'Deposit'}</Pill>}
             {(() => { const o = owedOf(g).find((x) => x.tone !== 'info'); return o && !g.awaitingDeposit ? <Pill tone="warn">{o.label}</Pill> : null; })()}</p>
-          <p className="truncate text-[12.5px]" style={{ color: 'var(--muted)' }}>{g.service}{solo ? '' : g.staffName ? ` · ${first(g.staffName)}` : g.kind === 'walkin' ? ' · anyone' : ''}</p>
-          {sug && <p className="mt-0.5 truncate text-[12px] font-medium" style={{ color: 'var(--ok)' }}>{sug.when ? `Next free: ${first(sug.staff.name)} ~${format(sug.when, 'h:mm')}` : `Next in turn: ${first(sug.staff.name)}, free now`}</p>}
+          {queued ? <p className="truncate text-[12.5px]" style={{ color: 'var(--muted)' }}>{walkLine(g)}</p>
+            : <p className="truncate text-[12.5px]" style={{ color: 'var(--muted)' }}>{g.service}{solo ? '' : g.staffName ? ` · ${first(g.staffName)}` : g.kind === 'walkin' ? ' · anyone' : ''}</p>}
+          {sug && <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] font-medium" style={{ color: 'var(--ok)' }}><Face sid={sug.staff.id} size={18} />
+            <span className="truncate">{first(sug.staff.name)}, {sug.when ? (() => { const m = Math.max(1, Math.round((sug.when.getTime() - now.getTime()) / 60000)); return `about ${m} ${m === 1 ? 'minute' : 'minutes'}`; })() : 'free now'}, {e.turnStanding ? 'next by turns' : 'next in line'}</span></p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1.5">
-          {tm && <span className="text-[12px] tabular-nums" style={tm.tone === 'warn' ? { color: 'var(--warn)', fontWeight: 600 } : { color: 'var(--muted)' }}>{tm.text}</span>}
+          {queued ? <CountUp since={arrivedAt(g)} /> : tm && <span className="text-[12px] tabular-nums" style={tm.tone === 'warn' ? { color: 'var(--warn)', fontWeight: 600 } : { color: 'var(--muted)' }}>{tm.text}</span>}
           {sug ? <span onClick={stop}><Btn onClick={() => assign(g, sug.staff.id)}>Assign</Btn></span>
             : g.stage === 'ready' ? <span onClick={stop}><Btn onClick={() => checkout(g)}>Check out</Btn></span> : null}
         </div>
@@ -655,7 +675,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   };
   const ticket = (g: Guest) => { const tm = timerFor(g); const fl = flagsFor(g); const w = g.walkIn || {}; const sug = suggested.get(g.key); const act = bigAction(g);
     const idx = STEPS.findIndex(([k]) => k === g.stage); const ph = phoneOf(g); const asked = w.requestedStaffId || w.preferredStaffId || null;
-    const flags: { label: string; tone?: 'soft' | 'warn' | 'ok' | 'accent' }[] = [...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.awaitingDeposit ? [{ label: heldLabel(g), tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))];
+    const flags: { label: string; tone?: 'soft' | 'warn' | 'ok' | 'accent' }[] = [...(g.kind === 'walkin' ? [{ label: 'Walk-in' }] : []), ...(g.held ? [{ label: 'Called, no answer', tone: 'warn' as const }] : []), ...(g.awaitingDeposit ? [{ label: heldLabel(g), tone: 'warn' as const }] : []), ...fl.map(([label, tone]) => ({ label, tone }))];
     const facts: [string, ReactNode][] = [];
     if (g.at) facts.push([g.kind === 'walkin' ? 'Came in' : 'Booked for', format(g.at, 'h:mm a')]);
     if (tm) facts.push(['Now', <span key="t" style={tm.tone === 'warn' ? { color: 'var(--warn)', fontWeight: 600 } : undefined}>{tm.text}</span>]);
@@ -744,7 +764,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
               ? <Ring progress={progressOf(g)} size={phone ? 84 : 104} stroke={5}><span className="block text-center"><span className="block text-[26px] font-light leading-none tabular-nums" style={left !== null && left < 0 ? { color: 'var(--warn)' } : undefined}>{left === null ? minsOf(g) : Math.abs(left)}</span><span className="block text-[11px]" style={{ color: 'var(--muted)' }}>{left !== null && left < 0 ? 'min over' : 'min left'}</span></span></Ring>
               : lead(g, phone ? 64 : 76)}
             <span className="min-w-0">
-              <span className="flex items-center gap-2 text-[13px]" style={{ color: g.stage === 'ready' || g.stage === 'service' ? 'var(--ok)' : tm?.tone === 'warn' ? 'var(--warn)' : 'var(--muted)' }}>{(g.stage === 'service' || g.stage === 'waiting') && <LiveDot tone={g.stage === 'waiting' ? 'warn' : 'ok'} />}{heroLabel[g.stage]}{tm ? ` · ${tm.text}` : ''}</span>
+              <span className="flex items-center gap-2 text-[13px]" style={{ color: g.stage === 'ready' || g.stage === 'service' ? 'var(--ok)' : tm?.tone === 'warn' ? 'var(--warn)' : 'var(--muted)' }}>{(g.stage === 'service' || g.stage === 'waiting') && <LiveDot tone={g.stage === 'waiting' ? 'warn' : 'ok'} />}{g.held ? 'Called, no answer' : heroLabel[g.stage]}{tm ? ` · ${tm.text}` : ''}</span>
               <span className="block truncate text-[30px] font-light leading-tight tracking-tight">{g.name}</span>
               <span className="block truncate text-[14px]" style={{ color: 'var(--muted)' }}>{g.service}{g.at && g.stage === 'arriving' ? ` · ${format(g.at, 'h:mm a')}` : ''}</span>
             </span>
@@ -767,25 +787,33 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         {selectedGuest ? ticket(selectedGuest) : daySummary}</aside>}
     </div>
   );
-  const teamStrip = !solo && (
-    <section aria-label="Team now" className="-mx-1 mb-5 flex gap-2 overflow-x-auto px-1 pb-1">
-      {kioskOn && <div className="flex shrink-0 items-center gap-3 rounded-2xl px-4 py-2" style={{ border: '1px solid var(--line)' }}>
-        <div className="text-[12px] leading-tight"><p className="text-[13px] font-semibold">Walk-ins</p><p style={{ color: kioskTaking ? 'var(--ok)' : 'var(--muted)' }}>{kioskTaking ? 'Kiosk is taking them' : 'Kiosk paused'}</p></div>
-        <Toggle on={kioskTaking} disabled={!isMgr} label="Take walk-ins at the kiosk" onChange={setKioskTaking} /></div>}
-      {staffList.map((s) => { const busy = active.filter((g) => g.staffId === s.id && g.stage === 'service'); const f = freeAt(s.id); const nx = active.filter((g) => g.staffId === s.id && (g.stage === 'arriving' || g.stage === 'waiting'))[0];
-        const t = turnOf(s.id); const taking = s.acceptingWalkIns !== false;
-        return <div key={s.id} className="flex shrink-0 items-center gap-2.5 rounded-2xl py-2 pl-2 pr-2.5" style={{ border: '1px solid var(--line)', background: 'var(--card)' }}>
-          {busy[0] ? <Ring progress={progressOf(busy[0])} size={40}><Face sid={s.id} size={30} /></Ring>
-            : <span className="relative"><Face sid={s.id} size={40} />{!s.onBreak && <span aria-hidden className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full" style={{ background: 'var(--ok)', border: '2px solid var(--card)' }} />}</span>}
-          <div className="text-[12px] leading-tight"><p className="flex items-center gap-1.5 text-[13px] font-semibold">{first(s.name)}{t > 0 && <span className="rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }} title={e.turnStanding ? `Number ${t} in line by turns, ${turnWords(e.turnStanding[String(s.id)]?.turns ?? 0).toLowerCase()} today` : 'Walk-in turn'}>{e.turnStanding ? turnWords(e.turnStanding[String(s.id)]?.turns ?? 0).toLowerCase() : `turn ${t}`}</span>}</p>
-            <p style={{ color: s.onBreak ? 'var(--warn)' : busy.length ? 'var(--ink)' : 'var(--ok)' }}>{s.onBreak ? 'On a break' : busy.length ? `${busy.length > 1 ? `${busy.length} guests · ` : ''}free ~${f ? format(f, 'h:mm') : '—'}` : 'Free now'}</p>
-            {nx?.at && <p style={{ color: 'var(--muted)' }}>next {format(nx.at, 'h:mm')}</p>}</div>
-          <button type="button" aria-pressed={taking} disabled={!isMgr} onClick={() => setTaking(s, !taking)} title={taking ? 'Taking walk-ins' : 'Not taking walk-ins'} aria-label={`${first(s.name)} ${taking ? 'is taking walk-ins' : 'is not taking walk-ins'}`}
-            className="ml-1 flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:cursor-default" style={{ background: taking ? 'color-mix(in srgb, var(--ok) 14%, transparent)' : 'var(--soft)', color: taking ? 'var(--ok)' : 'var(--muted)', opacity: taking ? 1 : 0.7 }}>
-            <Icon name="walk" size={16} /></button>
-        </div>; })}
-    </section>
-  );
+  // The team, now (WK-03): photo, what they're doing with a live timer, when they'll be free, in the order walk-ins go
+  // to them (components/pos/desk/TeamNow).
+  const teamPeople = useMemo(() => { if (solo) return [];
+    // (A visit finished on the staff board, by a stage move or by the long-service sweep only says serviceEndedAt; a
+    // finished walk-in's row is found through its visit.)
+    const rowOf = (g: Guest) => g.walkIn || (g.appt?.walkInId ? (e.walkIns || []).find((w: any) => w.id === g.appt.walkInId) : null);
+    const endOf = (g: Guest) => { const w = rowOf(g) || {}; return toDate(g.appt?.actualEndTime || g.appt?.serviceEndedAt || w.serviceEndTime || w.completedAt); };
+    const today = (d: Date | null) => (d && isToday(d) ? d : null);
+    const people: TeamNowPerson[] = staffList.map((s: any) => { const id = String(s.id);
+      const busy = active.filter((g) => g.staffId === s.id && g.stage === 'service');
+      const started = busy.map(startedAt).filter(Boolean) as Date[];
+      const ends = [...guests.filter((g) => g.staffId === s.id && (g.stage === 'ready' || g.stage === 'done')).map(endOf), toDate(s.lastWalkInCompletedAt), toDate(s.clockInTime), toDate(s.lastBreakEnd)].map(today).filter(Boolean) as Date[];
+      const booked = active.filter((g) => g.staffId === s.id && g.stage === 'arriving' && g.at && g.at.getTime() > now.getTime()).map((g) => g.at!).sort((a, b) => a.getTime() - b.getTime())[0] || null;
+      const t = turnOf(s.id);
+      return { id, name: String(s.name || ''), photo: s.avatarUrl || s.photoUrl || null,
+        state: busy.length ? 'busy' : s.onBreak ? 'break' : !onToday(s) ? 'off' : 'free', nextUp: !!nextUp && String(nextUp.id) === id && !s.onBreak && !busy.length,
+        withName: busy[0] ? first(busy[0].name) : null, guests: busy.length,
+        startedAt: started.length ? new Date(Math.min(...started.map((d) => d.getTime()))) : null, progress: busy[0] ? progressOf(busy[0]) : 0,
+        freeAt: busy.length ? freeAt(s.id) : null, freeSince: busy.length || s.onBreak || !onToday(s) ? null : (ends.length ? new Date(Math.max(...ends.map((d) => d.getTime()))) : null),
+        breakSince: s.onBreak ? toDate(s.breakStartTime || s.lastBreakStart) : null, bookedNext: booked,
+        turnsLabel: t > 0 ? (e.turnStanding ? turnWords(e.turnStanding[id]?.turns ?? 0).toLowerCase() : `turn ${t}`) : null,
+        turnsTitle: t > 0 ? (e.turnStanding ? `Number ${t} in line by turns, ${turnWords(e.turnStanding[id]?.turns ?? 0).toLowerCase()} today` : 'Walk-in turn') : null,
+        taking: s.acceptingWalkIns !== false } as TeamNowPerson; });
+    return teamOrder(people, rotation.map((s: any) => String(s.id)));
+  }, [solo, staffList, active, guests, now, nextUp, rotation, e.turnStanding, e.walkIns, atWork]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const teamStrip = !solo && <TeamNow people={teamPeople} kiosk={kioskOn ? { shown: true, taking: kioskTaking, onChange: setKioskTaking } : null} canManage={isMgr}
+    onTaking={(id, v) => setTaking({ id }, v)} />;
   const toolItems = [
     // Needs attention moved here from the top bar: what it lists that waits on someone is in Waiting on you (board L).
     { label: 'Needs attention', icon: 'alert', count: opsCount.attention, hint: opsCount.decisions ? `${opsCount.decisions} to decide, with today’s refunds, calls and call-backs` : 'Today’s cases, refunds, calls and call-backs', onSelect: () => openAttention(null) },

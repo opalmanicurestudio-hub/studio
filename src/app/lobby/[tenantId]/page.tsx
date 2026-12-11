@@ -244,8 +244,9 @@ export default function LobbyBoardPage() {
     // as '[LeadName]'s party' so the connection is visible on the wall.
     const groupLeadName = new Map<string, string>();
     const rows: any[] = [];
-    let openSeq = 0;
-    for (const r of queue) {
+    let openSeq = 0;   // (how many are still waiting ahead, for the time estimate only)
+    let upNext = 0;    // (the first and second still waiting, not called or held, get "You’re next" and "Almost your turn")
+    for (let idx = 0; idx < queue.length; idx++) { const r = queue[idx];
       const g = String(r?.groupId||'');
       const isNonLead = g && seenGroups.has(g);
       if (g && seenGroups.has(g)) {
@@ -279,8 +280,12 @@ export default function LobbyBoardPage() {
       const svcId    = r.serviceIds?.[0] || r.serviceId || '';
       const svc      = serviceById.get(String(svcId));
       const waitedMin = Math.max(0, Math.round((nowMs2-safeMs(r.checkInTime))/60000));
+      const waitingNow = !isNotified && String(r.status) !== 'arrived' && String(r.checkInStatus||'') !== 'arrived' && String(r.status) !== 'held';
       rows.push({
-        position: openSeq,
+        nextRank: waitingNow ? ++upNext : 0,
+        // Their place in the one line, each guest counted, called guests included: the number the kiosk quoted them and
+        // the desk shows (lib/walkin-line), the same the server's board uses.
+        position: idx + 1,
         firstName: firstNameOf(r.customerName||r.clientName)||'Guest',
         partySize: g ? (groupCounts.get(g)||1) : 1,
         serviceName: String(svc?.name||r.serviceName||''),
@@ -429,10 +434,10 @@ export default function LobbyBoardPage() {
                 <li key={`q-${q.position??i}-${i}`} className={cn(
                   'flex items-center gap-3 sm:gap-4 min-w-0 rounded-2xl border px-3 sm:px-4 py-3',
                   q.groupMemberOf ? 'ml-8 opacity-75 border-dashed' : '',
-                  (q as any).held?'border-amber-400/40 bg-amber-400/5':(!q.groupMemberOf&&Number(q.position)<=2&&Number(q.position)>0)?'border-amber-300/40':'',
+                  (q as any).held?'border-amber-400/40 bg-amber-400/5':(!q.groupMemberOf&&Number((q as any).nextRank)<=2&&Number((q as any).nextRank)>0)?'border-amber-300/40':'',
                   t.rowPanel)}>
                   <div className={cn('w-11 h-11 sm:w-14 sm:h-14 shrink-0 rounded-2xl border flex items-center justify-center', t.chipPanel)}>
-                    {(q as any).held?<span className="text-2xl">⏳</span>:q.groupMemberOf?<Users className={cn('w-5 h-5',t.muted)} />:<span className={cn('text-lg sm:text-2xl font-bold',(!q.groupMemberOf&&Number(q.position)<=2&&Number(q.position)>0)?'text-amber-400':t.strong)}>{positionLabel(q.position,q.firstName)}</span>}
+                    {(q as any).held?<span className="text-2xl">⏳</span>:q.groupMemberOf?<Users className={cn('w-5 h-5',t.muted)} />:<span className={cn('text-lg sm:text-2xl font-bold',(!q.groupMemberOf&&Number((q as any).nextRank)<=2&&Number((q as any).nextRank)>0)?'text-amber-400':t.strong)}>{positionLabel(q.position,q.firstName)}</span>}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className={cn('flex items-center gap-2 min-w-0 text-xl sm:text-3xl font-semibold', t.strong)}>
@@ -445,8 +450,8 @@ export default function LobbyBoardPage() {
                       </p>
                     )}
                     {(q as any).held&&<p className="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-amber-500">Holding your spot — please come to the front</p>}
-                    {!(q as any).held&&!q.groupMemberOf&&Number(q.position)===1&&<p className="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-amber-500">You’re next — please stay close</p>}
-                    {!(q as any).held&&!q.groupMemberOf&&Number(q.position)===2&&<p className={cn('text-[10px] sm:text-xs font-semibold uppercase tracking-widest',t.faint)}>Almost your turn</p>}
+                    {!(q as any).held&&!q.groupMemberOf&&Number((q as any).nextRank)===1&&<p className="text-[10px] sm:text-xs font-semibold uppercase tracking-widest text-amber-500">You’re next — please stay close</p>}
+                    {!(q as any).held&&!q.groupMemberOf&&Number((q as any).nextRank)===2&&<p className={cn('text-[10px] sm:text-xs font-semibold uppercase tracking-widest',t.faint)}>Almost your turn</p>}
                     <p className={cn('mt-0.5 flex items-center gap-1.5 min-w-0 text-xs sm:text-base', t.muted)}>
                       {q.providerFirstName ? <Avatar t={t} url={q.providerAvatar} name={q.providerFirstName} className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 text-[10px] sm:text-xs" /> : null}
                       <span className="truncate min-w-0">{[q.serviceName, q.providerFirstName?`with ${q.providerFirstName}`:'']. filter(Boolean).join(' · ')}</span>

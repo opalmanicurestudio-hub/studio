@@ -11,6 +11,8 @@
  *   • Who's next: by turns when they're on (lib/turns ranks); otherwise whoever has waited longest since their last
  *     walk-in. A walk-in who asked for someone by name isn't the house giving them a turn, so it doesn't count.
  *     One tie-break everywhere: the person's id.
+ *   • Who can be given one: with turns on, whoever the turn sheet says is working; with them off, whoever's at work
+ *     today (atWorkToday), so nobody who's off comes up as next.
  */
 import { byRank, type TurnRanks } from '@/lib/turns';
 
@@ -70,4 +72,40 @@ export function nextOrder(opts: { ranks?: TurnRanks | null; rows?: any[] } = {})
   const memo = new Map<string, number>();
   const last = (p: any) => { const id = idOf(p); if (!memo.has(id)) memo.set(id, lastGivenMs(p, opts.rows || [])); return memo.get(id)!; };
   return (a, b) => byRank(opts.ranks || null, idOf(a), idOf(b)) || (last(a) - last(b)) || idOf(a).localeCompare(idOf(b));
+}
+
+/** Shifts that count for a day: anything on that date that isn't cancelled, a draft or denied. */
+const shiftCounts = (s: any, day: string) => String(s?.date || '').slice(0, 10) === day && !['cancelled', 'draft', 'denied'].includes(String(s?.status || '').toLowerCase());
+
+/** The day of a time, yyyy-MM-dd, where the business is (or this device's own day without a zone). */
+function dayOf(v: any, tz?: string | null): string {
+  const ms = msOf(v); if (!ms) return ''; const d = new Date(ms);
+  if (tz) { try { const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
+    const g = (t: string) => p.find((x) => x.type === t)?.value || ''; return `${g('year')}-${g('month')}-${g('day')}`; } catch { /* fall through to the device's day */ } }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Who's at work today, for walk-ins while turns are off (the same test on the kiosk, the wall, the desk and the staff
+ *  app), decided person by person:
+ *   • clocked in now, on a session younger than the forgotten-clock-out window (12 hours unless the business set
+ *     another), so yesterday's forgotten clock-out doesn't count: at work;
+ *   • clocked out today: not at work;
+ *   • not on the clock today: on today's roster when one is published. With no roster: anyone who never uses the clock
+ *     is at work (a front-desk clock-in doesn't drop providers who don't clock); someone who does use it but hasn't
+ *     clocked in today is at work only until anyone is on the clock, so a team that clocks in doesn't hand guests to
+ *     someone who stayed home, and a business with no roster and no clock still gets its walk-ins given.
+ *  `day` is today where the business is; `tz` reads the clock times in that zone. Ids as strings. */
+export function atWorkToday(staff: any[] = [], shifts: any[] = [], o: { day: string; tz?: string | null; now?: number; autoOutHours?: number }): Set<string> {
+  const now = o.now ?? Date.now(); const windowMs = (Number(o.autoOutHours) > 0 ? Number(o.autoOutHours) : 12) * 3600000;
+  const team = staff.filter((s) => s && s.isActive !== false);
+  const rostered = new Set(shifts.filter((s) => shiftCounts(s, o.day)).map((s) => String(s?.staffId || '')).filter(Boolean));
+  const onClock = (s: any) => { const at = msOf(s?.clockInTime) || msOf(s?.lastClockIn); return s?.active === true && !!at && now - at > -5 * 60000 && now - at < windowMs; };   // (a few minutes' grace: screens pass a time that ticks, and device clocks drift)
+  const anyOnClock = team.some(onClock);
+  return new Set(team.filter((s) => {
+    if (onClock(s)) return true;
+    if ([s.clockInTime, s.lastClockIn, s.lastClockOut].some((v) => dayOf(v, o.tz) === o.day)) return false;
+    if (rostered.size) return rostered.has(String(s.id));
+    const usesClock = !!(msOf(s.clockInTime) || msOf(s.lastClockIn) || msOf(s.lastClockOut));
+    return !usesClock || !anyOnClock;
+  }).map((s) => String(s.id)));
 }

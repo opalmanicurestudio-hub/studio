@@ -101,7 +101,7 @@ import { searchFields } from '@/lib/client-search';
 import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
 import { ranksOf, type TurnStanding } from '@/lib/turns';
-import { isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, isOpenWalkIn, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
 import { turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
@@ -523,9 +523,10 @@ async function healStale(db: any, tenantId: string, stale: any[], nowIso: string
  *   2. Active.
  *   3. Qualified for the service — requiredSkills / certifiedStaffIds, matching
  *      qualifiedFor() and isCertified() in lib/availability.
- *   4. On today's roster, but ONLY if a roster was actually published for
- *      today. Same tolerance as the availability engine: an unpublished roster
- *      means "we didn't bother today", not "nobody is working".
+ *   4. At work today (lib/walkin-line atWorkToday): clocked in when the team
+ *      uses the time clock; else on today's roster, but ONLY if a roster was
+ *      published for today (an unpublished roster means "we didn't bother
+ *      today", not "nobody is working"); else the whole active team.
  *
  * NOTE ON RENTERS — deliberately NOT excluded.
  * An earlier draft of this file skipped anyone with isRenter/role === 'renter'
@@ -540,17 +541,9 @@ async function healStale(db: any, tenantId: string, stale: any[], nowIso: string
  * consent mechanism here — a renter who doesn't want house walk-ins turns it
  * off, and both the board and this route respect that immediately.
  */
-function eligibleProviders(staff: any[], shifts: any[], service: any): any[] {
-  const day = todayStr();
-  // Cancelled, draft or denied shifts don't count — the same test the board uses. Matching it matters more
-  // than being stricter: a shift the board counts as on-the-floor must be a
-  // shift this route counts too, or the two screens tell different stories.
-  const rostered = (shifts || []).filter(
-    (s: any) => String(s?.date || '').slice(0, 10) === day &&
-      !['cancelled', 'draft', 'denied'].includes(String(s?.status || '').toLowerCase()),
-  );
-  const published = rostered.length > 0;
-  const onShift = new Set(rostered.map((s: any) => String(s?.staffId || '')));
+function eligibleProviders(staff: any[], atWork: Set<string>, service: any): any[] {
+  // `atWork`: who's at work today (lib/walkin-line atWorkToday), the same test the wall, the desk and the staff app
+  // use, on the business's own day and clock (readFloor works it out once).
   const required: string[] = Array.isArray(service?.requiredSkills) ? service.requiredSkills : [];
   const certified: string[] = Array.isArray(service?.certifiedStaffIds) ? service.certifiedStaffIds : [];
 
@@ -559,7 +552,7 @@ function eligibleProviders(staff: any[], shifts: any[], service: any): any[] {
     if (s.acceptingWalkIns === false) return false;
     if (required.length && !required.every(k => (s.skillSet || []).includes(k))) return false;
     if (certified.length && !certified.includes(s.id)) return false;
-    if (published && !onShift.has(String(s.id))) return false;
+    if (!atWork.has(String(s.id))) return false;
     return true;
   });
 }
@@ -607,7 +600,7 @@ function providerWait(providerId: string, rows: any[], nowMs: number, fallbackMi
  *  is computed the same way as the number they are given afterwards. */
 async function readFloor(db: any, tenantId: string, service: any) {
   const nowMs = Date.now();
-  const [staffSnap, shiftSnap, queueSnap] = await Promise.all([
+  const [staffSnap, shiftSnap, queueSnap, tenantSnap] = await Promise.all([
     db.collection(`tenants/${tenantId}/staff`).get(),
     db.collection(`tenants/${tenantId}/shifts`).get(),
     // 48-hour window — requires a Firestore composite index on (checkInTime).
@@ -619,10 +612,14 @@ async function readFloor(db: any, tenantId: string, service: any) {
       return await db.collection(`tenants/${tenantId}/walkIns`)
         .where('checkInTime', '>=', new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
         .get();
-    } catch { return db.collection(`tenants/${tenantId}/walkIns`).get(); } })()
+    } catch { return db.collection(`tenants/${tenantId}/walkIns`).get(); } })(),
+    db.doc(`tenants/${tenantId}`).get(),
   ]);
   const staff = staffSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
   const shifts = shiftSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
+  // Who's at work today, decided once for the kiosk and the wall (lib/walkin-line), on the business's day and clock.
+  const tn: any = (tenantSnap.data() as any) || {}; const tz = zoneOf(tn);
+  const atWork = atWorkToday(staff, shifts, { day: ymdIn(new Date(nowMs), tz), tz, now: nowMs, autoOutHours: Number(tn.autoClockOutHours) || 12 });
   const allRows = queueSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
 
   // Abandoned services are dropped from every derived list BEFORE anything is
@@ -631,11 +628,11 @@ async function readFloor(db: any, tenantId: string, service: any) {
   const staleIds = new Set(stale.map((r: any) => String(r.id)));
   const rows = allRows.filter((r: any) => !staleIds.has(String(r.id)));
 
-  const providers = eligibleProviders(staff, shifts, service);
+  const providers = eligibleProviders(staff, atWork, service);
   // The one line (lib/walkin-line): held first, then arrival, a party together. Every position quoted comes from here.
   const queue = lineOrder(rows.filter((r: any) => isOpenRow(r.status)));
   const working = rows.filter((r: any) => isWorking(r.status));
-  return { staff, shifts, rows, stale, providers, queue, working, nowMs };
+  return { staff, shifts, rows, stale, providers, queue, working, nowMs, atWork };
 }
 
 /** Look a returning guest up by phone, then email. Matches on the RAW phone
@@ -749,7 +746,7 @@ export async function GET(req: NextRequest) {
     // No service in hand yet, so eligibility is measured against an empty
     // service — skills and certification gates don't apply until a guest has
     // picked something. The count is "who is on the floor for walk-ins at all".
-    const { staff, shifts, rows, stale, providers, queue, working, nowMs } = await readFloor(db, tenantId, null);   // `stale` was missing → the lobby board crashed
+    const { staff, shifts, rows, stale, providers, queue, working, nowMs, atWork } = await readFloor(db, tenantId, null);   // `stale` was missing → the lobby board crashed
     const studioName = str(tenant.name || tenant.businessName, 80);
     const estWaitMin = estimateWait(queue, working.length, providers.length, 30);
 
@@ -809,14 +806,8 @@ export async function GET(req: NextRequest) {
           await expBatch.commit();
         }
       } catch { /* expiry is best-effort; board must render regardless */ }
-      const day = todayStr();
-      const onShiftIds = new Set(
-        (shifts || [])
-          .filter((s: any) => String(s?.date || '').slice(0, 10) === day &&
-            !['cancelled', 'draft', 'denied'].includes(String(s?.status || '').toLowerCase()))
-          .map((s: any) => String(s?.staffId || '')),
-      );
-      const rostered = onShiftIds.size > 0;
+      // Who's on the floor: at work today, the same test the kiosk, the desk and the staff app use (lib/walkin-line,
+      // worked out once in readFloor).
       const busyStaff = new Set(working.map((r: any) => String(r.staffId || '')).filter(Boolean));
 
       // Resolve the provider's name from the staff list rather than trusting
@@ -980,7 +971,7 @@ export async function GET(req: NextRequest) {
           };
         }),
         floor: (staff || [])
-          .filter((s: any) => s.isActive !== false && s.active !== false && (!rostered || onShiftIds.has(String(s.id))))
+          .filter((s: any) => s.isActive !== false && atWork.has(String(s.id)))
           .map((s: any) => ({
             firstName: firstName(s.name) || 'Team',
             avatarUrl: str(s.avatarUrl, 400),

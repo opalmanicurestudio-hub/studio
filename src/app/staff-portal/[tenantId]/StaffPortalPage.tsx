@@ -167,7 +167,7 @@ import { HereForYou } from '@/components/visit/HereForYou';
 import { isFoodBusiness } from '@/lib/food-setup';
 import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
 import { rulesOf, SKIP_REASONS } from '@/lib/turns';
-import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, atWorkToday, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
 import { turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
@@ -2084,7 +2084,7 @@ const WALKIN_ACTIVE: string[] = [...WALKIN_OPEN, ...WALKIN_WORKING];
 
 function WalkInLeaderboard({
   allWalkIns, allStaff, allShifts, services,
-  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows,
+  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork,
 }: any) {
   // Turns (lib/turns): while the business has them on, the line goes by the day's turns, as the desk and kiosk do.
   const standing = useTurnStanding(tenantId, turnsOn === true);
@@ -2130,17 +2130,15 @@ function WalkInLeaderboard({
   // Who's next: techs on today taking walk-ins, by the one rule (lib/walkin-line): by turns when they're on, else
   // longest since their last walk-in, then the id. The same order the desk and the kiosk use.
   const turnOrder = useMemo(() => {
-    const onShift = (allShifts || [])
-      .filter((s: any) => s.date === todayStr && s.status !== 'cancelled' && s.status !== 'draft')
-      .map((s: any) => s.staffId);
     return (allStaff || [])
-      // With turns on, only people working now (clocked in or at roll call, not on a break), as the desk and the kiosk
-      // offer; with them off, whoever's on today's schedule.
-      .filter((t: any) => t.acceptingWalkIns !== false && (standing ? standing[String(t.id)]?.working === true : onShift.includes(t.id)))
+      // With turns on, only people working now (clocked in or at roll call, not on a break); with them off, whoever's at
+      // work today (lib/walkin-line: clocked in when you use the time clock, else today's roster, else everyone). The
+      // same people the desk and the kiosk offer.
+      .filter((t: any) => t.acceptingWalkIns !== false && (standing ? standing[String(t.id)]?.working === true : (atWork as Set<string> | undefined)?.has(String(t.id)) === true))
       // (givenRows: since yesterday, any status, so a walk-in just finished still counts as their last, as the desk and
       // the kiosk count it.)
       .sort(nextOrder({ ranks: standing, rows: givenRows || allWalkIns || [] }));
-  }, [allStaff, allShifts, todayStr, standing, allWalkIns, givenRows]);
+  }, [allStaff, allShifts, todayStr, standing, allWalkIns, givenRows, atWork]);
 
   // ── Actions ──────────────────────────────────────────────────
   const startService = async (walkIn: any) => {
@@ -3963,6 +3961,12 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   const { data: incomingSwapsRaw }                      = useCollection<any>(incomingSwapQ);
   const { data: pendingApprovalsRaw }                   = useCollection<any>(pendingApprovalQ);
   const { data: allStaff }                              = useCollection<any>(allStaffQ);
+  // Who's at work today for walk-ins while turns are off (lib/walkin-line), on the business's day and clock, over the
+  // whole team as the kiosk and the desk decide it.
+  // (Worked out again each minute too, so a screen left open past midnight or someone's 12-hour mark keeps up.)
+  const [atWorkMinute, setAtWorkMinute] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => { const t = setInterval(() => setAtWorkMinute(Math.floor(Date.now() / 60000)), 60000); return () => clearInterval(t); }, []);
+  const walkInsAtWork = useMemo(() => atWorkToday((allStaff as any[]) || [], allShiftsRaw || [], { day: bizKey(), tz: bizTz || null, now: atWorkMinute * 60000, autoOutHours: Number((portalTenant as any)?.autoClockOutHours) || 12 }), [allStaff, allShiftsRaw, bizTz, portalTenant, atWorkMinute]);
   // How the business works (lib/business-shape): with no front desk, hand-offs and asks name the owner instead.
   const shape = shapeOf(portalTenant, allStaff?.length ? allStaff : null);
   const askWho = shape.desk ? 'the front desk' : 'the owner or a manager';
@@ -4446,7 +4450,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <button onClick={() => setViewingWalkIns(false)} className="text-[14px] font-semibold text-[#6d7075]">‹ Today</button>
               <h2 className="text-[22px] font-extrabold">Walk-ins</h2>
               {floorPicker}
-              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} />
+              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} />
             </div>
           )}
           {activeTab==='today' && !viewingWalkIns && (
@@ -4535,7 +4539,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                 {(takesWalkIns || todayView === 'floor') && floorPicker}
                 {takesWalkIns && <WalkInLeaderboard
                   compact onOpen={() => setViewingWalkIns(true)}
-                  allWalkIns={todaysWalkIns} givenRows={givenWalkIns}
+                  allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork}
                   allStaff={floorStaff}
                   allShifts={allShiftsRaw || []}
                   services={services || []}
