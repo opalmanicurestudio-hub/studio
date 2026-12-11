@@ -319,9 +319,11 @@ export async function skipTurn(db: any, tenantId: string, input: any, viewer: Tu
     const at = now.toISOString(); const skipped = Array.from(new Set([...(Array.isArray(row.skippedBy) ? row.skippedBy : []), staffId])).slice(-20);
     // (A guest who asked for the person skipping isn't left waiting for them: they go to whoever's next; the ask stays on record.)
     const askedHer = [row.requestedStaffId, row.preferredStaffId, row.askedForStaffId].some((x: any) => x && String(x) === staffId);
-    tx.set(wRef, { status: 'waiting', staffId: null, assignedStaffId: null, notifiedAt: null, notifiedTimestamp: null, guestNotifiedAt: null, guestNotifyResentAt: null, skippedBy: skipped, updatedAt: at,
-      ...(askedHer ? { waitingForRequested: false, waitForPreferred: false } : {}) }, { merge: true });
     const who = String(tech.name || (viewer.staffId === staffId ? viewer.name : 'Their provider')).split(' ')[0];
+    // (Why each person passed, kept on the guest for the desk's "passed twice"; then lib/walkin-moments-server offers them on.)
+    const notes = [...(Array.isArray(row.skipNotes) ? row.skipNotes : []), { by: who, reason, at }].slice(-5);
+    tx.set(wRef, { status: 'waiting', staffId: null, staffName: null, assignedStaffId: null, notifiedAt: null, notifiedTimestamp: null, guestNotifiedAt: null, guestNotifyResentAt: null, offerTo: null, offerUntil: null,
+      skippedBy: skipped, skipNotes: notes, updatedAt: at, ...(askedHer ? { waitingForRequested: false, waitForPreferred: false } : {}) }, { merge: true });
     if (a.exists) { const tl = Array.isArray(a.data()?.timeline) ? a.data().timeline : [];
       tx.set(aRef, { staffId: null, staffName: null, status: 'waiting', stage: 'waiting', updatedAt: at,
         timeline: [...tl, { at, kind: 'stage', stage: 'waiting', text: `${who} couldn’t take them (${reason}). Back in line for whoever’s next.`, by: viewer.name, via: 'turns' }].slice(-60) }, { merge: true }); }

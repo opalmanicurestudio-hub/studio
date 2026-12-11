@@ -19,8 +19,8 @@ import { publicStation, stationFor } from '@/lib/where-to-go';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 import {
-  atWorkToday, awayOf, callKeyOf, callReplyOf, estimateWait, freeNowOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder,
-  MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, STEP_OUT_MIN,
+  askedPassedOf, atWorkToday, awayOf, BEHIND_MIN, callKeyOf, callReplyOf, canSwitchOf, holdingForOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder,
+  MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, offerOf, passedOn, STEP_OUT_MIN, waitsOf,
 } from '@/lib/walkin-line';
 
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
@@ -67,20 +67,17 @@ export function guestStateOf(row: any): GuestState {
   return ['cancelled', 'canceled', 'left', 'no_show'].includes(st) ? 'left' : 'done';
 }
 
-/** Is this guest waiting for one person by name (and not handed to anyone yet)? */
-const holdingFor = (r: any): string => {
-  const asked = String(r?.requestedStaffId || r?.preferredStaffId || (r?.waitingForRequested === true ? r?.staffId : '') || '');
-  return asked && (r?.waitingForRequested === true || r?.waitForPreferred === true) ? asked : '';
-};
+/** Is this guest waiting for one person by name (and not handed to anyone yet)? (lib/walkin-line) */
+const holdingFor = holdingForOf;
 
 const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
   return { ok: true as const, state, inLine: state === 'waiting' || state === 'called' || state === 'held', byGuest: state === 'left' && String(me?.leftBy || '') === 'guest', see,
     first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
 const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
-  canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN });
+  canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN });
 
 /** What their link shows, read fresh: the one line in the server's order, who's at work, and their station. */
-export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now()) {
+export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(), o: { base?: string } = {}) {
   const { tenantId, tenant } = g; const tz = zoneOf(tenant); const day = ymdIn(new Date(nowMs), tz);
   // Not in line any more (with someone, done or left): their own row says so, with nothing else to read.
   if (!['waiting', 'called', 'held'].includes(guestStateOf(g.row))) return outOfLine(g.row, await inPersonFromDb(db, tenantId, tenant));
@@ -104,17 +101,24 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now())
   const working = rows.filter((r: any) => isWorkingWalkIn(r.status));
   const atWork = atWorkToday(staff, shifts, { day, tz, now: nowMs, autoOutHours: Number(tenant.autoClockOutHours) || 12 });
   const providers = staff.filter((s: any) => s.isActive !== false && s.acceptingWalkIns !== false && atWork.has(String(s.id)));
-  const freeNow = freeNowOf(providers, working);   // (the wall's own "free now", so both quote the same wait)
   const i = queue.findIndex((r: any) => String(r.id) === g.walkInId);
-  const waitMin = state === 'waiting' && i >= 0 && providers.length ? estimateWait(queue.slice(0, i), working.length, freeNow.length || providers.length, 30) : null;
+  const waitMin = state === 'waiting' && i >= 0 ? waitsOf(queue, working, providers, rows).get(g.walkInId) ?? null : null;   // (the wall's number for them)
   const party = me.groupId ? Math.max(1, queue.filter((r: any) => String(r.groupId || '') === String(me.groupId)).length) : 1;
 
   const person = (id: string) => { const s: any = staff.find((m: any) => String(m.id) === id); return s ? { first: firstOf(s.name) || 'Your provider', photo: photoOf(s) } : null; };
   const askedId = holdingFor(me);
-  const withId = !askedId || state !== 'waiting' ? String(me.staffId || me.assignedStaffId || '') : '';
+  // Someone couldn't take them: while it's offered on (or nobody's free), "we're finding someone for you".
+  const offer = offerOf(me, nowMs);
+  const finding = state === 'waiting' && !askedId && passedOn(me).length > 0 && (!me.staffId || !!offer);
+  // The person they asked for couldn't: they choose, wait for them or whoever's free first.
+  const askedOnce = askedPassedOf(me);
+  const askedPassed = state === 'waiting' && askedOnce ? person(askedOnce) : null;
+  const withId = finding ? '' : !askedId || state !== 'waiting' ? String(me.staffId || me.assignedStaffId || '') : '';
   const station = withId ? await rowStation(db, tenantId, tenant, me, nowMs, staff) : null;
   const reply = state === 'called' || state === 'held' ? callReplyOf(me) : null;
   const away = awayOf(me, nowMs);
+  // The heartbeat rides on their link too (lib/walkin-moments-server), on the floor already read here.
+  { const { sweepMoments } = await import('@/lib/walkin-moments-server'); await sweepMoments(db, tenantId, tenant, { base: o.base, floor: { staff, rows, atWork }, nowMs }).catch(() => null); }
   return {
     ...base, place: i >= 0 ? i + 1 : null, ahead: Math.max(0, i), waitMin, party,
     with: withId ? person(withId) : null, asked: askedId && state === 'waiting' ? person(askedId) : null, station,
@@ -122,12 +126,14 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now())
     reply: reply ? { kind: reply.kind, until: new Date(reply.until).toISOString() } : null,
     canNeedMinute: state === 'called' && String(me.status) !== 'arrived' && reply?.kind !== 'need_minute',
     away: away ? { until: new Date(away.until).toISOString(), extended: away.extended, over: away.over } : null,
-    canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && !!askedId,
+    canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && canSwitchOf(me),
+    finding, askedPassed,
+    behind: state === 'waiting' && me.behindToldAt && !me.behindSeenAt ? { late: Math.max(BEHIND_MIN, Math.round((Number(me.behindMin) || 0) / 5) * 5), waitMin } : null,
     holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
   };
 }
 
-export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'leave'] as const;
+export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'wait_for', 'keep', 'leave'] as const;
 export type GuestOp = typeof GUEST_OPS[number];
 type Act = { ok: true } | { ok: false; error: string; status: number };
 const no = (error: string, status = 409): Act => ({ ok: false, error, status });
@@ -165,13 +171,29 @@ export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs =
       return { ok: true };
     }
     if (op === 'anyone') {
-      const asked = holdingFor(cur);
+      const asked = holdingFor(cur); const once = String(cur.requestedStaffId || cur.preferredStaffId || '');
       if (state !== 'waiting') return no('You’re already with someone, so this can’t change now.');
-      if (!asked) return { ok: true };
+      if (!asked && !once) return { ok: true };
       const visit: any = g.visit ? (await tx.get(g.visitRef)).data() : null;
       tx.set(g.ref, { waitingForRequested: false, waitForPreferred: false, isRequested: false, requestedStaffId: null, requestedStaffName: null, preferredStaffId: null,
-        ...(String(cur.staffId || '') === asked ? { staffId: null, staffName: null } : {}), anyoneAt: iso, ...stamp }, { merge: true });
+        ...(asked && String(cur.staffId || '') === asked ? { staffId: null, staffName: null } : {}), anyoneAt: iso, ...stamp }, { merge: true });
       if (visit && !visit.staffId) tx.set(g.visitRef, { requestedStaffId: null, askedForStaffId: null, updatedAt: iso }, { merge: true });
+      return { ok: true };
+    }
+    if (op === 'wait_for') {
+      // The person they asked for couldn't take them: they'd rather wait for them. That person is asked again when free.
+      const once = String(cur.requestedStaffId || cur.preferredStaffId || ''); const skipped = Array.isArray(cur.skippedBy) ? cur.skippedBy.map(String) : [];
+      if (state !== 'waiting') return no('You’re already with someone, so this can’t change now.');
+      if (!once || holdingFor(cur)) return { ok: true };
+      const visit: any = g.visit ? (await tx.get(g.visitRef)).data() : null;
+      tx.set(g.ref, { waitingForRequested: true, isRequested: true, staffId: once, staffName: cur.requestedStaffName || null, skippedBy: skipped.filter((x: string) => x !== once),
+        offerTo: null, offerUntil: null, waitForAt: iso, ...stamp }, { merge: true });
+      if (visit && !visit.staffId) tx.set(g.visitRef, { requestedStaffId: once, askedForStaffId: once, updatedAt: iso }, { merge: true });
+      return { ok: true };
+    }
+    if (op === 'keep') {
+      if (state !== 'waiting') return { ok: true };
+      tx.set(g.ref, { behindSeenAt: iso, ...stamp }, { merge: true });
       return { ok: true };
     }
     // leave

@@ -60,7 +60,7 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { useOpenTill } from '@/hooks/use-till';
 import { noteTurnGiven, turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 import { byRank, rulesOf } from '@/lib/turns';
-import { atWorkToday, awayOf, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, awayOf, lineOrder, nextOrder, passedOn } from '@/lib/walkin-line';
 import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
 import { moduleEnabled } from '@/lib/modules';
 
@@ -1073,7 +1073,8 @@ export function usePosEngine() {
       const holdingOut = !!requestedId && (g.waitingForRequested === true || g.waitForPreferred === true);
       if (holdingOut) qualified = qualified.filter((s: any) => String(s.id) === String(requestedId));
       // Turns: someone who already said they can't take this guest (a skip) isn't given them again.
-      if (Array.isArray(g.skippedBy)) qualified = qualified.filter((s: any) => !g.skippedBy.map(String).includes(String(s.id)));
+      // (…nor someone who let an offer of them go by: lib/walkin-line passedOn.)
+      { const passed = passedOn(g); if (passed.length) qualified = qualified.filter((s: any) => !passed.includes(String(s.id))); }
 
       if (qualified.length === 0) continue;
 
@@ -1125,7 +1126,7 @@ export function usePosEngine() {
               return !hasConflict;
             });
             const mHoldingOut = !!(m.preferredStaffId && (m.waitForPreferred === true || m.waitingForRequested === true));
-            const mPool = (mHoldingOut ? mQualified.filter((s: any) => String(s.id) === String(m.preferredStaffId)) : mQualified).filter((s: any) => !(Array.isArray(m.skippedBy) ? m.skippedBy.map(String) : []).includes(String(s.id)));
+            const mPool = (mHoldingOut ? mQualified.filter((s: any) => String(s.id) === String(m.preferredStaffId)) : mQualified).filter((s: any) => !passedOn(m).includes(String(s.id)));
             if (mPool.length === 0) continue;
             const mSelected = [...mPool].sort(byNext)[0];
             takenIds.add(String(mSelected.id));

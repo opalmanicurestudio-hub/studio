@@ -304,7 +304,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   await db.doc('tenants/t1').set({ turns: { ...R, on: true, skip: 0 } }, { merge: true });
   const engS = src('src/components/pos/usePosEngine.tsx'); const portalS = src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');
   check('screens: the desk records who it gave each walk-in to and who was next, and never offers a guest to someone who skipped them; the staff board’s Can’t take asks why; the rules say what a skip does; the page shows and prints the activity',
-    /void turnsPost\(tenantId, \{ action: 'given', staffId, nextId: nextByTurns\?\.id \|\| null/.test(engS) && /qualified = qualified\.filter\(\(s: any\) => !g\.skippedBy/.test(engS)
+    /void turnsPost\(tenantId, \{ action: 'given', staffId, nextId: nextByTurns\?\.id \|\| null/.test(engS) && /const passed = passedOn\(g\); if \(passed\.length\) qualified = qualified\.filter\(\(s: any\) => !passed\.includes\(String\(s\.id\)\)\)/.test(engS)
     && /!skipped\.includes\(String\(s\.id\)\)/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /turnsOn \? 'Can’t take' : 'Pass'/.test(portalS) && /action: 'skip', walkInId: walkIn\.id, reason/.test(portalS)
     && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/components/turns/TurnsView.tsx')) && /<ActivityFeed d=\{d\} updatedAt=\{updatedAt\}/.test(src('src/components/turns/TurnsView.tsx'))
     && /className="log"><h2>\{W\.activity\}<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));

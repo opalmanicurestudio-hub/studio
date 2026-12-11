@@ -182,3 +182,69 @@ export function awayOf(r: any, nowMs: number = Date.now()): Away | null {
   if (!since || !until || !isOpenWalkIn(r?.status) || String(r?.status || '') === 'arrived') return null;
   return { since, until, extended: r?.awayExtended === true, over: nowMs > until };
 }
+
+// ── The moments in between (W2e) ──────────────────────────────────────────────────────────────────────────────────
+//
+// Can't take: the guest goes straight to whoever's next and free, who has a minute on the staff app to take it; then
+// it moves on. Nobody free: they wait at the front, unassigned, as before. Anyone who passed on them, or let an offer
+// go, isn't offered them again. Running behind: once a guest's wait grows 15 minutes past what they were told, they're
+// told once, with their choices on their link.
+export const OFFER_SECONDS = 60;
+export const BEHIND_MIN = 15;
+
+export type Offer = { to: string; until: number; live: boolean };
+/** A guest put straight to the next person after someone couldn't take them: to whom, until when, and whether there's
+ *  still time to take it. Null once anything else happens (taken, called, started, or moved on). */
+export function offerOf(r: any, nowMs: number = Date.now()): Offer | null {
+  const to = String(r?.offerTo || ''); const until = msOf(r?.offerUntil);
+  if (!to || !until || String(r?.status || 'waiting') !== 'waiting' || String(r?.staffId || '') !== to) return null;
+  return { to, until, live: nowMs <= until };
+}
+
+/** Who's passed on this guest: couldn't take them, or let an offer go by. */
+export const passedOn = (r: any): string[] => Array.from(new Set([...(Array.isArray(r?.skippedBy) ? r.skippedBy : []), ...(Array.isArray(r?.offeredBy) ? r.offeredBy : [])].map(String).filter(Boolean)));
+
+/** Who a guest goes to next when someone couldn't take them. `providers` are the people who could (taking walk-ins, at
+ *  work or working by turns, qualified for the service): of them, whoever's free right now, not already called for or
+ *  offered another guest, and not someone who passed on this one, in the one order (by turns, else longest since their
+ *  last walk-in, then the id). Null when nobody is. */
+export function nextFor(row: any, providers: any[], rows: any[], o: { ranks?: TurnRanks | null; nowMs?: number } = {}): any | null {
+  const nowMs = o.nowMs ?? Date.now(); const passed = new Set(passedOn(row));
+  const taken = new Set(rows.filter((r) => String(r?.id) !== String(row?.id) && (String(r?.status) === 'notified' || offerOf(r, nowMs)?.live)).map((r) => String(r?.staffId || '')).filter(Boolean));
+  return freeNowOf(providers, rows).filter((p) => !passed.has(String(p.id)) && !taken.has(String(p.id))).sort(nextOrder({ ranks: o.ranks || null, rows }))[0] || null;
+}
+
+/** Each waiting guest's wait (minutes, or null when nobody's at work to take them), the wall's number for them: the
+ *  guests ahead of them in `queue` (the line in order), with everyone `working`, over who's free now (else everyone who
+ *  could take them). */
+export function waitsOf(queue: any[], working: any[], providers: any[], rows: any[]): Map<string, number | null> {
+  const free = freeNowOf(providers, rows).length || providers.length; const out = new Map<string, number | null>();
+  queue.forEach((r, i) => out.set(String(r?.id), free ? estimateWait(queue.slice(0, i), working.length, free, 30) : null));
+  return out;
+}
+
+/** How many minutes past the wait they were told a guest now is (0 or less when on time). */
+export function behindBy(r: any, waitMin: number | null, nowMs: number = Date.now()): number {
+  const q = Number(r?.quotedWaitMin), at = msOf(r?.quotedAt);
+  if (r?.quotedWaitMin == null || !Number.isFinite(q) || !at || waitMin == null) return 0;
+  return Math.round((nowMs + waitMin * 60000 - (at + q * 60000)) / 60000);
+}
+
+export type SkipNote = { by: string; reason: string; at: string };
+/** Why each person passed on a guest, oldest first (kept on the row, at most five). */
+export const skipNotesOf = (r: any): SkipNote[] => (Array.isArray(r?.skipNotes) ? r.skipNotes : [])
+  .filter((n: any) => n && typeof n === 'object').map((n: any) => ({ by: String(n.by || '').slice(0, 40), reason: String(n.reason || '').slice(0, 120), at: String(n.at || '') })).slice(-5);
+
+/** Who a guest is waiting for by name (and not handed to anyone else yet), or ''. */
+export function holdingForOf(r: any): string {
+  const asked = String(r?.requestedStaffId || r?.preferredStaffId || (r?.waitingForRequested === true ? r?.staffId : '') || '');
+  return asked && (r?.waitingForRequested === true || r?.waitForPreferred === true) ? asked : '';
+}
+/** The person they asked for couldn't take them, and they aren't waiting for them now: that person's id, or ''. */
+export function askedPassedOf(r: any): string {
+  const once = String(r?.requestedStaffId || r?.preferredStaffId || '');
+  return once && !holdingForOf(r) && (Array.isArray(r?.skippedBy) ? r.skippedBy.map(String) : []).includes(once) ? once : '';
+}
+/** Can they choose "see whoever's free first"? While waiting for someone by name, or once that person couldn't take
+ *  them. The one test for their link and for the messages that point to it. */
+export const canSwitchOf = (r: any): boolean => !!(holdingForOf(r) || askedPassedOf(r));

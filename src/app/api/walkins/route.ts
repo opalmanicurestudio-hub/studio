@@ -106,6 +106,7 @@ import { publicStation, stationFor } from '@/lib/where-to-go';
 import { roomsOf, todayStations, turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
+import { linkOrigin } from '@/lib/app-origin';
 
 export const dynamic = 'force-dynamic';
 
@@ -211,17 +212,19 @@ async function rateLimit(db: any, tenantId: string, key: string, max: number): P
  *  most reliable source of the three and the only one that works on a preview
  *  deployment. */
 function publicOrigin(tenant: any, req?: NextRequest | null): string {
-  const fromTenant = str(tenant?.publicOrigin, 200).trim();
-  if (fromTenant) return fromTenant.replace(/\/+$/, '');
-  // Defensive about `headers` as well as `req`: a missing origin must degrade to
-  // a link-less message, never throw and cost the guest their place in line.
+  // (lib/app-origin: the business's own address, else the app's, and the request's own only when nothing better is
+  // known. Defensive about `headers` as well as `req`: a missing origin must degrade to a link-less message, never throw
+  // and cost the guest their place in line.)
   const fromReq = (req && req.headers && typeof req.headers.get === 'function')
     ? str(req.headers.get('origin'), 200).trim()
     : '';
-  if (/^https?:\/\//i.test(fromReq)) return fromReq.replace(/\/+$/, '');
-  const prod = str(process.env.VERCEL_PROJECT_PRODUCTION_URL, 200).trim();
-  return prod ? `https://${prod}`.replace(/\/+$/, '') : '';
+  return linkOrigin(tenant, /^https?:\/\//i.test(fromReq) ? fromReq : null);
 }
+
+/** Links in a message to SOMEONE ELSE (a guest called forward, a guest told the line is running behind): never from the
+ *  request, whose Origin a caller can set to any site, so a poll or a link can't point another guest's message at a site
+ *  of its choosing. */
+const othersOrigin = (tenant: any): string => linkOrigin(tenant, null);
 
 /** Wait language for a guest, never a countdown. Paper and text messages
  *  cannot tick down, and a guest holding "12 minutes" from twenty minutes ago
@@ -832,8 +835,13 @@ export async function GET(req: NextRequest) {
       // request a moment; the board is a wall screen refreshing every twelve
       // seconds and nobody is watching a spinner.
       let dispatched = 0;
-      try { dispatched = await dispatchCallForwards(db, tenantId, tenant, publicOrigin(tenant, req), rows); }
+      try { dispatched = await dispatchCallForwards(db, tenantId, tenant, othersOrigin(tenant), rows); }
       catch { /* the board must render even if a provider is down */ }
+      // The moments in between (lib/walkin-moments-server): an offer that ran out moves on, a guest whose provider left the
+      // floor goes back in line in place, and anyone now well past the wait they were told hears so once. On the floor this
+      // poll already read, so a beat with nothing to do costs nothing more.
+      try { const { sweepMoments } = await import('@/lib/walkin-moments-server'); await sweepMoments(db, tenantId, tenant, { base: othersOrigin(tenant), floor: { staff, rows, atWork }, nowMs }); }
+      catch { /* the board must render whatever happens here */ }
 
       // ── "Free now" has to actually mean free now ───────────────────────────
       //
@@ -1027,7 +1035,7 @@ export async function POST(req: NextRequest) {
     // Staff calling a guest forward, same side of the line as `complete`: it
     // acts on a row that already exists, so turning the kiosk off must not
     // strand the people already in the queue.
-    if (action === 'notify') return await handleNotify(db, tenantId, tenant, body, publicOrigin(tenant, req));
+    if (action === 'notify') return await handleNotify(db, tenantId, tenant, body, othersOrigin(tenant));
 
     // Everything a guest can do at the kiosk is gated on the owner's switch.
     // `complete` is above this line because it's the staff board closing out a
@@ -2281,6 +2289,10 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
       // waiting for a turn to come round. It is a hint for the board, never
       // a status.
       readyNow: !!seat.assigned,
+      // The wait they were told, and when (lib/walkin-line behindBy): 15 minutes past it, they're told once, with their
+      // choices on their link. None for a guest the front desk has to match, who wasn't given a number.
+      quotedWaitMin: seat.needsFrontDesk ? null : Math.max(0, Math.round(Number(seat.estWaitMin) || 0)),
+      quotedAt: seat.needsFrontDesk ? null : seatIso,
 
       clientId: foundId,
       clientName: displayName,

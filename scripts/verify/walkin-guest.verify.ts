@@ -59,7 +59,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
     L.awayOf(out, NOW)!.over === false && L.awayOf(out, NOW + 16 * min)!.over === true && L.awayOf({ ...out, status: 'cancelled' }, NOW) === null && L.awayOf({ status: 'waiting' }, NOW) === null && L.awayOf({ ...out, status: 'arrived' }, NOW) === null);
 
   console.log('The link finds its own walk-in, and only that one');
-  await db.doc(T).set({ name: 'Juniper Nails', timezone: 'America/Chicago', walkInKiosk: { enabled: true } });
+  await db.doc(T).set({ name: 'Juniper Nails', timezone: 'America/Chicago', walkInKiosk: { enabled: true }, publicOrigin: 'https://app.test' });
   await db.doc(`${T}/staff/linh`).set({ name: 'Linh Tran', avatarUrl: 'https://img.test/linh.jpg', usualStationId: 'r4', isActive: true });
   await db.doc(`${T}/staff/vy`).set({ name: 'Vy Le', isActive: true });
   await db.doc(`${T}/resources/r4`).set({ name: 'Station 4', type: 'room', findIt: 'second on the left, past the desk' });
@@ -184,7 +184,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
   const staffApp = src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');
   check('…nor on the provider’s phone: “Stepped out until” shows, and Accept waits until they’re back', /const away {7}= awayOf\(w, Date\.now\(\)\);/.test(staffApp) && /Stepped out until \$\{format/.test(staffApp)
     && /disabled=\{!!processing \|\| !!away\}/.test(staffApp) && /'On their way'/.test(staffApp));
-  check('…and the wall and the link divide by the same “free now”', /const freeNow = freeNowOf\(providers \|\| \[\], working\);/.test(route) && /const freeNow = freeNowOf\(providers, working\);/.test(src('src/lib/walkin-guest-server.ts')));
+  check('…and the wall and the link divide by the same “free now”', /const freeNow = freeNowOf\(providers \|\| \[\], working\);/.test(route) && /waitsOf\(queue, working, providers, rows\)/.test(src('src/lib/walkin-guest-server.ts')) && /const free = freeNowOf\(providers, rows\)\.length/.test(src('src/lib/walkin-line.ts')));
   const page = src('src/app/check-in/[token]/page.tsx'); const ui = src('src/components/visit/WalkInLine.tsx');
   check('the guest page shows the line first for a walk-in in line, and “you’ve left” for one who left', /if \(lineLive && !lineFinish\)/.test(page) && /<WalkInLine /.test(page) && /appointmentData\?\.status === 'cancelled' && walkInVisit/.test(page));
   check('…their turn in a green block with the station, and each answer as a button', /function StationBlock/.test(ui) && /I’m on my way/.test(ui) && /I need \{more\(v\.needMin\)\}/.test(ui) && /I need \{more\(v\.moreMin\)\}/.test(ui)

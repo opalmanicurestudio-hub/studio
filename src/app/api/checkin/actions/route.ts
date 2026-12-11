@@ -18,7 +18,7 @@
 //   photos    { token, photos: [{ url, note }] }         new inspiration photos, when the team asked for different ones
 //   photos_reply { token, answer: 'ok' | 'reply', text? }  "Looks good", or a reply, to the team's marks on their photos
 //   line      { token, op?, device }                    a walk-in's place in line, and their answers (op: on_my_way,
-//                                                       need_minute, step_out, more_time, back, anyone, leave)
+//                                                       need_minute, step_out, more_time, back, anyone, wait_for, keep, leave)
 //   complete  { token, tenantId, signedForms, fileSubmissions, policyAcceptance,
 //               guardianByForm, profileDocuments, marketingConsent,
 //               emergencyContact, acknowledgments, skipCardStep }
@@ -74,7 +74,10 @@ export async function POST(req: NextRequest) {
       if (!r.ok) return bad(r.error, r.status);
       g.row = { ...((await g.ref.get()).data() || {}), id: g.walkInId };
     }
-    return NextResponse.json(await W.guestLineView(db, g), { headers: { 'Cache-Control': 'no-store' } });
+    // (Where links in any "running behind" message to other guests point: the business's or the app's own address, never
+    // this request's Origin, which a caller can set to any site.)
+    const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(g.tenant, null);
+    return NextResponse.json(await W.guestLineView(db, g, Date.now(), { base }), { headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (action === 'review') {

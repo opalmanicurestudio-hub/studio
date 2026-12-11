@@ -83,7 +83,8 @@ import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
 import { turnWords, rulesOf } from '@/lib/turns';
-import { atWorkToday, awayOf, callReplyOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder } from '@/lib/walkin-line';
+import { atWorkToday, awayOf, callReplyOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, offerOf, passedOn, skipNotesOf } from '@/lib/walkin-line';
+import { WalkInMoments, type MomentItem } from '@/components/pos/desk/WalkInMoments';
 import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
@@ -321,7 +322,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // What a walk-in said from their link (lib/walkin-line): on their way, a few more minutes, or stepped out until a time.
   // Someone who stepped out keeps their place, but isn't given to anyone until they're back.
   const awayNow = (g: Guest) => !!awayOf(g.walkIn, now.getTime());
-  const answerOf = (g: Guest): { label: string; tone: 'ok' | 'warn' } | null => { const w = g.walkIn; if (!w) return null;
+  const answerOf = (g: Guest): { label: string; tone: 'ok' | 'warn' | 'soft' } | null => { const w = g.walkIn; if (!w) return null;
+    // (Offered on after someone couldn't take them: the next person has a minute to take it.)
+    const o = offerOf(w, now.getTime()); if (o) return { label: `Offered to ${first(staffName(o.to)) || 'the next person'}${o.live ? '' : ', no answer yet'}`, tone: o.live ? 'soft' : 'warn' };
     const r = String(w.status) === 'notified' || g.held ? callReplyOf(w) : null;
     if (r) return r.kind === 'on_my_way' ? { label: 'On their way', tone: 'ok' } : { label: `Needs ${NEED_MINUTE_MIN} minutes, until ${format(new Date(r.until), 'h:mm')}`, tone: 'warn' };
     const a = awayOf(w, now.getTime());
@@ -559,6 +562,32 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const busyNow = (sid: string) => active.some((g) => g.staffId === sid && g.stage === 'service');
   // The line in the server's order (lib/walkin-line): a party together, then arrival.
   const walkQueue = lineOrder(active.filter((g) => g.kind === 'walkin' && g.stage === 'waiting'), (g) => g.walkIn);
+  // Walk-ins that need the desk (WK-04): called with no answer, and passed twice (components/pos/desk/WalkInMoments).
+  const momentItems: MomentItem[] = [
+    ...walkQueue.filter((g) => g.held).map((g): MomentItem => { const w = g.walkIn || {}; const r = callReplyOf(w); const a = awayOf(w, now.getTime());
+      return { kind: 'noanswer', key: g.key, name: g.name, staffFirst: g.staffName ? first(g.staffName) : null, calledMs: toDate(w.notifiedAt || w.notifiedTimestamp)?.getTime() || now.getTime(),
+        sent: w.guestNotifyFailedAt ? 'failed' : (w.phone || w.email || w.clientPhone || w.clientEmail) ? 'sent' : 'none',
+        answer: r ? (r.kind === 'on_my_way' ? 'Said they’re on their way' : `Asked for ${NEED_MINUTE_MIN} more minutes, until ${format(new Date(r.until), 'h:mm')}`) : null,
+        away: a ? `Stepped out until ${format(new Date(a.until), 'h:mm')}` : null }; }),
+    ...walkQueue.filter((g) => { const w = g.walkIn || {}; return !g.held && String(w.status || 'waiting') === 'waiting' && !offerOf(w, now.getTime())?.live && !(w.waitingForRequested && g.staffId)
+      && (Array.isArray(w.skippedBy) ? w.skippedBy.length : 0) >= 2; }).map((g): MomentItem => { const w = g.walkIn || {}; const notes = skipNotesOf(w);
+      return { kind: 'passed', key: g.key, name: g.name, times: w.skippedBy.length, notes: notes.length ? notes : w.skippedBy.map((id: string) => ({ by: first(staffName(id)) || 'Someone', reason: 'Couldn’t take them' })) }; }),
+  ];
+  const callAgain = (key: string) => { const g = active.find((x) => x.key === key); if (!g) return; const t = new Date().toISOString();
+    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t }); };
+  // Their provider takes the next guest who's here; they stay at the front with nobody, so they're next when they come up.
+  const takeNext = (key: string): string | null => { const g = active.find((x) => x.key === key); if (!g) return null; const sid = g.staffId;
+    if (!sid) return 'Nobody was given them yet, so there’s no one to hand the next guest to.';
+    const nx = walkQueue.find((x) => { const w = x.walkIn || {}; if (x.key === key || x.held || awayNow(x) || String(w.status || 'waiting') !== 'waiting') return false;
+      if (x.staffId && x.staffId !== sid) return false; const req = w.requestedStaffId || w.preferredStaffId;
+      if (req && String(req) !== String(sid) && (w.waitingForRequested || w.waitForPreferred)) return false;
+      return !passedOn(w).includes(String(sid)); });
+    if (!nx) return `Nobody else is waiting who ${first(staffName(sid)) || 'they'} can take.`;
+    const t = new Date().toISOString(); setWalkIn(g, { staffId: null, staffName: null, assignedStaffId: null, updatedAt: t }); assign(nx, sid); return null; };
+  // Called and gone: marked left (walk-ins are never charged); their link says they're off today's line.
+  const markLeft = (key: string) => { const g = active.find((x) => x.key === key); if (!g || !e.firestore || !e.tenantId) return; const t = new Date().toISOString();
+    setWalkIn(g, { status: 'no_show', noShowAt: t, leftAt: t, leftBy: 'desk', updatedAt: t });
+    if (g.appt?.id) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'appointments', g.appt.id), { status: 'no_show', updatedAt: t }); };
   const kioskTaking = tenant?.walkInKiosk?.enabled === true;
   // Who each unassigned walk-in would go to: first free provider in turn, else whoever frees up first.
   // A guest who chose to wait for one provider is only ever suggested that provider.
@@ -567,7 +596,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     for (const g of walkQueue) {
       if (g.staffId || awayNow(g)) continue;
       const w = g.walkIn || {}; const req = w.requestedStaffId || w.preferredStaffId || null; const hold = !!req && (w.waitForPreferred === true || w.waitingForRequested === true);
-      const skipped: string[] = Array.isArray(w.skippedBy) ? w.skippedBy.map(String) : [];   // (who said they can't take this guest)
+      const skipped: string[] = passedOn(w);   // (who said they can't take this guest, or let an offer of them go by)
       let pool = rotation.filter((s) => !s.onBreak && !taken.has(s.id) && !skipped.includes(String(s.id))); if (hold) pool = pool.filter((s) => String(s.id) === String(req));
       if (!pool.length) continue;
       const free = pool.find((s) => !busyNow(s.id));
@@ -597,7 +626,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       service: String(a.serviceName || (e.services || []).find((x: any) => x.id === a.serviceId)?.name || 'Visit'), staffName: (e.staff || []).find((m: any) => m.id === a.staffId)?.name || null,
       at: toDate(a.startTime), letGoAt: toDate(a.releasedAt || a.cancelledAt) })); }, [e.appointmentsFromInventory, e.services, e.staff, tz, tenant, now, allLocations, loc]);   // eslint-disable-line react-hooks/exhaustive-deps
   const bookAgain = (a: any) => { const tzz = tz || tenantTimeZone(tenant); window.dispatchEvent(new CustomEvent('cf:book-again', { detail: deskAgainOf(a, tzz) })); };
-  const needsTotal = needsN + heldRows.filter((r) => heldOf(r.appt, tenant, null, now.getTime(), tz)).length + letGoRows.length + delays.length + (outages.length || disruptions.length ? 1 : 0);
+  const needsTotal = needsN + momentItems.length + heldRows.filter((r) => heldOf(r.appt, tenant, null, now.getTime(), tz)).length + letGoRows.length + delays.length + (outages.length || disruptions.length ? 1 : 0);
   const paneNow = !tabsOn ? 'all' : pane === 'turns' && !turnsTab ? 'line' : pane;
   const lineOn = paneNow === 'all' || paneNow === 'line', needsOn = paneNow === 'all' || paneNow === 'needs';
   // (Needs you's cards are counted even while its place isn't on screen, on the Turns tab or under Coming up: one
@@ -901,6 +930,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         {paneNow !== 'turns' && <>
         {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
         {lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
+        {needsOn && <WalkInMoments items={momentItems} now={now.getTime()} onCallAgain={callAgain} onTakeNext={takeNext} onLeft={markLeft} onOpen={(k) => setSel(k)} />}
         {needsOn && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} />}
         {lineOn && <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}

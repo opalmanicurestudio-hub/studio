@@ -167,7 +167,7 @@ import { HereForYou } from '@/components/visit/HereForYou';
 import { isFoodBusiness } from '@/lib/food-setup';
 import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
 import { rulesOf, SKIP_REASONS } from '@/lib/turns';
-import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, NEED_MINUTE_MIN, atWorkToday, awayOf, callReplyOf, isWorkingWalkIn, lineOrder, nextOrder } from '@/lib/walkin-line';
+import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, NEED_MINUTE_MIN, atWorkToday, awayOf, callReplyOf, isWorkingWalkIn, lineOrder, nextOrder, offerOf } from '@/lib/walkin-line';
 import { turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
@@ -2063,6 +2063,14 @@ function StaffStatusButton({ staffMember, tenantId, firestore, clockStatus }: an
 // Keep ClockButton as alias for backwards compat
 const ClockButton = StaffStatusButton;
 
+/** Seconds left to take a guest offered to you ("42 seconds left"), ticking; then "time’s up". */
+function OfferLeft({ until }: { until: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
+  const s = Math.max(0, Math.ceil((until - now) / 1000));
+  return <span className="tabular-nums" role="timer">{s > 0 ? `${s} ${s === 1 ? 'second' : 'seconds'} left` : 'time’s up'}</span>;
+}
+
 // ─── WALK-IN QUEUE PANEL ─────────────────────────────────────────────────────
 // Shows the full walk-in turn order, highlights the tech's assigned walk-ins,
 // and provides Accept / Pass actions. Position = the one line (lib/walkin-line), the same the desk and kiosk show.
@@ -2180,21 +2188,21 @@ function WalkInLeaderboard({
     setProcessing(null);
     if (!r?.ok) { toast({ variant: 'destructive', title: 'Couldn’t skip', description: r?.error || 'Try again.' }); return; }
     setSkipFor(null); setSkipOther('');
-    toast({ title: 'Skipped', description: r.counted ? `Back in line for the next person. It counts as ${r.counted === 1 ? 'a turn' : 'half a turn'}.` : 'Back in line for the next person. You keep your place.' });
+    const to = r.offeredTo ? String((allStaff || []).find((s: any) => s.id === r.offeredTo)?.name || '').split(' ')[0] : '';
+    const next = to ? `Offered to ${to} next.` : 'Back in line for the next person.';
+    toast({ title: 'Skipped', description: r.counted ? `${next} It counts as ${r.counted === 1 ? 'a turn' : 'half a turn'}.` : `${next} You keep your place.` });
   };
   const passWalkIn = async (walkIn: any) => {
     if (turnsOn) { setSkipFor(walkIn); return; }
-    if (!firestore || !tenantId) return;
+    if (!tenantId) return;
+    // On the server (lib/walkin-moments-server passWalkIn): back to the front, not offered to you again, and straight to
+    // whoever's next and free, who has a minute to take it.
     setProcessing(`pass-${walkIn.id}`);
-    try {
-      await writeBatch(firestore)
-        .update(doc(firestore, `tenants/${tenantId}/walkIns`, walkIn.id), {
-          status: 'waiting', staffId: null, assignedStaffId: null, notifiedAt: null,
-        })
-        .commit();
-      toast({ title: 'Passed — back to queue' });
-    } catch { toast({ variant: 'destructive', title: 'Failed.' }); }
-    finally { setProcessing(null); }
+    const r = await turnsPost(tenantId, { action: 'pass', walkInId: walkIn.id });
+    setProcessing(null);
+    if (!r?.ok) { toast({ variant: 'destructive', title: 'Couldn’t pass', description: r?.error || 'Try again.' }); return; }
+    const to = r.offeredTo ? String((allStaff || []).find((s: any) => s.id === r.offeredTo)?.name || '').split(' ')[0] : '';
+    toast({ title: 'Passed', description: to ? `Offered to ${to} next. They have a minute to take it.` : 'Back at the front for whoever’s free next.' });
   };
 
   const confirmAction = async () => {
@@ -2439,6 +2447,8 @@ function WalkInLeaderboard({
                   // From their link (lib/walkin-line): stepped out (nobody starts with them until they're back), or their answer to being called.
                   const away       = awayOf(w, Date.now());
                   const answer     = isNotified || isHeld ? callReplyOf(w) : null;
+                  // Offered on after someone couldn't take them (lib/walkin-line offerOf): a minute to take it.
+                  const offer      = offerOf(w, Date.now());
                   const assignedT  = w.staffId ? (allStaff || []).find((s: any) => s.id === w.staffId) : null;
                   const svcName    = w.serviceId
                     ? (services || []).find((s: any) => s.id === w.serviceId)?.name
@@ -2485,6 +2495,11 @@ function WalkInLeaderboard({
                             {away && (
                               <span className="text-[11px] font-semibold rounded px-1.5 py-0.5 shrink-0" style={{ background: 'var(--surface-soft)', color: 'var(--warn-ink)' }}>
                                 {away.over ? `Stepped out, due back ${format(new Date(away.until), 'h:mm')}` : `Stepped out until ${format(new Date(away.until), 'h:mm')}`}
+                              </span>
+                            )}
+                            {offer && (
+                              <span className="text-[11px] font-semibold rounded px-1.5 py-0.5 shrink-0" style={{ background: 'var(--surface-soft)', color: 'var(--warn-ink)' }}>
+                                {isMe ? (offer.live ? <>Offered to you, <OfferLeft until={offer.until} /></> : 'Offered to you') : `Offered to ${assignedT?.name?.split(' ')[0] || 'someone'}`}
                               </span>
                             )}
                             {answer && (

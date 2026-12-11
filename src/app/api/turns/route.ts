@@ -31,7 +31,10 @@ export async function POST(req: NextRequest) {
     : action === 'adjust' ? await adjustTurns(db, tenantId, b.date, b, v)
     : action === 'standing' ? await readTurnStanding(db, tenantId, v)
     : action === 'given' ? await recordGiven(db, tenantId, b, v)
-    : action === 'skip' ? await skipTurn(db, tenantId, b, v)
+    // (After a skip, the guest goes straight to whoever's next and free, with a minute to take it: lib/walkin-moments-server.)
+    : action === 'skip' ? await skipTurn(db, tenantId, b, v).then(async (x: any) => { if (x.ok) { const { offerNext } = await import('@/lib/walkin-moments-server');
+        const o = await offerNext(db, tenantId, String(b.walkInId || '').slice(0, 200)).catch(() => ({ to: null })); return { ...x, offeredTo: o.to }; } return x; })
+    : action === 'pass' ? await import('@/lib/walkin-moments-server').then((M) => M.passWalkIn(db, tenantId, b, v))
     : action === 'roll' ? await rollCall(db, tenantId, b, v)
     : action === 'station' ? await setTodayStation(db, tenantId, b, v)
     : action === 'close' ? await closeDay(db, tenantId, b.date, v)

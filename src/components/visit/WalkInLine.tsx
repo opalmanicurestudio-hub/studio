@@ -4,6 +4,9 @@
 // What the desk and the wall see, on their phone, updating on its own (lib/walkin-guest-server):
 //   waiting   → their place and about how long; who they're with and their station once they're given to someone, or
 //               who they asked for with "See whoever's free first"; I'm stepping out; Leave the line
+//             → someone couldn't take them: "we're finding someone for you"; if it was the person they asked for, they
+//               choose: wait for them, or whoever's free first (W2e)
+//             → running behind: how far, their wait now, and keep my place, step out, whoever's free first (W2e)
 //   out       → their place is held until a time, with how long is left; I'm back; I need 10 more minutes (once)
 //   called    → "It's your turn": who's ready, their station big in a green block, how to find it; I'm on my way;
 //               I need 5 more minutes (once a call)
@@ -25,8 +28,14 @@ export type LineView = {
   here: boolean; reply: { kind: 'on_my_way' | 'need_minute'; until: string } | null; canNeedMinute: boolean;
   away: { until: string; extended: boolean; over: boolean } | null; canStepOut: boolean; canAnyone: boolean;
   holdMin: number; moreMin: number; needMin: number;
+  /** Someone couldn't take them and it's being offered on (or nobody's free yet). */
+  finding: boolean;
+  /** The person they asked for couldn't take them: they choose. */
+  askedPassed: Person | null;
+  /** Told they're running behind: how far, and their wait now. */
+  behind: { late: number; waitMin: number | null } | null;
 };
-type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'leave';
+type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave';
 
 /** Their line, read every 15 seconds while the page is in view and whenever it comes back into view. `tried` turns true after the first
  *  answer (or none), so the page can fall through to the visit screens when this isn't a walk-in in line. */
@@ -84,10 +93,19 @@ function StationBlock({ s }: { s: Station }) {
 }
 
 /** Who they're with (and where), who they asked for, or whoever's free first. */
-function WhoCard({ v, onAnyone, busy }: { v: LineView; onAnyone?: () => void; busy: boolean }) {
+function WhoCard({ v, onAnyone, onWait, busy }: { v: LineView; onAnyone?: () => void; onWait?: () => void; busy: boolean }) {
   return (
     <VisitCard>
-      {v.with ? <div className="flex items-center gap-3">
+      {v.askedPassed ? <>
+        <div className="flex items-center gap-3">
+          <Face p={v.askedPassed} />
+          <div className="min-w-0 flex-1"><p className="text-[16px] font-semibold">{v.askedPassed.first} can’t take you right now</p>
+            <p className="text-[14px]" style={{ color: 'var(--muted)' }}>You keep your place. Would you rather wait for {v.askedPassed.first}, or see whoever’s free first?</p></div>
+        </div>
+        {onWait && <VisitButton quiet onClick={onWait} disabled={busy}>Wait for {v.askedPassed.first}</VisitButton>}
+        {onAnyone && <VisitButton quiet onClick={onAnyone} disabled={busy}>See whoever’s free first</VisitButton>}
+      </> : v.finding ? <p className="text-[15px]">We’re finding someone for you. You keep your place.</p>
+      : v.with ? <div className="flex items-center gap-3">
         <Face p={v.with} />
         <div className="min-w-0 flex-1"><p className="text-[16px] font-semibold">You’re with {v.with.first}</p>
           {v.station ? <p className="text-[14px]" style={{ color: 'var(--muted)' }}>{v.station.name}{v.station.findIt ? `, ${v.station.findIt.charAt(0).toLowerCase()}${v.station.findIt.slice(1)}` : ''}</p>
@@ -197,7 +215,15 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
   }
 
   return shell({ chip: 'In line', title: place, subtitle: `${wait}${v.ahead > 0 && v.place !== 1 ? ` ${v.ahead === 1 ? 'One guest is' : `${v.ahead} guests are`} ahead of you.` : ''}` }, <>
-    <WhoCard v={v} busy={busy} onAnyone={() => go('anyone', 'Done. You’ll be with whoever’s free first.')} />
+    {v.behind && <VisitCard tone="warn">
+      <p className="text-[16px] font-semibold">We’re running behind</p>
+      <p className="text-[15px]">About {minutes(v.behind.late)} later than we said, and we’re sorry for the wait. {v.place ? `You’re still number ${v.place}${v.behind.waitMin ? `, now about ${minutes(v.behind.waitMin)}` : ''}.` : ''}</p>
+      <VisitButton onClick={() => go('keep', 'Thank you. You keep your place, and we’ll let you know when it’s your turn.')} disabled={busy}>Keep my place</VisitButton>
+      {v.canStepOut && <VisitButton quiet onClick={() => { setSaid(null); setMode('stepout'); }} disabled={busy}>Step out for a bit</VisitButton>}
+      {v.canAnyone && !v.askedPassed && <VisitButton quiet onClick={() => go('anyone', 'Done. You’ll be with whoever’s free first.')} disabled={busy}>See whoever’s free first</VisitButton>}
+    </VisitCard>}
+    <WhoCard v={v} busy={busy} onAnyone={() => go('anyone', 'Done. You’ll be with whoever’s free first.')}
+      onWait={() => go('wait_for', v.askedPassed ? `Done. You’re waiting for ${v.askedPassed.first}, and you keep your place.` : undefined)} />
     {finish && <VisitCard tone="warn"><p className="text-[15px]">There’s something to finish for your visit. You can do it here while you wait.</p>
       <VisitButton onClick={finish}>Finish it now</VisitButton></VisitCard>}
     {v.canStepOut && <VisitButton quiet onClick={() => { setSaid(null); setMode('stepout'); }} disabled={busy}>I’m stepping out</VisitButton>}
