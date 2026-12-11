@@ -30,7 +30,7 @@ export type MessageChannel = 'email' | 'sms';
 
 export interface MessageKindDef {
   id: string;
-  group: 'Booking' | 'Money' | 'Reminders' | 'After the visit' | 'Your team' | 'Retail' | 'Renters' | 'Account';
+  group: 'Booking' | 'Money' | 'Reminders' | 'Walk-ins' | 'After the visit' | 'Your team' | 'Retail' | 'Renters' | 'Account';
   label: string;
   /** What actually triggers it, in the owner's language. */
   when: string;
@@ -885,6 +885,116 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     requiredTokens: ['{{link}}'],
     defaultSubject: 'Your sign-in link',
     defaultBody: 'Here is your link to view your orders. It will remain valid for 30 days.\n\n{{link}}',
+    timing: 'immediate',
+  },
+
+  // ── Walk-ins (WK-05): every message a walk-in gets, in order of a visit. A text once texting is on for the business, an
+  // email until then; each ends with their link, where the choices it mentions are buttons. Times, places and the hold
+  // come from Settings, Check-in kiosk (Stepping out), so a message never says something the line doesn't.
+  {
+    id: 'walkin_queued', group: 'Walk-ins', label: 'In line',
+    when: 'A walk-in joins the line, at the kiosk, the desk or from their phone.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'It carries their link to their place in line.',
+    tokens: ['{{client_first}}', '{{studio}}', '{{place_line}}', '{{wait_line}}', '{{step_out_line}}', '{{link}}', '{{service}}', '{{place}}'],
+    requiredTokens: ['{{link}}'],
+    defaultSubject: 'You are on the waitlist at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, thank you for visiting {{studio}}. You are now in line. {{place_line}} {{wait_line}} We will message you as soon as it’s your turn. Thank you for your patience. {{step_out_line}} {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_stepped_out', group: 'Walk-ins', label: 'Stepped out',
+    when: 'A walk-in steps out from their link, and their place is held.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{studio}}', '{{hold_until}}', '{{next_line}}', '{{hold_line}}', '{{link}}'],
+    requiredTokens: ['{{hold_until}}'],
+    defaultSubject: 'Your place is held at {{studio}}',
+    // ({{next_line}} is ", and we’ll message you when you’re next" only while that message is on.)
+    defaultBody: 'Hi {{client_first}}, thank you. Your place is held until {{hold_until}}{{next_line}}. {{hold_line}} {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_hold_reminder', group: 'Walk-ins', label: 'Hold ending soon',
+    when: 'Five minutes before a stepped-out guest’s hold ends.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{studio}}', '{{hold_until}}', '{{more_line}}', '{{link}}'],
+    requiredTokens: ['{{hold_until}}'],
+    defaultSubject: 'Your place at {{studio}} is held until {{hold_until}}',
+    defaultBody: 'Hi {{client_first}}, we’re holding your place for about 5 more minutes, until {{hold_until}}. {{more_line}} {{link}}',
+    timing: 'before_event', offsetAnchor: 'their hold ends',
+    timingOwnedElsewhere: 'Sent 5 minutes before a hold ends, when “Remind them before the hold ends” is on in Settings, Check-in kiosk.',
+  },
+  {
+    id: 'walkin_next_away', group: 'Walk-ins', label: 'You’re next, while stepped out',
+    when: 'A guest who stepped out is next in line.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{studio}}', '{{ready_line}}', '{{link}}'],
+    requiredTokens: [],
+    defaultSubject: 'You’re next at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, you’re next at {{studio}}. {{ready_line}}, so please head back when you can. {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_ready', group: 'Walk-ins', label: 'Your turn',
+    when: 'A walk-in is called forward, from the desk, the staff app or the team board.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'They need to know it’s their turn.',
+    tokens: ['{{client_first}}', '{{studio}}', '{{ready_line}}', '{{answer_line}}', '{{staff}}', '{{station}}', '{{find_it}}', '{{link}}'],
+    requiredTokens: [],
+    defaultSubject: 'It’s your turn at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, it’s your turn at {{studio}}. {{ready_line}} {{answer_line}} {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_behind', group: 'Walk-ins', label: 'Running behind, for walk-ins',
+    when: 'A walk-in’s wait grows 15 minutes past what they were told.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{studio}}', '{{late}}', '{{place_line}}', '{{choices_line}}', '{{link}}'],
+    requiredTokens: ['{{late}}'],
+    defaultSubject: 'We’re running behind at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, we’re running about {{late}} behind at {{studio}}, and we’re sorry for the wait. {{place_line}} {{choices_line}} {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_new_provider', group: 'Walk-ins', label: 'Someone else will take them',
+    when: 'The person a walk-in was given steps away (a break, or leaving the floor), and someone else takes them.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{studio}}', '{{old_staff}}', '{{new_staff}}', '{{place_line}}', '{{link}}'],
+    requiredTokens: ['{{new_staff}}'],
+    defaultSubject: 'An update on your place at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, {{old_staff}} had to step away, so we’ve asked {{new_staff}} to take care of you instead. You keep your place. {{place_line}} {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_hold_ended', group: 'Walk-ins', label: 'Hold ended',
+    when: 'A stepped-out guest isn’t back when their hold ends, and moves in the line by your rules.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'Their place in line changed.',
+    tokens: ['{{client_first}}', '{{studio}}', '{{hold_until}}', '{{moved_line}}', '{{keep_line}}', '{{link}}'],
+    requiredTokens: ['{{hold_until}}', '{{moved_line}}'],
+    defaultSubject: 'An update on your place at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, we held your place until {{hold_until}}, {{moved_line}} {{keep_line}} {{link}}',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_line_ended', group: 'Walk-ins', label: 'Off today’s line',
+    when: 'A stepped-out guest isn’t back in time and comes off the line, by your rules.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'They’re no longer in line.',
+    tokens: ['{{client_first}}', '{{studio}}', '{{see}}'],
+    requiredTokens: [],
+    defaultSubject: 'An update from {{studio}}',
+    defaultBody: 'Hi {{client_first}}, we kept your place as long as we could, so you’re no longer on today’s line at {{studio}}. You’re always welcome back; just let {{see}} know when you arrive.',
+    timing: 'immediate',
+  },
+  {
+    id: 'walkin_left', group: 'Walk-ins', label: 'Left the line',
+    when: 'A walk-in leaves the line from their link.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{studio}}'],
+    requiredTokens: [],
+    defaultSubject: 'You’re off the line at {{studio}}',
+    defaultBody: 'Hi {{client_first}}, thank you for letting us know. You’re off the line at {{studio}}, and we hope to see you again soon.',
     timing: 'immediate',
   },
 ];

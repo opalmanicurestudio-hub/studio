@@ -15,11 +15,15 @@ import { sendNotification } from '@/lib/notify';
 import { turnLine } from '@/lib/turns-server';
 import { ranksOf, rulesOf } from '@/lib/turns';
 import { moduleEnabled } from '@/lib/modules';
+import { inPersonFromDb } from '@/lib/business-shape';
+
+/** Who a guest is told to see in person: "the front desk", the one person who sees clients, or "us". */
+const seeOf = (db: any, tenantId: string, tenant: any) => inPersonFromDb(db, tenantId, tenant).catch(() => 'the front desk');
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 import {
-  atWorkToday, awayOf, BEHIND_MIN, behindBy, canSwitchOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, nextFor, OFFER_SECONDS,
-  offerOf, waitsOf,
+  atWorkToday, awayOf, BEHIND_MIN, behindBy, canSwitchOf, holdEndOf, holdRulesOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, MORE_TIME_MIN,
+  nextFor, OFFER_SECONDS, offerOf, placeAtOf, REMIND_BEFORE_MIN, waitsOf,
 } from '@/lib/walkin-line';
 
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
@@ -97,27 +101,58 @@ export async function offerNext(db: any, tenantId: string, walkInId: string, o: 
   });
 }
 
-/** One message, both channels considered, as the line's other messages go: a text only where texting is set up for the
- *  business, otherwise by email. */
-async function tellGuest(db: any, tenantId: string, row: any, msg: { subject: string; text: string }): Promise<boolean> {
-  const who = { kind: 'walkin_behind', appointmentId: `apt-walkin-${row.id}`, clientId: row.clientId || null, clientName: row.customerName || row.clientName || null,
+/** A walk-in message from Settings, Messages (lib/message-policy, group Walk-ins): our wording filled from `tokens`, or
+ *  the business's own when they wrote one (lib/notify fills it from the same tokens). A text only where texting is set
+ *  up for the business, otherwise by email, as the line's other messages go. False when nothing went out. */
+export async function tellWalkIn(db: any, tenantId: string, row: any, kind: string, tokens: Record<string, string>): Promise<boolean> {
+  const { MESSAGE_KIND_BY_ID, fillCustom } = await import('@/lib/message-policy');
+  const def = MESSAGE_KIND_BY_ID[kind]; if (!def) return false;
+  const ours = fillCustom(kind, { body: def.defaultBody, subject: def.defaultSubject }, tokens); if (!ours.ok) return false;
+  const who = { kind, tokens, appointmentId: `apt-walkin-${row.id}`, clientId: row.clientId || null, clientName: row.customerName || row.clientName || null,
     recipientType: 'client' as const, recipientId: row.clientId || null, recipientName: row.customerName || row.clientName || null };
   const phone = String(row.phone || row.clientPhone || '').slice(0, 40); const email = String(row.email || row.clientEmail || '').slice(0, 160);
   let sent = false;
-  if (phone) { try { sent = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, text: msg.text, ...who } as any))?.ok; } catch { sent = false; } }
-  if (!sent && email) { try { sent = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: msg.subject, text: msg.text, ...who } as any))?.ok; } catch { sent = false; } }
+  if (phone) { try { sent = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, text: ours.body, ...who } as any))?.ok; } catch { sent = false; } }
+  if (!sent && email) { try { sent = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: ours.subject, text: ours.body, ...who } as any))?.ok; } catch { sent = false; } }
   return sent;
 }
 
-/** "We're running behind": their place, the new wait, and where their choices are. */
-export function behindMessage(o: { business: string; first: string; late: number; place: number | null; waitMin: number | null; link: string; canSwitch?: boolean }) {
-  const studio = o.business || 'the studio'; const late = Math.max(BEHIND_MIN, Math.round(o.late / 5) * 5);
-  const bits = [`Hi ${o.first || 'there'}, we’re running about ${late} minutes behind at ${studio}, and we’re sorry for the wait.`,
-    o.place ? `You’re still number ${o.place}${o.waitMin ? `, now about ${o.waitMin} minutes` : ''}.` : '',
-    // (Seeing whoever's free first is a choice only for a guest who asked for someone, as on their link.)
-    o.link ? `Your link has your choices: keep your place, step out, ${o.canSwitch ? 'see whoever’s free first, ' : ''}or leave the line.` : 'Let us know at the front if you’d like to step out or change anything.',
-    o.link].filter(Boolean);
-  return { subject: `We’re running behind at ${studio}`, text: bits.join(' ') };
+/** The tokens every walk-in message shares: their first name, the business and their link. */
+export function walkInTokens(tenant: any, row: any, base?: string): Record<string, string> {
+  const token = String(row?.checkInToken || '');
+  return { client_first: firstOf(row?.customerName || row?.clientName) || 'there', studio: String(tenant?.name || tenant?.businessName || '').slice(0, 80) || 'the studio',
+    link: base && token ? `${base}/check-in/${token}` : '', service: String(row?.serviceName || '').slice(0, 80) };
+}
+
+/** "We're running behind": the facts for its message. */
+export function behindTokens(o: { late: number; place: number | null; waitMin: number | null; link: string; canSwitch?: boolean }): Record<string, string> {
+  const late = Math.max(BEHIND_MIN, Math.round(o.late / 5) * 5);
+  return { late: `${late} minutes`,
+    place_line: o.place ? `You’re still number ${o.place}${o.waitMin ? `, now about ${o.waitMin} minutes` : ''}.` : '',
+    // (Seeing whoever's free first is a choice only for a guest who can make it on their link.)
+    choices_line: o.link ? `Your link has your choices: keep your place, step out, ${o.canSwitch ? 'see whoever’s free first, ' : ''}or leave the line.` : 'Let us know at the front if you’d like to step out or change anything.' };
+}
+
+/** A clock time where the business is ("12:40 PM"). */
+export function clockAt(ms: number, tenant: any): string {
+  try { return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zoneOf(tenant) || undefined }).format(new Date(ms)); }
+  catch { return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(ms)); }
+}
+
+/** Off today's line because they weren't back in time (by the business's hold rules): the row, their visit and their
+ *  link, as leaving does. */
+async function takeOffLine(db: any, tenantId: string, row: any, iso: string): Promise<boolean> {
+  const ref = db.doc(`tenants/${tenantId}/walkIns/${row.id}`); const vRef = db.doc(`tenants/${tenantId}/appointments/apt-walkin-${row.id}`);
+  return db.runTransaction(async (tx: any) => {
+    const cur: any = (await tx.get(ref)).data(); const visit: any = (await tx.get(vRef)).data();
+    if (!cur || String(cur.status || 'waiting') !== 'waiting' || !awayOf(cur, Date.parse(iso))) return false;
+    tx.set(ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'hold', cancellationReason: 'not_back', updatedAt: iso }, { merge: true });
+    const closed = { status: 'cancelled', cancelledAt: iso, cancellationReason: 'not_back', updatedAt: iso };
+    if (visit) tx.set(vRef, { ...closed, timeline: [...(Array.isArray(visit.timeline) ? visit.timeline : []), { at: iso, kind: 'note', text: 'Off the line: not back in time after stepping out', by: 'Walk-ins', via: 'walk-in' }].slice(-60) }, { merge: true });
+    const token = String(cur.checkInToken || '');
+    if (token) { tx.set(db.doc(`appointmentCheckIns/${token}`), closed, { merge: true }); tx.set(db.doc(`tenants/${tenantId}/appointmentCheckIns/${token}`), closed, { merge: true }); }
+    return true;
+  });
 }
 
 /** The heartbeat: offers that ran out move on, guests whose provider went off the floor go back in line in place, and
@@ -132,7 +167,14 @@ export async function sweepMoments(db: any, tenantId: string, tenant: any, o: { 
       return !s || s.onBreak === true || s.isActive === false || s.acceptingWalkIns === false || !floor.atWork.has(sid); };
     const toMove = waiting.filter((r: any) => { const sid = String(r.staffId || ''); if (!sid || r.waitingForRequested === true || r.waitForPreferred === true) return false;
       const offer = offerOf(r, nowMs); return (offer && !offer.live) || offFloor(sid); }).slice(0, PER_SWEEP);
-    for (const r of toMove) { const x = await offerNext(db, tenantId, String(r.id), { tenant, floor, drop: String(r.staffId), nowMs }).catch(() => ({ moved: false })); if (x.moved) moved++; }
+    for (const r of toMove) {
+      const x: any = await offerNext(db, tenantId, String(r.id), { tenant, floor, drop: String(r.staffId), nowMs }).catch(() => ({ moved: false, to: null })); if (!x.moved) continue; moved++;
+      // Someone else will take them: told only when they'd been told who (the kiosk said "Linh is ready for you now").
+      if (r.readyNow === true && x.to && offFloor(String(r.staffId)) && !offerOf(r, nowMs)) {
+        const name = (id: string) => firstOf(floor.staff.find((m: any) => String(m.id) === id)?.name);
+        await tellWalkIn(db, tenantId, r, 'walkin_new_provider', { ...walkInTokens(tenant, r, o.base), old_staff: name(String(r.staffId)) || 'Your provider', new_staff: name(String(x.to)) || 'someone else', place_line: '' });
+      }
+    }
 
     // Running behind: their wait now, the wall's number for them, against what they were told when they joined.
     const queue = lineOrder(floor.rows.filter((r: any) => isOpenWalkIn(r.status)));
@@ -147,10 +189,69 @@ export async function sweepMoments(db: any, tenantId: string, tenant: any, o: { 
         if (!cur || cur.behindToldAt || String(cur.status || 'waiting') !== 'waiting') return false;
         tx.set(ref, { behindToldAt: iso, behindMin: by, behindWaitMin: waitMin, updatedAt: iso }, { merge: true }); return true; }).catch(() => false);
       if (!claimed) continue;
-      const token = String(r.checkInToken || ''); const link = o.base && token ? `${o.base}/check-in/${token}` : '';
-      const sent = await tellGuest(db, tenantId, r, behindMessage({ business: String(tenant?.name || tenant?.businessName || ''), first: firstOf(r.customerName || r.clientName), late: by, place, waitMin, link,
-        canSwitch: canSwitchOf(r) }));
+      const base = walkInTokens(tenant, r, o.base);
+      const sent = await tellWalkIn(db, tenantId, r, 'walkin_behind', { ...base, ...behindTokens({ late: by, place, waitMin, link: base.link, canSwitch: canSwitchOf(r) }) });
       if (sent) told++; else await ref.set({ behindNotSentAt: iso }, { merge: true }).catch(() => {});
+    }
+
+    // Holding a place (lib/walkin-line holdRulesOf): a reminder before it ends, "you're next" while they're out, and when
+    // it ends without them, behind the next guest, to the end, or off the line, as the business set; then off the line
+    // once the time they're kept in line runs out. Each is claimed in a transaction first, so it happens once.
+    const rules = holdRulesOf(tenant); const iso = new Date(nowMs).toISOString();
+    const open = floor.rows.filter((r: any) => isOpenWalkIn(r.status));
+    const firstWaiting = queue.find((q: any) => String(q.status || 'waiting') === 'waiting');
+    const claim = async (r: any, test: (cur: any) => boolean, patch: (cur: any) => any): Promise<any | null> => {
+      const ref = db.doc(`tenants/${tenantId}/walkIns/${r.id}`);
+      return db.runTransaction(async (tx: any) => { const cur: any = (await tx.get(ref)).data(); if (!cur || !test({ ...cur, id: r.id })) return null;
+        const p = patch({ ...cur, id: r.id }); tx.set(ref, { ...p, updatedAt: iso }, { merge: true }); return { ...cur, ...p, id: r.id }; }).catch(() => null);
+    };
+    let held = 0;
+    for (const r of waiting) {
+      if (held >= PER_SWEEP) break;
+      const a = awayOf(r, nowMs); const tk = () => walkInTokens(tenant, r, o.base);
+      if (a && !a.over && rules.remind && !r.holdRemindedAt && a.until - nowMs <= REMIND_BEFORE_MIN * 60000) {
+        const got = await claim(r, (c) => !!awayOf(c, nowMs) && !c.holdRemindedAt, () => ({ holdRemindedAt: iso })); if (!got) continue; held++;
+        await tellWalkIn(db, tenantId, r, 'walkin_hold_reminder', { ...tk(), hold_until: clockAt(a.until, tenant),
+          more_line: rules.moreTime && !a.extended ? `If you need more time, you can ask for ${MORE_TIME_MIN} more minutes from your link.` : 'Please head back when you can.' });
+        continue;
+      }
+      if (a && !a.over && !r.nextAwayToldAt && firstWaiting && String(firstWaiting.id) === String(r.id)) {
+        const got = await claim(r, (c) => !!awayOf(c, nowMs) && !c.nextAwayToldAt, () => ({ nextAwayToldAt: iso })); if (!got) continue; held++;
+        const w = waits.get(String(r.id)) ?? null; const who = r.staffId ? firstOf(floor.staff.find((m: any) => String(m.id) === String(r.staffId))?.name) : '';
+        await tellWalkIn(db, tenantId, r, 'walkin_next_away', { ...tk(),
+          ready_line: w ? (who ? `${who} will be ready in about ${w} minutes` : `We’ll be ready for you in about ${w} minutes`) : who ? `${who} will be ready for you soon` : 'We’ll be ready for you soon' });
+        continue;
+      }
+      if (a && a.over && !r.holdEndedAt) {
+        if (rules.after === 'off') {
+          const got = await claim(r, (c) => !!awayOf(c, nowMs)?.over && !c.holdEndedAt, () => ({ holdEndedAt: iso })); if (!got) continue; held++;
+          if (await takeOffLine(db, tenantId, got, iso).catch(() => false)) await tellWalkIn(db, tenantId, r, 'walkin_line_ended', { ...tk(), see: await seeOf(db, tenantId, tenant) });
+          continue;
+        }
+        // Behind the next guest, or to the end: a place set by time, which every screen's line order reads.
+        const i = queue.findIndex((q: any) => String(q.id) === String(r.id));
+        const next = rules.after === 'behind_next' ? queue.slice(i + 1).find((q: any) => String(q.status || 'waiting') !== 'held' && !awayOf(q, nowMs)) : null;
+        const lastAt = Math.max(0, ...open.filter((q: any) => String(q.id) !== String(r.id)).map((q: any) => placeAtOf(q, open)));
+        const lineAt = rules.after === 'end' ? (lastAt > placeAtOf(r, open) ? lastAt + 1 : 0) : next ? placeAtOf(next, open) + 1 : 0;
+        const keepUntil = rules.keepMin ? a.until + rules.keepMin * 60000 : 0;
+        const got = await claim(r, (c) => !!awayOf(c, nowMs)?.over && !c.holdEndedAt, () => ({ holdEndedAt: iso, lineUntil: keepUntil ? new Date(keepUntil).toISOString() : null,
+          ...(lineAt ? { lineAt: new Date(lineAt).toISOString() } : {}) }));
+        if (!got) continue; held++;
+        // (How many went ahead, from their place before and after: behind the next guest's whole party, if it's a party.)
+        const before = lineOrder(open).findIndex((q: any) => String(q.id) === String(r.id)) + 1;
+        const after = lineOrder(open.map((q: any) => (String(q.id) === String(r.id) ? got : q))); const place = after.findIndex((q: any) => String(q.id) === String(r.id)) + 1;
+        const ahead = Math.max(0, place - before);
+        await tellWalkIn(db, tenantId, r, 'walkin_hold_ended', { ...tk(), hold_until: clockAt(a.until, tenant),
+          moved_line: !lineAt || !ahead ? `and you’re still number ${place}.` : rules.after === 'end' ? `so you’ve moved to the end of the line. You’re now number ${place}.`
+            : `so ${ahead === 1 ? 'one guest has' : `${ahead} guests have`} gone ahead of you. You’re now number ${place}.`,
+          keep_line: keepUntil ? `We’ll keep you in line until ${clockAt(keepUntil, tenant)}.` : 'We’ll keep you in line until we close.' });
+        continue;
+      }
+      const end = holdEndOf(r);
+      if (a && end?.keepUntil && nowMs > end.keepUntil && !r.lineEndedAt) {
+        const got = await claim(r, (c) => !!awayOf(c, nowMs) && !c.lineEndedAt, () => ({ lineEndedAt: iso })); if (!got) continue; held++;
+        if (await takeOffLine(db, tenantId, got, iso).catch(() => false)) await tellWalkIn(db, tenantId, r, 'walkin_line_ended', { ...tk(), see: await seeOf(db, tenantId, tenant) });
+      }
     }
   } catch { /* the heartbeat must never break the screen it rides on */ }
   return { moved, told };

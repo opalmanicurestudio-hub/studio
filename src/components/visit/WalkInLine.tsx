@@ -34,6 +34,8 @@ export type LineView = {
   askedPassed: Person | null;
   /** Told they're running behind: how far, and their wait now. */
   behind: { late: number; waitMin: number | null } | null;
+  /** The business's hold rules, as one sentence; whether they can still ask for more time; where a hold that ran out left them. */
+  holdLine: string; canMore: boolean; holdEnd: { keepUntil: string | null } | null;
 };
 type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave';
 
@@ -191,7 +193,7 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
       <VisitCard>
         <p className="text-[17px] font-semibold">We’ll hold your place for {minutes(v.holdMin)}</p>
         <p className="text-[15px]" style={{ color: 'var(--muted)' }}>Until {until}</p>
-        <p className="text-[15px]">If it’s your turn while you’re out, the next guest goes first and you keep your place. Please be back by {until}. You can ask for {more(v.moreMin)} once.</p>
+        <p className="text-[15px]">If it’s your turn while you’re out, the next guest goes first and you keep your place. {v.holdLine.replace(/^We’ll hold your place for [^.]*\. /, '').replace('If you aren’t back by then', `If you aren’t back by ${until}`)}</p>
       </VisitCard>
       <VisitButton onClick={() => go('step_out')} disabled={busy}>Step out until {until}</VisitButton>
       <VisitButton quiet onClick={() => setMode('line')} disabled={busy}>Back</VisitButton>
@@ -202,13 +204,13 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
     const left = Math.max(0, Math.ceil((new Date(v.away.until).getTime() - Date.now()) / 60000));
     const t = clock(v.away.until, zone);
     return shell({ chip: 'Stepped out', title: <>Your place is <b>held</b></>, subtitle: v.away.over ? `We held your place until ${t}.` : `Until ${t}, ${minutes(left)} left.` }, <>
-      {v.away.over && <VisitCard tone="warn"><p className="text-[15px]">Your hold ended at {t}. You’re still in line, so please head back and {letKnow(v.see)} you’re here.</p></VisitCard>}
+      {v.away.over && <VisitCard tone="warn"><p className="text-[15px]">Your hold ended at {t}. {v.holdEnd ? `We’ll keep you in line ${v.holdEnd.keepUntil ? `until ${clock(v.holdEnd.keepUntil, zone)}` : 'until we close'}, so please head back and ${letKnow(v.see)} you’re here.` : `You’re still in line, so please head back and ${letKnow(v.see)} you’re here.`}</p></VisitCard>}
       <VisitCard>
         <p className="text-[17px] font-semibold">{v.place === 1 ? 'You’re next' : v.place ? `You’re number ${v.place}` : 'You’re in line'}</p>
         <p className="text-[14px]" style={{ color: 'var(--muted)' }}>{v.with ? `With ${v.with.first}${v.station ? `, ${v.station.name}` : ''}` : v.asked ? `Waiting for ${v.asked.first}` : 'Whoever’s free first'}{v.service ? `, ${v.service.charAt(0).toLowerCase()}${v.service.slice(1)}` : ''}</p>
       </VisitCard>
       <VisitButton good onClick={() => go('back', 'Welcome back. The team knows you’re here.')} disabled={busy}>I’m back</VisitButton>
-      {!v.away.extended && <VisitButton quiet onClick={() => go('more_time', `Done. Your place is held ${v.moreMin} minutes longer.`)} disabled={busy}>I need {more(v.moreMin)}</VisitButton>}
+      {v.canMore && <VisitButton quiet onClick={() => go('more_time', `Done. Your place is held ${v.moreMin} minutes longer.`)} disabled={busy}>I need {more(v.moreMin)}</VisitButton>}
       {leaveBtn}
       <VisitMuted>We never mark you back on our own. Only you or the team can.</VisitMuted>
     </>);

@@ -32,7 +32,7 @@ import {
 } from '@/lib/message-policy';
 import { cn } from '@/lib/utils';
 
-const GROUPS = ['Booking', 'Money', 'Reminders', 'After the visit', 'Your team', 'Retail', 'Renters', 'Account'] as const;
+const GROUPS = ['Booking', 'Money', 'Reminders', 'Walk-ins', 'After the visit', 'Your team', 'Retail', 'Renters', 'Account'] as const;
 
 /** Opened from the replies playbook (Settings → Replies) or a search for one message: straight to its group, whenever
  *  the address names one, including a search made while this page is open. Picking the same result again (the address

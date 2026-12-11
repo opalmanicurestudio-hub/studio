@@ -175,7 +175,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
   res = await W.POST(req({ tenantId: 't1', action: 'notify', walkInId: 'rosa' }));
   const mail2 = sent.find((x) => x.channel === 'email' && x.to === 'rosa@example.test');
   check('…with how to find it, as a sentence', !!mail2 && /Linh is ready for you at Station 4\. Second on the left, past the desk\./.test(mail2.text) && !/front desk at your earliest/.test(mail2.text), mail2?.text);
-  check('…without a station, as before', /'Please come to the front desk at your earliest convenience\.'/.test(route) && /If you’d like to step out, open your link and we’ll hold your place for \$\{STEP_OUT_MIN\} minutes\./.test(route));
+  check('…without a station, as before', /'Please come to the front desk at your earliest convenience\.'/.test(route) && /If you’d like to step out, open your link and we’ll hold your place for \$\{o\.holdMin \|\| STEP_OUT_MIN\} minutes\./.test(route));
 
   console.log('The desk and the guest page');
   const desk = src('src/components/pos/desk/DeskPOS.tsx'); const eng = src('src/components/pos/usePosEngine.tsx');

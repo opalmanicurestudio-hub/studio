@@ -29,7 +29,7 @@ import {
 } from '@/lib/message-policy';
 import { cn } from '@/lib/utils';
 
-const GROUPS = ['Booking', 'Money', 'Reminders', 'Retail', 'Renters', 'Account'] as const;
+const GROUPS = ['Booking', 'Money', 'Reminders', 'Walk-ins', 'Retail', 'Renters', 'Account'] as const;
 
 export default function MessageSettingsPage() {
   const { firestore } = useFirebase();

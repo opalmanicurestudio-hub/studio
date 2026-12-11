@@ -70,7 +70,8 @@ export async function POST(req: NextRequest) {
     const op = String(b.op || 'view');
     if (op !== 'view') {
       if (!(W.GUEST_OPS as readonly string[]).includes(op)) return bad('That isn’t something this link can do.');
-      const r = await W.guestLineAct(db, g, op as any);
+      const { linkOrigin } = await import('@/lib/app-origin');
+      const r = await W.guestLineAct(db, g, op as any, Date.now(), { base: linkOrigin(g.tenant, null) });
       if (!r.ok) return bad(r.error, r.status);
       g.row = { ...((await g.ref.get()).data() || {}), id: g.walkInId };
     }

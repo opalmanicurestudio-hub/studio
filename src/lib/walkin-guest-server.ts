@@ -20,7 +20,7 @@ import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 import {
   askedPassedOf, atWorkToday, awayOf, BEHIND_MIN, callKeyOf, callReplyOf, canSwitchOf, holdingForOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder,
-  MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, offerOf, passedOn, STEP_OUT_MIN, waitsOf,
+  holdEndOf, holdRulesOf, holdSentence, MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, offerOf, passedOn, STEP_OUT_MIN, waitsOf,
 } from '@/lib/walkin-line';
 
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
@@ -74,7 +74,8 @@ const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
   return { ok: true as const, state, inLine: state === 'waiting' || state === 'called' || state === 'held', byGuest: state === 'left' && String(me?.leftBy || '') === 'guest', see,
     first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
 const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
-  canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN });
+  canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
+  holdLine: '', canMore: false, holdEnd: null });
 
 /** What their link shows, read fresh: the one line in the server's order, who's at work, and their station. */
 export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(), o: { base?: string } = {}) {
@@ -116,7 +117,7 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
   const withId = finding ? '' : !askedId || state !== 'waiting' ? String(me.staffId || me.assignedStaffId || '') : '';
   const station = withId ? await rowStation(db, tenantId, tenant, me, nowMs, staff) : null;
   const reply = state === 'called' || state === 'held' ? callReplyOf(me) : null;
-  const away = awayOf(me, nowMs);
+  const away = awayOf(me, nowMs); const rules = holdRulesOf(tenant);
   // The heartbeat rides on their link too (lib/walkin-moments-server), on the floor already read here.
   { const { sweepMoments } = await import('@/lib/walkin-moments-server'); await sweepMoments(db, tenantId, tenant, { base: o.base, floor: { staff, rows, atWork }, nowMs }).catch(() => null); }
   return {
@@ -129,7 +130,9 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
     canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && canSwitchOf(me),
     finding, askedPassed,
     behind: state === 'waiting' && me.behindToldAt && !me.behindSeenAt ? { late: Math.max(BEHIND_MIN, Math.round((Number(me.behindMin) || 0) / 5) * 5), waitMin } : null,
-    holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
+    // (The business's hold rules: how long, what happens after, said the same way as everywhere else.)
+    holdMin: rules.holdMin, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN, holdLine: holdSentence(rules), canMore: !!away && rules.moreTime && !away.extended,
+    holdEnd: away && holdEndOf(me) ? { keepUntil: holdEndOf(me)!.keepUntil ? new Date(holdEndOf(me)!.keepUntil!).toISOString() : null } : null,
   };
 }
 
@@ -139,8 +142,8 @@ type Act = { ok: true } | { ok: false; error: string; status: number };
 const no = (error: string, status = 409): Act => ({ ok: false, error, status });
 
 /** One answer from their link, checked against the row as it is now. */
-export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now()): Promise<Act> {
-  const iso = new Date(nowMs).toISOString();
+export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now(), o: { base?: string } = {}): Promise<Act> {
+  const iso = new Date(nowMs).toISOString(); const rules = holdRulesOf(g.tenant);   // (the business's hold rules, Settings, Check-in kiosk)
   const r = await db.runTransaction(async (tx: any): Promise<Act> => {
     const cur: any = (await tx.get(g.ref)).data();
     if (!cur || String(cur.checkInToken || '') !== String(g.row.checkInToken || '')) return no('This link isn’t valid.', 404);
@@ -156,18 +159,22 @@ export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs =
     if (op === 'step_out') {
       if (state !== 'waiting') return no(state === 'called' || state === 'held' ? 'It’s your turn now, so please come up.' : 'You’re not in line right now.');
       if (away) return { ok: true };
-      tx.set(g.ref, { steppedOutAt: iso, awayUntil: new Date(nowMs + STEP_OUT_MIN * 60000).toISOString(), backAt: null, ...stamp }, { merge: true });
+      // (A fresh hold: the reminder, "you're next" and the end of the hold happen again for this one.)
+      tx.set(g.ref, { steppedOutAt: iso, awayUntil: new Date(nowMs + rules.holdMin * 60000).toISOString(), backAt: null,
+        holdRemindedAt: null, nextAwayToldAt: null, holdEndedAt: null, lineUntil: null, lineEndedAt: null, ...stamp }, { merge: true });
       return { ok: true };
     }
     if (op === 'more_time') {
       if (!away) return no('You’re not stepped out right now.');
+      if (!rules.moreTime) return no('More time can’t be added to a hold here. Please head back when you can.');
       if (away.extended) return no(`You’ve already had ${MORE_TIME_MIN} more minutes. Please head back when you can.`);
       tx.set(g.ref, { awayUntil: new Date(Math.max(away.until, nowMs) + MORE_TIME_MIN * 60000).toISOString(), awayExtended: true, ...stamp }, { merge: true });
       return { ok: true };
     }
     if (op === 'back') {
       if (!away) return { ok: true };
-      tx.set(g.ref, { steppedOutAt: null, awayUntil: null, backAt: iso, ...stamp }, { merge: true });
+      // (Back after their hold ran out: they keep the place it moved them to, and they're no longer due off the line.)
+      tx.set(g.ref, { steppedOutAt: null, awayUntil: null, lineUntil: null, backAt: iso, ...stamp }, { merge: true });
       return { ok: true };
     }
     if (op === 'anyone') {
@@ -206,6 +213,19 @@ export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs =
     if (token) { tx.set(db.doc(`appointmentCheckIns/${token}`), closed, { merge: true }); tx.set(db.doc(`tenants/${g.tenantId}/appointmentCheckIns/${token}`), closed, { merge: true }); }
     return { ok: true };
   });
+  // The messages that follow (Settings, Messages, Walk-ins): "your place is held" and "you're off the line".
+  if (r.ok && (op === 'step_out' || op === 'leave')) {
+    const M = await import('@/lib/walkin-moments-server'); const row: any = { ...((await g.ref.get()).data() || {}), id: g.walkInId };
+    if (op === 'step_out' && awayOf(row, nowMs) && msOf(row.steppedOutAt) === nowMs) {
+      const until = msOf(row.awayUntil); const keep = rules.keepMin ? until + rules.keepMin * 60000 : 0;
+      // (Promise "we'll message you when you're next" only while that message is on, Settings, Messages.)
+      const { resolveMessagePolicy } = await import('@/lib/message-policy'); const nextOn = resolveMessagePolicy(g.tenant, 'walkin_next_away', 'email').enabled;
+      await M.tellWalkIn(db, g.tenantId, row, 'walkin_stepped_out', { ...M.walkInTokens(g.tenant, row, o.base), hold_until: M.clockAt(until, g.tenant),
+        next_line: nextOn ? ', and we’ll message you when you’re next' : '',
+        hold_line: holdSentence(rules, { until: M.clockAt(until, g.tenant), keepUntil: keep ? M.clockAt(keep, g.tenant) : undefined }).replace(/ You can ask for .*$/, '') }).catch(() => false);
+    }
+    if (op === 'leave' && String(row.leftBy || '') === 'guest' && msOf(row.leftAt) === nowMs) await M.tellWalkIn(db, g.tenantId, row, 'walkin_left', M.walkInTokens(g.tenant, row, o.base)).catch(() => false);
+  }
   if (r.ok && op === 'leave') {
     const name = String(g.row.customerName || g.row.clientName || 'A walk-in');
     const waited = Math.max(0, Math.round((nowMs - msOf(g.row.checkInTime)) / 60000));

@@ -83,7 +83,7 @@ import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
 import { turnWords, rulesOf } from '@/lib/turns';
-import { atWorkToday, awayOf, callReplyOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, offerOf, passedOn, skipNotesOf } from '@/lib/walkin-line';
+import { atWorkToday, awayOf, callReplyOf, holdEndOf, holdRulesOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, offerOf, passedOn, skipNotesOf } from '@/lib/walkin-line';
 import { WalkInMoments, type MomentItem } from '@/components/pos/desk/WalkInMoments';
 import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
 import { TurnsRail, RAIL_W } from './TurnsRail';
@@ -327,8 +327,11 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     const o = offerOf(w, now.getTime()); if (o) return { label: `Offered to ${first(staffName(o.to)) || 'the next person'}${o.live ? '' : ', no answer yet'}`, tone: o.live ? 'soft' : 'warn' };
     const r = String(w.status) === 'notified' || g.held ? callReplyOf(w) : null;
     if (r) return r.kind === 'on_my_way' ? { label: 'On their way', tone: 'ok' } : { label: `Needs ${NEED_MINUTE_MIN} minutes, until ${format(new Date(r.until), 'h:mm')}`, tone: 'warn' };
-    const a = awayOf(w, now.getTime());
-    return a ? { label: a.over ? `Stepped out, due back ${format(new Date(a.until), 'h:mm')}` : `Stepped out until ${format(new Date(a.until), 'h:mm')}`, tone: 'warn' } : null; };
+    const a = awayOf(w, now.getTime()); if (!a) return null;
+    // (Their hold, by the business's rules, Settings, Check-in kiosk: until when, then what; once it's run out, until when they're kept.)
+    const after = holdRulesOf(tenant).after; const end = holdEndOf(w); const hm = (ms: number) => format(new Date(ms), 'h:mm');
+    return { label: !a.over ? `Stepped out until ${hm(a.until)}, then ${after === 'off' ? 'off the line' : after === 'end' ? 'to the end' : 'behind the next guest'}`
+      : end ? (end.keepUntil ? `Not back, in line until ${hm(end.keepUntil)}` : 'Not back, in line until close') : `Stepped out, due back ${hm(a.until)}`, tone: 'warn' }; };
   const selectedGuest = sel ? guests.find((g) => g.key === sel) || null : null;
   // K7: who's here and what's outstanding — checked-in guests not yet started + people at the front door, one list.
   const scanner = useScanSheet(false);   // one scanner for kits, bundles, sterilisers and stations

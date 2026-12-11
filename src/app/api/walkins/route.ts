@@ -101,12 +101,13 @@ import { searchFields } from '@/lib/client-search';
 import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
 import { ranksOf, type TurnStanding } from '@/lib/turns';
-import { atWorkToday, callOverdue, estimateWait, freeNowOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, nextOrder, STEP_OUT_MIN } from '@/lib/walkin-line';
+import { atWorkToday, callOverdue, callWaitOf, estimateWait, freeNowOf, holdRulesOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, STEP_OUT_MIN } from '@/lib/walkin-line';
 import { publicStation, stationFor } from '@/lib/where-to-go';
 import { roomsOf, todayStations, turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 import { linkOrigin } from '@/lib/app-origin';
+import { fillCustom, MESSAGE_KIND_BY_ID } from '@/lib/message-policy';
 
 export const dynamic = 'force-dynamic';
 
@@ -236,7 +237,7 @@ function softWaitText(mins: any): string {
   return `Your wait should be about ${Math.round(n / 5) * 5} minutes`;
 }
 
-type GuestMessage = { subject: string; text: string };
+type GuestMessage = { subject: string; text: string; tokens?: Record<string, string> };
 
 /** Who a guest is told to see in person: "the front desk", or with none, the one person who sees clients ("Jessica"),
  *  or "us" (lib/business-shape). */
@@ -244,32 +245,38 @@ const seeWho = (db: any, tenantId: string, tenant?: any) => inPersonFromDb(db, t
 /** "Please see the front desk." / "Please see Jessica." / "Please see us." */
 const pleaseSee = (who: string, rest = '') => `Please see ${who}${rest}.`;
 
+/** A walk-in message in its Settings, Messages wording (lib/message-policy, group Walk-ins), filled from `tokens`. The
+ *  tokens go with the send too, so a business that wrote its own words gets them filled the same way (lib/notify). */
+function fromSettings(kind: string, tokens: Record<string, string>, fallback: GuestMessage): GuestMessage {
+  const def = MESSAGE_KIND_BY_ID[kind]; const r = def ? fillCustom(kind, { body: def.defaultBody, subject: def.defaultSubject }, tokens) : null;
+  return r && r.ok ? { subject: r.subject || fallback.subject, text: r.body, tokens } : { ...fallback, tokens };
+}
+
 function queuedMessage(o: {
   studioName: string; guestName: string; serviceName: string;
   position: number; estWaitMin: number; providerName: string;
-  link: string; needsFrontDesk: boolean; see?: string;
+  link: string; needsFrontDesk: boolean; see?: string; holdMin?: number;
 }): GuestMessage {
   const who = firstName(o.guestName) || 'there';
   const studio = o.studioName || 'the studio';
-  const bits: string[] = [`Hi ${who}, thank you for visiting ${studio}. You are now in line.`];
-  if (o.position > 0) bits.push(`You are number ${o.position} in line for ${o.serviceName || 'your service'}.`);
-  else bits.push(`We have you down for ${o.serviceName || 'your service'}.`);
+  const placeLine = o.position > 0 ? `You are number ${o.position} in line for ${o.serviceName || 'your service'}.` : `We have you down for ${o.serviceName || 'your service'}.`;
+  let waitLine = '';
   if (o.needsFrontDesk) {
     // Nobody on the floor passes this service's skill or certification gate, so
     // a wait estimate here would be a number we cannot stand behind.
     // One person who sees every client has nobody to match: they just confirm the service.
     const see = o.see || 'the front desk';
-    bits.push(see === 'the front desk' || see === 'us' ? `Please check in with ${see} so that we can match you with the right provider.` : `Please check in with ${see} so we can confirm this service.`);
+    waitLine = see === 'the front desk' || see === 'us' ? `Please check in with ${see} so that we can match you with the right provider.` : `Please check in with ${see} so we can confirm this service.`;
   } else if (o.providerName) {
-    bits.push(`${firstName(o.providerName)} is ready for you now.`);
+    waitLine = `${firstName(o.providerName)} is ready for you now.`;
   } else {
-    bits.push(`${softWaitText(o.estWaitMin)}.`);
+    waitLine = `${softWaitText(o.estWaitMin)}.`;
   }
-  bits.push('We will message you as soon as it’s your turn. Thank you for your patience.');
-  // Stepping out is on their link (lib/walkin-guest-server): their place is held while they're out.
-  if (o.link && !o.providerName && !o.needsFrontDesk) bits.push(`If you’d like to step out, open your link and we’ll hold your place for ${STEP_OUT_MIN} minutes.`);
-  if (o.link) bits.push(o.link);
-  return { subject: `You are on the waitlist at ${studio}`, text: bits.join(' ') };
+  // Stepping out is on their link (lib/walkin-guest-server): their place is held, for as long as the business set.
+  const stepOut = o.link && !o.providerName && !o.needsFrontDesk ? `If you’d like to step out, open your link and we’ll hold your place for ${o.holdMin || STEP_OUT_MIN} minutes.` : '';
+  const bits = [`Hi ${who}, thank you for visiting ${studio}. You are now in line.`, placeLine, waitLine, 'We will message you as soon as it’s your turn. Thank you for your patience.', stepOut, o.link].filter(Boolean);
+  return fromSettings('walkin_queued', { client_first: who, studio, place_line: placeLine, wait_line: waitLine, step_out_line: stepOut, link: o.link, service: o.serviceName || '', place: o.position > 0 ? String(o.position) : '' },
+    { subject: `You are on the waitlist at ${studio}`, text: bits.join(' ') });
 }
 
 function readyMessage(o: {
@@ -282,17 +289,18 @@ function readyMessage(o: {
   // With a station (lib/where-to-go, the same one the wall and their link show), where to go and how to find it.
   const place = str(o.station?.name, 60).trim();
   const find = str(o.station?.findIt, 120).trim();
-  const bits = place ? [
-    `Hi ${who}, it’s your turn at ${studio}.`,
+  const readyLine = (place ? [
     by ? `${by} is ready for you at ${place}.` : `We’re ready for you at ${place}.`,
     ...(find ? [`${find.charAt(0).toUpperCase()}${find.slice(1)}${/[.!?]$/.test(find) ? '' : '.'}`] : []),
   ] : [
-    `Hi ${who}, it’s your turn at ${studio}.`,
     by ? `${by} is ready for you.` : 'We’re ready for you.',
     !o.see || o.see === 'the front desk' ? 'Please come to the front desk at your earliest convenience.' : 'Please come in at your earliest convenience.',
-  ];
-  if (o.link) bits.push(o.link);
-  return { subject: `It’s your turn at ${studio}`, text: bits.join(' ') };
+  ]).join(' ');
+  // By email, their answers are buttons on their link (lib/walkin-guest-server): on my way, or a few more minutes.
+  const answerLine = o.link ? `You can tell us you’re on your way, or ask for ${NEED_MINUTE_MIN} more minutes, from your link.` : '';
+  const bits = [`Hi ${who}, it’s your turn at ${studio}.`, readyLine, answerLine, o.link].filter(Boolean);
+  return fromSettings('walkin_ready', { client_first: who, studio, ready_line: readyLine, answer_line: answerLine, staff: by || '', station: place, find_it: find, link: o.link },
+    { subject: `It’s your turn at ${studio}`, text: bits.join(' ') });
 }
 
 /**
@@ -318,6 +326,7 @@ async function messageGuest(
   const kind = o.kind === 'ready' ? 'walkin_ready' : 'walkin_queued';
   const who = {
     kind,
+    tokens: o.msg.tokens || {},   // (so the business's own wording, Settings, Messages, is filled the same way)
     // A walk-in has no appointment id of its own until a provider is assigned,
     // and the mirror's id is derived, so the row id is the honest handle.
     appointmentId: o.walkInId ? `apt-walkin-${o.walkInId}` : null,
@@ -762,7 +771,7 @@ export async function GET(req: NextRequest) {
 
       // ── Auto-demote: notified → held on timeout ───────────────────────────
       try {
-        const skipMins = Number(tenant?.queueSkipTimeMinutes) || 10;
+        const skipMins = callWaitOf(tenant);   // (lib/walkin-line: after calling them, how long before the desk is asked)
         // (A guest who answered from their link, "on my way" or "I need 5 more minutes", is given that time first.)
         const lateNotified = rows.filter((r: any) => !!r?.notifiedAt && callOverdue(r, skipMins, nowMs));
         if (lateNotified.length) {
@@ -2705,6 +2714,7 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
         link,
         needsFrontDesk: seat.needsFrontDesk,
         see,
+        holdMin: holdRulesOf(tenant).holdMin,   // (the business's hold, Settings, Check-in kiosk)
       });
     let r = { sentSms: false, sentEmail: false, delivered: false };
     try {

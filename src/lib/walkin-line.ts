@@ -36,24 +36,38 @@ export function msOf(v: any): number {
 const arrivedMs = (r: any): number => msOf(r?.checkInTime) || msOf(r?.createdAt);
 const idOf = (r: any): string => String(r?.id || '');
 
-/** The line in order. `get` reads the walk-in row from each item, for screens that wrap rows (the desk's guests). */
-export function lineOrder<T>(items: T[], get: (x: T) => any = (x) => x as any): T[] {
+/** Where a guest's hold moved them (lib/walkin-moments-server, when they weren't back in time): a place in the line
+ *  set by time, which then stands for their arrival. 0 when it was never moved. */
+const movedMs = (r: any): number => msOf(r?.lineAt);
+
+/** Where each row stands in the line, by time (arrival, a party at its first guest's, or where a hold moved them): the
+ *  key the line sorts by after anyone held. */
+function placeKeys<T>(items: T[], get: (x: T) => any) {
   const partyAt = new Map<string, number>();
   for (const x of items) {
-    const r = get(x); const g = String(r?.groupId || ''); if (!g || String(r?.status || '') === 'held') continue;
+    const r = get(x); const g = String(r?.groupId || ''); if (!g || String(r?.status || '') === 'held' || movedMs(r)) continue;
     const t = arrivedMs(r); const was = partyAt.get(g);
     if (was === undefined || t < was) partyAt.set(g, t);
   }
-  const keyOf = (r: any) => {
-    const held = String(r?.status || '') === 'held'; const g = String(r?.groupId || '');
-    return { held: held ? 0 : 1, at: !held && g && partyAt.has(g) ? partyAt.get(g)! : arrivedMs(r), party: held ? '' : g,
-      seat: Number.isFinite(Number(r?.groupIndex)) ? Number(r.groupIndex) : 0, own: arrivedMs(r) };
+  return (r: any) => {
+    const held = String(r?.status || '') === 'held'; const moved = movedMs(r); const g = moved ? '' : String(r?.groupId || '');
+    return { held: held ? 0 : 1, at: moved || (!held && g && partyAt.has(g) ? partyAt.get(g)! : arrivedMs(r)), party: held ? '' : g,
+      seat: Number.isFinite(Number(r?.groupIndex)) ? Number(r.groupIndex) : 0, own: moved || arrivedMs(r) };
   };
+}
+
+/** The line in order. `get` reads the walk-in row from each item, for screens that wrap rows (the desk's guests). A
+ *  guest whose hold ran out stands where it moved them (behind the next guest, or at the end). */
+export function lineOrder<T>(items: T[], get: (x: T) => any = (x) => x as any): T[] {
+  const keyOf = placeKeys(items, get);
   return [...items].map((x) => ({ x, k: keyOf(get(x)), id: idOf(get(x)) }))
     .sort((a, b) => (a.k.held - b.k.held) || (a.k.at - b.k.at) || a.k.party.localeCompare(b.k.party)
       || (a.k.seat - b.k.seat) || (a.k.own - b.k.own) || a.id.localeCompare(b.id))
     .map((e) => e.x);
 }
+
+/** The time a row stands at in the line (see placeKeys), for moving someone just behind it. */
+export function placeAtOf(row: any, rows: any[]): number { return placeKeys(rows, (x) => x)(row).at; }
 
 /** When someone was last given a walk-in by the house: their last finished one, or a row of theirs today that was
  *  started, called or assigned, whichever is later. Asked-for visits don't count. 0 when never. */
@@ -248,3 +262,46 @@ export function askedPassedOf(r: any): string {
 /** Can they choose "see whoever's free first"? While waiting for someone by name, or once that person couldn't take
  *  them. The one test for their link and for the messages that point to it. */
 export const canSwitchOf = (r: any): boolean => !!(holdingForOf(r) || askedPassedOf(r));
+
+// ── Holding a place: the business's rules (WK-05, round W2f) ─────────────────────────────────────────────────────
+//
+// Set once in Settings, Walk-ins; the same rules on their link, the messages and the desk, and one sentence written
+// from them so everyone is told the same thing. A hold is a courtesy: the words stay kind ("we held your place").
+export type HoldAfter = 'behind_next' | 'end' | 'off';
+export type HoldRules = { holdMin: number; after: HoldAfter; keepMin: number; moreTime: boolean; remind: boolean };
+export const HOLD_CHOICES = { hold: [10, 15, 20, 30], keep: [10, 15, 30, 0], callWait: [3, 5, 10] } as const;
+export const HOLD_DEFAULTS: HoldRules = { holdMin: STEP_OUT_MIN, after: 'behind_next', keepMin: 15, moreTime: true, remind: true };
+export const REMIND_BEFORE_MIN = 5;
+
+/** The business's hold rules, each checked against its choices (anything else falls back to the default). keepMin 0 is
+ *  "until close". */
+export function holdRulesOf(tenant: any): HoldRules {
+  const h = tenant?.walkInHold || {};
+  const pick = <T,>(v: any, ok: readonly T[], d: T): T => (ok as readonly any[]).includes(v) ? v : d;
+  return {
+    holdMin: pick(Number(h.holdMin), HOLD_CHOICES.hold, HOLD_DEFAULTS.holdMin),
+    after: pick(String(h.after || ''), ['behind_next', 'end', 'off'] as const, HOLD_DEFAULTS.after),
+    keepMin: pick(Number(h.keepMin ?? HOLD_DEFAULTS.keepMin), HOLD_CHOICES.keep, HOLD_DEFAULTS.keepMin),
+    moreTime: h.moreTime !== false, remind: h.remind !== false,
+  };
+}
+
+/** After calling a guest, how long before the desk is asked (call again, take the next guest, or they left). */
+export const callWaitOf = (tenant: any): number => Number(tenant?.queueSkipTimeMinutes) > 0 ? Number(tenant.queueSkipTimeMinutes) : 10;
+
+const mins = (n: number) => `${n} ${n === 1 ? 'minute' : 'minutes'}`;
+/** What guests are told, from the rules: the same sentence on the kiosk, their link, the messages and the desk. With
+ *  `until` and `keepUntil` (clock times), the times; without, the lengths. */
+export function holdSentence(r: HoldRules, o: { until?: string; keepUntil?: string } = {}): string {
+  const first = o.until ? `If you aren’t back by ${o.until}` : `We’ll hold your place for ${mins(r.holdMin)}. If you aren’t back by then`;
+  const moved = r.after === 'off' ? 'you’ll come off the line, and you’re welcome back any time'
+    : `you’ll move ${r.after === 'end' ? 'to the end of the line' : 'behind the next guest'}, and we’ll keep you in line ${r.keepMin === 0 ? 'until we close' : o.keepUntil ? `until ${o.keepUntil}` : `for ${mins(r.keepMin)} more`}`;
+  return `${first}, ${moved}.${r.moreTime ? ` You can ask for ${MORE_TIME_MIN} more minutes once.` : ''}`;
+}
+
+/** Where a hold stands once it has run out (lib/walkin-moments-server): when it ended, and until when they're kept in
+ *  line (null: until close). Null while it hasn't. */
+export function holdEndOf(r: any): { endedAt: number; keepUntil: number | null } | null {
+  const ended = msOf(r?.holdEndedAt); if (!ended) return null;
+  return { endedAt: ended, keepUntil: msOf(r?.lineUntil) || null };
+}
