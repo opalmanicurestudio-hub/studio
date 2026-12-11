@@ -2218,9 +2218,13 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       // the whole lifecycle of the appointment.
       const token = appointment.checkInToken;
       const price = service?.serviceTiers?.find((t: any) => t.tierId === (staff || []).find((s: any) => s.id === appointment.staffId)?.pricingTierId)?.price ?? service?.price ?? 0;
+      // What the booking itself asked for, by the business's rules for this client (no deposit for a returning client or
+      // one on your no-deposit list, none when they leave a card): never worked out again from the service alone. Only a
+      // visit with no amount kept at all falls back to the service's deposit.
       const depositCents = appointment.depositStatus === 'paid'
         ? 0 // v15 — already paid: the guest link must never re-request it
-        : (() => { try { return computeDepositCents({ service, price, depositsLive: selectedTenant?.depositsLive === true }); } catch { return 0; } })();
+        : appointment.depositAmountCents != null ? Math.max(0, Math.round(Number(appointment.depositAmountCents) || 0))
+          : (() => { try { return computeDepositCents({ service, price, depositsLive: selectedTenant?.depositsLive === true }); } catch { return 0; } })();
       // v2 — service defaults + whatever staff picked ad-hoc for this visit,
       // deduplicated. Ad-hoc picks are NOT limited to what the service
       // mandates — this is what lets staff request a one-off consultation

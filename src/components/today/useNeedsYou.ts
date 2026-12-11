@@ -24,6 +24,8 @@ import { cleanArrange, type Arrange } from '@/lib/today-arrange';
 import { isSolo } from '@/lib/today-solo';
 import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { shopItems } from '@/lib/today-shop';
+import { noDepositItems } from '@/lib/no-deposit';
+import { noDepositPost } from '@/lib/no-deposit-client';
 import { moneyItems } from '@/lib/today-money';
 import { academyItems } from '@/lib/today-academy';
 import { dayShape, closeNightItem, closeDayOf, stillClockedIn } from '@/lib/day-shape';
@@ -144,7 +146,9 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
   // (A day off approved from Today whose clients' choices haven't finished sending: it comes back to be sent again.)
   const { data: dayOffSends } = useCollection<any>(useMemoFirebase(() => (m ? col('shiftRequests', where('clientsSend.state', 'in', ['due', 'sending']), limit(20)) : null), [firestore, tenantId, m]));
   const { data: problems } = useCollection<any>(useMemoFirebase(() => (m ? col('tickets', where('status', 'in', ['open', 'in_progress']), limit(100)) : null), [firestore, tenantId, m]));
-  return useMemo(() => ({ problems, dayOffs, dayOffSends, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems, dayOffs, dayOffSends]);
+  // Your no-deposit list (board RX-02 R1): one who missed a visit since they were added comes to a manager to decide.
+  const { data: noDeposit } = useCollection<any>(useMemoFirebase(() => (m ? col('clients', where('noDeposit.on', '==', true), limit(300)) : null), [firestore, tenantId, m]));
+  return useMemo(() => ({ noDeposit, problems, dayOffs, dayOffSends, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [noDeposit, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems, dayOffs, dayOffSends]);
 }
 
 /** Who you are here, today's visits, and everything that waits on you, with the buttons' work. `via` names the page in
@@ -236,6 +240,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...closeNightItem(night, shape, zone, now),
       // A problem gone unanswered, or one no one is set up for (design board O, lib/maintenance-routing).
       ...(isManager && fullAccount ? repairItems((w.problems || []) as any[], now, zone) : []),
+      // On your no-deposit list and missed a visit since (lib/no-deposit): keep them on it, or take them off.
+      ...(isManager && fullAccount ? noDepositItems((w.noDeposit || []) as any[], (appointments || []) as any[]) : []),
       ...(isManager && fullAccount ? dayOffItems((w.dayOffs || []) as any[], Object.fromEntries(((staff || []) as any[]).map((s) => [String(s.id), String(s.name || '')])), todayIn(zone, nowD)) : []),
       ...(isManager && fullAccount ? dayOffSendItems((w.dayOffSends || []) as any[], Object.fromEntries(((staff || []) as any[]).map((s) => [String(s.id), String(s.name || '')])), todayIn(zone, nowD), now) : []),
       ...(quick && !rush.mode ? rushItem(busyOf(rush.data), shape.dayOf || todayIn(zone, nowD)) : []),
@@ -331,6 +337,13 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     if (op.type === 'note-read') { if (firestore) updateDocumentNonBlocking(doc(firestore, `tenants/${tenantId}/notifications`, op.key), { read: true, readAt: new Date().toISOString() });
       logDone('done', rawItems.find((x) => x.id === `note_${op.key}`)?.title || 'a note'); return { ok: true }; }
     if (op.type === 'check-in') return checkIn(op.visitId);
+    if (op.type === 'nodep-keep' || op.type === 'nodep-off') {
+      const keep = op.type === 'nodep-keep'; const first = String(op.name || 'The client').split(/\s+/)[0];
+      const r = await noDepositPost({ tenantId, clientId: op.clientId, action: keep ? 'keep' : 'remove' });
+      if (!r?.ok) { if (!keep) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from their profile.' }); return { ok: false, error: r?.error || 'That didn’t go through. Try again from their profile.' }; }
+      logDone('done', keep ? `${op.name}, kept on the no-deposit list` : `${op.name}, off the no-deposit list`);
+      return { ok: true, said: keep ? `${first} stays on the list` : undefined };
+    }
     if (op.type === 'clock-out') {
       // The time clock's own route (api/timeclock/punch): a manager clocking someone else out, recorded as done by them.
       const r: any = await payPost('/api/timeclock/punch', { tenantId, action: 'clock_out', staffId: op.staffId });

@@ -15,6 +15,7 @@ import { internalOrigin } from '@/lib/message-policy';
 import { hasRealCard } from '@/lib/card-on-file';
 import { seriesDepositOf, seriesDepositDaysOf } from '@/lib/booking-policies';
 import { bookingRulesOf, resolveBookingPlan } from '@/lib/deposit-policy';
+import { listedClient } from '@/lib/no-deposit-server';
 
 // Whether this client's repeat booking takes a deposit at all: the same plan the booking applies (RX-01 S3c), so a
 // returning client under "no deposit for returning clients", or a business not taking deposits, isn't asked for a card.
@@ -25,7 +26,8 @@ async function seriesTakesDeposit(db: any, T: string, tenantId: string, tenant: 
   if (isNew === null && bookingRulesOf(tenant).returningDeposit === 'none') {
     try { const { isFirstVisit } = await import('@/lib/forms-server'); isNew = await isFirstVisit(db, tenantId, cid); } catch { /* unknown counts as new */ }
   }
-  return resolveBookingPlan({ tenant, service: { id: serviceId, ...s }, price: Number(s.price) || 0, client: cid ? cl : null, byStaff: true, isNewClient: isNew }).depositCents > 0;
+  const client = cid ? await listedClient(db, tenantId, cid, cl) : null;   // on your no-deposit list only when a manager put them on it
+  return resolveBookingPlan({ tenant, service: { id: serviceId, ...s }, price: Number(s.price) || 0, client, byStaff: true, isNewClient: isNew }).depositCents > 0;
 }
 
 export const dynamic = 'force-dynamic';

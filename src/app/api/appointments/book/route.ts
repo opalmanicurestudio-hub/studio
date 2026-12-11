@@ -900,6 +900,8 @@ export async function POST(req: NextRequest) {
         try { const { isFirstVisit } = await import('@/lib/forms-server'); beenIn = !(await isFirstVisit(db, tenantId, String(clientId), { id: null, startTime: placedStart.toISOString() }, { remember: false })); lookedUp = true; }
         catch (e) { console.error('[book] been in before', e); }
       }
+      // On your no-deposit list (RX-02 R1): only when a manager really put them on it (lib/no-deposit-server).
+      if (clientRecord?.noDeposit?.on === true) { const { listedClient } = await import('@/lib/no-deposit-server'); clientRecord = await listedClient(db, tenantId, clientId, clientRecord); }
       let plan = resolveBookingPlan({
         tenant, service: svcAsBooked,   // paid in full when they chose video / phone
         price: depositBase,

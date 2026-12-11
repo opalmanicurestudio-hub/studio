@@ -76,18 +76,19 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('a desk pay link always asks for the day’s hold (the server keeps it only when something’s to pay); a repeat booking asks for a card only when this client owes a deposit',
     /\.\.\.\(deposit === 'link' \? \{ holdUntil: new Date\(Date\.now\(\) \+ 24 \* 3600000\)\.toISOString\(\) \} : \{\}\),/.test(desk)
     && /const needsDeposit = await seriesTakesDeposit\(db, T, tenantId, tenant, items\[0\]\?\.serviceId, cid, cl\);/.test(src('src/app/api/appointments/book-many/route.ts'))
-    && /return resolveBookingPlan\(\{ tenant, service: \{ id: serviceId, \.\.\.s \}, price: Number\(s\.price\) \|\| 0, client: cid \? cl : null, byStaff: true, isNewClient: isNew \}\)\.depositCents > 0;/.test(src('src/app/api/appointments/book-many/route.ts')));
+    && /const client = cid \? await listedClient\(db, tenantId, cid, cl\) : null;/.test(src('src/app/api/appointments/book-many/route.ts'))
+    && /return resolveBookingPlan\(\{ tenant, service: \{ id: serviceId, \.\.\.s \}, price: Number\(s\.price\) \|\| 0, client, byStaff: true, isNewClient: isNew \}\)\.depositCents > 0;/.test(src('src/app/api/appointments/book-many/route.ts')));
   check('the planner’s booking does the same, a rebook too unless its own rule takes or skips the deposit (the whole price still wins), keeping a rebook’s own deposit when it takes one',
-    /if \(!isRebook \|\| rebook\.mode === 'same' \|\| plan\.fullPayment\) \{/.test(pl) && /const plan = resolveBookingPlan\(\{ tenant: selectedTenant, service: selectedService,/.test(pl) && /else if \(depositDetails && !depositDetails\.rebookForced && !\(Number\(out\.depositCents\) > 0\)\)/.test(pl)
+    /if \(!isRebook \|\| rebook\.mode === 'same' \|\| plan\.fullPayment \|\| onNoDepositList\(selectedClient\)\) \{/.test(pl) && /const plan = resolveBookingPlan\(\{ tenant: selectedTenant, service: selectedService,/.test(pl) && /else if \(depositDetails && !depositDetails\.rebookForced && !\(Number\(out\.depositCents\) > 0\)\)/.test(pl)
     && /const settleCents = depositDetails\.rebookForced \? Math\.round\(depositDetails\.amount \* 100\) : Math\.round\(Number\(out\.depositCents\) \|\| 0\);/.test(pl) && /'Paid in full to book'/.test(pl));
 
   const base = { mode: 'instant', cardFor: 'new' as const, depositsLive: true, guardianOn: true, guardianPercent: 50, remotePayInFull: true, holdMinutes: 10, unpaidFeeRule: 'before_booking', rules: R.DEFAULT_BOOKING_RULES };
   const v = (rows: any[], key: string) => rows.find((r) => r.key === key).values;
   const r0 = R.rulesByKind(base);
   check('the table, today: card for new clients only, the service’s deposit for all with Guardian’s percent for caution, video and phone in full, 10 minutes',
-    JSON.stringify(v(r0, 'card')) === JSON.stringify({ new: 'Needed', returning: 'Not asked', caution: 'Saved when they pay online' })
+    JSON.stringify(v(r0, 'card')) === JSON.stringify({ new: 'Needed', returning: 'Not asked', caution: 'Saved when they pay online', list: 'Not asked' })
     && v(r0, 'deposit').returning === 'The service’s deposit' && v(r0, 'deposit').caution === 'The service’s, or 50% when it has none'
-    && v(r0, 'full').new === 'Video and phone, online' && v(r0, 'owed').caution === 'Paid before booking' && v(r0, 'hold').returning === '10 minutes' && r0.length === 7);
+    && v(r0, 'full').new === 'Video and phone, online' && v(r0, 'owed').caution === 'Paid before booking' && v(r0, 'hold').returning === '10 minutes' && r0.length === 8);
   const r1 = R.rulesByKind({ ...base, cardFor: 'everyone', rules: { returningDeposit: 'none', cautionPaysInFull: true } });
   check('the table follows the choices', v(r1, 'card').returning === 'Needed' && v(r1, 'deposit').returning === 'None' && v(r1, 'deposit').caution === 'The whole price' && v(r1, 'full').caution === 'Every booking');
   const r2 = R.rulesByKind({ ...base, depositsLive: false });
@@ -103,7 +104,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   const mgr = html({ id: 't1', depositsLive: true, bookingMode: { mode: 'instant', cardFor: 'new' }, bookingRules: { returningDeposit: 'none' } }, true);
   check('Settings › Booking: one table with a column for each kind of client and a row for each rule',
     /What it takes to confirm, by kind of client/.test(mgr) && /<th scope="col"[^>]*>New clients<\/th>/.test(mgr) && /<th scope="col"[^>]*>Returning<\/th>/.test(mgr) && /<th scope="col"[^>]*>Extra caution<\/th>/.test(mgr)
-    && (mgr.match(/<th scope="row"/g) || []).length === 7 && /A card on file, for incidentals/.test(mgr) && /<td[^>]*>None<\/td>/.test(mgr));
+    && (mgr.match(/<th scope="row"/g) || []).length === 8 && /<th scope="col"[^>]*>On your list<\/th>/.test(mgr) && /A card on file, for incidentals/.test(mgr) && /<td[^>]*>None<\/td>/.test(mgr));
   check('the two choices beside it, with today’s picked, 44px, for a manager only',
     /role="radio" aria-checked="true"[^>]*>No deposit</.test(mgr) && /role="radio" aria-checked="true"[^>]*>A deposit</.test(mgr) && /min-h-\[44px\]/.test(mgr)
     && !/disabled=""[^>]*>No deposit/.test(mgr) && /disabled=""[^>]*>No deposit/.test(html({ id: 't1', depositsLive: true }, false)));

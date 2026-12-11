@@ -4,6 +4,7 @@ import { useTransactionsForVisits } from '@/hooks/use-transactions';
 import { ClientOutreach } from '@/components/clients/ClientOutreach';
 import { ClientRewards } from '@/components/loyalty/ClientRewards';
 import { ClientTimingCard } from '@/components/clients/ClientTimingCard';
+import { NoDepositCard } from '@/components/clients/NoDepositCard';
 import { canSeeClientContact, canMessageClients, stripHiddenContact } from '@/lib/privacy';
 import { ClientTimeline, ClientMessages, ClientFormsNeeded, ClientPhotos, ClientNotes, useClientMessages } from '@/components/clients/ClientTabs';
 import { ClientHeader, NextVisitCard, ClientRail, ClientQuickFacts, clientFacts } from '@/components/clients/ClientProfileParts';
@@ -1124,6 +1125,8 @@ export default function ClientDetailPage() {
                 onDecide={(sid: string, accept: boolean, extra: number, visits: number) => { if (!firestore || !tenantId) return; const ref = doc(firestore, `tenants/${tenantId}/clients`, client.id); const at = new Date().toISOString();
                   if (accept) { const cur: any = (client as any).timing || {}; updateDocumentNonBlocking(ref, { timing: { all: cur.all ?? null, services: { ...(cur.services || {}), [sid]: { extra, reason: `From their last ${visits} timed visits`, setAt: at, setBy: null, chargeCents: null } } }, [`timingSuggestions.${sid}`]: deleteField() } as any); toast({ title: 'Their usual time is saved' }); }
                   else { updateDocumentNonBlocking(ref, { [`timingSuggestions.${sid}.dismissedAt`]: at, [`timingSuggestions.${sid}.dismissedExtra`]: extra } as any); } }} />
+              {tenantId && <NoDepositCard tenantId={tenantId} tenant={selectedTenant} client={client} appointments={facts!.mine} isManager={isPrivacyManager}
+                onDone={(ok, what, error) => toast(ok ? { title: what } : { variant: 'destructive', title: 'That didn’t save', description: error || `${what}. Check your connection and try again.` })} />}
               <section className="flex flex-wrap gap-2 rounded-3xl p-4" style={{ background: 'var(--card)', border: '1px solid var(--line)' }} aria-label="More actions">
                 <button type="button" onClick={() => setIsRecoveryDialogOpen(true)} className="h-9 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Make things right…</button>
                 {showFinancials && isOwnerOrAdmin && <button type="button" onClick={handleReconcileLtv} disabled={isReconciling} className="h-9 rounded-full px-3 text-[13px] font-semibold disabled:opacity-50" style={{ background: 'var(--soft)' }}>{isReconciling ? 'Recalculating…' : 'Recalculate spent from payments'}</button>}

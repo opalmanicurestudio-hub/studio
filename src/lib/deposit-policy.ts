@@ -443,6 +443,7 @@ export function remotePaidInFull(tenant: any, service: any, byStaff?: boolean): 
 function cautionPaysInFull(input: BookingPlanInput): boolean {
   const { tenant, service, price, client } = input;
   if (service?.collectsOwnPayment || !bookingRulesOf(tenant).cautionPaysInFull || !tenant?.depositsLive || tenant?.guardianProtocolEnabled === false || !(Number(price) > 0)) return false;
+  if (client?.noDeposit?.on === true && client?.requireDeposit !== true) return false;   // (on your list: they pay nothing)
   return client?.requireDeposit === true || isPoorHistory(client, tenant);
 }
 
@@ -536,6 +537,11 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
   if (rules.returningDeposit === 'none' && input.isNewClient === false && !poorHistory && !fullRemote && service?.bookingMode !== 'deposit_required' && service?.depositType !== 'full' && depositCents > 0) {
     depositCents = 0; returningFree = true; reason = 'Returning client: no deposit, by your rules';
   }
+  // Your no-deposit list (board RX-02, lib/no-deposit): a manager said this client never pays one. Even with a poor
+  // history (they stay on the list; Needs you asks), but never a video or phone visit paid in full, a service paid in
+  // full when booked, or past a manager's "ask this client for a deposit". They don't wait for approval either.
+  const onList = client?.noDeposit?.on === true && !flagged;
+  if (onList && !fullRemote && service?.depositType !== 'full') { depositCents = 0; returningFree = true; reason = 'On your no-deposit list'; }
   // Extra caution pays the whole price when booking, by the business's choice (a request is charged on acceptance).
   const cautionFull = !fullRemote && cautionPaysInFull(input);
   if (cautionFull) { depositCents = Math.round(Number(price) * 100); mode = cfg.mode === 'approval' ? 'approval' : 'deposit_required'; reason = 'Extra caution: paid in full when booked'; }
@@ -546,13 +552,16 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
     reason = `${service?.name || 'This service'} overrides the shop rule (${String(svcMode).replace(/_/g, ' ')})`;
   }
 
+  // (On the list they never wait for a yes. Something still to pay, a video visit or a service paid in full, is paid to
+  // confirm, as anyone's is.)
+  if (onList && (mode === 'approval' || (mode === 'deposit_required' && depositCents === 0))) { mode = 'instant'; reason = 'On your no-deposit list'; }
   if (client?.bookingTrust === 'trusted' && !flagged && !(guardianActive && poorHistory)) {
     if (mode === 'approval' || mode === 'deposit_required') {
       mode = 'instant';
       reason = 'Trusted client — books instantly';
     }
   }
-  if (guardianActive && poorHistory && mode === 'instant' && depositCents > 0) {
+  if (guardianActive && poorHistory && mode === 'instant' && depositCents > 0 && !onList) {
     mode = 'deposit_required';
     reason = 'Booking history requires the deposit up front';
   }
@@ -578,7 +587,7 @@ function resolveBookingPlanInner(input: BookingPlanInput): BookingPlan {
    * in a walk-in-friendly shop), and a trusted client is never let out of it
    * — the card is the shop's protection, not a punishment to be waived. */
   const cardAlways = cfg.requireCardOnFile || service?.requireCardOnFile === true || mode === 'card_on_file';
-  const cardNew = !cardAlways && cfg.cardFor === 'new' && input.isNewClient !== false;
+  const cardNew = !cardAlways && cfg.cardFor === 'new' && input.isNewClient !== false && !onList;   // (on your list: someone you know)
   const cardRequired = cardAlways || cardNew;
   const cardLine = ' A card is saved on file to hold the appointment; nothing extra is charged today.';
 

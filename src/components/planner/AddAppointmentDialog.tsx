@@ -61,6 +61,7 @@ import {
 } from 'lucide-react';
 import { cn, safeNumber } from '@/lib/utils';
 import { computeDepositCents, resolveRebookDeposit, isPoorHistory, resolveBookingPlan } from '@/lib/deposit-policy';
+import { onNoDepositList } from '@/lib/no-deposit';
 import { type Client, type Service, type Appointment, type Staff, type PricingTier } from '@/lib/data';
 import { format, setHours, setMinutes, startOfDay, areIntervalsOverlapping, addMinutes, startOfWeek, addDays, subWeeks, addWeeks, eachDayOfInterval, isSameDay, isBefore, isToday, parseISO, endOfDay, subMinutes, differenceInMinutes } from 'date-fns';
 import { nanoid } from 'nanoid';
@@ -360,7 +361,8 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
     // extra caution, which wins over the rebooking rule too (as Guardian does).
     const plan = resolveBookingPlan({ tenant: selectedTenant, service: selectedService, price: Number(selectedService.price) || 0, client: selectedClient || null, byStaff: true,
       isNewClient: !selectedClient ? true : (selectedClient as any).beenBefore === true ? false : null } as any);
-    if (!isRebook || rebook.mode === 'same' || plan.fullPayment) {
+    // (On your no-deposit list, RX-02: the plan, whatever the rebooking rule says.)
+    if (!isRebook || rebook.mode === 'same' || plan.fullPayment || onNoDepositList(selectedClient)) {
       if (!(plan.depositCents > 0)) return null;
       return { amount: plan.depositCents / 100, type: plan.fullPayment ? 'full' : selectedService.depositType, isGuardianForced, rebookForced: false, full: !!plan.fullPayment };
     }
@@ -514,6 +516,10 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
       else if (d.paidTwice || d.viaReader) toast({ variant: 'destructive', title: d.paidTwice ? 'Deposit paid twice' : 'Already paid on the card reader', description: d.message || 'Check the booking before taking anything more.' });
     } else if (payLater) {
       toast({ title: 'Payment link sent', description: `The client got a link to pay ${out.fullPayment ? 'the whole price' : 'their deposit'} and finish up. The time is held for 24 hours.` });
+    } else if (!depositDetails && Number(out.depositCents) > 0) {
+      // The booking asked for a deposit this screen didn't show (the client's record and the server's own copy of your
+      // no-deposit list disagree, or a rule changed meanwhile): said, so the time isn't let go without anyone knowing.
+      toast({ variant: 'destructive', title: 'Booked, with a deposit due', description: `The booking asks for $${(Number(out.depositCents) / 100).toFixed(2)}${out.fullPayment ? ', the whole price' : ' as a deposit'}. Take it or send them a link from the booking now, or the time is let go when its hold runs out.` });
     }
     setStep('success');
     setIsSubmitting(false)
