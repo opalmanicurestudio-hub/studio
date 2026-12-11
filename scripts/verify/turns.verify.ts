@@ -232,7 +232,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && /\{turnsOn && !solo && staffId !== 'any' && /.test(src('src/components/pos/desk/StaffBookSheet.tsx')) && /standing\[String\(m\.id\)\]\?\.working === true/.test(src('src/components/pos/desk/StaffBookSheet.tsx')));
   const tp = src('src/components/turns/TurnPrint.tsx');
   check('printing: a tapped turn prints its ticket, the sheet prints the day; only the printout shows on paper; dollars only for who sees money',
-    /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /onPrint=\{\(\) => printTicket\(cell\.c\)\}/.test(src('src/app/(app)/turns/page.tsx'))
+    /Print ticket/.test(sheet0) && /Print the day/.test(sheet0) && /onPrint=\{\(\) => printTicket\(cell\.c\)\}/.test(src('src/components/turns/TurnsView.tsx'))
     && /body > \*:not\(#cf-turn-print\)\{display:none !important\}/.test(tp) && /\}, \[job\]\);/.test(tp) && /\}, \[shot\]\);/.test(tp) && !/afterprint/.test(tp) && /\{d\.money && line\(/.test(tp) && /\{d\.money && <span className="n">\{W\.services\}/.test(tp) && /\{d\.money && <div className="n">\{usd\(r\.services\)\}/.test(tp) && /\.sheet \.done\{background:#eaf6ef\}/.test(tp) && /@page\{margin:0\}/.test(tp) && !/\buppercase\b|font-black| · /.test(tp));
   check('groups, the waitlist, a recovered request, follow-ups and rebooking say whether the client asked for that person',
     /askedFor: \(restDetails as any\)\.askedFor === true, startTime/.test(src('src/app/(booking)/book/[tenantId]/page.tsx')) && /askedFor: p\.askedFor === true/.test(src('src/app/api/appointments/book-group/route.ts'))
@@ -306,7 +306,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   check('screens: the desk records who it gave each walk-in to and who was next, and never offers a guest to someone who skipped them; the staff board’s Can’t take asks why; the rules say what a skip does; the page shows and prints the activity',
     /void turnsPost\(tenantId, \{ action: 'given', staffId, nextId: nextByTurns\?\.id \|\| null/.test(engS) && /qualified = qualified\.filter\(\(s: any\) => !g\.skippedBy/.test(engS)
     && /!skipped\.includes\(String\(s\.id\)\)/.test(src('src/components/pos/desk/DeskPOS.tsx')) && /turnsOn \? 'Can’t take' : 'Pass'/.test(portalS) && /action: 'skip', walkInId: walkIn\.id, reason/.test(portalS)
-    && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/app/(app)/turns/page.tsx')) && /<ActivityFeed d=\{d\} updatedAt=\{updatedAt\}/.test(src('src/app/(app)/turns/page.tsx'))
+    && /Someone who can’t take a client they’re given \(a skip\)/.test(src('src/components/turns/TurnsView.tsx')) && /<ActivityFeed d=\{d\} updatedAt=\{updatedAt\}/.test(src('src/components/turns/TurnsView.tsx'))
     && /className="log"><h2>\{W\.activity\}<\/h2>/.test(src('src/components/turns/TurnPrint.tsx')));
 
   console.log('Roll call, the board, closing the day, statements, rules by day');
@@ -372,7 +372,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   const tnow: any = (await db.doc('tenants/t1').get()).data();
   check('saving the rules keeps the earlier ones for the days before', sv1.ok && Array.isArray(tnow.turns.history) && tnow.turns.history.length >= 2 && T.rulesOn(tnow.turns, '2001-01-01').method === 'ticket' && T.rulesOn(tnow.turns, '2099-01-01').method === 'each', tnow.turns.history);
   await db.doc('tenants/t1').set({ turns: { ...R, on: true, method: 'ticket', history: [] } }, { merge: true });
-  const pg = src('src/app/(app)/turns/page.tsx'); const bd = src('src/app/(app)/turns/board/page.tsx');
+  const pg = src('src/components/turns/TurnsView.tsx'); const bd = src('src/app/(app)/turns/board/page.tsx');
   check('screens: roll call, close and reopen the day, a statement for each person, the wall board in English and Vietnamese, and their own turns on the staff board',
     /Roll call/.test(pg) && /Close the day/.test(pg) && /Reopen the day/.test(pg) && /setPrintJob\(\{ kind: 'person', row/.test(pg) && /href="\/turns\/board"/.test(pg)
     && /const W = staffWords\(lang\);/.test(bd) && /STAFF_LANGS\.map/.test(bd) && /action: 'board'/.test(bd) && /window\.localStorage\.setItem\(LANG_KEY, l\)/.test(bd) && !/\buppercase\b|font-black| · /.test(bd)
@@ -452,7 +452,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
     lt.head === 'Kim took Gel manicure' && lt.sub === 'for Mia, a walk-in, given as a turn' && lt.chips[0] === '1 turn' && lt.cellId === 'a9' && lt.who === 'Kim Tran'
     && lg.head === 'Ana gave Mia to Kim' && lg.chips[0] === 'Vy was next' && lg.cellId === 'a9' && lk.head === 'Kim skipped Rosa' && lk.chips[0] === 'Counts as 0.5 turns' && lk.sub === 'On a break'
     && /^Ana Ruiz gave Mia \(Gel manicure\) to Kim; Vy was next$/.test(lg.text), actL);
-  const shS = src('src/components/turns/TurnSheet.tsx'); const pgF = src('src/app/(app)/turns/page.tsx'); const tpF = src('src/components/turns/TurnPrint.tsx');
+  const shS = src('src/components/turns/TurnSheet.tsx'); const pgF = src('src/components/turns/TurnsView.tsx'); const tpF = src('src/components/turns/TurnPrint.tsx');
   check('the feed sits beside the chart: live, grouped by the hour, new lines glow and new turns are ringed (not for anyone who asked for less motion), pointing at a line marks that person or turn, a line about a visit opens it; skips show on each person',
     /xl:grid-cols-\[minmax\(0,1fr\)_340px\]/.test(pgF) && /onPoint=\{setHi\}/.test(pgF) && /hi=\{hi\}/.test(pgF) && /export function ActivityFeed\(/.test(shS) && /cf-live-dot/.test(shS) && /cf-fresh/.test(shS) && /cf-cell-new/.test(shS)
     && /prefers-reduced-motion:reduce\)\{\.cf-turns \.cf-live-dot,\.cf-turns \.cf-fresh,\.cf-turns \.cf-cell-new,\.cf-turns \.cf-hero\{animation:none\}/.test(shS) && /'Just now' : `\$\{m\} \$\{m === 1 \? 'minute' : 'minutes'\} ago`/.test(shS)
@@ -476,9 +476,9 @@ const src = (f: string) => readFileSync(f, 'utf8');
   check('each visit on the sheet carries its ticket’s code (what its barcode carries), and each person’s statement language is the one they chose when paper prints in it',
     tkCell && tkCell.code === 'JNQ4' && dayL.langs && dayL.langs.kim === 'vi' && !('vy' in dayL.langs), { code: tkCell?.code, langs: dayL.langs });
   await db.doc('tenants/t1/appointments/tk1').delete();
-  const tpS = src('src/components/turns/TurnPrint.tsx'); const pgS = src('src/app/(app)/turns/page.tsx'); const vtS = src('src/components/visit/VisitTicket.tsx'); const vpS = src('src/lib/visit-ticket-print.ts');
+  const tpS = src('src/components/turns/TurnPrint.tsx'); const pgS = src('src/components/turns/TurnsView.tsx'); const vtS = src('src/components/visit/VisitTicket.tsx'); const vpS = src('src/lib/visit-ticket-print.ts');
   check('screens: a turn prints its visit’s ticket (the team copy), scanning or typing a ticket’s code opens that visit, the desk picks the language it prints in, a statement prints in its person’s; the day sheet carries each visit’s code and barcode; the visit screen prints the same ticket; no slip of its own',
-    /printVisitTicket\(String\(tenantId\), visitId\(c\), \{ size: 'studio', lang \}\)/.test(pgS) && /useWedgeScanner\(\(v\) => \{ find\(v\); \}, !!d && d\.rules\.on && !rules && !sheet, \{ layer: 'background' \}\)/.test(pgS)
+    /printVisitTicket\(String\(tenantId\), visitId\(c\), \{ size: 'studio', lang \}\)/.test(pgS) && /useWedgeScanner\(\(v\) => \{ find\(v\); \}, scan && !!d && d\.rules\.on && !rules && !sheet, \{ layer: 'background' \}\)/.test(pgS)
     && /parseScan\(raw\)/.test(pgS) && /data-scan-field placeholder="Ticket code"/.test(pgS) && /setDeviceStaffLang\(l\)/.test(pgS) && /lang: dd\.langs\?\.\[row\.staffId\] \|\| lang/.test(pgS)
     && /<VisitTicket tenantId=\{tenantId\} appointmentId=\{visit\.id\}/.test(pgS) && /setPrintJob\(\{ kind: 'day', lang \}\)/.test(pgS)
     && !/kind: 'turn'|TurnSlip/.test(tpS) && /dangerouslySetInnerHTML=\{\{ __html: tileCode\(c\.code\) \}\}/.test(tpS) && /W=\{staffWords\(shot\.job\.lang\)\}/.test(tpS)
@@ -548,7 +548,7 @@ const src = (f: string) => readFileSync(f, 'utf8');
   }
 
   console.log('Screens');
-  const page = src('src/app/(app)/turns/page.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
+  const page = src('src/components/turns/TurnsView.tsx'); const sheet = src('src/components/turns/TurnSheet.tsx');
   check('Turns go with Front desk and walk-ins, for a business that takes bookings: opened from the desk’s Tools and found by the search', /kiosk: \{ label: 'Front desk & walk-ins', pages: \['\/walk-in', '\/lobby', '\/turns'\]/.test(src('src/lib/modules.ts'))
     && /pages: \['\/planner', '\/pos'\] \}/.test(src('src/lib/nav.ts')) && /'\/tidy', '\/turns'\] \}/.test(src('src/lib/nav.ts')) && /'\/book', '\/turns'\]/.test(src('src/lib/nav.ts'))
     && /href: '\/turns',\s+icon: ListOrdered,\s+label: 'Turns'/.test(src('src/components/shared/AppSidebar.tsx'))

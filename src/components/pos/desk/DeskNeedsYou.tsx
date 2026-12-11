@@ -10,11 +10,15 @@ import { NeedsYou, MarksContext, OpenHereContext } from '@/components/today/Toda
 import { RUSH_HREF } from '@/lib/today-rush';
 
 /** `openAttention` opens Needs attention, at one case when given its visit's id. */
-export function DeskNeedsYou({ openAttention }: { openAttention: (caseId: string | null) => void }) {
+export function DeskNeedsYou({ openAttention, onCount }: { openAttention: (caseId: string | null) => void;
+  /** How many cards it's showing, for the desk's Needs you tab on a phone. */ onCount?: (n: number) => void }) {
   const ny = useNeedsYou('front desk');
   // A later start to tell stays in the running-behind strip above, which shows it with the rest of the delay. Money stays
   // on Today, away from a screen the whole desk (and sometimes a client) can see, except a sale the desk left open.
   const items = React.useMemo(() => ny.items.filter((it) => !it.id.startsWith('delay_') && (it.stream !== 'money' || it.id.startsWith('opencheck'))), [ny.items]);
+  // (Cards a teammate is on aren't waiting on you, as Needs you's own count says.)
+  const mine = items.filter((x) => !ny.marksCtx?.theirs(x.id)).length;
+  React.useEffect(() => { onCount?.(mine); }, [mine, onCount]);
   const router = useRouter(); const startRush = ny.rush?.start;
   const openHere = React.useCallback((href: string) => {
     // (Rush mode, from its card: switched on for this device, then Today, which opens in it.)

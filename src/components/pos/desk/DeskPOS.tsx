@@ -46,7 +46,7 @@ import { CollectTuition } from '@/components/pos/desk/CollectTuition';
 import { CollectRent } from '@/components/pos/desk/CollectRent';
 import { OrderPickup } from '@/components/pos/desk/OrderPickup';
 import { AddWalkIn } from '@/components/pos/desk/AddWalkIn';
-import { openVisit, registerVisitActions } from '@/lib/visit-client';
+import { openVisit, closeVisit, registerVisitActions } from '@/lib/visit-client';
 import { LeftOpen, useLeftOpen } from '@/components/ops/LeftOpen';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { useClientScreen, ClientScreenPanel } from '@/components/pos/ClientScreen';
@@ -85,6 +85,7 @@ import { pageAccent } from '@/lib/studio-page';
 import { byRank, turnWords, rulesOf } from '@/lib/turns';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
+import { TurnsOverlay } from './TurnsOverlay';
 import { heldOf } from '@/lib/held-booking';
 import { tenantTimeZone } from '@/lib/tenant-time';
 
@@ -156,7 +157,11 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const { resources: allResources, inventory: allInventory } = useInventory() as any;
   const [pickupOpen, setPickupOpen] = useState(false); const [pickupScan, setPickupScan] = useState<string | null>(null);
   useEffect(() => { const on = (ev: any) => { setPickupScan(String(ev?.detail?.value || '') || null); setPickupOpen(true); }; window.addEventListener('cf:order-pickup', on); return () => window.removeEventListener('cf:order-pickup', on); }, []);
-  useEffect(() => { const open = () => { setMode('desk'); setCheckoutOpen(true); }; window.addEventListener('cf:open-checkout', open); return () => window.removeEventListener('cf:open-checkout', open); }, []);
+  // The full turn sheet over the desk (D3). Anything the desk opens itself (a visit, the checkout, a cancel, booking the
+  // next visit, a scan) closes it first, so nothing opens underneath it.
+  const [turnsOpen, setTurnsOpen] = useState(false);
+  useEffect(() => { const shut = () => setTurnsOpen(false); window.addEventListener('cf:open-visit', shut); return () => window.removeEventListener('cf:open-visit', shut); }, []);
+  useEffect(() => { const open = () => { setTurnsOpen(false); setMode('desk'); setCheckoutOpen(true); }; window.addEventListener('cf:open-checkout', open); return () => window.removeEventListener('cf:open-checkout', open); }, []);
   const clientScreen = useClientScreen(e.tenantId);
   // The visit ticket can use the POS's own actions while you're here.
   const actRef = useRef<any>(null);
@@ -170,8 +175,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     details: (id: string) => { const a = (e.appointmentsFromInventory || []).find((x: any) => x.id === id); if (a) { e.setSelectedAppointment(a); e.setIsDetailsOpen(true); } },
     bookNext: (_id: string, clientId?: string | null, serviceId?: string | null) => window.dispatchEvent(new CustomEvent('cf:resume-callback', { detail: { fromCheckout: true, snapshotKind: 'staff_book_sheet', snapshot: { clientId: clientId || undefined, serviceId: serviceId || undefined } } })),
   };
-  useEffect(() => registerVisitActions({ checkout: (id) => actRef.current.checkout(id), cancel: (id) => { actRef.current.cancel(id); }, details: (id) => actRef.current.details(id), bookNext: (id, c, sv) => { actRef.current.bookNext(id, c, sv); },
-    finish: (id) => actRef.current.finish(id), inset: () => (railRef.current ? RAIL_W : 0) }), []);
+  useEffect(() => registerVisitActions({ checkout: (id) => { setTurnsOpen(false); actRef.current.checkout(id); }, cancel: (id) => { setTurnsOpen(false); actRef.current.cancel(id); },
+    details: (id) => { setTurnsOpen(false); actRef.current.details(id); }, bookNext: (id, c, sv) => { setTurnsOpen(false); actRef.current.bookNext(id, c, sv); },
+    finish: (id) => { setTurnsOpen(false); return actRef.current.finish(id); }, inset: () => (railRef.current ? RAIL_W : 0) }), []);
   // Opened from another page ("Take payment" on a ticket elsewhere) → /pos?checkout=<visit>
   useEffect(() => { try { const q = new URLSearchParams(window.location.search); const id = q.get('checkout') || q.get('checkout_id'); const vid = q.get('visit');
     if (id) { const withTab = q.get('tab') === '1'; window.history.replaceState(null, '', window.location.pathname);
@@ -246,6 +252,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [wide, setWide] = useState(true);
   // The turns rail (canvas DK-01, D1): 'denied' when this person can't see the turn sheet, and the desk keeps its strip.
   const [railState, setRailState] = useState<'ok' | 'denied'>('ok');
+  // On a phone or a small tablet, which part of the desk is showing (D3).
+  const [pane, setPane] = useState<'line' | 'turns' | 'needs'>('line'); const [needsN, setNeedsN] = useState(0);
   const [phone, setPhone] = useState(false);
   useEffect(() => { const mq = window.matchMedia('(min-width: 1024px)'), mp = window.matchMedia('(max-width: 639px)');
     const f = () => { setWide(mq.matches); setPhone(mp.matches); }; f(); mq.addEventListener?.('change', f); mp.addEventListener?.('change', f);
@@ -314,6 +322,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // tickets goes to the desk; a kit's, bundle's, steriliser's or station's code opens the scanner sheet; anything else
   // is looked up as a ticket.
   const routeScan = (code: string) => {
+    setTurnsOpen(false);
     const hit = identifyPosScan(code, { inventory: e.inventory || [], appointments: e.appointmentsFromInventory || [], walkIns: (e.walkIns as any[]) || [] });
     if (hit.kind !== 'lookup' && hit.kind !== 'empty' && hit.kind !== 'unsold') { e.handlePosScan?.(code); return; }
     const t = String(code).trim().toUpperCase().split(/[/=#]/).pop() || '';
@@ -549,6 +558,22 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // team strip, the right-hand panel and its day summary fold away: the ticket opens over the line beside it instead.
   const railOn = wide && mode === 'desk' && !solo && kioskOn && rulesOf(tenant?.turns).on && railState !== 'denied';
   railRef.current = railOn;
+  const railTeam = staffList.map((s: any) => ({ id: String(s.id), name: String(s.name || ''), taking: s.acceptingWalkIns !== false, serving: active.filter((g) => g.staffId === s.id && g.stage === 'service').length }));
+  // Narrower than that (a phone, a tablet held upright), the desk is three tabs instead of one long page: the line,
+  // turns (the rail, the whole width, while turns are on) and what needs you, with how many.
+  const tabsOn = !wide && mode === 'desk' && books;
+  const turnsTab = tabsOn && !solo && kioskOn && rulesOf(tenant?.turns).on && railState !== 'denied';
+  // (Someone at the front door shows on the Line tab's name, so it's seen from the other tabs too.)
+  const doorN = hereNow.filter((r: any) => r.kind === 'door').length;
+  // Opening the full sheet closes a ticket or a visit open beside the rail, so one Escape closes one thing.
+  const openTurns = () => { setSel(null); e.setIsDetailsOpen?.(false); closeVisit(); setTurnsOpen(true); };
+  const heldRows = active.filter((g) => g.awaitingDeposit && g.appt).map((g) => ({ appt: g.appt, name: g.name, service: g.service, staffName: g.staffName, at: g.at }));
+  const needsTotal = needsN + heldRows.filter((r) => heldOf(r.appt, tenant, null, now.getTime(), tz)).length + delays.length + (outages.length || disruptions.length ? 1 : 0);
+  const paneNow = !tabsOn ? 'all' : pane === 'turns' && !turnsTab ? 'line' : pane;
+  const lineOn = paneNow === 'all' || paneNow === 'line', needsOn = paneNow === 'all' || paneNow === 'needs';
+  // (Needs you's cards are counted even while its place isn't on screen, on the Turns tab or under Coming up: one
+  // copy of it at a time, hidden there, so the tab's number stays live.)
+  const nyPlaced = paneNow !== 'turns' && !(lineOn && mode === 'desk' && books && deskTab === 'coming');
   const progressOf = (g: Guest) => { const s0 = startedAt(g); return s0 ? (now.getTime() - s0.getTime()) / 60000 / Math.max(1, minsOf(g)) : 0; };
   const setTaking = (s: any, v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'staff', s.id), { acceptingWalkIns: v }); };
   const setKioskTaking = (v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId), { walkInKiosk: { ...(tenant?.walkInKiosk || {}), enabled: v } }); };
@@ -758,7 +783,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     // The waitlist opens from here now that Appointments is just the Calendar and the Front desk (design board L).
     books && { label: 'Waitlist', icon: 'clock', hint: 'Who is waiting for a time, and adding someone', onSelect: () => { window.location.href = '/waitlist'; } },
     // Turns are part of Front desk & walk-ins: the day's turn sheet and who's next open from here (app/(app)/turns).
-    books && kioskOn && { label: 'Turns', icon: 'list', hint: 'Who’s next and today’s turn sheet', onSelect: () => { window.location.href = '/turns'; } },
+    books && kioskOn && { label: 'Turns', icon: 'list', hint: 'Who’s next and today’s turn sheet, over the desk', onSelect: openTurns },
     { label: 'Log a call', icon: 'phone', onSelect: () => setLogCallOpen(true) },
     { label: 'Take a payment', icon: 'card', hint: 'Anyone, for anything they owe', onSelect: () => { setTakeFor(null); setPayOpen(true); } },
     kioskOn && { label: 'Find a client', icon: 'search', onSelect: () => e.setIsScanLookupOpen?.(true) },
@@ -804,7 +829,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           <label className="flex h-11 min-w-0 flex-[1_1_100%] items-center gap-2.5 rounded-full px-4 sm:flex-[1_1_0%]" style={{ background: 'var(--soft)', border: '1px solid var(--line)' }}>
             <Icon name="search" size={18} style={{ color: 'var(--muted)' }} />
             <input value={q} placeholder="Find a guest, or scan a code" aria-label="Find a guest, or scan a code" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
-              onChange={(ev) => { setQ(ev.target.value); if (mode !== 'desk') setMode('desk'); if (shown !== 'day') setView('day'); }}
+              onChange={(ev) => { setQ(ev.target.value); if (mode !== 'desk') setMode('desk'); if (shown !== 'day') setView('day'); setPane('line'); }}
               onKeyDown={(ev) => { if (ev.key === 'Escape') setQ('');
                 if (ev.key === 'Enter' && q.trim()) { const hit = active.filter(matches); if (hit.length === 1) setSel(hit[0].key); else if (!hit.length) { e.handlePosScan?.(q.trim()); setQ(''); } } }} />
             {q && <button type="button" aria-label="Clear the search" onClick={() => setQ('')} style={{ color: 'var(--muted)' }}><Icon name="close" size={16} /></button>}
@@ -818,15 +843,25 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       </header>
       <div className="flex min-h-0 flex-1">
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 md:px-8" style={{ paddingBottom: phone ? 'calc(env(safe-area-inset-bottom,0px) + 104px)' : 40 }}>
-        {mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
-        {mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
-        <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} />
-        <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
+        {tabsOn && <div role="tablist" aria-label="Front desk" className="mb-4 flex gap-1 rounded-full p-1" style={{ background: 'var(--soft)' }}>
+          {([['line', doorN ? `Line, ${doorN}` : 'Line'], ...(turnsTab ? [['turns', 'Turns']] : []), ['needs', needsTotal ? `Needs you, ${needsTotal}` : 'Needs you']] as ['line' | 'turns' | 'needs', string][]).map(([k, l]) => (
+            <button key={k} role="tab" type="button" aria-selected={paneNow === k} onClick={() => setPane(k)} className="min-h-[44px] flex-1 whitespace-nowrap rounded-full px-3 text-[14px] font-semibold"
+              style={paneNow === k ? { background: 'var(--ink)', color: 'var(--paper)' } : { color: 'var(--ink)' }}>{l}</button>))}
+        </div>}
+        {tabsOn && !nyPlaced && <div hidden><DeskNeedsYou openAttention={openAttention} onCount={setNeedsN} /></div>}
+        {paneNow === 'turns' && <TurnsRail full tenantId={e.tenantId} isMgr={isMgr} team={railTeam} onTaking={(id, v) => setTaking({ id }, v)} kiosk={{ shown: kioskOn, taking: kioskTaking, onChange: setKioskTaking }}
+          onFullSheet={openTurns} onOpenVisit={(id) => openVisit(id)} onState={setRailState} />}
+        {paneNow !== 'turns' && <>
+        {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
+        {lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
+        {needsOn && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} />}
+        {lineOn && <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
-          onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />
-        {mode === 'desk' && <DeskNeedsYou openAttention={openAttention} />}
-        {mode === 'desk' && <HeldToday rows={active.filter((g) => g.awaitingDeposit && g.appt).map((g) => ({ appt: g.appt, name: g.name, service: g.service, staffName: g.staffName, at: g.at }))} tenant={tenant} now={now.getTime()} tz={tz} onOpen={(id) => openVisit(id)} />}
-        {mode === 'desk' && (shown !== 'day' || railOn) && <section aria-label="Today" className="mb-4">
+          onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />}
+        {mode === 'desk' && <div hidden={!needsOn}><DeskNeedsYou openAttention={openAttention} onCount={setNeedsN} /></div>}
+        {mode === 'desk' && needsOn && <HeldToday rows={heldRows} tenant={tenant} now={now.getTime()} tz={tz} onOpen={(id) => openVisit(id)} />}
+        {paneNow === 'needs' && needsTotal === 0 && <p className="rounded-2xl px-4 py-5 text-[14px]" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>Nothing is waiting on you.</p>}
+        {lineOn && mode === 'desk' && (shown !== 'day' || railOn) && <section aria-label="Today" className="mb-4">
           <button type="button" onClick={toggleToday} aria-expanded={todayOpen} className="mb-2 text-[13px] font-semibold" style={{ color: 'var(--muted)' }}><span className="inline-flex items-center gap-1">Today<Icon name="chevron" size={14} className={`transition-transform ${todayOpen ? '-rotate-90' : 'rotate-90'}`} /></span></button>
           {todayOpen && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">{([
             ['Taken today', `$${Math.round(takings).toLocaleString()}`],
@@ -836,26 +871,27 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
             ['Walk-ins served', today.walkinsServed === null ? '—' : `${today.walkinsServed}%`],
           ] as [string, string][]).map(([l, v]) => <div key={l} className="rounded-2xl px-4 py-3" style={{ border: '1px solid var(--line)' }}><p className="text-[12px]" style={{ color: 'var(--muted)' }}>{l}</p><p className="text-[20px] font-light tracking-tight">{v}</p></div>)}</div>}
         </section>}
-        {mode === 'desk' && (outages.length > 0 || disruptions.length > 0) && <section aria-label="Disruptions" className="mb-4 space-y-2 rounded-3xl p-4" style={{ background: 'color-mix(in srgb, var(--warn) 9%, var(--card))' }}>
+        {needsOn && mode === 'desk' && (outages.length > 0 || disruptions.length > 0) && <section aria-label="Disruptions" className="mb-4 space-y-2 rounded-3xl p-4" style={{ background: 'color-mix(in srgb, var(--warn) 9%, var(--card))' }}>
           <p className="text-[14px] font-semibold" style={{ color: 'var(--warn)' }}>Heads up today</p>
           {disruptions.map((d: any) => <p key={d.id} className="text-[14px]"><b>{String(d.type || 'Disruption').replace(/_/g, ' ')}</b>{d.title || d.reason ? ` — ${d.title || d.reason}` : ''}{d.endDate ? ` · until ${String(d.endDate).slice(0, 10)}` : ''}</p>)}
           {outages.map((o) => <p key={o.rid} className="text-[14px]"><b>{o.name}</b> — {o.why}{o.affected ? <> · <span style={{ color: 'var(--warn)', fontWeight: 600 }}>{o.affected} booking{o.affected === 1 ? '' : 's'} today use it</span></> : ' · nothing booked on it today'}</p>)}
           {maintOn && <a href="/maintenance" className="inline-block text-[13px] underline underline-offset-2">Open maintenance</a>}
         </section>}
-        {mode === 'desk' && !railOn && teamStrip}
-        {mode === 'counter' ? <Counter e={e} onFollowUp={(v: any) => setFollowFor(v)} /> : <LayoutGroup>
+        {lineOn && mode === 'desk' && !railOn && !turnsTab && teamStrip}
+        {!lineOn ? null : mode === 'counter' ? <Counter e={e} onFollowUp={(v: any) => setFollowFor(v)} /> : <LayoutGroup>
           {shown === 'day' && dayView}
           {shown === 'timeline' && timeline}
           {shown === 'lanes' && lanes}
           {shown === 'stations' && stations}
           {shown === 'mix' && <div className="space-y-6">{stations}<div><p className="mb-2 text-[14px] font-semibold">The day</p>{timeline}</div></div>}
         </LayoutGroup>}
-        {mode === 'desk' && (shown !== 'day' || !wide || railOn) && alsoToday(false)}
+        {lineOn && mode === 'desk' && (shown !== 'day' || !wide || railOn) && alsoToday(false)}
+        </>}
         </>}
       </main>
-      {railOn && <TurnsRail tenantId={e.tenantId} isMgr={isMgr} team={staffList.map((s: any) => ({ id: String(s.id), name: String(s.name || ''), taking: s.acceptingWalkIns !== false, serving: active.filter((g) => g.staffId === s.id && g.stage === 'service').length }))}
+      {railOn && <TurnsRail tenantId={e.tenantId} isMgr={isMgr} team={railTeam}
         onTaking={(id, v) => setTaking({ id }, v)} kiosk={{ shown: kioskOn, taking: kioskTaking, onChange: setKioskTaking }}
-        onFullSheet={() => { window.location.href = '/turns'; }} onOpenVisit={(id) => openVisit(id)} onState={setRailState} />}
+        onFullSheet={openTurns} onOpenVisit={(id) => openVisit(id)} onState={setRailState} />}
       </div>
       {phone && <nav aria-label="Front desk actions" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1.5 px-3 pt-2"
         style={{ background: 'color-mix(in srgb, var(--paper) 90%, transparent)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', borderTop: '1px solid var(--line)', paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 8px)' }}>
@@ -863,6 +899,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           <button key={l} type="button" onClick={run} className="flex h-14 flex-col items-center justify-center gap-1 rounded-2xl text-[11.5px] font-semibold transition active:scale-[.96]"
             style={primary ? { background: 'var(--accent)', color: 'var(--accent-ink)' } : { color: 'var(--ink)' }}><Icon name={ic} size={20} />{l}</button>))}
       </nav>}
+      <TurnsOverlay open={turnsOpen} onClose={() => setTurnsOpen(false)} />
       <Drawer accent={accent} open={(!wide || railOn) && mode === 'desk' && shown === 'day' && !!selectedGuest} inset={railOn ? RAIL_W : 0} onClose={() => setSel(null)} title="Ticket">{selectedGuest && ticket(selectedGuest)}</Drawer>
       <DeskDelay e={e} appt={lateFor?.appt || null} accent={accent} onClose={() => setLateFor(null)} onReschedule={(a) => setMoveAppt(a)} />
       <DeskReschedule e={e} appt={moveAppt} accent={accent} onClose={() => setMoveAppt(null)} />

@@ -35,6 +35,7 @@ export function VisitTicketHost() {
   const { toast } = useToast();
   const [id, setId] = React.useState<string | null>(null);
   React.useEffect(() => { const open = (e: any) => setId(String(e?.detail?.appointmentId || '') || null); window.addEventListener('cf:open-visit', open); return () => window.removeEventListener('cf:open-visit', open); }, []);
+  React.useEffect(() => { const shut = () => setId(null); window.addEventListener('cf:close-visit', shut); return () => window.removeEventListener('cf:close-visit', shut); }, []);
   const tenantId = selectedTenant?.id || null;
   const accent = pageAccent(selectedTenant) || selectedTenant?.brandColor || null;
   const onPlanner = typeof window !== 'undefined' && window.location.pathname.startsWith('/planner');

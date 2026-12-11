@@ -22,10 +22,10 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   console.log('The Front desk');
   const desk = src('components/pos/desk/DeskPOS.tsx'); const btv = src('components/before/BeforeTheVisit.tsx'); const old = src('app/(app)/before-the-visit/page.tsx');
   check('Now and Coming up, with how many need a decision', /<Seg label="Front desk" value=\{deskTab\}/.test(desk) && /btv\.need\.length \? `Coming up, \$\{btv\.need\.length\}` : 'Coming up'/.test(desk) && /deskTab === 'coming' \? <BeforeTheVisitList d=\{btv\} \/>/.test(desk));
-  check('only for a business that takes bookings', /\{mode === 'desk' && books && <div className="mb-4"><Seg/.test(desk) && /const books = takesBookings\(e\.selectedTenant\);/.test(desk));
+  check('only for a business that takes bookings', /\{lineOn && mode === 'desk' && books && <div className="mb-4"><Seg/.test(desk) && /const books = takesBookings\(e\.selectedTenant\);/.test(desk));
   check('the old Before the visit page and its notes open Coming up', /router\.replace\('\/pos\?tab=coming'\)/.test(old) && /q\.get\('tab'\) === 'coming'/.test(desk));
   check('the waitlist opens from the desk’s Tools', /books && \{ label: 'Waitlist', icon: 'clock'/.test(desk));
-  check('the same Waiting on you list as Today', /\{mode === 'desk' && <DeskNeedsYou openAttention=\{openAttention\} \/>\}/.test(desk));
+  check('the same Waiting on you list as Today', /\{mode === 'desk' && <div hidden=\{!needsOn\}><DeskNeedsYou openAttention=\{openAttention\} onCount=\{setNeedsN\} \/><\/div>\}/.test(desk));
 
   check('a renter’s visits stay on the renter’s own Before the visit, never the business’s desk', /const renterVisit = \(a: any\) => a\.isRenterBooking === true \|\| renters\.has\(String\(a\.renterProviderId \|\| a\.staffId \|\| ''\)\)/.test(btv) && /!renterVisit\(a\)/.test(btv));
   check('the 8 days move on at midnight on a desk left open, and nothing is read where the tab doesn’t show', /setDay\(new Date\(\)\.toDateString\(\)\)/.test(btv) && /on && firestore && tenantId \? query/.test(btv) && /useBeforeTheVisit\(books\)/.test(desk));

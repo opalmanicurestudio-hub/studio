@@ -40,11 +40,11 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /const heldLabel = \(g: Guest\) => \(g\.appt && heldWords\(g\.appt, tenant, now\.getTime\(\), tz\)\) \|\| \(g\.appt\?\.depositDeskHold \? 'Deposit not paid, your call' : 'Awaiting deposit'\);/.test(pos)
     && /heldOf\(g\.appt, tenant, null, now\.getTime\(\), tz\)\?\.cardText\) \|\| 'Deposit'/.test(pos) && !/Deposit not paid — your call/.test(pos));
   check('“Not confirmed yet” sits right under Needs you, from the desk’s own line, and opens the visit',
-    /<DeskNeedsYou openAttention=\{openAttention\} \/>\}\n        \{mode === 'desk' && <HeldToday rows=\{active\.filter\(\(g\) => g\.awaitingDeposit && g\.appt\)/.test(pos) && /onOpen=\{\(id\) => openVisit\(id\)\}/.test(pos));
+    /<DeskNeedsYou openAttention=\{openAttention\} onCount=\{setNeedsN\} \/><\/div>\}\n        \{mode === 'desk' && needsOn && <HeldToday rows=\{heldRows\}/.test(pos) && /const heldRows = active\.filter\(\(g\) => g\.awaitingDeposit && g\.appt\)/.test(pos) && /onOpen=\{\(id\) => openVisit\(id\)\}/.test(pos));
   check('the desk offers Finished (its provider review) and where the rail is, to a visit opened from it',
     /finish: \(id: string\) => \{ const a = \(e\.appointmentsFromInventory \|\| \[\]\)\.find\(\(x: any\) => x\.id === id\); if \(!a\) return false; e\.setAppointmentToReview\(a\); e\.setIsTechnicianReviewOpen\(true\); return true; \}/.test(pos)
-    && /cancel: \(id\) => \{ actRef\.current\.cancel\(id\); \}/.test(pos) && /bookNext: \(id, c, sv\) => \{ actRef\.current\.bookNext\(id, c, sv\); \}/.test(pos)
-    && /finish: \(id\) => actRef\.current\.finish\(id\), inset: \(\) => \(railRef\.current \? RAIL_W : 0\)/.test(pos) && /railRef\.current = railOn;/.test(pos)
+    && /cancel: \(id\) => \{ setTurnsOpen\(false\); actRef\.current\.cancel\(id\); \}/.test(pos) && /bookNext: \(id, c, sv\) => \{ setTurnsOpen\(false\); actRef\.current\.bookNext\(id, c, sv\); \}/.test(pos)
+    && /finish: \(id\) => \{ setTurnsOpen\(false\); return actRef\.current\.finish\(id\); \}, inset: \(\) => \(railRef\.current \? RAIL_W : 0\)/.test(pos) && /railRef\.current = railOn;/.test(pos)
     && /finish\?: \(id: string\) => boolean \| void;/.test(src('src/lib/visit-client.ts')) && /inset\?: \(\) => number/.test(src('src/lib/visit-client.ts')));
 
   const host = src('src/components/visit/VisitTicketHost.tsx');

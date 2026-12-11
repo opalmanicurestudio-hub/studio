@@ -26,11 +26,12 @@ const first = (n?: string) => String(n || '').trim().split(/\s+/)[0] || 'Someone
 export type RailMember = { id: string; name: string; taking: boolean;
   /** How many clients they're with right now, from the desk's own line (more than one: shown, as the strip did). */ serving?: number };
 
-export function TurnsRail({ tenantId, team, isMgr, onTaking, kiosk, onFullSheet, onOpenVisit, onState, day }: {
+export function TurnsRail({ tenantId, team, isMgr, onTaking, kiosk, onFullSheet, onOpenVisit, onState, day, full = false }: {
   tenantId: string; team: RailMember[]; isMgr: boolean; onTaking: (staffId: string, taking: boolean) => void;
   kiosk: { shown: boolean; taking: boolean; onChange: (v: boolean) => void } | null;
   onFullSheet: () => void; onOpenVisit: (appointmentId: string) => void; onState?: (s: 'ok' | 'denied') => void;
   /** A day already read (a preview, or a check): shown as is, and nothing is fetched. */ day?: TurnDay | null;
+  /** The whole width, as a tab of the desk on a phone or a small tablet, scrolling with the page. */ full?: boolean;
 }) {
   const [d, setD] = React.useState<TurnDay | null>(day ?? null); const [err, setErr] = React.useState(''); const [updatedAt, setUpdatedAt] = React.useState<Date | null>(null);
   const stateRef = React.useRef(onState); stateRef.current = onState;
@@ -81,7 +82,7 @@ export function TurnsRail({ tenantId, team, isMgr, onTaking, kiosk, onFullSheet,
       style={{ background: on ? 'color-mix(in srgb, var(--ok) 14%, transparent)' : 'var(--soft)', color: on ? 'var(--ok)' : 'var(--muted)', opacity: on ? 1 : 0.75 }}><Icon name="walk" size={17} /></button>; };
 
   return (
-    <aside aria-label="Turns" data-sheet-beside="" className="cf-turns flex min-h-0 shrink-0 flex-col overflow-y-auto" style={{ width: RAIL_W, borderLeft: '1px solid var(--line)', background: 'var(--paper)' }}>
+    <aside aria-label="Turns" data-sheet-beside="" className={`cf-turns flex flex-col ${full ? '-mx-4 md:-mx-8' : 'min-h-0 shrink-0 overflow-y-auto'}`} style={full ? { background: 'var(--paper)' } : { width: RAIL_W, borderLeft: '1px solid var(--line)', background: 'var(--paper)' }}>
       <style>{TURNS_CSS + RAIL_CSS}</style>
       <div className="flex items-center gap-2 px-4 pb-2 pt-4">
         <h2 className="text-[17px] font-semibold tracking-[-0.01em]">Turns</h2>

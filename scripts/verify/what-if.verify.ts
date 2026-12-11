@@ -77,8 +77,10 @@ const near = (a: number | null | undefined, b: number, d = 0.01) => a != null &&
   await db.doc('tenants/t1/lifestyleProfiles/l').set({ isActive: true, ...home });
   await db.doc('tenants/t1/scheduleProfiles/s').set({ isActive: true, ...schedule });
   await db.doc('tenants/t1/staff/own1').set({ name: 'Rae' });
-  // Eight weeks of visits on her calendar, and what came in.
-  for (let t = Date.parse('2026-10-11T12:00:00Z'), i = 0; t < Date.parse('2026-12-06T12:00:00Z'); t += 86400000) {
+  // Eight weeks of visits on her calendar, and what came in: the eight weeks before today where the business is, as the
+  // read measures them, so the check doesn't drift as the calendar moves on.
+  const todayThere = Date.parse(`${new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })}T12:00:00Z`);
+  for (let t = todayThere - 56 * 86400000, i = 0; t < todayThere; t += 86400000) {
     const wd = new Date(t).getUTCDay(); if (wd < 2 || wd > 5) continue; const d = new Date(t).toISOString().slice(0, 10);
     await db.doc(`tenants/t1/appointments/a${i}`).set({ staffId: 'own1', startTime: `${d}T15:00:00.000Z`, endTime: `${d}T20:36:00.000Z`, status: 'completed' });
     await db.doc(`tenants/t1/transactions/x${i++}`).set({ type: 'income', context: 'Business', category: 'Service Revenue', amount: 420, date: `${d}T20:00:00.000Z` });
@@ -90,8 +92,9 @@ const near = (a: number | null | undefined, b: number, d = 0.01) => a != null &&
   const p = rd.body.plans?.[0];
   check('read back: now and the what if beside it, with what came in and the hours booked over the last 8 weeks', rd.body.ok && near(rd.body.base.cameInMonthly, 420 * 32 * 52 / 12 / 8, 1) && near(rd.body.base.bookedHoursMonthly, 5.6 * 32 * 52 / 12 / 8, 0.5)
     && p?.name === 'Own suite' && p.numbers.floor > rd.body.now.numbers.floor && Array.isArray(p.year) && p.year.length === 12 && p.changes.length >= 2, { base: rd.body.base?.cameInMonthly, p: p?.numbers });
-  await db.doc('tenants/t1/appointments/mia1').set({ staffId: 'mia', startTime: '2026-11-20T15:00:00.000Z', endTime: '2026-11-20T17:00:00.000Z', status: 'completed' });
-  await db.doc('tenants/t1/transactions/own-sale').set({ type: 'income', context: 'Business', category: 'Service Revenue', amount: 500, staffId: 'own1', date: '2026-11-20T20:00:00.000Z' });
+  const mid = new Date(todayThere - 20 * 86400000).toISOString().slice(0, 10);
+  await db.doc('tenants/t1/appointments/mia1').set({ staffId: 'mia', startTime: `${mid}T15:00:00.000Z`, endTime: `${mid}T17:00:00.000Z`, status: 'completed' });
+  await db.doc('tenants/t1/transactions/own-sale').set({ type: 'income', context: 'Business', category: 'Service Revenue', amount: 500, staffId: 'own1', date: `${mid}T20:00:00.000Z` });
   const team: any = await call({ action: 'read' });
   check('with someone else on the team taking bookings, today’s pace is only what her own visits brought in', near(team.body.base.cameInMonthly, 500 * 52 / 12 / 8, 0.5), team.body.base?.cameInMonthly);
   await db.doc('tenants/t1/appointments/mia1').delete(); await db.doc('tenants/t1/transactions/own-sale').delete();

@@ -74,10 +74,10 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the rail shows on a wide desk with a team and turns on, unless this person can’t see the sheet',
     /const railOn = wide && mode === 'desk' && !solo && kioskOn && rulesOf\(tenant\?\.turns\)\.on && railState !== 'denied';/.test(pos) && /onState=\{setRailState\}/.test(pos));
   check('with the rail: no team strip, no right-hand panel, the ticket opens over the line and stops at the rail',
-    /\{mode === 'desk' && !railOn && teamStrip\}/.test(pos) && /\{wide && !railOn && <aside aria-label=\{selectedGuest/.test(pos)
+    /\{lineOn && mode === 'desk' && !railOn && !turnsTab && teamStrip\}/.test(pos) && /\{wide && !railOn && <aside aria-label=\{selectedGuest/.test(pos)
     && /open=\{\(!wide \|\| railOn\) && mode === 'desk' && shown === 'day' && !!selectedGuest\} inset=\{railOn \? RAIL_W : 0\}/.test(pos));
   check('with the rail, the Day view keeps today’s numbers in the Today row and the other items below the line',
-    /\{mode === 'desk' && \(shown !== 'day' \|\| railOn\) && <section aria-label="Today"/.test(pos) && /\(shown !== 'day' \|\| !wide \|\| railOn\) && alsoToday\(false\)/.test(pos) && /avgWait\)\} minutes`/.test(pos));
+    /\{lineOn && mode === 'desk' && \(shown !== 'day' \|\| railOn\) && <section aria-label="Today"/.test(pos) && /\(shown !== 'day' \|\| !wide \|\| railOn\) && alsoToday\(false\)/.test(pos) && /avgWait\)\} minutes`/.test(pos));
   check('the rail sits beside the line, under the desk’s header, and a walk-in switch there changes the same setting',
     /<div className="flex min-h-0 flex-1">\n      <main className="min-h-0 min-w-0 flex-1/.test(pos) && /onTaking=\{\(id, v\) => setTaking\(\{ id \}, v\)\}/.test(pos) && /onOpenVisit=\{\(id\) => openVisit\(id\)\}/.test(pos));
   const kit = src('src/components/pos/desk/kit.tsx');
@@ -85,7 +85,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
     /inset = 0 \}/.test(kit) && /right: still \? 0 : inset/.test(kit) && /\$\{inset && !still \? 'overflow-hidden' : ''\}/.test(kit));
   const sheet = src('src/components/turns/TurnSheet.tsx');
   check('the Turns page’s feed is unchanged: its card and live label stay when it isn’t inside the rail',
-    /bare \? 'px-4 pb-6 pt-4' : 'rounded-2xl p-4'/.test(sheet) && /\{bare \? null : live \?/.test(sheet) && /<ActivityFeed d=\{d\} updatedAt=\{updatedAt\} className="xl:sticky xl:top-4"/.test(src('src/app/(app)/turns/page.tsx')));
+    /bare \? 'px-4 pb-6 pt-4' : 'rounded-2xl p-4'/.test(sheet) && /\{bare \? null : live \?/.test(sheet) && /<ActivityFeed d=\{d\} updatedAt=\{updatedAt\} className="xl:sticky xl:top-4"/.test(src('src/components/turns/TurnsView.tsx')));
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
