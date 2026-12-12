@@ -97,5 +97,5 @@ export function releasedPolicyLine(t: any): string {
   const r = releasedRulesOf(t); if (!r.on) return '';
   const what = r.earnedBy === 'cancellations' ? 'cancel late' : r.earnedBy === 'changes' ? 'adjust your services late' : 'cancel or adjust your services late';
   const share = r.pct === 100 ? 'what you paid for that time' : `${r.pct}% of what you paid for that time`;
-  return `If you ${what} and someone else books that time and pays for it, ${share} comes back to you as a service credit, never more than the new visit paid for it. It’s added once both are paid, and it’s for services.${r.endsMonths ? ` It can be used for ${r.endsMonths} months.` : ''} A missed appointment never earns one.`;
+  return `If you ${what} and someone else books that time and pays for it, ${share} comes back to you as a service credit, never more than the new visit paid for it. It’s added once both are paid, and it’s for services.${r.endsMonths ? ` It can be used for ${r.endsMonths} months.` : ''} If a payment it came from is later refunded or canceled, the credit is adjusted to match, and anything you’ve already used stays yours. A missed appointment never earns one.`;
 }

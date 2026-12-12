@@ -21,7 +21,7 @@ export function OwedToClientsCard() {
   return (
     <div className="mb-5 rounded-[18px] border bg-card p-4 md:mb-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><p className="text-[13px] text-muted-foreground">Owed to clients as store credit</p><p className="text-[28px] font-light tracking-tight">{money(s.total)}</p>
+        <div><p className="text-[13px] text-muted-foreground">Owed to clients as account credit</p><p className="text-[28px] font-light tracking-tight">{money(s.total)}</p>
           <p className="text-[13px] text-muted-foreground">{s.people} client{s.people === 1 ? '' : 's'} · comes off by itself at their next checkout</p></div>
         <a href="/gift-cards" className="text-[13.5px] font-semibold underline underline-offset-4">Gift card balances</a>
       </div>

@@ -237,6 +237,7 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   mine = await credits();
   check('Rosa refunded $40 of her $65: the credit becomes the $25 she still paid', (await get(`${T}/appointments/v1`))?.revenueRefunded === 40 && sum(live(mine)) === 25 && mine.some((x) => x.status === 'voided' && x.amount === 40), mine.map((x) => `${x.id}:${x.status}:${x.amount}`));
   check('the refund is recorded as it always is', !!(await get(`${T}/transactions/refund_${svcLine.id}`)));
+  check('…and the credit taken back says why (a refund), for its history', (await credits()).some((x) => x.status === 'voided' && x.voidedWhy === 'refund'));
   check('…its books line says it was a refund', /the payment behind it was refunded/.test(String((await all(`${T}/transactions`)).find((x: any) => String(x.id).startsWith('void__credit_'))?.notes)));
   await fresh(); await maiCancelled(); await cardAtCancel(); await db.doc(`${T}/transactions/${feeLine.id}`).set(feeLine); await rosaPays();
   await recordSaleRefund(db, 't1', feeLine.id, { sent: [{ pi: 'pi_fee1', cents: 2000 }], record: { reason: 'Half back' }, by: 'Ana Ruiz' });
@@ -323,6 +324,13 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   check('…a message the business can reword or turn off, email only', !!mk && mk.channels.join() === 'email' && mk.canDisable === true && mk.requiredTokens.includes('{{amount}}'));
 
   console.log('Settings and screens');
+  check('how a refund or void changes it is said plainly to clients: in the policies and in the credit email', /If a payment it came from is later refunded or canceled, the credit is adjusted to match, and anything you’ve already used stays yours\./.test(R.releasedPolicyLine({ bookingPolicies: { releasedCredit: rules() } }))
+    && /If a payment it came from is later refunded or canceled, it’s adjusted to match, and anything you’ve already used stays yours\./.test(MP0.MESSAGE_KIND_BY_ID.released_credit.defaultBody));
+  const pol = src('src/app/(app)/settings/policies/page.tsx');
+  check('…and to the owner, in Settings, Policies: taken back if unused, used stays used and shows in the activity log, the email an hour on, never asked to pay back', /If a payment is refunded or voided later/.test(pol) && /taken back if they haven’t used it, and worked out again from what’s still paid/.test(pol)
+    && /It shows in your activity log, so you can decide whether anything is owed\. The app never asks them to pay it back\./.test(pol) && /A void you fix straight away \(rung up again\) sends nothing/.test(pol));
+  const hist = src('src/components/clients/StoreCreditHistory.tsx');
+  check('the client’s credit history shows a credit taken back as taken back, with why, never as available', /voided:    \{ label: 'Taken back'/.test(hist) && /\(credit as any\)\.status === 'voided' \? 'voided'/.test(hist) && /the payment it came from was refunded/.test(hist) && /It wasn’t used, so nothing is owed\./.test(hist));
   const page = src('src/app/(app)/settings/policies/page.tsx');
   check('Settings, Policies: off until turned on, which changes, how much, when it ends', /field="bookingPolicies\.releasedCredit\.on"/.test(page) && /'Give a service credit'/.test(page) && /field="bookingPolicies\.releasedCredit\.earnedBy"/.test(page)
     && /field="bookingPolicies\.releasedCredit\.pct"/.test(page) && /field="bookingPolicies\.releasedCredit\.endsMonths"/.test(page) && /never for a missed appointment/.test(page));

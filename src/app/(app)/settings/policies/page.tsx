@@ -267,6 +267,11 @@ export default function BookingPoliciesPage() {
                 <Choice field="bookingPolicies.releasedCredit.pct" value={rc.pct} label="How much comes back" options={[[100, 'All of it'], [75, '75%'], [50, 'Half'], [25, '25%']]} />
                 <span className="w-full text-xs text-muted-foreground">When the credit ends (some places limit prepaid credit that ends, so check yours first):</span>
                 <Choice field="bookingPolicies.releasedCredit.endsMonths" value={rc.endsMonths} label="When the credit ends" options={[[0, 'Never'], [12, 'After 12 months'], [6, 'After 6 months']]} />
+                <span className="w-full pt-2 text-xs font-semibold">If a payment is refunded or voided later</span>
+                <span className="w-full text-xs text-muted-foreground">The client’s fee, or the new visit that filled the time, refunded or voided: the credit that came from it is taken back if they haven’t used it, and worked out again from what’s still paid. A part refunded takes back that part.</span>
+                <span className="w-full text-xs text-muted-foreground">Credit they already used stays used. It shows in your activity log, so you can decide whether anything is owed. The app never asks them to pay it back.</span>
+                <span className="w-full text-xs text-muted-foreground">They’re emailed an hour later only if their credit ends up lower than they were told, with what’s left to use. A void you fix straight away (rung up again) sends nothing. The desk is told what was taken back when it voids a sale, and the client’s credit history shows it as taken back, with why.</span>
+                <span className="w-full text-xs text-muted-foreground">Clients read it in your policies as: if a payment it came from is later refunded or canceled, the credit is adjusted to match, and anything already used stays theirs.</span>
               </>}
             </Row>
             <Row label="Running late" source={P.late.graceMinutes.source}>

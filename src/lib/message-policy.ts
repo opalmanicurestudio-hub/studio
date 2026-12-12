@@ -313,7 +313,7 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     tokens: ['{{client_first}}', '{{amount}}', '{{when}}', '{{ends_part}}', '{{studio}}'],
     requiredTokens: ['{{amount}}'],
     defaultSubject: 'A {{amount}} service credit from {{studio}}',
-    defaultBody: 'Hi {{client_first}},\n\nThe time you gave back on {{when}} has been booked, so {{amount}} of what you paid for it is now on your account as a service credit. It comes off the services at your next visit.{{ends_part}}\n\n{{studio}}',
+    defaultBody: 'Hi {{client_first}},\n\nThe time you gave back on {{when}} has been booked, so {{amount}} of what you paid for it is now on your account as a service credit. It comes off the services at your next visit.{{ends_part}} If a payment it came from is later refunded or canceled, it’s adjusted to match, and anything you’ve already used stays yours.\n\n{{studio}}',
     timing: 'immediate',
   },
   {

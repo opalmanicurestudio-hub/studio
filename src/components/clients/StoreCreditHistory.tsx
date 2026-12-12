@@ -38,7 +38,10 @@ const STATUS_CONFIG = {
   available: { label: 'Available', icon: CheckCircle2, color: 'bg-green-500 text-white' },
   used:      { label: 'Used',      icon: CheckCircle2, color: 'bg-slate-400 text-white' },
   expired:   { label: 'Expired',   icon: XCircle,      color: 'bg-red-400 text-white'   },
+  voided:    { label: 'Taken back', icon: XCircle,     color: 'bg-slate-400 text-white' },
 } as const;
+// Why a credit was taken back, in plain words (lib/released-credit-server sets voidedWhy).
+const takenBackWords = (c: any) => c?.voidedWhy === 'refund' ? 'the payment it came from was refunded' : c?.voidedWhy === 'void' ? 'the sale it came from was voided' : String(c?.voidReason || '').replace(/\.$/, '').slice(0, 160);
 
 export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) => {
   const { credits, availableCredits, totalAvailable } = useStoreCredit(client);
@@ -200,7 +203,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
           .map(credit => {
             const now = new Date();
             const isExpired = credit.expiresAt && new Date(credit.expiresAt) < now;
-            const status = credit.usedAt ? 'used' : isExpired ? 'expired' : 'available';
+            const status = (credit as any).status === 'voided' ? 'voided' : credit.usedAt ? 'used' : isExpired ? 'expired' : 'available';
             const cfg    = STATUS_CONFIG[status as keyof typeof STATUS_CONFIG] || STATUS_CONFIG.available;
             const Icon   = cfg.icon;
             const expiringSoon = !credit.usedAt && !isExpired && isCreditExpiringSoon(credit.expiresAt ?? null, 14);
@@ -214,6 +217,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
                   status === 'available' && expiringSoon   ? 'bg-amber-50 border-amber-200'  : '',
                   status === 'used'                        ? 'bg-muted/20 border-muted/30 opacity-60' : '',
                   status === 'expired'                     ? 'bg-red-50/30 border-red-100 opacity-40' : '',
+                  status === 'voided'                      ? 'bg-muted/20 border-muted/30 opacity-70' : '',
                 )}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -238,6 +242,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
                     </span>
                   </div>
                 </div>
+                {status === 'voided' && <p className="text-[12px] text-muted-foreground">Taken back{(credit as any).voidedAt ? ` on ${format(safeDate((credit as any).voidedAt), 'MMM d')}` : ''}{takenBackWords(credit) ? `: ${takenBackWords(credit)}` : ''}. It wasn’t used, so nothing is owed.</p>}
 
                 {status === 'available' && credit.expiresAt && (
                   <p className={cn(

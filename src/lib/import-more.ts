@@ -209,17 +209,45 @@ export async function saveMemberships(db: any, tenantId: string, rows: any[], o:
 /** Balances: store credit becomes credit they can use here; what they owe goes on their account (paid at a visit or by link). */
 export async function saveBalances(db: any, tenantId: string, rows: any[], o: { importId: string; app: string }) {
   const idx = await clientIndex(db, tenantId); let added = 0, clientsAdded = 0, creditCents = 0, owedCents = 0; const fills: Fill[] = [];
+  const creditFor = new Map<string, { cents: number; notes: string[] }>();   // each client's credit, added up across their rows
+  const owedFor = new Map<string, { cents: number; notes: string[] }>();     // …and what they owe
   for (const r of rows) {
     const { client, made } = await clientFor(db, tenantId, idx, r, o); if (made) clientsAdded++;
-    if (Number(r.credit) > 0) { const cRef = db.collection(`${T(tenantId)}/depositCredits`).doc(); const cents = Math.round(Number(r.credit) * 100);
-      await cRef.set({ id: cRef.id, tenantId, clientId: client.id, clientEmail: String(client.email || '').toLowerCase(), clientName: client.name || null, kind: 'store_credit', amountCents: cents, usedCents: 0, status: 'available',
-        source: 'import', reason: r.note || `Credit brought over from ${o.app || 'your old app'}`, importId: o.importId, importedFrom: o.app || null, createdAt: now() }); creditCents += cents; }
-    if (Number(r.owed) > 0) { const ref = db.doc(`${T(tenantId)}/clients/${client.id}`); const cur: any = (await ref.get()).data() || {}; const owed = Math.round(Number(r.owed) * 100) / 100;
-      const fee = { feeId: `imp_${o.importId}_${client.id}`, appointmentId: '', appointmentDate: now().slice(0, 10), feeAmount: owed, reason: r.note || `Balance brought over from ${o.app || 'your old app'}` };
-      const list = Array.isArray(cur.unpaidFees) ? cur.unpaidFees : []; if (list.some((x: any) => x.feeId === fee.feeId)) continue;
-      const patch = { outstandingBalance: Math.round(((Number(cur.outstandingBalance) || 0) + owed) * 100) / 100, unpaidFees: [...list, fee], balanceVersion: now() };
-      await ref.set(patch, { merge: true }); fills.push({ docId: client.id, patch, before: { outstandingBalance: cur.outstandingBalance ?? 0, unpaidFees: list, balanceVersion: cur.balanceVersion ?? null }, col: 'clients' }); owedCents += Math.round(owed * 100); }
+    if (Number(r.credit) > 0) { const x = creditFor.get(client.id) || { cents: 0, notes: [] }; x.cents += Math.round(Number(r.credit) * 100); if (r.note) x.notes.push(String(r.note)); creditFor.set(client.id, x); }
+    if (Number(r.owed) > 0) { const x = owedFor.get(client.id) || { cents: 0, notes: [] }; x.cents += Math.round(Number(r.owed) * 100); if (r.note) x.notes.push(String(r.note)); owedFor.set(client.id, x); }
     added++;
+  }
+  // On their account (board CR-01, one wallet): used at a visit, at the counter and, once moved over, online. One credit
+  // per client per import (their rows added up), named after the import, so a second run never adds it twice. Read and
+  // written in one step, so a credit used or added for them meanwhile is never undone; undone like any fill, while it's
+  // still as it was put.
+  for (const [cid, x] of creditFor) {
+    const ref = db.doc(`${T(tenantId)}/clients/${cid}`); const id = `imp_${o.importId}_${cid}`;
+    const fill = await db.runTransaction(async (tx: any) => {
+      const s = await tx.get(ref); const cur: any = s.data() || {}; const list = Array.isArray(cur.storeCredits) ? cur.storeCredits : [];
+      if (list.some((y: any) => y?.id === id)) return null;
+      const entry = { id, tenantId, clientId: cid, amountCents: x.cents, amount: x.cents / 100, type: 'earned', source: 'import', reason: x.notes.join('; ').slice(0, 200) || `Credit brought over from ${o.app || 'your old app'}`,
+        importId: o.importId, importedFrom: o.app || null, createdBy: 'import', expiresAt: null, createdAt: now(), usedAt: null, usedOnAppointmentId: null, status: 'available' };
+      const patch = { storeCredits: [...list, entry], totalStoreCredit: Math.round(((Number(cur.totalStoreCredit) || 0) + x.cents / 100) * 100) / 100 };
+      tx.set(ref, patch, { merge: true });
+      return { docId: cid, patch, before: { storeCredits: list, totalStoreCredit: cur.totalStoreCredit ?? 0 }, col: 'clients' } as Fill;
+    });
+    if (fill) { fills.push(fill); creditCents += x.cents; }
+  }
+  // What they owe goes on their account the same way: one balance per client per import, read and written in one step,
+  // so a fee they pay at the desk meanwhile never comes back as owed.
+  for (const [cid, x] of owedFor) {
+    const ref = db.doc(`${T(tenantId)}/clients/${cid}`); const feeId = `imp_${o.importId}_${cid}`;
+    const fill = await db.runTransaction(async (tx: any) => {
+      const s = await tx.get(ref); const cur: any = s.data() || {}; const list = Array.isArray(cur.unpaidFees) ? cur.unpaidFees : [];
+      if (list.some((y: any) => y?.feeId === feeId)) return null;
+      const owed = x.cents / 100; const at = now();
+      const fee = { feeId, appointmentId: '', appointmentDate: at.slice(0, 10), feeAmount: owed, reason: x.notes.join('; ').slice(0, 200) || `Balance brought over from ${o.app || 'your old app'}` };
+      const patch = { outstandingBalance: Math.round(((Number(cur.outstandingBalance) || 0) + owed) * 100) / 100, unpaidFees: [...list, fee], balanceVersion: at };
+      tx.set(ref, patch, { merge: true });
+      return { docId: cid, patch, before: { outstandingBalance: cur.outstandingBalance ?? 0, unpaidFees: list, balanceVersion: cur.balanceVersion ?? null }, col: 'clients' } as Fill;
+    });
+    if (fill) { fills.push(fill); owedCents += x.cents; }
   }
   return { added, clientsAdded, creditCents, owedCents, fills };
 }
