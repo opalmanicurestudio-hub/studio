@@ -65,7 +65,7 @@ export async function processCancellationEvent(db: any, stripe: any, tenantId: s
           metadata: { tenantId, clientId: data.clientId || '', appointmentId: data.appointmentId || '', cancellationEventId: eventId, reason: String(data.reason || '').slice(0, 400), actorType: actor } },
           { stripeAccount: tenant.stripeAccountId, idempotencyKey: `cancel-fee-${tenantId}-${eventId}` });
         const lc: any = pi.latest_charge; const chargeId = lc && typeof lc === 'object' ? lc.id : (lc || null);
-        updates.chargeStatus = 'charged'; updates.stripeChargeId = chargeId || pi.id; updates.stripeChargeAmountCents = cents;
+        updates.chargeStatus = 'charged'; updates.stripeChargeId = chargeId || pi.id; updates.stripeChargeAmountCents = cents; updates.stripePaymentIntentId = pi.id;
         try { const { recordCharge } = await import('@/lib/charge-records'); await recordCharge(db, tenantId, { kind: actor === 'no_show' ? 'no_show_fee' : 'late_cancel_fee', clientId: String(data.clientId || ''), cents, reason: String(data.reason || (actor === 'no_show' ? 'Did not arrive' : 'Cancelled inside the notice period')), appointmentId: data.appointmentId || null, paymentIntentId: pi.id, needs: ['booking_policies', 'card_on_file'] }); } catch { /* the charge stands */ }
         try {
           const ref = db.doc(`${T}/transactions/cancelfee_${safeId}`);
@@ -103,6 +103,15 @@ export async function processCancellationEvent(db: any, stripe: any, tenantId: s
       settledDeposit = await settleCancelledDeposit(db, tenantId, { appointmentId: String(data.appointmentId), outcome: data.depositPlan.outcome, reason: String(data.depositPlan.reason || data.reason || 'cancellation'), trigger: actor === 'no_show' ? 'no_show' : actor === 'client' ? 'client_cancel' : 'front_desk', by: String(data.depositPlan.by || 'Cancellation'), creditId: data.depositPlan.creditId || null, clientEmail: data.clientEmail || null });
       updates.depositSettledAt = nowIso();
     } catch (e: any) { updates.depositError = String(e?.message || e).slice(0, 200); updates.status = 'processing'; }
+  }
+  // A late cancellation's fee taken by card counts toward the client's service credit for that time, when the business
+  // gives these (lib/released-credit-server). Once, by the event's name.
+  // (Named after its card payment when it's known, so a refund of it from Money finds it: takeBackForRefund.)
+  const feePi = String(updates.stripePaymentIntentId || data.stripePaymentIntentId || '').replace(/[^A-Za-z0-9_-]/g, '');
+  if ((updates.chargeStatus ?? data.chargeStatus) === 'charged' && actor !== 'no_show' && data.appointmentId && fee > 0 && (feePi || data.stripeChargeId || updates.stripeChargeId)) {
+    try { const { noteFeesCollected } = await import('@/lib/released-credit-server');
+      await noteFeesCollected(db, tenantId, [{ appointmentId: String(data.appointmentId), part: 'cancel', key: feePi ? `pi_${feePi}` : `cancelfee_${safeId}`, cents: Math.round(fee * 100) }], { tenant });
+    } catch { /* the cancellation stands either way */ }
   }
 
   // Tell the client — one email and/or one text, in the business's time zone. (Bookings handled through the visit

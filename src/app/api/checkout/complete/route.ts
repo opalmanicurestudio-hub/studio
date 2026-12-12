@@ -50,6 +50,7 @@ import { recipeOf } from '@/lib/menu-stock';
 import { itemAllergens, profileAllergy, ticketAllergyFields } from '@/lib/allergens';
 import { alsoAtOf, partName, partTicketId } from '@/lib/two-stations';
 import { stationOfItem, stationsOf } from '@/lib/table-service';
+import { releasedRulesOf } from '@/lib/released-credit';
 
 export const dynamic = 'force-dynamic';
 const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -1155,7 +1156,7 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
       if (cents > 0) deskCollected.push({ renterId: String((asRenter as any).renterId || ''), staffId: String(vc.renterStaffId || ''), cents, kind: 'service', appointmentId: a.id, clientName: had.name || 'Client', serviceName: a.renterServiceName || v.service?.name || 'Service' }); }
     const revenue = vc.mainPrice + vc.addOns.reduce((s: number, x: any) => s + x.price, 0);
     const waiver = vc.waived ? { authorizerId: b.waivers?.[a.id]?.authorizerId, reason: approvedWaivers[a.id]?.reason || b.waivers?.[a.id]?.reason, verifiedBy: approvedWaivers[a.id]?.by } : null;   // who approved (verified above), and why
-    batch.set(db.doc(`${T}/appointments/${a.id}`), clean({ status: 'completed', stage: 'complete', timeline: [...(Array.isArray(a.timeline) ? a.timeline : []), { at: now, kind: 'stage', stage: 'complete', text: `Paid — ${method === 'split' ? 'split between payments' : method.replace(/_/g, ' ')}`, by: auth.actor.name || 'Staff', via: 'checkout' }].slice(-60), statusBeforeCheckout: a.status || 'checked_in', revenue, actualEndTime: now, checkoutSessionId, checkedOutAt: now, checkedOutBy: auth.actor.name,
+    batch.set(db.doc(`${T}/appointments/${a.id}`), clean({ status: 'completed', stage: 'complete', timeline: [...(Array.isArray(a.timeline) ? a.timeline : []), { at: now, kind: 'stage', stage: 'complete', text: `Paid — ${method === 'split' ? 'split between payments' : method.replace(/_/g, ' ')}`, by: auth.actor.name || 'Staff', via: 'checkout' }].slice(-60), statusBeforeCheckout: a.status || 'checked_in', revenue, revenuePaid: Math.round(revenue * (1 - Math.min(1, Math.max(0, num((calc as any).paidDiscountShare)))) * 100) / 100, actualEndTime: now, checkoutSessionId, checkedOutAt: now, checkedOutBy: auth.actor.name,
       ...(waiver ? { feesWaived: { by: String(waiver.authorizerId || auth.actor.uid || ''), byName: waiver.verifiedBy || staff.find((s: any) => s.id === waiver.authorizerId)?.name || auth.actor.name, reason: String(waiver.reason || '').slice(0, 200) || null, at: now } } : {}) }), { merge: true });
     if (waiver) await logAuditAdmin(db, tenantId, { action: 'checkout.fees_waived', targetType: 'appointment', targetId: a.id, summary: `Fees waived for ${had.name || 'a client'} — approved by ${waiver.verifiedBy || staff.find((s: any) => s.id === waiver.authorizerId)?.name || 'a manager'}${waiver.reason ? `: ${waiver.reason}` : ''}`, actor: { type: 'user', id: auth.actor.uid, name: auth.actor.name, role: auth.actor.role } } as any).catch(() => {});
     if (a.checkInToken) { batch.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), { status: 'completed', tenantId }, { merge: true }); batch.set(db.doc(`${T}/appointmentCheckIns/${a.checkInToken}`), { status: 'completed' }, { merge: true }); }
@@ -1581,6 +1582,13 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
       const u = await useCredit(db, tenantId, clientId, num((calc as any).storeCredit), { appointmentId: visits[0]?.appointment?.id || null, checkoutSessionId, by: auth.actor.name || null, servicesDue: svcDue });
       if (u.applied + 0.009 < num((calc as any).storeCredit)) warnings.push(`Only ${'$'}${u.applied.toFixed(2)} of store credit was left to use. Please check the balance with the client.`);
     } catch (e) { console.error('[checkout] store credit', e); warnings.push('The store credit couldn’t be marked as used. Please check the client’s balance.'); }
+  }
+  // Time someone gave back late, filled by a visit paid here, or the last fee owed for it paid here: their service credit,
+  // when the business gives these (lib/released-credit-server). It never holds up the sale.
+  if (releasedRulesOf(tenant).on) {
+    const { collectedFromFees, noteFeesCollected, settleReleasedTime } = await import('@/lib/released-credit-server');
+    await noteFeesCollected(db, tenantId, collectedFromFees(fees, checkoutSessionId), { tenant, settle: false });
+    await settleReleasedTime(db, tenantId, { tenant, visits: visits.map((v: any) => v.appointment).filter(Boolean), feeAppointmentIds: fees.map((f: any) => String(f.appointmentId || '')).filter(Boolean) });
   }
   // Gift cards sold on this sale: made now, and sent (or set to send on the day chosen).
   const giftsIssued: { id: string; code: string; amount: number; sendVia: string; sent: boolean; path?: string; bonus?: boolean; when?: string }[] = [];

@@ -56,18 +56,23 @@ export async function POST(req: NextRequest) {
   if (action === 'settled') {
     const via = VIA[b.via] ? b.via : 'other';
     await checkStale();
+    let settled: { fees: any[]; key: string } | null = null;   // what it paid, for released time (below)
     const r = await clearOnce(async (tx, cur, cents) => {
       // Named after the balance it settles (its fees, amount and version), so a second press finds it.
       const ids = (Array.isArray(cur.unpaidFees) ? cur.unpaidFees : []).map((f: any) => String(f.feeId)).sort().join(',');
       const name = crypto.createHash('sha1').update(`${ids}|${cents}|${cur.balanceVersion || ''}`).digest('hex').slice(0, 16);
       const lineRef = db.doc(`${T}/transactions/deskpay_${clientId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)}_${name}`);
       if ((await tx.get(lineRef)).exists) return false;
-      tx.set(lineRef, { id: lineRef.id, tenantId, date: nowIso, description: 'Balance paid at the desk', clientOrVendor: cur.name || null, clientId, type: 'income', context: 'Business', category: 'Fee Recovery', amount: cents / 100, paymentMethod: VIA[via], hasReceipt: false, recordedBy: auth.actor.name });
+      tx.set(lineRef, { id: lineRef.id, tenantId, date: nowIso, description: 'Balance paid at the desk', feeIds: (Array.isArray(cur.unpaidFees) ? cur.unpaidFees : []).map((f: any) => String(f.feeId || '')).filter(Boolean), clientOrVendor: cur.name || null, clientId, type: 'income', context: 'Business', category: 'Fee Recovery', amount: cents / 100, paymentMethod: VIA[via], hasReceipt: false, recordedBy: auth.actor.name });
       tx.set(cRef, { outstandingBalance: 0, unpaidFees: [], balancePaidAt: nowIso, balanceVersion: nowIso }, { merge: true });
+      settled = { fees: Array.isArray(cur.unpaidFees) ? cur.unpaidFees : [], key: lineRef.id };
       return true;
     });
     if (r.busy) return NextResponse.json({ ok: false, error: BUSY, code: 'in_progress' }, { status: 409 });
     if (r.already) return NextResponse.json({ ok: true, already: true });
+    // Fees paid for time a client gave back late count toward their service credit, when the business gives these.
+    const paidFor = settled as { fees: any[]; key: string } | null;
+    if (paidFor) { const { collectedFromFees, noteFeesCollected } = await import('@/lib/released-credit-server'); await noteFeesCollected(db, tenantId, collectedFromFees(paidFor.fees, paidFor.key)); }
     await logAuditAdmin(db, tenantId, { action: 'balance.paid', targetType: 'client', targetId: clientId, amount: r.dollars, summary: `${c.name || 'Client'} paid a $${(r.dollars || 0).toFixed(2)} balance at the desk (${VIA[via]})`, actor }).catch(() => {});
     return NextResponse.json({ ok: true, paidDollars: r.dollars });
   }

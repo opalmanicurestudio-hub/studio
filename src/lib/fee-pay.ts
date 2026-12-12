@@ -221,6 +221,12 @@ export async function settleFeesPaid(db: any, tenantId: string, x: { clientId: s
       failReason: `A card payment${twiceCents != null ? ` of ${money(twiceCents)}` : ''} came in for fees already paid another way. It is being refunded to the card.`, code: 'paid_twice', paymentIntentId: x.paymentIntentId, status: 'needs_attention', createdAt: now });
     if (chargeRef) tx.set(chargeRef, { status: 'charged', pi: x.paymentIntentId, chargedAt: now }, { merge: true });
   });
+  // What it paid for time a client gave back late counts toward their service credit, when the business gives these
+  // (lib/released-credit-server). Only fees paid in full.
+  if (!already && paid.length && (!whole || keptCents >= Math.round(paid.reduce((n, f) => n + num(f.feeAmount), 0) * 100))) {
+    const { collectedFromFees, noteFeesCollected } = await import('@/lib/released-credit-server');
+    await noteFeesCollected(db, tenantId, collectedFromFees(paid, `feepay_${pi}`));
+  }
   // Money for something already paid goes back (also when this is asked again after that was cut off).
   if (twice || already) await refundPaidTwice(db, tenantId, x.paymentIntentId).catch((e) => console.error('[fee-pay] paid twice refund', e?.message));
   if (!already && links.length) await closePayLinks(db, tenantId, links);

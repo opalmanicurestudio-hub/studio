@@ -20,6 +20,7 @@ import { settleLostRenterIncidentals } from '@/lib/renter-incidentals';
 import { settleLostStationBookings } from '@/lib/station-booking';
 import { settleStuckRenterRefunds } from '@/lib/renter-refund';
 import { settleStuckSecurityDepositRefunds } from '@/lib/rent-deposit';
+import { catchUpReleasedRefunds } from '@/lib/released-credit-server';
 
 export type SweepCounts = { checked: number; recorded: number; released: number; waiting: number };
 type Part = (db: any, tenantId: string, tenant: any, o: { stripe?: any; now?: number }) => Promise<Partial<SweepCounts> & Record<string, any>>;
@@ -40,6 +41,7 @@ const PARTS: [string, Part][] = [
   ['securityDepositRefunds', settleStuckSecurityDepositRefunds as Part], // a renter's security deposit returned to their card (lib/rent-deposit)
   ['groupGifts', settleCancellingGroups as Part],       // a cancelled group gift's shares, on their way back (lib/gift-groups)
   ['bulkGiftRefunds', settleStuckBulkRefunds as Part],  // a company's second payment for gift cards, on its way back (lib/gift-bulk)
+  ['releasedRefunds', catchUpReleasedRefunds as Part],  // a refund recorded in the last hours, for service credit for rebooked time (lib/released-credit-server)
 ];
 
 /** One business: every kind, each on its own and side by side (so one slow part doesn't hold up the rest). Counts by

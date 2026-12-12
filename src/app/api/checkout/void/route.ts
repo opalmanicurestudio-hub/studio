@@ -278,6 +278,15 @@ export async function POST(req: NextRequest) {
   for (const x of (Array.isArray(R.tuitionPayments) ? R.tuitionPayments : [])) { try { const { reverseTuitionPayment } = await import('@/lib/tuition-desk'); await reverseTuitionPayment(db, tenantId, x, reason, String(approvedBy || 'Front desk')); } catch (e) { console.error('[void] tuition', e); } }
   const warnings: string[] = [];
   if (creditBack > 0) warnings.push(`${money(creditBack)} of store credit is back on ${rc0.clientName || 'the client'}’s account.`);
+  // Service credit for rebooked time that this sale earned someone (lib/released-credit-server): taken back while unused.
+  { const visitIds = (R.visits || []).map((v: any) => String(v.id || '')).filter(Boolean); const feeAppointmentIds = (R.fees || []).map((f: any) => String(f.fee?.appointmentId || '')).filter(Boolean);
+    if (visitIds.length || feeAppointmentIds.length) {
+      const { collectedFromFees, revokeReleasedFor, unnoteFeesCollected } = await import('@/lib/released-credit-server');
+      await unnoteFeesCollected(db, tenantId, collectedFromFees((R.fees || []).map((f: any) => f.fee || f), String(rc0.checkoutSessionId || '')));
+      const back = await revokeReleasedFor(db, tenantId, { visitIds, feeAppointmentIds, ref: receiptId });
+      if (back.takenCents > 0) warnings.push(`${money(back.takenCents / 100)} of service credit for rebooked time is taken back from ${Array.from(new Set(back.names)).join(', ')}.`);
+      if (back.usedCents > 0) warnings.push(`${money(back.usedCents / 100)} of service credit for rebooked time was already used, so it stays used. A manager decides whether anything is owed.`);
+    } }
   for (const m of R.memberships || []) warnings.push(`${m.name || (m.type === 'membership' ? 'A membership' : 'A package')} was sold in this sale — cancel it from ${rc0.clientName || 'the client'}’s profile.`);
   await logAuditAdmin(db, tenantId, { action: 'checkout.voided', targetType: 'client', targetId: rc0.clientId || '', amount: num(rc0.total),
     summary: `Sale voided — ${rc0.clientName || 'client'} · ${money(rc0.total)} (${R.method}) — ${reason} · approved by ${approvedBy}${refunded ? ' · card refunded' : ''}${cashBack ? ` · ${money(cashBack)} cash handed back` : ''}${creditBack ? ` · ${money(creditBack)} store credit back on their account` : ''}`,

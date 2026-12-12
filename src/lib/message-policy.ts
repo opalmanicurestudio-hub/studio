@@ -305,6 +305,18 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // (lib/released-credit-server: only when the business gives credits for released time. {{when}} is "Saturday,
+    // December 13 at 3:00 PM"; {{ends_part}} is " It can be used until June 13, 2027." or nothing.)
+    id: 'released_credit', group: 'Money', label: 'Service credit for rebooked time',
+    when: 'Time a client gave back late is booked by someone else and paid, so part of what they paid comes back as a service credit.',
+    channels: ['email'], canDisable: true,
+    tokens: ['{{client_first}}', '{{amount}}', '{{when}}', '{{ends_part}}', '{{studio}}'],
+    requiredTokens: ['{{amount}}'],
+    defaultSubject: 'A {{amount}} service credit from {{studio}}',
+    defaultBody: 'Hi {{client_first}},\n\nThe time you gave back on {{when}} has been booked, so {{amount}} of what you paid for it is now on your account as a service credit. It comes off the services at your next visit.{{ends_part}}\n\n{{studio}}',
+    timing: 'immediate',
+  },
+  {
     id: 'balance_outstanding', group: 'Money', label: 'Balance owing',
     when: 'A fee could not be collected and is recorded as owing, or a balance is still unpaid.',
     channels: ['email', 'sms'], canDisable: true,

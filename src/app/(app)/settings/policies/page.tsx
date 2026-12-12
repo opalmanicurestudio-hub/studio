@@ -20,6 +20,7 @@ import { resolvePolicy, sourceLabel, type Source } from '@/lib/booking-policies'
 import { bookingPolicyLines } from '@/lib/policy-copy';
 import { GRACE_EVENTS, PERMIT_LABEL, graceRule } from '@/lib/grace';
 import { downgradeRulesOf } from '@/lib/downgrade';
+import { releasedRulesOf } from '@/lib/released-credit';
 import { PolicyRecommend } from '@/components/settings/PolicyRecommend';
 import { moduleEnabled } from '@/lib/modules';
 import { noShowWords, hasOldBoothFee, boothNoShowPolicyOf } from '@/lib/booth-no-show';
@@ -142,6 +143,7 @@ export default function BookingPoliciesPage() {
   const isMgr = ['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase()) || (!!t.userId && t.userId === user?.uid);
   const P = useMemo(() => resolvePolicy(t), [t]);
   const dg = downgradeRulesOf(t);
+  const rc = releasedRulesOf(t);
   const dp = P.deposit.outcomes;
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -152,7 +154,9 @@ export default function BookingPoliciesPage() {
     const keepBoothFee = field === 'noShowPolicy' && hasOldBoothFee(t) && !t.boothNoShowPolicy ? { boothNoShowPolicy: boothNoShowPolicyOf(t) } : {};
     // Downgrades as partial cancellations apply only to bookings made from the moment it's turned on (lib/downgrade).
     // (Saving it on again while it's already on keeps the original start.)
-    const since = field === 'bookingPolicies.downgrades.on' && (value !== true || !downgradeRulesOf(t).on) ? { 'bookingPolicies.downgrades.since': value === true ? new Date().toISOString() : null } : {};
+    const since = field === 'bookingPolicies.downgrades.on' && (value !== true || !downgradeRulesOf(t).on) ? { 'bookingPolicies.downgrades.since': value === true ? new Date().toISOString() : null }
+      // (A credit for rebooked time likewise counts only time given back after it's turned on: lib/released-credit.)
+      : field === 'bookingPolicies.releasedCredit.on' && (value !== true || !releasedRulesOf(t).on) ? { 'bookingPolicies.releasedCredit.since': value === true ? new Date().toISOString() : null } : {};
     try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { [field]: value, ...keepBoothFee, ...since }); toast({ title: `${label} saved` }); }
     catch (e: any) { toast({ variant: 'destructive', title: `Couldn’t save ${label.toLowerCase()}`, description: e?.message }); }
     finally { setBusy(null); }
@@ -252,6 +256,17 @@ export default function BookingPoliciesPage() {
               {dg.on && <>
                 <Num field="bookingPolicies.downgrades.minMinutes" value={dg.minMinutes} unit="minutes released at least, or" label="Downgrade minimum time" max={480} />
                 <Num field="bookingPolicies.downgrades.minDollars" value={dg.minDollars} unit="dollars" label="Downgrade minimum amount" max={1000} />
+              </>}
+            </Row>
+            <Row label="When released time is filled" note="Off until you turn it on. On, when a client cancels or changes late and pays for that time, and someone else books it and pays, part of what they paid comes back to them as a service credit. Never more than the new visit paid for that time, never for a missed appointment or a fee you waived, and only for time given back after you turn it on. It’s added once both are paid, it only pays for services, and the client gets an email. While it’s off, clients never see these credits mentioned." source={rc.on ? 'business' : 'default'}>
+              <Choice field="bookingPolicies.releasedCredit.on" value={rc.on} label="Credit for rebooked time" options={[[false, 'Off'], [true, 'Give a service credit']]} />
+              {rc.on && <>
+                <span className="w-full text-xs text-muted-foreground">Which late changes earn it:</span>
+                <Choice field="bookingPolicies.releasedCredit.earnedBy" value={rc.earnedBy} label="Which changes earn it" options={[['both', 'Late cancellations and service downgrades'], ['cancellations', 'Late cancellations'], ['changes', 'Service downgrades']]} />
+                <span className="w-full text-xs text-muted-foreground">How much of what they paid for the time:</span>
+                <Choice field="bookingPolicies.releasedCredit.pct" value={rc.pct} label="How much comes back" options={[[100, 'All of it'], [75, '75%'], [50, 'Half'], [25, '25%']]} />
+                <span className="w-full text-xs text-muted-foreground">When the credit ends (some places limit prepaid credit that ends, so check yours first):</span>
+                <Choice field="bookingPolicies.releasedCredit.endsMonths" value={rc.endsMonths} label="When the credit ends" options={[[0, 'Never'], [12, 'After 12 months'], [6, 'After 6 months']]} />
               </>}
             </Row>
             <Row label="Running late" source={P.late.graceMinutes.source}>

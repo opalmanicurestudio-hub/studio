@@ -92,6 +92,7 @@ export async function POST(req: NextRequest) {
     } catch (e: any) { console.error('[pay-balance] gift card', e?.message); }
     if (giftPaidCents > 0) {
       const nowIso = new Date().toISOString(); const lineRef = db.doc(`${T}/transactions/balgift_${claim.key}`);
+      let paidInFull: any[] = [];   // fees this paid in full, for released time (below)
       const fresh = await db.runTransaction(async (tx: any) => {
         const line = await tx.get(lineRef); const cur: any = (await tx.get(cRef)).data() || {};
         if (line.exists) return false;
@@ -101,10 +102,12 @@ export async function POST(req: NextRequest) {
         let left = giftPaidCents; const fees: any[] = Array.isArray(cur.unpaidFees) ? cur.unpaidFees : [];
         const next = fees.map((f) => { const fc = Math.round((Number(f.feeAmount) || 0) * 100); if (f.collectingKey !== claim.key || fc <= 0) return f; if (all) return null;
           if (left <= 0) return f; const take = Math.min(fc, left); left -= take; return take >= fc ? null : { ...f, feeAmount: (fc - take) / 100, originalFeeAmount: f.originalFeeAmount ?? f.feeAmount }; }).filter(Boolean);
-        tx.set(lineRef, { id: lineRef.id, tenantId, date: nowIso, description: 'Balance paid online with a gift card', clientOrVendor: c.name || null, clientId, type: 'income', context: 'Business', category: 'Fee Recovery', amount: giftPaidCents / 100, paymentMethod: 'Gift Card', hasReceipt: false });
+        paidInFull = fees.filter((f) => f.collectingKey === claim.key && !next.includes(f) && f.originalFeeAmount === undefined);
+        tx.set(lineRef, { id: lineRef.id, tenantId, date: nowIso, description: 'Balance paid online with a gift card', feeIds: paidInFull.map((f) => String(f.feeId || '')).filter(Boolean), clientOrVendor: c.name || null, clientId, type: 'income', context: 'Business', category: 'Fee Recovery', amount: giftPaidCents / 100, paymentMethod: 'Gift Card', hasReceipt: false });
         tx.set(cRef, { outstandingBalance: Math.max(0, owedNow - giftPaidCents) / 100, unpaidFees: next, balanceVersion: nowIso, ...(all ? { balancePaidAt: nowIso } : {}) }, { merge: true });
         return true;
       });
+      if (fresh && paidInFull.length) { const { collectedFromFees, noteFeesCollected } = await import('@/lib/released-credit-server'); await noteFeesCollected(db, tenantId, collectedFromFees(paidInFull, lineRef.id)); }
       if (fresh) await logAuditAdmin(db, tenantId, { action: 'balance.paid_online', targetType: 'client', targetId: clientId, summary: `${c.name || 'Client'} paid $${(giftPaidCents / 100).toFixed(2)} of their balance with a gift card`, actor: { type: 'system', id: 'portal', name: c.name || 'Client' } as any }).catch(() => {});
       const left = cents - giftPaidCents;
       if (left <= 0) { await releaseFeeClaim(db, tenantId, claim, { status: 'settled' }); return NextResponse.json({ ok: true, paidDollars: 0, giftDollars: giftPaidCents / 100 }); }

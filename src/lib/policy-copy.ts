@@ -11,6 +11,7 @@ import { resolveDepositPolicy, holdMinutesOf } from '@/lib/deposit-policy';
 import { resolvePolicy, unpaidFeeLine, unpaidFeeRuleOf } from '@/lib/booking-policies';
 import { graceLines } from '@/lib/grace';
 import { downgradePolicyLine } from '@/lib/downgrade';
+import { releasedPolicyLine } from '@/lib/released-credit';
 import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
 import { noShowWords } from '@/lib/booth-no-show';
 import { publicService } from '@/lib/agent-access';
@@ -92,6 +93,8 @@ export function bookingPolicyLines(tenant: any, service?: any, opts: { depositCe
   else out.push("You're welcome to change or cancel your appointment at any time from your visit link.");
   // Service downgrades: a partial cancellation, when the business turned that on (lib/downgrade, board RP-01).
   const dg = downgradePolicyLine(t); if (dg) out.push(`Service downgrade policy: ${dg}`);
+  // A service credit when released time is filled, when the business gives them (lib/released-credit, board RP-01).
+  const rc = releasedPolicyLine(t); if (rc) out.push(`Rebooked time: ${rc}`);
   // Moving a booking — the rules now in force (change-rules.ts).
   const ch = resolvePolicy(t, service).change;
   const cut = Number(ch.cutoffHours.value) || 0, lim = Number(ch.limit.value) || 0;
@@ -154,6 +157,7 @@ export function pagePolicies(tenant: any, services: any[] = []): { title: string
   }
   // Service downgrades: a partial cancellation, when the business turned that on (lib/downgrade, board RP-01).
   const dg = downgradePolicyLine(t); if (dg) out.push({ title: 'Service downgrades', text: dg });
+  const rc = releasedPolicyLine(t); if (rc) out.push({ title: 'When your time is rebooked', text: rc });
   // Running late: their written policy, or the grace time / fee they set.
   const late = resolvePolicy(t).late; const lateFee = Number(late.fee.value) || 0;
   if (t.lateArrivalPolicy) out.push({ title: 'Running late', text: short(t.lateArrivalPolicy) });

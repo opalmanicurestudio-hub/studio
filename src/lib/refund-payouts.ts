@@ -166,6 +166,9 @@ async function settle(db: any, tenantId: string, tenant: any, p: any, via: strin
     return { sale };
   });
   if (!r.already) await pointsBack(db, tenantId, r.sale, cents, p.id, by);
+  // A fee refunded no longer counts toward a service credit for time given back, and a filling visit refunded counts
+  // only for what it still paid (lib/released-credit-server).
+  if (r.sale) { const { takeBackForRefund } = await import('@/lib/released-credit-server'); await takeBackForRefund(db, tenantId, r.sale, cents, lineRef.id); }
 }
 
 /** The refund as store credit, once. In one step: the refund is read as it is now (not already given another way, its
@@ -174,6 +177,12 @@ async function settle(db: any, tenantId: string, tenant: any, p: any, via: strin
  *  it credited and add nothing. Earned credit: money they already paid, now usable on anything — no new expense line
  *  (the sale stays; the credit is spent later). */
 async function creditRefund(db: any, tenantId: string, id: string, by: string): Promise<{ ok: false; error: string } | { ok: true; already?: boolean; p: any; sale: any }> {
+  const res = await creditRefundOnce(db, tenantId, id, by);
+  // (As a refund paid out: lib/released-credit-server.)
+  if (res.ok && res.sale) { const { takeBackForRefund } = await import('@/lib/released-credit-server'); await takeBackForRefund(db, tenantId, res.sale, Math.round(Number(res.p?.amountCents) || 0), `refund_${id}`); }
+  return res;
+}
+async function creditRefundOnce(db: any, tenantId: string, id: string, by: string): Promise<{ ok: false; error: string } | { ok: true; already?: boolean; p: any; sale: any }> {
   const T0 = T(tenantId); const ref = db.doc(`${T0}/refundPayouts/${id}`);
   return db.runTransaction(async (tx: any) => {
     const ps = await tx.get(ref);
@@ -183,7 +192,7 @@ async function creditRefund(db: any, tenantId: string, id: string, by: string): 
     const saleRef = p.saleId ? db.doc(`${T0}/transactions/${p.saleId}`) : null;
     const caseRef = p.caseId ? db.doc(`${T0}/cases/${p.caseId}`) : null;
     const cs = cRef ? await tx.get(cRef) : null; const ss = saleRef ? await tx.get(saleRef) : null; const ks = caseRef ? await tx.get(caseRef) : null;
-    if (p.status === 'credited') return { ok: true as const, already: true, p, sale: null };
+    if (p.status === 'credited') return { ok: true as const, already: true, p, sale: ss?.exists ? { id: ss.id, ...(ss.data() || {}) } : null };
     if (['handed', 'sent', 'cancelled'].includes(p.status)) return { ok: false as const, error: 'This refund has already been completed.' };
     if (p.prep?.tillAt) return { ok: false as const, error: 'The cash for this refund is already out of the till.' };
     if (!p.clientId) return { ok: false as const, error: 'This refund isn’t linked to a client account, so credit can’t be added.' };

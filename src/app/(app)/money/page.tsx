@@ -407,6 +407,8 @@ const LedgerTab = () => {
         if (cur.refundedAt || cur.voided) throw Object.assign(new Error('already'), { code: 'already' });
         for (const w of writes) w(tx);
       });
+      // (Taken into account for service credit for rebooked time, on the server: api/money/refund 'recorded'.)
+      void getAuth().currentUser?.getIdToken().then((tk) => fetch('/api/money/refund', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, transactionId: transactionToRefund.id, action: 'recorded' }) })).catch(() => {});
       toast({ title: 'Refunded', description: toCard.card ? `$${refundTotal.toFixed(2)} sent back to the card. It shows on their statement in 5–10 days.` : `$${refundTotal.toFixed(2)} reversed.` });
       // Refunds are PIN-authorized — credit the authorizing manager by name.
       const authorizer = (staff || []).find(s => s.id === data.authorizerId);

@@ -51,13 +51,15 @@ export async function recordSaleRefund(db: any, tenantId: string, transactionId:
   const now = new Date().toISOString(); const rec = o.record || {};
   const cents = o.sent.reduce((n, d) => n + Math.round(num(d.cents)), 0);
   const caseRef = rec.caseId ? db.doc(`${T}/cases/${String(rec.caseId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120)}`) : null;
-  return db.runTransaction(async (tx: any) => {
+  let refunded: any = null;   // the sale, once its refund is recorded here (for released time, below)
+  const out = await db.runTransaction(async (tx: any) => {
     const x: any = (await tx.get(xRef)).data() || null; const line = await tx.get(lineRef);
     const cs: any = caseRef ? (await tx.get(caseRef)).data() || null : null;
     if (!x) return { wrote: false, lineId: null };
     // The case's refund is done, however this refund was recorded (the case asking again, or the five-minute check).
     if (cs?.fix && !cs.fix.refundedAt) tx.set(caseRef, { fix: { ...cs.fix, refundedAt: now, refundedCents: cents, saleId: transactionId, todo: null }, updatedAt: now }, { merge: true });
     if (x.refundedAt || line.exists) {
+      refunded = { id: transactionId, ...x };
       tx.set(xRef, { cardRefundClaim: null, ...(Array.isArray(x.cardRefunds) && x.cardRefunds.length ? {} : { cardRefunds: o.sent.map((d) => ({ ...d, at: now, by: o.by })) }) }, { merge: true });
       return { wrote: false, lineId: x.refundTransactionId || (line.exists ? lineRef.id : null) };
     }
@@ -67,8 +69,14 @@ export async function recordSaleRefund(db: any, tenantId: string, transactionId:
       hasReceipt: false, notes: rec.notes || (rec.reason ? `Refund Reason: ${rec.reason}` : 'Refunded to the card'), refundedToCard: true, by: o.by || null,
       stripeRefundIds: o.sent.map((d) => d.refundId).filter(Boolean), ...tip, ...(rec.payReversals?.length ? { payReversals: rec.payReversals, staffId: x.staffId || null } : {}), ...(rec.caseId ? { caseId: rec.caseId } : {}) });
     tx.set(xRef, { refundedAt: now, refundTransactionId: lineRef.id, cardRefunds: o.sent.map((d) => ({ ...d, at: now, by: o.by })), cardRefundClaim: null }, { merge: true });
+    refunded = { id: transactionId, ...x };
     return { wrote: true, lineId: lineRef.id };
   });
+  // A fee refunded no longer counts toward a client's service credit for time they gave back, and a filling visit
+  // refunded counts only for what it still paid (lib/released-credit-server).
+  // (Asked again after a refund already recorded, it's taken into account again: it counts once, by the refund's name.)
+  if (refunded) { const { takeBackForRefund } = await import('@/lib/released-credit-server'); await takeBackForRefund(db, tenantId, refunded, cents, String(refunded.refundTransactionId || lineRef.id)); }
+  return out;
 }
 
 export async function refundSaleToCard(db: any, tenantId: string, tenant: any, transactionId: string, want: number, byName: string | null, record: SaleRefundRecord | null = null): Promise<CardRefund> {
