@@ -408,6 +408,7 @@ export const CheckoutHub = ({
   ticketPaid = null,
   setTicketPaid,
   getTicketPaid,
+  getCreditCut,
   getTicket,
   savePaidSale,
   otherPaid = null,
@@ -770,6 +771,7 @@ export const CheckoutHub = ({
       // The sale is saved as its started ticket first, and the charge names it: the server never charges a sale that's
       // already paid (on this screen or another), and the payment is on the ticket the moment it goes through.
       const pendingId = (prepareNow ? await prepareNow({ paymentMethod: 'card_on_file', amountTendered: amountToCharge, cardSurcharge }) : null) || getPendingId?.() || null;
+      if (getCreditCut?.()) { setCardMode('select'); return; }   // the store credit was lowered: the new total shows first
       if (prepareNow && !pendingId) { toast({ variant: 'destructive', title: 'The sale couldn’t be started', description: 'Check the internet connection and try again. Nothing was charged.' }); setCardMode('select'); return; }
       if (getTicketPaid?.()) { setCardMode('select'); paidAlready(); return; }
       const res = await fetch('/api/stripe/charge-card', {
@@ -865,6 +867,7 @@ export const CheckoutHub = ({
     terminal.beginPayment?.();   // the last payment's status never shows (or acts) while this one starts
     setCardMode('terminal');
     const pendingId = (prepareNow ? await prepareNow({ paymentMethod: 'terminal', amountTendered: amountToCharge, cardSurcharge }) : null) || getPendingId?.() || null;
+    if (getCreditCut?.()) { setCardMode('select'); return; }
     if (!pendingId) {
       toast({ variant: 'destructive', title: 'The sale couldn’t be started', description: 'Check the internet connection and try again. Nothing was charged.' });
       setCardMode('select');
@@ -899,6 +902,7 @@ export const CheckoutHub = ({
     setHeldBusy(true);
     try {
       const pendingId = (prepareNow ? await prepareNow({ paymentMethod: 'terminal', amountTendered: amountToCharge, cardSurcharge }) : null) || getPendingId?.() || null;
+      if (getCreditCut?.()) return;
       if (!pendingId) { toast({ variant: 'destructive', title: 'The sale couldn’t be started', description: 'Check the internet connection and try again. Nothing was charged.' }); return; }
       if (getTicketPaid?.()) { paidAlready(); return; }
       const res = await fetch('/api/bar', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await staffAuthHeader()) },
@@ -1060,6 +1064,7 @@ export const CheckoutHub = ({
     const askTip = via === 'visit' ? csSet.autoTip !== false && !studentsNoTips && profile.tip.ask && safeNumber(tipAmount) === 0 : autoTipOn && safeNumber(tipAmount) === 0;
     // The sale is saved as its started ticket first, as it is now, so the payment is never without one.
     const pendingId = (prepareNow ? await prepareNow({ paymentMethod: 'card', amountTendered: amount, cardSurcharge }) : null) || getPendingId?.() || null;
+    if (getCreditCut?.()) return;
     if (getTicketPaid?.()) { paidAlready(); return; }
     // Never asked for without its ticket: the payment would have no sale to be recorded on.
     if (!pendingId) { toast({ variant: 'destructive', title: 'The sale couldn’t be saved first', description: 'Check the internet connection and try again. Nothing was charged.' }); return; }
@@ -1587,7 +1592,7 @@ export const CheckoutHub = ({
                   clientEmail={selectedClient?.email}
                   amount={amountToCharge}
                   saveCard={saveNewCard && !!selectedClient}
-                  prepare={prepareNow ? async () => { const id = (await prepareNow({ paymentMethod: 'card', amountTendered: amountToCharge, cardSurcharge })) || getPendingId?.() || null; if (getTicketPaid?.()) { setCardMode('select'); paidAlready(); return null; } return id; } : undefined}
+                  prepare={prepareNow ? async () => { const id = (await prepareNow({ paymentMethod: 'card', amountTendered: amountToCharge, cardSurcharge })) || getPendingId?.() || null; if (getCreditCut?.()) { setCardMode('select'); return null; } if (getTicketPaid?.()) { setCardMode('select'); paidAlready(); return null; } return id; } : undefined}
                   onRefused={(r, pid) => {
                     if (r.code === 'ticket_paid' && r.paidWith) { setTicketPaid?.({ pendingId: pid, ...r.paidWith, paidPayload: r.paidPayload || null }); setCardMode('select'); paidAlready(); return true; }
                     if (r.code === 'ticket_split') { setCardMode('select'); setSplitActive?.(true); toast({ variant: 'destructive', title: 'Part of this bill is already paid', description: r.error || 'Finish it in Split the bill.' }); return true; }

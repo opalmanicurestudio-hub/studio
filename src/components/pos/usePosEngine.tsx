@@ -1281,6 +1281,22 @@ export function usePosEngine() {
         description: `It was ${left.via === 'split' ? 'partly paid in a split' : `paid${left.cents ? ` ${dollars(left.cents)}` : ''} ${viaWords(left.via)}`}. Choose them again to finish it with that payment, or a manager can record it in Needs attention. Don’t charge them again.` });
     }
   };
+  // Store credit on the sale, as the save works it out (api/checkout/complete 'prepare' → creditCut): asked for more than
+  // the sale can take, it's lowered here and the new total shows before any payment is taken.
+  const creditCutRef = useRef(false); const lastCutAtRef = useRef(0);
+  const storeCreditRef = useRef(0); storeCreditRef.current = storeCreditApplied;
+  const creditClientRef = useRef<string | null>(null); creditClientRef.current = checkoutClientId || null;
+  const noteCredit = (r: any, charging: boolean): boolean => {
+    const cut = r?.creditCut; if (!cut) return false;
+    const allowed = Math.max(0, Math.round(safeNumber(cut.allowed) * 100) / 100);
+    // Only an answer about the sale as it is now (the same client, the credit it was asked with): a later one checks again.
+    if (String(cut.clientId || '') !== String(creditClientRef.current || '') || Math.abs(safeNumber(cut.asked) - storeCreditRef.current) > 0.009) return false;
+    if (!(storeCreditRef.current > allowed + 0.009)) return false;
+    storeCreditRef.current = allowed; lastCutAtRef.current = Date.now(); setStoreCreditApplied(allowed);
+    toast({ variant: 'destructive', duration: 15000, title: allowed > 0 ? `Store credit covers ${dollars(allowed * 100)} of this sale` : 'Store credit can’t pay for this sale',
+      description: `${allowed > 0 ? 'The rest' : 'It'} stays on their account. ${charging ? 'Check the new total, then take the payment. Nothing was charged.' : 'Check the new total before taking the payment.'}` });
+    return true;
+  };
   const [splitActive, setSplitActive] = useState(false);
   const recoveryApprovalRef = useRef<string | null>(null);
   const [lastSale, setLastSale] = useState<any>(null);   // the sale just finished — shown until New sale / Done   // set by the POS recovery-override prompt (manager approval)
@@ -1290,7 +1306,7 @@ export function usePosEngine() {
     const t = setTimeout(async () => {
       try { const auth = await staffAuthHeader();
         const r = await fetch('/api/checkout/complete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ ...buildRef.current(), action: 'prepare', pendingId: pendingIdRef.current }) }).then((x) => x.json()).catch(() => ({}));
-        noteTicket(r);
+        noteTicket(r); noteCredit(r, false);
       } catch { /* best-effort: the sale itself still saves normally */ }
     }, 600);
     return () => clearTimeout(t);
@@ -1299,11 +1315,17 @@ export function usePosEngine() {
   // is recorded against it as it's paid). `paymentData`: how it's about to be paid (the card reader, with its card fee),
   // so a manager recording it later records it the same way.
   const prepareNow = useCallback(async (paymentData?: any): Promise<string | null> => {
+    creditCutRef.current = false;
     if (!tenantId || !checkoutClientId) return null;
+    // The credit lowered while this payment was starting (by this answer, or by the ticket kept in step just before, which
+    // said so itself): the payment waits for the new total (getCreditCut), whichever answer lowered it.
+    const before = storeCreditRef.current; const cutJustNow = Date.now() - lastCutAtRef.current < 1500; let mine = false;
     try { const auth = await staffAuthHeader();
       const r = await fetch('/api/checkout/complete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ ...buildRef.current(paymentData), action: 'prepare', pendingId: pendingIdRef.current }) }).then((x) => x.json()).catch(() => null);
-      noteTicket(r); return pendingIdRef.current;
-    } catch { return pendingIdRef.current; }
+      noteTicket(r); mine = noteCredit(r, true);
+    } catch { /* the ticket stays as it was */ }
+    if (mine || cutJustNow || storeCreditRef.current < before - 0.009) creditCutRef.current = true;
+    return pendingIdRef.current;
   }, [tenantId, checkoutClientId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Another client: the last one's "already paid" note goes with them (the next save says if this one's is paid).
   useEffect(() => { if (ticketPaidRef.current) setTicketPaid(null); setOtherPaid(null); }, [checkoutClientId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1387,6 +1409,7 @@ export function usePosEngine() {
       // another) is found before it's paid again, and saving twice never records it twice.
       if (!paymentData.stripePaymentIntentId && paymentData.paymentMethod !== 'split') {
         await prepareNow(paymentData);
+        if (creditCutRef.current) return;
         const tp = ticketPaidRef.current;
         if (tp) { toast({ variant: 'destructive', duration: 20000, title: 'This sale is already paid', description: `${tp.cents ? dollars(tp.cents) : 'It'} was paid ${viaWords(tp.via)}. Save the paid sale instead of taking another payment.` }); return; }
       }
@@ -1788,7 +1811,7 @@ export function usePosEngine() {
     onScanClick: () => { setScanMode('checkout'); setScanQuery(''); setScanResult(null); setScanNotFound(false); setIsCameraScanOpen(true); },
     onAddItem: addProductChecked, onPosScan: handlePosScan, popupLeft, variantChoice, setVariantChoice, packChoice, setPackChoice, getPendingId: () => pendingIdRef.current, prepareNow, splitActive, setSplitActive,
     heldShort, heldApproval: heldApproval && heldCovered(heldApproval.ref, heldShort) ? heldApproval : null, setHeldApproval,
-    ticketPaid, setTicketPaid, getTicketPaid: () => ticketPaidRef.current, getTicket: () => lastTicketRef.current, savePaidSale, otherPaid, saveOtherPaidSale,
+    ticketPaid, setTicketPaid, getTicketPaid: () => ticketPaidRef.current, getCreditCut: () => creditCutRef.current, getTicket: () => lastTicketRef.current, savePaidSale, otherPaid, saveOtherPaidSale,
     subtotal: subtotalCalc, tax: taxCalc, taxLabel, total: totalCalc, lastSale, clearLastSale: () => setLastSale(null), moments, momentReward, momentDiscountValue, staffDiscount, setStaffDiscount, staffDiscountValue, groupInfo, groupDiscountRaw, groupDiscountValue, skipGroupDiscount, setSkipGroupDiscount, tipAmount, setTipAmount, onCheckout: handleCheckout,
     appliedDiscountCodes, setAppliedDiscountCodes, discount: discountValue, membershipDiscount: membershipDiscountValue, discountBreakdown,
     skipMomentReward, setSkipMomentReward, skipMemberDiscount, setSkipMemberDiscount,

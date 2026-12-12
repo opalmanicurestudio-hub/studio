@@ -54,7 +54,7 @@ import { check, failures } from './fake-db';
   check('the desk’s panel takes off only what the sale can use, worked out the same way, and says when service credit stays for a visit', /usableCredit\(client, servicesDue\)/.test(panel) && /servicesDue: servicesDueCalc/.test(eng) && /svcGross - discountValue \* Math\.min\(1, svcGross \/ subtotalCalc\)/.test(eng)
     && /servicesDue=\{servicesDue\}/.test(src('src/components/pos/CheckoutHub.tsx')) && /is service credit, for services only/.test(panel));
   const iss = src('src/app/api/credits/issue/route.ts');
-  check('not issued yet: service credit waits until the desk can learn what a sale allows before the card is charged', /'released_time'/.test(iss) && !/appliesTo/.test(iss));
+  check('not issued yet: service credit waits for the business’s own setting (the desk now learns what a sale allows before the card is charged: credit-before-charge)', /'released_time'/.test(iss) && !/appliesTo/.test(iss));
   const card = src('src/components/visit/ReferralCard.tsx');
   check('the client’s wallet card in sentence case', !/label: '[A-Z]{2,}[A-Z ]*'/.test(card) && !/'REFERRAL CREDIT'|'CREDIT'/.test(card) && /'Referral credit' : 'Credit'/.test(card) && !/tracking-\[0\.18em\]/.test(card) && !/toUpperCase\(\)/.test(card));
 

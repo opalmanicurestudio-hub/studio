@@ -174,7 +174,18 @@ export async function POST(req: NextRequest) {
       if (isNew) tx.set(ref, fields); else tx.update(ref, fields);
       return { pendingId: ref.id, ...(shares.length ? { tenders: shares, paidSoFar: shares.reduce((s2: number, x: any) => s2 + num(x.amount) + num(x.tip), 0) } : {}), left, ...(otherPaid ? { otherPaid } : {}) };
     });
-    return NextResponse.json({ ok: true, ...out });
+    // Store credit on the sale: what the save will let it take, worked out by the save itself before anything is charged
+    // (runCheckout, 'quote'). Asked for more, the desk lowers it and shows the new total before taking the payment.
+    // Only when they have service credit: the desk already keeps any other credit to what's owed.
+    let creditCut: { allowed: number; asked: number; clientId: string } | null = null;
+    if (!(out as any).paid && b.creditAtPayment === true && num(b.storeCredit) > 0) {
+      const { usableCredit } = await import('@/lib/store-credit');
+      if (usableCredit(cl, 1e9) > usableCredit(cl, 0) + 0.009) {
+        const q = await runCheckout(db, tenantId, b, auth, req, 'quote').catch(() => null);
+        if (q?.body?.ok && num(b.storeCredit) > num(q.body.allowed) + 0.009) creditCut = { allowed: num(q.body.allowed), asked: Math.round(num(b.storeCredit) * 100) / 100, clientId };
+      }
+    }
+    return NextResponse.json({ ok: true, ...out, ...(creditCut ? { creditCut } : {}) });
   }
   // ── SPLIT THE BILL: each share is paid (cash, a card, the iPad / their phone, other) and recorded here against the
   //    started ticket AS IT HAPPENS — so if it stops halfway, nothing is lost (Sales not recorded shows "$50 of $120 paid").
@@ -521,7 +532,10 @@ async function saveShareRefund(db: any, ref: any, tenderId: string, fields: Reco
     tx.set(ref, { tenders: list, paidSoFar: Math.round(live.reduce((s2: number, x: any) => s2 + num(x.amount) + num(x.tip), 0) * 100) / 100, updatedAt: new Date().toISOString() }, { merge: true });
   });
 }
-async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: NextRequest): Promise<{ body: any; status: number }> {
+async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: NextRequest, mode: 'save' | 'quote' = 'save'): Promise<{ body: any; status: number }> {
+  // 'quote': the store credit this sale can take, worked out exactly as the save works it out, with no ticket, no payment
+  // and nothing written (asked for by 'prepare', before a card is charged). It stops once the credit is known.
+  if (mode === 'quote') b = { ...b, pendingId: null, payment: { method: 'card' }, creditAtPayment: true, items: Array.isArray(b.items) ? b.items.map((x: any) => (x && typeof x === 'object' ? { ...x } : x)) : b.items };
   const T0 = `tenants/${tenantId}`;
   const clientIdIn = String(b.clientId || ''); const deskId = safeId(b.deskId).slice(0, 60);
   const coll = db.collection(`${T0}/pendingCheckouts`);
@@ -612,7 +626,7 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   // Cash or another way, with nothing paid on this ticket: this client's sale already paid (on any screen, in the last
   // two hours) is saved first, never paid for again — and this desk's own split or card reader payment is finished first.
   // (A manager recording a ticket from Needs attention chooses which one themselves.)
-  if (!incomingPi && methodIn !== 'split' && !ticketPaid && clientIdIn && b.recordedLater !== true) {
+  if (mode === 'save' && !incomingPi && methodIn !== 'split' && !ticketPaid && clientIdIn && b.recordedLater !== true) {
     // Only this very sale (the same cart, or this desk's paid ticket from the last few minutes): another sale of theirs
     // that's paid but not saved is shown to the desk to save on its own, and never stops this one.
     const found = (await clientTickets(coll, clientIdIn, deskId, pendingRef ? pendingRef.id : '', b)).same;
@@ -945,13 +959,15 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
     // Service credit only pays for services, and no credit pays for more than the bill (lib/store-credit, board CR-01):
     // worked out with every discount the bill gets, before gift cards are planned. Never refused, since a card may already
     // be charged: anything over is left on their account, and a sale that differs from what was paid is flagged as always.
-    if (num(b.storeCredit) > 0 && client) {
+    if ((num(b.storeCredit) > 0 || mode === 'quote') && client) {
       const { usableCredit } = await import('@/lib/store-credit');
       const pre = computeCheckout({ ...calcArgs, staffDiscount: sdPre, storeCredit: 0, giftCard: 0, momentReward: momentArg }); svcDue = num((pre as any).serviceDue);
       const allowed = Math.round(Math.min(usableCredit(client, svcDue), num(pre.total)) * 100) / 100;
+      if (mode === 'quote') return json({ ok: true, allowed, serviceDue: Math.round(svcDue * 100) / 100 });
       if (num(b.storeCredit) > allowed + 0.009) b.storeCredit = allowed;
       calcArgs.storeCredit = num(b.storeCredit);
     }
+    if (mode === 'quote') return json({ ok: false, error: 'The sale couldn’t be worked out.' }, 400);
     const calc0 = computeCheckout({ ...calcArgs, staffDiscount: sdPre, giftCard: 0, momentReward: momentArg });
     const err = await giftPlan(calc0); if (err) return json({ ok: false, error: err }, 400); }
   const calc = computeCheckout({ taxAt, tenant, visits, staff, redeemedOffer, waivedIds, items, fees, discounts, client, memberships, tip, loyaltyReward, storeCredit: Math.max(0, num(b.storeCredit)), giftCard: giftUse.reduce((s2, g) => s2 + g.cents, 0) / 100, staffDiscount: sdIn, skipGroupDiscount: b.skipGroupDiscount === true, skipMemberDiscount: b.skipMemberDiscount === true, momentReward: moment && b.skipMomentReward !== true ? { pct: moment.rewardPct, label: moment.rewardLabel || 'Thank-you', key: moment.key } : null });
