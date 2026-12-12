@@ -108,7 +108,7 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
   // Grace: extra time to arrive (fee only if they're past the extended window) or the fee waived.
   const graceCovers = graceOn && grace?.rule && (grace.rule.permits !== 'extend_window' || late <= model.grace + (Number(grace.rule.extendMinutes) || 0));
   const useGrace = (on: boolean) => { setGraceOn(on); const covers = on && (grace?.rule?.permits !== 'extend_window' || late <= model.grace + (Number(grace?.rule?.extendMinutes) || 0));
-    setApplyFee(!covers); setWaiveWhy(covers ? 'Grace allowance' : ''); };
+    setApplyFee(!covers); setWaiveWhy(covers ? 'Courtesy waiver' : ''); };
   const decide = async (option: 'keep' | 'condense' | 'switch' | 'note', toStaff?: any) => {
     if (!e.firestore || !e.tenantId) return;
     if (option === 'condense' && !agreed) { setErr(`Confirm ${first} agreed to the shorter service.`); return; }
@@ -188,9 +188,9 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
 
         {model.fee > 0 && <Box><H>Your late policy</H>
           {grace?.enabled && <div className="space-y-1 rounded-2xl p-3" style={{ background: 'var(--soft)' }}>
-            <p className="text-[13px]"><b>Grace allowance</b> · {grace.remaining} of {grace.allowance} left (every {grace.periodMonths} months) — {grace.rule?.permits === 'extend_window' ? `${grace.rule.extendMinutes} extra minutes to arrive` : String(grace.permitLabel || '').toLowerCase()}.</p>
-            {grace.remaining > 0 ? (grace.canApply ? <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={graceOn} onChange={(ev) => useGrace(ev.target.checked)} /> Use grace for this{graceOn && !graceCovers ? ' — still past the extended time, so the fee applies' : ''}</label>
-              : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>A manager approves grace for this.</p>) : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>None left — your standard late policy applies.</p>}
+            <p className="text-[13px]"><b>Courtesy waivers:</b> {grace.remaining} of {grace.allowance} left, every {grace.periodMonths} months. What it does: {grace.rule?.permits === 'extend_window' ? `${grace.rule.extendMinutes} extra minutes to arrive` : String(grace.permitLabel || '').toLowerCase()}.</p>
+            {grace.remaining > 0 ? (grace.canApply ? <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={graceOn} onChange={(ev) => useGrace(ev.target.checked)} /> Apply a courtesy waiver{graceOn && !graceCovers ? ', though they’re still past the extended time, so the fee applies' : ''}</label>
+              : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>A manager approves courtesy waivers.</p>) : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>None left, so your standard late policy applies.</p>}
           </div>}
           <p className="text-[14px]">{late} min is past your {model.grace}-min grace period. Late fee: <b>${model.fee.toFixed(2)}</b>{model.autoCancel ? ' · your settings suggest rescheduling or cancelling past the grace period' : ''}.</p>
           <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={applyFee} onChange={(ev) => setApplyFee(ev.target.checked)} /> Add the late fee to what {first} owes</label>

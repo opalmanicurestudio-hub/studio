@@ -70,6 +70,26 @@ import { check, failures } from './fake-db';
   check('no “shorter visit” or “shorten your service” anywhere a client or the team reads it: an adjusted service', !/shorter visit|shorten your service|be shortened/i.test(said) && /an adjusted service today/.test(src('src/lib/late-choices.ts')) && /Adjusted service today/.test(src('src/components/booking/DayOfView.tsx')));
   check('no “as a courtesy” or “use a courtesy” left', !/as a courtesy\. When you use it|Use a courtesy \(|use a courtesy \(/.test(src('src/lib/grace.ts') + src('src/app/practice/register/page.tsx') + src('src/app/practice/register/phone-panel.tsx')));
 
+  console.log('Changing services in the planner (step 1b)');
+  const pc = src('src/components/planner/PartialCancellation.tsx'); const ed = src('src/components/planner/EditAppointmentDialog.tsx'); const cd = src('src/components/planner/CancelAppointmentDialog.tsx');
+  const CB = await import('../../src/lib/cancel-basis');
+  const b = CB.cancelBasis({ id: 'art', name: 'Art', price: 80, duration: 60 }, { tenant: { cancellationWindowHours: 48 }, inventory: [], staff: [{ id: 'linh', payStructure: 'commission', commissionRate: 40 }], appointment: { staffId: 'linh' } });
+  check('one cancellation math for the cancel dialog and downgrades', b.price === 80 && b.minutes === 60 && b.laborProtection > 0 && b.window === 48 && /cancelBasis\(s, \{ tenant, inventory, staff, appointment \}\)/.test(cd) && !/planCost\(s, inventory\)/.test(cd));
+  const dsv = CB.downgradeServices([{ id: 'art', name: 'Art', price: 80, duration: 60, protectReservedTime: false }], { tenant: {}, inventory: [], staff: [], appointment: {} });
+  check('…and a service can say its time isn’t protected', dsv[0].protect === false && dsv[0].matrixBasis >= 0);
+  check('the edit screen shows the partial cancellation before saving, and records the team’s choice first (a waiver that fails stops the save)', /<PartialCancellation tenantId=\{selectedTenant\.id\}/.test(ed) && /const r = await recordPartialCancellation\(/.test(ed) && /if \(!r\.ok\) \{ toast\(/.test(ed)
+    && /if \(!r\?\.ok\) return \{ ok: false, error: r\?\.error/.test(pc) && pc.indexOf("action: 'use'") < pc.indexOf('b.commit()'));
+  check('…choices: add it to what they owe, a courtesy waiver, we recommended it, or waive with a reason; nothing charged on its own', /option\('charge'/.test(pc) && /option\('waiver'/.test(pc) && /option\('recommended', 'We recommended this change, so nothing is owed'\)/.test(pc) && /option\('waive', 'Waive it'\)/.test(pc)
+    && /choice === 'waive' && !!reason\.trim\(\)/.test(pc) && /unpaidFees: arrayUnion\(\{ feeId: nanoid\(\)/.test(pc) && /const charging = d\.choice === 'charge'/.test(pc));
+  check('…nothing chosen until the team chooses (a save without a choice is refused, never charged)', /useState<PartialChoice \| null>\(null\)/.test(pc) && /Choose what happens with the partial cancellation/.test(pc));
+  check('…the change, its record and any charge in one write; a waiver used for a change that didn’t save is given back', /\{ \.\.\.change, serviceChanges: arrayUnion\(/.test(pc) && /action: 'void', useId/.test(pc) && /role: role \|\| null \}, changed\);/.test(ed));
+  check('…and saving the booking never writes back an old change record over the new one', /const \{ serviceChanges: _kept, \.\.\.rest \} = appointment as any;/.test(ed) && /\{ \.\.\.rest, \.\.\.changed \}/.test(ed));
+  check('…the booking keeps what changed, by whom, and the choice', /serviceChanges: arrayUnion\(\{ at, by: by\.name/.test(pc) && /kind: 'partial_cancellation'/.test(pc));
+  check('…a repeating booking without its own agreement counts as before the policy', /a\?\.seriesId \? null/.test(pc));
+  check('“Save changes” on the edit screen saves (it used to point at a form that wasn’t there)', /document\.getElementById\('edit-appointment-form-container'\)/.test(ed) && /el\?\.addEventListener\('submit', go\)/.test(ed) && !/getElementById\('edit-appointment-form'\)/.test(ed));
+  const staffSaid = ['src/components/planner/RescheduleAppointmentDialog.tsx', 'src/components/pos/desk/DeskDelay.tsx', 'src/components/pos/desk/DeskReschedule.tsx', 'src/components/pos/desk/DeskCancel.tsx', 'src/app/api/grace/route.ts'].map(src).join('\n');
+  check('the team’s screens say courtesy waiver too, without separators', !/Use grace for this|approves grace|Grace allowance|No grace left|Courtesy waivers?<\/b> ·|None left —/.test(staffSaid) && /Apply a courtesy waiver/.test(staffSaid));
+
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

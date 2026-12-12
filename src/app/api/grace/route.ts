@@ -46,9 +46,9 @@ export async function POST(req: NextRequest) {
   if (action === 'check') return NextResponse.json({ ok: true, ...g, canApply, permitLabel: PERMIT_LABEL[g.rule.permits] });
 
   if (action === 'use') {
-    if (!g.enabled) return NextResponse.json({ ok: false, error: 'Grace isn’t switched on for this.' }, { status: 409 });
-    if (g.remaining <= 0) return NextResponse.json({ ok: false, error: 'No grace left for this client in this period.' }, { status: 409 });
-    if (!canApply) return NextResponse.json({ ok: false, error: 'A manager approves grace for this.' }, { status: 403 });
+    if (!g.enabled) return NextResponse.json({ ok: false, error: 'Courtesy waivers aren’t switched on for this.' }, { status: 409 });
+    if (g.remaining <= 0) return NextResponse.json({ ok: false, error: 'No courtesy waivers left for this client in this period.' }, { status: 409 });
+    if (!canApply) return NextResponse.json({ ok: false, error: 'A manager approves courtesy waivers.' }, { status: 403 });
     const ref = db.collection(`${T}/graceUses`).doc();
     const nowIso = new Date().toISOString();
     const clientName = String(((await db.doc(`${T}/clients/${clientId}`).get()).data() as any)?.name || '') || null;

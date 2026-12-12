@@ -86,7 +86,7 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
     }
     if (collected === 'waived' && Number(o.outcome.feeDollars) > 0) logAuditClient(e.firestore, e.tenantId, { action: 'fee.waived', targetType: 'appointment', targetId: appt.id, amount: Number(o.outcome.feeDollars),
       summary: `${money(Number(o.outcome.feeDollars))} ${o.outcome.who === 'no_show' ? 'no-show' : 'cancellation'} fee waived — ${waiveWhy.trim()}`, actor: { type: 'user', id: e.currentUser?.uid || null, name: e.currentUser?.displayName || currentStaff?.name || 'Manager', role: e.role || 'manager', via: 'front desk' } } as any).catch(() => {});
-    if (graceOn && appt.clientId) await staffPost('/api/grace', { tenantId: e.tenantId, action: 'use', event: graceEvent, clientId: appt.clientId, appointmentId: appt.id, serviceId: appt.serviceId || null, staffId: appt.staffId || null, reason: waiveWhy.trim() && waiveWhy.trim() !== 'Grace allowance' ? waiveWhy.trim() : null });
+    if (graceOn && appt.clientId) await staffPost('/api/grace', { tenantId: e.tenantId, action: 'use', event: graceEvent, clientId: appt.clientId, appointmentId: appt.id, serviceId: appt.serviceId || null, staffId: appt.staffId || null, reason: waiveWhy.trim() && waiveWhy.trim() !== 'Courtesy waiver' ? waiveWhy.trim() : null });
     let told = false;
     if (tell) { const n = await staffPost('/api/appointments/cancel-notify', { tenantId: e.tenantId, appointmentId: appt.id, outcome }); told = !!(n.told?.email || n.told?.sms); }
     doneRef.current = true; setDone({ lines: [...cancellationOutcomeLines(outcome), ...seriesLines], told });
@@ -124,7 +124,7 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
   const useGrace = (on: boolean) => {
     setGraceOn(on); const p = grace?.rule?.permits;
     if (p === 'reduce_fee' && who === 'client') { r.setChargeFee(true); r.setFeeValue(on ? Math.round(policyFee * (100 - (Number(grace?.rule?.reducePercent) || 50))) / 100 : policyFee); setWaiveWhy(''); }
-    else { r.setChargeFee(!on); setWaiveWhy(on ? 'Grace allowance' : ''); }
+    else { r.setChargeFee(!on); setWaiveWhy(on ? 'Courtesy waiver' : ''); }
   };
   useEffect(() => { if (appt) { setCollect(r.hasCardOnFile ? 'card' : 'balance'); setDone(null); setErr(''); setWaiveWhy(''); setTell(true); setGiveBack(false); setGiveWhy(''); } }, [appt?.id, r.hasCardOnFile]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!appt) return <Drawer accent={accent} open={false} onClose={close} title="Cancel">{null}</Drawer>;
@@ -173,10 +173,10 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
           <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={emergency} onChange={(ev) => { setEmergency(ev.target.checked); useGrace(false); }} /> This was an emergency <span className="text-[12px]" style={{ color: 'var(--muted)' }}>— uses their emergency allowance; no details needed</span></label>
           {emergency && grace && !grace.enabled && <p className="text-[12px]" style={{ color: 'var(--muted)' }}>Emergency grace isn’t switched on — Booking policies → Grace → Emergency.</p>}
           {grace?.enabled && <div className="space-y-1.5 rounded-2xl p-3" style={{ background: 'var(--soft)' }}>
-            <p className="text-[13px]"><b>{emergency ? 'Emergency allowance' : 'Grace allowance'}</b> · {grace.remaining} of {grace.allowance} left (every {grace.periodMonths} months) — {String(grace.permitLabel || '').toLowerCase()}.</p>
-            {grace.remaining > 0 ? (grace.canApply ? <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={graceOn} onChange={(ev) => useGrace(ev.target.checked)} /> Use grace for this</label>
-              : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>A manager approves grace for this.</p>)
-              : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>None left{grace.nextFreesAt ? ` — the next one frees up ${new Date(grace.nextFreesAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}. Your standard policy applies.</p>}
+            <p className="text-[13px]"><b>{emergency ? 'Emergency waivers:' : 'Courtesy waivers:'}</b> {grace.remaining} of {grace.allowance} left, every {grace.periodMonths} months. What it does: {String(grace.permitLabel || '').toLowerCase()}.</p>
+            {grace.remaining > 0 ? (grace.canApply ? <label className="flex items-center gap-2 text-[14px]"><input type="checkbox" checked={graceOn} onChange={(ev) => useGrace(ev.target.checked)} /> Apply a courtesy waiver</label>
+              : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>A manager approves courtesy waivers.</p>)
+              : <p className="text-[12px]" style={{ color: 'var(--muted)' }}>None left{grace.nextFreesAt ? `, and the next one frees up ${new Date(grace.nextFreesAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}. Your standard policy applies.</p>}
           </div>}
           {graceOn ? <p className="text-[12px]" style={{ color: 'var(--muted)' }}>Grace is being used — the standard policy isn’t applied this time.</p> : isMgr ? <div className="space-y-2">
             {who === 'client' && r.chargeFee && <label className="flex items-center gap-2 text-[13px]"><span style={{ color: 'var(--muted)' }}>Fee</span><input type="number" min={0} step="0.01" value={r.feeValue} onChange={(ev) => r.setFeeValue(Number(ev.target.value) || 0)} className="h-9 w-28 rounded-full px-3 text-[14px]" style={{ background: 'var(--soft)' }} /></label>}

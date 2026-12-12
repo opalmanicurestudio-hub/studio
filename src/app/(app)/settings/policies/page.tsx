@@ -288,18 +288,18 @@ export default function BookingPoliciesPage() {
             <p className="mb-3 text-sm text-muted-foreground">A set allowance per client, separate from your standard policy and from a manager’s override. Each event has its own allowance, so a late arrival doesn’t use up their late-cancellation grace. Every use is recorded, and a manager can undo one that was misclassified. Clients see these in your policy wording.</p>
             {GRACE_EVENTS.map((g) => { const r = graceRule(t, g.id); const f = (k: string) => `bookingPolicies.grace.${g.id}.${k}`; return (
               <Row key={g.id} label={g.label} source={r.enabled ? 'business' : 'default'}>
-                <Choice field={f('enabled')} value={r.enabled} label={`${g.label} grace`} options={[[false, 'Off'], [true, 'On']]} />
+                <Choice field={f('enabled')} value={r.enabled} label={`${g.label} courtesy waiver`} options={[[false, 'Off'], [true, 'On']]} />
                 {r.enabled && <>
                   <Num field={f('allowance')} value={r.allowance} unit="per client, every" label="Allowance" min={1} max={12} />
                   <Num field={f('periodMonths')} value={r.periodMonths} unit="months" label="Reset period" min={1} max={36} />
                   <span className="w-full text-xs text-muted-foreground">It lets them:</span>
-                  <Choice field={f('permits')} value={r.permits} label="What grace permits" options={g.permits.map((p) => [p, PERMIT_LABEL[p]]) as any} />
+                  <Choice field={f('permits')} value={r.permits} label="What the waiver does" options={g.permits.map((p) => [p, PERMIT_LABEL[p]]) as any} />
                   {r.permits === 'reduce_fee' && <Num field={f('reducePercent')} value={r.reducePercent} unit="% off the fee" label="Reduction" min={5} max={95} />}
                   {r.permits === 'extend_window' && <Num field={f('extendMinutes')} value={r.extendMinutes} unit="extra minutes" label="Extra time" min={5} max={60} />}
                   <span className="w-full text-xs text-muted-foreground">Counted:</span>
                   <Choice field={f('scope')} value={r.scope} label="Allowance applies" options={[['client', 'Per client'], ['client_service', 'Per client, per service'], ['client_provider', 'Per client, per provider']]} />
                   <span className="w-full text-xs text-muted-foreground">Who can apply it:</span>
-                  <Choice field={f('approval')} value={r.approval} label="Who approves grace" options={[['staff', 'Any staff'], ['manager', 'A manager']]} />
+                  <Choice field={f('approval')} value={r.approval} label="Who approves the waiver" options={[['staff', 'Any staff'], ['manager', 'A manager']]} />
                   {(g.id === 'late_reschedule' || g.id === 'late_cancellation') && <><span className="w-full text-xs text-muted-foreground">Online:</span>
                     <Choice field={f('selfServe')} value={r.selfServe === true} label="Clients use it online" options={[[false, 'Staff apply it'], [true, 'Clients can use it themselves online']]} /></>}
                 </>}

@@ -1,6 +1,7 @@
 'use client';
 
-import { planCost, hourlyRate, stationMinutes } from '@/lib/product-cost';
+import { hourlyRate } from '@/lib/product-cost';
+import { cancelBasis } from '@/lib/cancel-basis';
 import { hasRealCard } from '@/lib/card-on-file';
 import { hoursToDeadline } from '@/lib/change-rules';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -58,7 +59,6 @@ import { differenceInHours, parseISO } from 'date-fns';
 import { useInventory } from '@/context/InventoryContext';
 import { nanoid } from 'nanoid';
 import { useDepositCredit } from '@/hooks/useDepositCredit';
-import { rateFor } from '@/lib/commission';
 import { useClient } from '@/hooks/use-clients';
 
 // Who is performing the cancellation. Drives the audit trail's actorType.
@@ -184,38 +184,9 @@ export function useCancelDialog(props: CancelAppointmentDialogProps) {
     return [primarySvc, ...addOns].filter((s): s is Service => !!s);
   }, [appointment, services]);
 
+  // Each service's cancellation inputs (lib/cancel-basis): the same math a service downgrade uses.
   const recoveryMatrix = useMemo(() => {
-    return sessionItems.map(s => {
-      const duration = s.duration || 60;
-      const houseOverhead = (stationMinutes(s) / 60) * tmhr;   // booked time plus set-up and clean-up (lib/product-cost)
-      const rc = planCost(s, inventory);
-      const materialCost = rc.total;
-
-      const proId =
-        appointment.checkoutState?.serviceStaffOverrides?.[s.id] || appointment.staffId;
-      const pro = staff.find(sm => sm.id === proId);
-      const price =
-        s.serviceTiers?.find(t => t.tierId === pro?.pricingTierId)?.price || s.price;
-
-      let labor = 0;
-      if (pro?.payStructure === 'commission') labor = (Number(price) || 0) * (rateFor(pro, s, 40) / 100);   // rates are managers-only; the usual 40% stands in for anyone else
-      else if (pro?.payStructure === 'hourly' && pro.hourlyRate)
-        labor = (duration / 60) * pro.hourlyRate;
-      const burdenedLabor = labor * (1 + taxBurden / 100);
-
-      return {
-        id: s.id,
-        name: s.name,
-        houseFloor: houseOverhead + materialCost,
-        productGaps: rc.gaps,
-        laborProtection: burdenedLabor,
-        overrideFee: s.customCancellationFee || 0,
-        window: s.cancellationWindowHours || tenant?.cancellationWindowHours || 24,
-        feeMode: s.cancellationFeeMode || 'inherit',
-        feeValue: s.cancellationFeeValue ?? s.customCancellationFee ?? 0,
-        price,
-      };
-    });
+    return sessionItems.map(s => cancelBasis(s, { tenant, inventory, staff, appointment }));
   }, [sessionItems, tmhr, inventory, staff, appointment, taxBurden, tenant]);
 
   // ── FIX: moved up from the "Derived values" section below ───────────────

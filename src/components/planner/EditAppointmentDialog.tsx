@@ -82,6 +82,8 @@ import { BrowseProductsDialog } from '../services/BrowseProductsDialog';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { Switch } from '../ui/switch';
 import { useToast } from '@/hooks/use-toast';
+import { useFirebase, useUser } from '@/firebase';
+import { PartialCancellation, recordPartialCancellation, type PartialDecision } from '@/components/planner/PartialCancellation';
 import { Separator } from '../ui/separator';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatPhoneNumber } from 'react-phone-number-input';
@@ -297,18 +299,25 @@ const EditAppointmentForm = ({
         setClashingItem(null);
     }, [date, startTime, selectedService, appointments, services, appointment, events, selectedStaffId]);
 
-    const handleLocalSubmit = (e: React.FormEvent) => {
+    // A downgrade inside the cancellation window is a partial cancellation when the business turned that on (board
+    // RP-01): the panel shows it before saving, and the team's choice is recorded with the change.
+    const { firestore } = useFirebase();
+    const { user: currentUser } = useUser();
+    const [partial, setPartial] = useState<PartialDecision | null>(null);
+    const [saving, setSaving] = useState(false);
+    const beforeServices = useMemo(() => [services.find((s) => s.id === appointment.serviceId), ...((appointment.addOnIds || []).map((id) => services.find((s) => s.id === id)))].filter(Boolean) as Service[], [services, appointment]);
+    const afterServices = useMemo(() => [selectedService, ...selectedAddOns].filter(Boolean) as Service[], [selectedService, selectedAddOns]);
+
+    const handleLocalSubmit = async (e: React.FormEvent) => {
         if (e && e.preventDefault) e.preventDefault();
-        if (!selectedService || !date || !startTime) return;
+        if (!selectedService || !date || !startTime || saving) return;
         const [hours, minutes] = startTime.split(':').map(Number);
         const startDateTime = setMinutes(setHours(startOfDay(date), hours), minutes);
         const endDateTime = addMinutes(startDateTime, selectedService.duration);
 
         const allServicesInApt = [selectedService, ...selectedAddOns];
         const allRequiredResourceIds = [...new Set(allServicesInApt.flatMap(s => s.requiredResourceIds || []))];
-
-        const updatedAppointment: Appointment = {
-            ...appointment,
+        const changed = {
             serviceId: selectedServiceId,
             staffId: selectedStaffId,
             startTime: startDateTime.toISOString(),
@@ -317,9 +326,29 @@ const EditAppointmentForm = ({
             requiredResourceIds: allRequiredResourceIds,
             notes,
         };
+        // A partial cancellation is recorded with the change itself in one write (and a waiver used only for it).
+        if (partial && firestore && selectedTenant?.id) {
+            setSaving(true);
+            const me = staff.find((m: any) => m.id === currentUser?.uid);
+            const r = await recordPartialCancellation(firestore, selectedTenant.id, appointment, partial, { name: String(me?.name || currentUser?.displayName || 'The team'), uid: currentUser?.uid || null, role: role || null }, changed);
+            setSaving(false);
+            if (!r.ok) { toast({ variant: 'destructive', title: 'Not saved yet', description: r.error }); return; }
+        }
+        // (The booking's change record is never written back from this screen's copy, so a new entry is never lost.)
+        const { serviceChanges: _kept, ...rest } = appointment as any;
+        const updatedAppointment: Appointment = { ...rest, ...changed };
         
         onConfirm(updatedAppointment);
     }
+    // "Save changes" sits in the dialog's footer: it asks this form to save (the overlap check first).
+    const submitRef = React.useRef<() => void>(() => {});
+    submitRef.current = () => { if (isOverlapping) setShowConfirmation(true); else void handleLocalSubmit({ preventDefault() {} } as any); };
+    useEffect(() => {
+        const el = document.getElementById('edit-appointment-form-container');
+        const go = (ev: Event) => { ev.preventDefault(); submitRef.current(); };
+        el?.addEventListener('submit', go);
+        return () => el?.removeEventListener('submit', go);
+    }, []);
     
     const handleAddProduct = (products: InventoryItem[]) => {
       const newItems: EditableFormulaItem[] = products.map(p => ({
@@ -563,6 +592,8 @@ const EditAppointmentForm = ({
                 allAddOns={services.filter(s => s.type === 'addon')}
                 initialSelected={selectedAddOns}
             />
+            {selectedTenant?.id && <div className="pt-2"><PartialCancellation tenantId={selectedTenant.id} tenant={selectedTenant} appointment={appointment} before={beforeServices} after={afterServices}
+                inventory={inventory || []} staff={staff || []} clientName={client?.name} onChange={setPartial} /></div>}
             <AlertDialog open={showConfirmation} onOpenChange={setShowConfirmation}>
                 <AlertDialogContent className="cf-settings cf-legacy rounded-[22px] border">
                     <AlertDialogHeader className="p-6 pb-0 text-center sm:text-left">
@@ -616,7 +647,7 @@ export const EditAppointmentDialog = ({ open, onOpenChange, appointment, clients
           <div className="flex w-full gap-4">
             <Button variant="ghost" onClick={() => onOpenChange(false)} className="h-12 font-semibold text-[13.5px] text-muted-foreground flex-1 rounded-full">Cancel</Button>
             <Button onClick={() => {
-                const form = document.getElementById('edit-appointment-form') as HTMLFormElement;
+                const form = document.getElementById('edit-appointment-form-container');
                 if (form) form.dispatchEvent(new globalThis.Event('submit', { cancelable: true, bubbles: true }));
             }} className="flex-[2.5] h-12 font-semibold text-[13.5px] rounded-full">Save changes</Button>
           </div>
