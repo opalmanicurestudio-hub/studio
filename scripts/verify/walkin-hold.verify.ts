@@ -112,7 +112,7 @@ const last = (kind: string) => [...sent].reverse().find((x) => x.kind === kind);
   sent.length = 0; await S.sweepMoments(db, 't1', tn, { base: 'https://app.test', nowMs: NOW + 36 * min });
   mai = await get(`${T}/walkIns/mai`); const vis: any = await get(`${T}/appointments/apt-walkin-mai`); const copy: any = await get('appointmentCheckIns/tok_mai_123456');
   check('still not back when that runs out: off today’s line, her visit and her link too, and told she’s welcome back', mai.status === 'cancelled' && mai.leftBy === 'hold' && vis.status === 'cancelled' && copy.cancellationReason === 'not_back'
-    && /^Hi Mai, we kept your place as long as we could, so you’re no longer on today’s line at Juniper Nails\. You’re always welcome back; just let the front desk know when you arrive\.$/.test(last('walkin_line_ended')?.text || ''), last('walkin_line_ended')?.text);
+    && /^Hi Mai, we kept your place as long as we could, so you’re no longer on today’s line at Juniper Nails\. You’re always welcome back; just let the front desk know when you arrive\. If you’re back today, you can rejoin from your link, with everything as it was\. https:\/\/app\.test\/check-in\/tok_mai_123456$/.test(last('walkin_line_ended')?.text || ''), last('walkin_line_ended')?.text);
 
   console.log('The other choices');
   await db.doc(T).set({ walkInHold: { holdMin: 10, after: 'end', keepMin: 0, moreTime: false, remind: false } }, { merge: true });
@@ -149,7 +149,7 @@ const last = (kind: string) => [...sent].reverse().find((x) => x.kind === kind);
   await db.doc('appointmentCheckIns/tok_dee_123456').set({ id: 'dee', walkInId: 'dee', tenantId: 't1', isWalkIn: true });
   const gd: any = await G.walkInOfToken(db, 'tok_dee_123456');
   sent.length = 0; await G.guestLineAct(db, gd, 'leave', NOW, { base: 'https://app.test' });
-  check('leaving from their link: “you’re off the line”, with thanks', /^Hi Dee, thank you for letting us know\. You’re off the line at Juniper Nails, and we hope to see you again soon\.$/.test(last('walkin_left')?.text || ''), last('walkin_left')?.text);
+  check('leaving from their link: “you’re off the line”, with thanks (and how to undo or rejoin, round W2h)', /^Hi Dee, thank you for letting us know\. You’re off the line at Juniper Nails, and we hope to see you again soon\. Tapped that by mistake\? /.test(last('walkin_left')?.text || ''), last('walkin_left')?.text);
 
   console.log('Where it’s set, and where it shows');
   const settings = src('src/app/(app)/settings/page.tsx'); const card = src('src/components/settings/WalkInHoldCard.tsx');

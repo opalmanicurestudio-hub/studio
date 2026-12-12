@@ -167,7 +167,7 @@ const locked = (r: any) => r?.status === 403 && r?.body?.locked === true;
   await plan({ booth_rental: false, kiosk: true });
   const ba: any = await W.POST(req({ tenantId: 't1', action: 'booth-arrived', reservationId: 'x' }));
   check('…a renter’s day check-in follows Booth & suite rental', ba.body?.closed === true, ba.body);
-  check('…and the desk’s own “Add a walk-in” isn’t part of any of it', /action === 'join' && !deskStaff && !moduleEnabled\(tenant, 'kiosk'\)/.test(src('src/app/api/walkins/route.ts')));
+  check('…and the desk’s own “Add a walk-in” isn’t part of any of it', /\(action === 'join' \|\| action === 'rejoin'\) && !deskStaff && !moduleEnabled\(tenant, 'kiosk'\)/.test(src('src/app/api/walkins/route.ts')));
   await plan({ marketing: false, money: false, hospitality: false, kiosk: false, academy: false, voice: false });
   check('AI receptionist off: no number is bought and no call is placed', ['provision-number', 'outbound-call'].every((f) => /toolLocked\(tenant, \['voice'\]\)/.test(src(`src/app/api/voice/${f}/route.ts`)))
     && /if \(!moduleEnabled\(tenant, 'voice'\)\) return NextResponse\.json\(\{ placed: 0, skipped: 'voice_off' \}\)/.test(src('src/app/api/voice/send-reminders/route.ts')));

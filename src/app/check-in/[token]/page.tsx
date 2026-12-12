@@ -120,7 +120,8 @@ export default function CheckInPage() {
     const clientId = appointmentData?.clientId;
     // A walk-in still in line (W2d): their place, who they're with and where, and their answers (components/visit/WalkInLine).
     const walkInVisit = isWalkInVisit(appointmentData);
-    const lineLive = walkInVisit && !['completed', 'cancelled', 'canceled'].includes(String((appointmentData as any)?.status || ''));
+    // (Off the line too: their link offers "Undo" right after leaving, and rejoining today, WK-06.)
+    const lineLive = walkInVisit && String((appointmentData as any)?.status || '') !== 'completed';
     const line = useWalkInLine(token, lineLive);
     const [lineFinish, setLineFinish] = useState(false);
     // A contact not confirmed or used in a year: the server sent only the business and the date until this phone confirms.
@@ -473,9 +474,13 @@ export default function CheckInPage() {
     }
 
     if (appointmentData?.status === 'cancelled' && walkInVisit) {
-        return withFooter(<LeftLineView brand={brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null)}
+        const lb = brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null);
+        // Just undone or rejoined: their place, while the visit catches up.
+        if (line.view?.inLine) return withFooter(<WalkInLine brand={lb} view={line.view} act={line.act} finish={null} />);
+        return withFooter(<LeftLineView brand={lb}
             first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null}
-            see={line.view?.see || inPerson((appointmentData as any)?.shape)} byGuest={(appointmentData as any)?.cancellationReason === 'left_line'} />);
+            see={line.view?.see || inPerson((appointmentData as any)?.shape)} byGuest={(appointmentData as any)?.cancellationReason === 'left_line'}
+            view={line.view} act={line.act} />);
     }
 
     if (appointmentData?.status === 'cancelled') {
@@ -496,7 +501,7 @@ export default function CheckInPage() {
         if (line.view && (line.view.inLine || line.view.state === 'left')) {
             const lb = brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null);
             return withFooter(line.view.state === 'left'
-                ? <LeftLineView brand={lb} first={line.view.first || null} see={line.view.see} byGuest={line.view.byGuest} />
+                ? <LeftLineView brand={lb} first={line.view.first || null} see={line.view.see} byGuest={line.view.byGuest} view={line.view} act={line.act} />
                 : <WalkInLine brand={lb} view={line.view} act={line.act} finish={isCompletionPending && completionJustDone === null ? () => setLineFinish(true) : null} />);
         }
     }

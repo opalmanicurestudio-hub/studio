@@ -56,7 +56,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
     ['src/app/api/academy/public/route.ts', /closedReply\(t\)/],
     ['src/app/api/stripe/renter-membership/route.ts', /closedReplyFor\(db, tenantId\)/],
     ['src/app/api/stripe/renter-package/route.ts', /closedReplyFor\(db, tenantId\)/],
-    ['src/app/api/walkins/route.ts', /if \(action === 'join'\) \{ const closed = await closedReplyFor\(getAdminDb\(\), tenantId\)/],
+    ['src/app/api/walkins/route.ts', /if \(action === 'join' \|\| action === 'rejoin'\) \{ const closed = await closedReplyFor\(getAdminDb\(\), tenantId\)/],
     ['src/app/api/booths/reserve/route.ts', /closedReplyFor\(db, tenantId\)[\s\S]*closedReply\(tSnap\.data\(\)\)|closedReply\(tSnap\.data\(\)\)[\s\S]*closedReplyFor\(db, tenantId\)/],
     ['src/app/api/booths/kiosk/route.ts', /closedReply\(kioskTenant\)/],
     ['src/app/api/gift-cards/shop/route.ts', /closedReplyFor\(db, String\(tenantId\)\)/],

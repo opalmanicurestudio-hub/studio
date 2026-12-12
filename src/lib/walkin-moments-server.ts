@@ -21,6 +21,7 @@ import { inPersonFromDb } from '@/lib/business-shape';
 const seeOf = (db: any, tenantId: string, tenant: any) => inPersonFromDb(db, tenantId, tenant).catch(() => 'the front desk');
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
+import { rejoinLine, rejoinRulesOf } from '@/lib/walkin-rejoin';
 import {
   atWorkToday, awayOf, BEHIND_MIN, behindBy, canSwitchOf, holdEndOf, holdRulesOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, MORE_TIME_MIN,
   nextFor, OFFER_SECONDS, offerOf, placeAtOf, REMIND_BEFORE_MIN, waitsOf,
@@ -225,7 +226,7 @@ export async function sweepMoments(db: any, tenantId: string, tenant: any, o: { 
       if (a && a.over && !r.holdEndedAt) {
         if (rules.after === 'off') {
           const got = await claim(r, (c) => !!awayOf(c, nowMs)?.over && !c.holdEndedAt, () => ({ holdEndedAt: iso })); if (!got) continue; held++;
-          if (await takeOffLine(db, tenantId, got, iso).catch(() => false)) await tellWalkIn(db, tenantId, r, 'walkin_line_ended', { ...tk(), see: await seeOf(db, tenantId, tenant) });
+          if (await takeOffLine(db, tenantId, got, iso).catch(() => false)) await tellWalkIn(db, tenantId, r, 'walkin_line_ended', { ...tk(), see: await seeOf(db, tenantId, tenant), rejoin_line: rejoinLine(rejoinRulesOf(tenant), tk().link) });
           continue;
         }
         // Behind the next guest, or to the end: a place set by time, which every screen's line order reads.
@@ -250,7 +251,7 @@ export async function sweepMoments(db: any, tenantId: string, tenant: any, o: { 
       const end = holdEndOf(r);
       if (a && end?.keepUntil && nowMs > end.keepUntil && !r.lineEndedAt) {
         const got = await claim(r, (c) => !!awayOf(c, nowMs) && !c.lineEndedAt, () => ({ lineEndedAt: iso })); if (!got) continue; held++;
-        if (await takeOffLine(db, tenantId, got, iso).catch(() => false)) await tellWalkIn(db, tenantId, r, 'walkin_line_ended', { ...tk(), see: await seeOf(db, tenantId, tenant) });
+        if (await takeOffLine(db, tenantId, got, iso).catch(() => false)) await tellWalkIn(db, tenantId, r, 'walkin_line_ended', { ...tk(), see: await seeOf(db, tenantId, tenant), rejoin_line: rejoinLine(rejoinRulesOf(tenant), tk().link) });
       }
     }
   } catch { /* the heartbeat must never break the screen it rides on */ }

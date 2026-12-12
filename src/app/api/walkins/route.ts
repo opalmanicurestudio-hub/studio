@@ -1054,11 +1054,11 @@ export async function POST(req: NextRequest) {
     if (!tenantId) return NextResponse.json({ ok: false, error: 'Missing studio.' }, { status: 400 });
     // 'checkin' (a booked client at the kiosk) and 'booth-arrived' have handlers below but were missing here, so both
     // always failed with "Unknown action" — the kiosk couldn't check in anyone with an appointment.
-    if (!['join', 'lookup', 'options', 'complete', 'notify', 'checkin', 'booth-arrived', 'code', 'event'].includes(action)) {
+    if (!['join', 'lookup', 'options', 'complete', 'notify', 'checkin', 'booth-arrived', 'code', 'event', 'rejoin'].includes(action)) {
       return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 });
     }
     // A paused or closed business takes no one new into the line (lib/tenant-access).
-    if (action === 'join') { const closed = await closedReplyFor(getAdminDb(), tenantId); if (closed) return closed; }
+    if (action === 'join' || action === 'rejoin') { const closed = await closedReplyFor(getAdminDb(), tenantId); if (closed) return closed; }
 
     const db = getAdminDb();
     const tenantSnap = await db.doc(`tenants/${tenantId}`).get();
@@ -1075,7 +1075,9 @@ export async function POST(req: NextRequest) {
     // `complete` is above this line because it's the staff board closing out a
     // row that already exists — turning the kiosk off must not trap the guests
     // who are already in the chair.
-    const deskStaff = body?.source === 'desk' ? await verifyStaffActor(req, tenantId).then((r: any) => !!r?.ok).catch(() => false) : false;   // "Add a walk-in" at the desk
+    const deskAuth: any = body?.source === 'desk' ? await verifyStaffActor(req, tenantId).catch(() => null) : null;   // "Add a walk-in" (and "Rejoin") at the desk
+    const deskStaff = deskAuth?.ok === true;
+    if (action === 'rejoin' && body?.source === 'desk' && !deskStaff) return NextResponse.json({ ok: false, error: 'Please sign in again to do that.' }, { status: 401 });
     if (!deskStaff && !(await rateLimit(db, tenantId, 'walkInRate', 120))) {
       return NextResponse.json({ ok: false, error: 'Too many requests. Please try again shortly.' }, { status: 429 });
     }
@@ -1086,12 +1088,14 @@ export async function POST(req: NextRequest) {
     // desk & walk-ins (the desk's own "Add a walk-in" isn't), a renter's day check-in is Booth & suite rental, and an event
     // arrival is Classes & events. Checking in for a booking stays with the owner's switch above.
     {
-      const off = (action === 'join' && !deskStaff && !moduleEnabled(tenant, 'kiosk')) || (action === 'booth-arrived' && !moduleEnabled(tenant, 'booth_rental'))
+      const off = ((action === 'join' || action === 'rejoin') && !deskStaff && !moduleEnabled(tenant, 'kiosk')) || (action === 'booth-arrived' && !moduleEnabled(tenant, 'booth_rental'))
         || (action === 'event' && !moduleEnabled(tenant, 'classes_events'));
-      if (off) return NextResponse.json({ ok: false, closed: true, error: action === 'join' ? 'Walk-ins aren’t being taken right now.' : 'This isn’t available right now.' }, { status: 200 });
+      if (off) return NextResponse.json({ ok: false, closed: true, error: action === 'join' || action === 'rejoin' ? 'Walk-ins aren’t being taken right now.' : 'This isn’t available right now.' }, { status: 200 });
     }
+    // Coming back to today's line (WK-06, lib/walkin-rejoin-server): at the kiosk by their number, or put back by the desk.
+    if (action === 'rejoin') return await handleRejoin(db, tenantId, tenant, body, deskStaff ? deskAuth.actor : null);
 
-    if (action === 'lookup') return await handleLookup(db, tenantId, body);
+    if (action === 'lookup') return await handleLookup(db, tenantId, body, tenant);
     if (action === 'checkin') return await handleCheckIn(db, tenantId, { ...body, __origin: req.nextUrl.origin });
     if (action === 'code') return await handleCode(db, tenantId, body);
     if (action === 'event') return await handleEventArrival(db, tenantId, body);
@@ -1187,7 +1191,32 @@ async function findBoothToday(db: any, tenantId: string, phone: string) {
 // the one thing they could learn (a first name) is what the guest would have
 // typed in themselves ten seconds later anyway.
 
-async function handleLookup(db: any, tenantId: string, body: any) {
+/** Rejoin today's line (WK-06). The desk (signed in, checked by the caller) puts a guest back; at the kiosk the guest's
+ *  number is matched to the client again and must own the place (the pair is the credential, as for a booking's
+ *  check-in below), and only then is the service named; their ticket gets its short code, never their link's token. Their old place or the end, by the business's
+ *  rules (lib/walkin-rejoin). */
+async function handleRejoin(db: any, tenantId: string, tenant: any, body: any, deskActor: any) {
+  const walkInId = str(body?.walkInId, 200);
+  const R = await import('@/lib/walkin-rejoin-server');
+  if (deskActor) {
+    const x = await R.rejoinWalkIn(db, tenantId, tenant, walkInId, { from: 'desk', actor: { id: str(deskActor.uid, 128) || null, name: str(deskActor.name, 80) || 'Front desk', role: str(deskActor.role, 40) || 'staff' } });
+    return x.ok ? NextResponse.json({ ok: true, position: x.place, estWaitMin: x.waitMin, oldPlace: x.old }) : NextResponse.json({ ok: false, error: x.error }, { status: x.status });
+  }
+  const phone = str(body?.phone, 40).trim();
+  if (digits(phone).length < 7 || !walkInId) return NextResponse.json({ ok: false, error: 'Please enter your number again.' }, { status: 400 });
+  if (!(await rateLimit(db, tenantId, 'walkInLookupRate', 60))) return NextResponse.json({ ok: false, error: 'Too many tries. Please try again shortly.' }, { status: 429 });
+  const found = await findClient(db, tenantId, phone, '');
+  if (!found) return NextResponse.json({ ok: false, error: 'That isn’t a place in today’s line.' }, { status: 404 });
+  const x = await R.rejoinWalkIn(db, tenantId, tenant, walkInId, { from: 'kiosk', clientId: String(found.id) });
+  if (!x.ok) return NextResponse.json({ ok: false, error: x.error }, { status: x.status });
+  const row: any = (await db.doc(`tenants/${tenantId}/walkIns/${walkInId}`).get()).data() || {};
+  const asked = row.waitingForRequested === true || row.waitForPreferred === true ? str(row.requestedStaffName || row.staffName, 80) : '';
+  // (Their ticket's short code for a new ticket, never their link's token: a number alone isn't proof. They already have the link.)
+  return NextResponse.json({ ok: true, position: x.place, estWaitMin: x.waitMin, oldPlace: x.old, shortCode: str(row.shortCode, 20),
+    serviceName: str(row.serviceName, 80), staffName: asked ? firstName(asked) : '', clientName: firstName(row.customerName || row.clientName) });
+}
+
+async function handleLookup(db: any, tenantId: string, body: any, tenant: any) {
   const phone = str(body?.phone, 40).trim();
   const wantDigits = digits(phone);
   if (wantDigits.length < 7) {
@@ -1215,7 +1244,7 @@ async function handleLookup(db: any, tenantId: string, body: any) {
 
   // Are they already standing in this line? Telling them so is much better
   // than letting them join twice and then quietly deduping them.
-  const { rows, stale, queue, working, providers } = await readFloor(db, tenantId, null);   // `stale` was missing → the lookup crashed
+  const { rows, stale, queue, working, providers, staff, atWork } = await readFloor(db, tenantId, null);   // `stale` was missing → the lookup crashed
   // Heal on lookup — not just on join and board poll.
   await healStale(db, tenantId, stale, new Date().toISOString());
   // `clientId ?` guards a real false positive: with no client match clientId is
@@ -1352,10 +1381,17 @@ async function handleLookup(db: any, tenantId: string, body: any) {
     }
   }
 
+  // Left the line earlier today (WK-06): "Welcome back", with where they'd be if they rejoin. Never the service or who
+  // with, for the same reason a booking's aren't named above: this answers to a number alone.
+  let leftToday: any = null;
+  if (!mine && clientId) { const R = await import('@/lib/walkin-rejoin-server');
+    if (!R.rejoinClosedFor(tenant, 'kiosk')) leftToday = R.leftTodayFor({ staff, rows, atWork }, clientId, tenant, Date.now()); }
+
   return NextResponse.json({
     ok: true,
     found: true,
     clientId: clientId || null,
+    leftToday,
     firstName: firstName(client?.name) || booth?.firstName || '',
     usual,
     appointmentToday,

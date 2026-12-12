@@ -25,6 +25,7 @@ import { useLocation } from '@/context/LocationContext';
 import { ProtocolsCard } from '@/components/settings/ProtocolsCard';
 import { KioskOptionsCard } from '@/components/settings/KioskOptionsCard';
 import { WalkInHoldCard } from '@/components/settings/WalkInHoldCard';
+import { WalkInRejoinCard } from '@/components/settings/WalkInRejoinCard';
 import { VisitStagesCard } from '@/components/settings/VisitStagesCard';
 import { ClientScreenCard } from '@/components/settings/ClientScreenCard';
 import { TeamDiscountsCard } from '@/components/settings/TeamDiscountsCard';
@@ -908,6 +909,7 @@ function SettingsPageImpl() {
             <TabsContent value="kiosk" className="mt-0 space-y-10 text-left">
               {tenantId && <KioskOptionsCard tenantId={tenantId} tenant={selectedTenant} canEdit={String((role as any) || '').toLowerCase() === 'owner'} />}
               {tenantId && <WalkInHoldCard tenantId={tenantId} tenant={selectedTenant} canEdit={String((role as any) || '').toLowerCase() === 'owner'} />}
+              {tenantId && <WalkInRejoinCard tenantId={tenantId} tenant={selectedTenant} canEdit={String((role as any) || '').toLowerCase() === 'owner'} />}
               <Section title="How it looks" help="On the kiosk and on your guest pages (events, quotes, inquiries, job applications).">
                 <Row label="Logo" help="Your business logo is used unless you add a different one here.">
                   <ImageUpload label="Upload a different logo" onImageUploaded={(url) => setTenantData((prev) => ({ ...prev, kioskSettings: { ...prev.kioskSettings, logoUrl: url } }))} initialImage={tenantData.kioskSettings?.logoUrl} />

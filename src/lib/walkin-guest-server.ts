@@ -8,6 +8,7 @@
 //   waiting     → I'm stepping out (their place held 20 minutes) · I need 10 more minutes (once) · I'm back
 //               → See whoever's free first (when they asked for someone)
 //   in line     → Leave the line
+//   off the line → Undo, for 2 minutes after leaving (their place exactly) · Rejoin, the same day (WK-06, lib/walkin-rejoin)
 // Every answer is checked against the row as it is now, in one transaction, so two taps or a desk change in between
 // can't leave it half done. Nothing private goes back: first names, a photo, the station's label, the service's name.
 
@@ -18,7 +19,8 @@ import { roomsOf, todayStations } from '@/lib/turns-server';
 import { publicStation, stationFor } from '@/lib/where-to-go';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
-import { sameGuestOf } from '@/lib/walkin-party';
+import { sameGuestOf, seatWords } from '@/lib/walkin-party';
+import { canRejoinOf, leftAtOf, leftHowOf, otherPlaceOf, rejoinLine, rejoinRulesOf, undoUntilOf } from '@/lib/walkin-rejoin';
 import {
   askedPassedOf, atWorkToday, awayOf, BEHIND_MIN, callKeyOf, callReplyOf, canSwitchOf, holdingForOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder,
   holdEndOf, holdRulesOf, holdSentence, MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, offerOf, passedOn, STEP_OUT_MIN, waitsOf,
@@ -76,13 +78,39 @@ const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
     first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
 const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
   canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
-  holdLine: '', canMore: false, holdEnd: null, part: null, alsoPart: null });
+  holdLine: '', canMore: false, holdEnd: null, part: null, alsoPart: null, how: null, leftAt: null, undoUntil: null, undoPlace: null, rejoin: null });
+
+/** Off the line (WK-06): how they came off, and whether they can undo it (for 2 minutes, their place exactly) or rejoin
+ *  today from here, with where they'd be and what comes back with them. The line is read only when one of those is open. */
+async function leftView(db: any, g: GuestWalkIn, me: any, see: string, nowMs: number) {
+  const base = outOfLine(me, see); const how = leftHowOf(me); const leftMs = leftAtOf(me);
+  if (base.state !== 'left' || !how || how === 'removed') return base;
+  const out: any = { ...base, how, leftAt: leftMs ? new Date(leftMs).toISOString() : null };
+  const R = await import('@/lib/walkin-rejoin-server'); if (R.rejoinClosedFor(g.tenant, 'link')) return out;
+  const rules = rejoinRulesOf(g.tenant); const undo = undoUntilOf(me, nowMs); const can = canRejoinOf(me, nowMs, zoneOf(g.tenant), rules, 'link');
+  if (!undo && !can) return out;
+  const { readFloor } = await import('@/lib/walkin-moments-server'); const floor = await readFloor(db, g.tenantId, g.tenant, nowMs);
+  // (Already back in today's line another way: nothing to undo or rejoin here.)
+  if (otherPlaceOf({ ...me, id: g.walkInId }, floor.rows)) return out;
+  if (undo) { out.undoUntil = new Date(undo).toISOString(); out.undoPlace = R.rejoinPreview(floor, me, nowMs, rules, { undo: true }).place; }
+  if (can) {
+    const pv = R.rejoinPreview(floor, me, nowMs, rules);
+    // What comes back with them: their service and add-ons, who they asked for, and their second service at the same time.
+    const ids = (Array.isArray(me.addOnIds) ? me.addOnIds : []).map(String).filter((x: string) => ID.test(x)).slice(0, 6);
+    const addOns = (await Promise.all(ids.map((id: string) => db.doc(`tenants/${g.tenantId}/services/${id}`).get().catch(() => null)))).filter((d: any) => d?.exists).map((d: any) => d.data() || {});
+    const askedId = holdingFor(me); const asked: any = askedId ? floor.staff.find((s: any) => String(s.id) === askedId) : null;
+    const twin: any = floor.rows.find((r: any) => sameGuestOf(r) === g.walkInId && ['guest', 'hold', 'desk'].includes(String(leftHowOf(r)))) || null;
+    out.rejoin = { place: pv.place, waitMin: pv.waitMin, old: pv.old, service: seatWords({ name: String(me.serviceName || '').slice(0, 80) || 'Your service' }, addOns).slice(0, 160),
+      with: asked ? { first: firstOf(asked.name) || 'Your provider', photo: photoOf(asked) } : null, also: twin ? String(twin.serviceName || '').slice(0, 80) || null : null };
+  }
+  return out;
+}
 
 /** What their link shows, read fresh: the one line in the server's order, who's at work, and their station. */
 export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(), o: { base?: string } = {}) {
   const { tenantId, tenant } = g; const tz = zoneOf(tenant); const day = ymdIn(new Date(nowMs), tz);
   // Not in line any more (with someone, done or left): their own row says so, with nothing else to read.
-  if (!['waiting', 'called', 'held'].includes(guestStateOf(g.row))) return outOfLine(g.row, await inPersonFromDb(db, tenantId, tenant));
+  if (!['waiting', 'called', 'held'].includes(guestStateOf(g.row))) return leftView(db, g, g.row, await inPersonFromDb(db, tenantId, tenant), nowMs);
   const [staffSnap, shiftSnap, rowSnap] = await Promise.all([
     db.collection(`tenants/${tenantId}/staff`).get(),
     db.collection(`tenants/${tenantId}/shifts`).where('date', '>=', day).where('date', '<', `${day}~`).get().catch(() => ({ docs: [] })),
@@ -95,7 +123,7 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
   const me: any = rows.find((r: any) => String(r.id) === g.walkInId) || g.row;
   const see = await inPersonFromDb(db, tenantId, tenant);
   const state = guestStateOf(me);
-  if (!['waiting', 'called', 'held'].includes(state)) return outOfLine(me, see);
+  if (!['waiting', 'called', 'held'].includes(state)) return leftView(db, g, me, see, nowMs);
   const base = baseOf(me, see);
 
   // The line, the same way the board and the desk read it (lib/walkin-line), and who could take the guests in it.
@@ -163,7 +191,8 @@ async function mirrorTwins(db: any, g: GuestWalkIn, op: GuestOp, nowMs: number) 
       const cur: any = (await tx.get(ref)).data(); const visit: any = op === 'leave' ? (await tx.get(vRef)).data() : null;
       if (!cur || sameGuestOf(cur) !== g.walkInId || !isOpenWalkIn(cur.status)) return;
       if (op === 'leave') {
-        tx.set(ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'guest', updatedAt: iso }, { merge: true });
+        tx.set(ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'guest', leftFrom: String(cur.status || 'waiting'),
+          leftFromVisit: visit ? { status: visit.status || null, stage: visit.stage || null } : null, updatedAt: iso }, { merge: true });
         const closed = { status: 'cancelled', cancelledAt: iso, cancellationReason: 'left_line', updatedAt: iso };
         if (visit) tx.set(vRef, closed, { merge: true });
         const token = String(cur.checkInToken || '');
@@ -176,13 +205,19 @@ async function mirrorTwins(db: any, g: GuestWalkIn, op: GuestOp, nowMs: number) 
   }
 }
 
-export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'wait_for', 'keep', 'leave'] as const;
+export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'wait_for', 'keep', 'leave', 'undo', 'rejoin'] as const;
 export type GuestOp = typeof GUEST_OPS[number];
 type Act = { ok: true } | { ok: false; error: string; status: number };
 const no = (error: string, status = 409): Act => ({ ok: false, error, status });
 
 /** One answer from their link, checked against the row as it is now. */
 export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now(), o: { base?: string } = {}): Promise<Act> {
+  // Off the line: "Undo" right after leaving, or rejoining today (lib/walkin-rejoin-server), checked against this link's token.
+  if (op === 'undo' || op === 'rejoin') {
+    const R = await import('@/lib/walkin-rejoin-server');
+    const x = await R.rejoinWalkIn(db, g.tenantId, g.tenant, g.walkInId, { from: 'link', undo: op === 'undo', nowMs, token: String(g.row.checkInToken || '') });
+    return x.ok ? { ok: true } : { ok: false, error: x.error, status: x.status };
+  }
   const iso = new Date(nowMs).toISOString(); const rules = holdRulesOf(g.tenant);   // (the business's hold rules, Settings, Check-in kiosk)
   // "I'm on my way" answers whichever part of their visit was called: their second service, when it's the one called.
   let ref = g.ref;
@@ -253,7 +288,9 @@ export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs =
     // leave
     if (state !== 'waiting' && state !== 'called' && state !== 'held') return state === 'left' ? { ok: true } : no('You’re not in line right now.');
     const visit: any = g.visit ? (await tx.get(g.visitRef)).data() : null;
-    tx.set(g.ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'guest', ...stamp }, { merge: true });
+    // (Where they were, so "Undo" in the next 2 minutes puts them back exactly: lib/walkin-rejoin-server.)
+    tx.set(g.ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'guest', leftFrom: String(cur.status || 'waiting'),
+      leftFromVisit: visit ? { status: visit.status || null, stage: visit.stage || null } : null, ...stamp }, { merge: true });
     const closed = { status: 'cancelled', cancelledAt: iso, cancellationReason: 'left_line', updatedAt: iso };
     if (visit) tx.set(g.visitRef, { ...closed, timeline: FieldValue.arrayUnion({ at: iso, kind: 'note', text: 'Left the line from their link', by: firstOf(cur.customerName || cur.clientName) || 'Guest', via: 'walk-in' }) }, { merge: true });
     const token = String(cur.checkInToken || '');
@@ -273,7 +310,8 @@ export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs =
         next_line: nextOn ? ', and we’ll message you when you’re next' : '',
         hold_line: holdSentence(rules, { until: M.clockAt(until, g.tenant), keepUntil: keep ? M.clockAt(keep, g.tenant) : undefined }).replace(/ You can ask for .*$/, '') }).catch(() => false);
     }
-    if (op === 'leave' && String(row.leftBy || '') === 'guest' && msOf(row.leftAt) === nowMs) await M.tellWalkIn(db, g.tenantId, row, 'walkin_left', M.walkInTokens(g.tenant, row, o.base)).catch(() => false);
+    if (op === 'leave' && String(row.leftBy || '') === 'guest' && msOf(row.leftAt) === nowMs) { const tk = M.walkInTokens(g.tenant, row, o.base);
+      await M.tellWalkIn(db, g.tenantId, row, 'walkin_left', { ...tk, rejoin_line: rejoinLine(rejoinRulesOf(g.tenant), tk.link, { undo: true }) }).catch(() => false); }
   }
   if (r.ok && op === 'leave') {
     const name = String(g.row.customerName || g.row.clientName || 'A walk-in');

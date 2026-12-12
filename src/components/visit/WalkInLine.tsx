@@ -11,8 +11,9 @@
 //   called    → "It's your turn": who's ready, their station big in a green block, how to find it; I'm on my way;
 //               I need 5 more minutes (once a call)
 //   held      → called with no answer: still near the front; I'm on my way
-//   left      → off the line, and welcome back (LeftLineView, also shown once the visit is canceled)
-// Rejoining and changing the visit come with W2h; hold rules in Settings, Walk-ins with W2f.
+//   left      → off the line (LeftLineView, also shown once the visit is canceled): right after leaving, "Undo" for 2
+//               minutes, their place exactly; then rejoin today in one tap with everything they told us (W2h, WK-06,
+//               lib/walkin-rejoin); otherwise welcome back any time. Changing the visit while waiting comes next.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
@@ -38,8 +39,12 @@ export type LineView = {
   holdLine: string; canMore: boolean; holdEnd: { keepUntil: string | null } | null;
   /** Their second service at the same time: the part that's called, when it's that one; and that part while they wait. */
   part: string | null; alsoPart: string | null;
+  /** Off the line (WK-06): how they came off and when; until when they can undo it, and the place it gives back; and
+   *  rejoining today from here, with where they'd be and what comes back with them. */
+  how: 'guest' | 'hold' | 'desk' | null; leftAt: string | null; undoUntil: string | null; undoPlace: number | null;
+  rejoin: { place: number | null; waitMin: number | null; old: boolean; service: string; with: Person | null; also: string | null } | null;
 };
-type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave';
+type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave' | 'undo' | 'rejoin';
 
 /** Their line, read every 15 seconds while the page is in view and whenever it comes back into view. `tried` turns true after the first
  *  answer (or none), so the page can fall through to the visit screens when this isn't a walk-in in line. */
@@ -57,7 +62,8 @@ export function useWalkInLine(token: string, on: boolean) {
   }, [token]);
   // Once they're with someone or have left, the visit screens take over and this stops asking. Set aside by the desk
   // ("Skip for now"), it asks once a minute, so being put back in line shows without a reload.
-  const stopped = view ? view.state === 'with' || view.state === 'left' : false;
+  // (Off the line with an undo or a rejoin open, it keeps asking once a minute, so the place they'd rejoin at stays true.)
+  const stopped = view ? view.state === 'with' || (view.state === 'left' && !view.rejoin && !view.undoUntil) : false;
   const every = view && !view.inLine ? 60000 : 15000;
   useEffect(() => {
     if (!on || !token || stopped) return;
@@ -239,11 +245,69 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
 }
 
 /** Off the line: after they left from their link, or the team took them off. */
-export function LeftLineView({ brand, first, see, byGuest }: { brand: VisitBrand; first?: string | null; see: string; byGuest: boolean }) {
+/** "1 minute 48 seconds". */
+const countdown = (sec: number) => { const m = Math.floor(sec / 60), r = sec % 60;
+  return [m ? `${m} ${m === 1 ? 'minute' : 'minutes'}` : '', r || !m ? `${r} ${r === 1 ? 'second' : 'seconds'}` : ''].filter(Boolean).join(' '); };
+const lower = (t: string) => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
+
+/** Off the line (WK-06). Right after "Leave the line", "Undo" for 2 minutes puts them back exactly where they were; then,
+ *  the same day and while the business allows it, rejoining is one tap with everything they told us; otherwise they're
+ *  welcome back any time. `view` and `act` come from their link (useWalkInLine); without them it's the welcome back. */
+export function LeftLineView({ brand, first, see, byGuest, view, act }: { brand: VisitBrand; first?: string | null; see: string; byGuest: boolean;
+  view?: LineView | null; act?: (op: 'view' | Op) => Promise<{ ok: boolean; error?: string }> }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const undoMs = view?.undoUntil ? new Date(view.undoUntil).getTime() : 0;
+  useEffect(() => { if (!undoMs) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [undoMs]);
+  // When the undo runs out, read their link again: rejoining (at the end, or their old place) takes over.
+  const undoOver = !!undoMs && now >= undoMs;
+  useEffect(() => { if (undoOver && act) void act('view'); }, [undoOver]); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = async (op: Op) => {
+    if (busy || !act) return; setBusy(true); setSaid(null);
+    const r = await act(op); setBusy(false);
+    if (!r.ok) setSaid({ text: r.error || 'That didn’t go through. Please try again.', ok: false });
+  };
+  const zone = brand.zone || null; const name = first || view?.first || null;
+  const undoLeft = undoMs ? Math.max(0, Math.ceil((undoMs - now) / 1000)) : 0;
+  const r = view?.rejoin || null;
+  const when = view?.leftAt ? clock(view.leftAt, zone) : '';
+  const how = view?.how || (byGuest ? 'guest' : null);
+
+  if (act && view && undoLeft > 0) return (
+    <VisitShell brand={brand} chip="Off the line" title={<>You’ve left <b>the line</b></>} subtitle={`Thank you for letting us know${name ? `, ${name}` : ''}.`}>
+      <VisitCard>
+        <p className="text-[17px] font-semibold">Tapped that by mistake?</p>
+        <p className="text-[15px]">Undo in the next {countdown(undoLeft)} and you’ll be {view.undoPlace ? `number ${view.undoPlace} again` : 'back in your place'}, as if you never left.</p>
+        <VisitButton good onClick={() => go('undo')} disabled={busy}>{busy ? 'Undoing' : 'Undo, keep my place'}</VisitButton>
+      </VisitCard>
+      <VisitMuted>{r ? 'After that, you can still rejoin today from this page in one tap. Everything you told us comes back with you.' : `After that, you’re always welcome back. Just ${letKnow(see)} when you arrive.`}</VisitMuted>
+      <VisitSaid text={said?.text} ok={said?.ok} />
+    </VisitShell>
+  );
+
+  if (act && view && r) return (
+    <VisitShell brand={brand} chip="Off the line" title={<>Welcome back{name ? <>, <b>{name}</b></> : ''}</>}
+      subtitle={when ? (how === 'hold' ? `Your hold ended, so you came off the line at ${when}.` : how === 'desk' ? `You came off the line at ${when}.` : `You left the line at ${when}.`) : undefined}>
+      <VisitCard>
+        <div className="flex items-center gap-3">
+          {r.with && <Face p={r.with} />}
+          <div className="min-w-0 flex-1"><p className="text-[16px] font-semibold">{r.service}</p>
+            <p className="text-[14px]" style={{ color: 'var(--muted)' }}>{r.with ? `With ${r.with.first}, who you asked for` : 'With whoever’s free first'}{r.also ? `, and your ${lower(r.also)} at the same time` : ''}</p></div>
+        </div>
+      </VisitCard>
+      <p className="text-[15.5px]">{r.old ? (r.place ? `You’d be back in your old place, number ${r.place}` : 'You’d be back in your old place') : r.place ? `You’d be number ${r.place}` : 'You’d be at the end of the line'}{r.waitMin ? `, about ${minutes(r.waitMin)}` : r.waitMin === 0 ? ', any moment now' : ''}.</p>
+      <VisitButton good onClick={() => go('rejoin')} disabled={busy}>{busy ? 'Rejoining' : r.place ? `Rejoin as number ${r.place}` : 'Rejoin the line'}</VisitButton>
+      <VisitMuted>Everything you told us comes back with you, on this same page.</VisitMuted>
+      <VisitSaid text={said?.text} ok={said?.ok} />
+    </VisitShell>
+  );
+
   return (
     <VisitShell brand={brand} chip="Off the line" title={byGuest ? <>You’ve left <b>the line</b></> : <>You’re off <b>today’s line</b></>}
-      subtitle={byGuest ? `Thank you for letting us know${first ? `, ${first}` : ''}. We hope to see you again soon.` : 'You’re no longer on today’s line.'}>
+      subtitle={byGuest ? `Thank you for letting us know${name ? `, ${name}` : ''}. We hope to see you again soon.` : 'You’re no longer on today’s line.'}>
       <VisitCard><p className="text-[15px]">You’re always welcome back. If you come in again today, just {letKnow(see)} when you arrive.</p></VisitCard>
+      <VisitSaid text={said?.text} ok={said?.ok} />
     </VisitShell>
   );
 }

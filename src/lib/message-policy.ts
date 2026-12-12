@@ -981,20 +981,22 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     when: 'A stepped-out guest isn’t back in time and comes off the line, by your rules.',
     channels: ['email', 'sms'], canDisable: false,
     mandatoryNote: 'They’re no longer in line.',
-    tokens: ['{{client_first}}', '{{studio}}', '{{see}}'],
+    tokens: ['{{client_first}}', '{{studio}}', '{{see}}', '{{rejoin_line}}'],
     requiredTokens: [],
     defaultSubject: 'An update from {{studio}}',
-    defaultBody: 'Hi {{client_first}}, we kept your place as long as we could, so you’re no longer on today’s line at {{studio}}. You’re always welcome back; just let {{see}} know when you arrive.',
+    // ({{rejoin_line}}: rejoining from their link, while that's on in Settings, Check-in kiosk, Coming back.)
+    defaultBody: 'Hi {{client_first}}, we kept your place as long as we could, so you’re no longer on today’s line at {{studio}}. You’re always welcome back; just let {{see}} know when you arrive. {{rejoin_line}}',
     timing: 'immediate',
   },
   {
     id: 'walkin_left', group: 'Walk-ins', label: 'Left the line',
     when: 'A walk-in leaves the line from their link.',
     channels: ['email', 'sms'], canDisable: true,
-    tokens: ['{{client_first}}', '{{studio}}'],
+    tokens: ['{{client_first}}', '{{studio}}', '{{rejoin_line}}'],
     requiredTokens: [],
     defaultSubject: 'You’re off the line at {{studio}}',
-    defaultBody: 'Hi {{client_first}}, thank you for letting us know. You’re off the line at {{studio}}, and we hope to see you again soon.',
+    // ({{rejoin_line}}: the 2-minute undo, and rejoining later today from their link while that's on.)
+    defaultBody: 'Hi {{client_first}}, thank you for letting us know. You’re off the line at {{studio}}, and we hope to see you again soon. {{rejoin_line}}',
     timing: 'immediate',
   },
 ];

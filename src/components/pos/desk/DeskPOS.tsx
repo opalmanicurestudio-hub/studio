@@ -83,9 +83,10 @@ import { resolvePolicy } from '@/lib/booking-policies';
 import { query, where } from 'firebase/firestore';
 import { pageAccent } from '@/lib/studio-page';
 import { turnWords, rulesOf } from '@/lib/turns';
-import { atWorkToday, awayOf, callReplyOf, holdEndOf, holdRulesOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, offerOf, passedOn, skipNotesOf } from '@/lib/walkin-line';
+import { atWorkToday, awayOf, callReplyOf, holdEndOf, holdingForOf, holdRulesOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, offerOf, passedOn, skipNotesOf } from '@/lib/walkin-line';
 import { WalkInMoments, type MomentItem } from '@/components/pos/desk/WalkInMoments';
 import { sameGuestOf } from '@/lib/walkin-party';
+import { canRejoinOf, leftAtOf, leftHowOf, otherPlaceOf, rejoinRulesOf } from '@/lib/walkin-rejoin';
 import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
@@ -124,6 +125,10 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const pickView = (v: View) => { setView(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } };
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [payFor, setPayFor] = useState<any>(null); // arrived — payment required
+  // Left today (WK-06): the list under Walk-ins, and a rejoin in progress (or why it didn't go through).
+  const [leftListOpen, setLeftListOpen] = useState(false);
+  const [rejoining, setRejoining] = useState<string | null>(null);
+  const [rejoinSaid, setRejoinSaid] = useState<{ id: string; text: string } | null>(null);
   // Operations lives here: today's cases that need attention (late, overdue, payment, provider delays, offers).
   // Its cases and follow-ups are cards in Waiting on you (lib/desk-attention); a card's button opens it here, at that
   // case. /pos?attention=1 opens it, and /pos?case=<visit> opens it at one case (from Today).
@@ -499,6 +504,12 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         // (Their second service at the same time comes back with them, as their own "I'm back" does: lib/walkin-party.)
         const id = String(g.walkIn?.id || ''); const lead = sameGuestOf(g.walkIn) || id;
         for (const x of active) { const w = x.walkIn; if (!w || !awayNow(x)) continue; if (String(w.id) === lead || sameGuestOf(w) === lead) setWalkIn(x, back); } } },
+      // Rejoined at the end while the business lets the desk decide (Settings, Check-in kiosk, Coming back): back where they were.
+      rejoinRulesOf(tenant).place === 'desk' && g.walkIn?.rejoinWasAt && String(g.walkIn?.status || 'waiting') === 'waiting' && (toDate(g.walkIn?.lineAt)?.getTime() || 0) > (toDate(g.walkIn.rejoinWasAt)?.getTime() || 0)
+        && { label: 'Put them back where they were', hint: 'They rejoined at the end; this gives them their old place', onSelect: () => { const t = new Date().toISOString(); const was = g.walkIn.rejoinWasAt;
+          // (Their second service at the same time moves back with them: lib/walkin-party.)
+          const id = String(g.walkIn.id); const lead = sameGuestOf(g.walkIn) || id;
+          for (const x of active) { const w = x.walkIn; if (!w || String(w.status || 'waiting') !== 'waiting') continue; if (String(w.id) === lead || sameGuestOf(w) === lead) setWalkIn(x, { lineAt: was, rejoinWasAt: null, movedBackAt: t, updatedAt: t }); } } },
       g.held && { label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: () => { const t = new Date().toISOString(); setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t }); } },
       ph && { label: 'Text', onSelect: () => { window.location.href = `sms:${ph}`; } },
       { label: 'Skip for now', hint: 'Leaves the queue; they can be returned later', onSelect: () => setWalkIn(g, { status: 'skipped' }) },
@@ -658,7 +669,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const walkLine = (g: Guest) => { const w = g.walkIn || {}; const asked = w.requestedStaffId || w.preferredStaffId || null;
     // (A second service at the same time is the same guest, not one more in the party: lib/walkin-party.)
     const party = w.groupId ? walkQueue.filter((x) => x.walkIn?.groupId === w.groupId && !sameGuestOf(x.walkIn)).length : 1;
-    return [g.service, sameGuestOf(w) ? 'their second service, at the same time' : party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone'].filter(Boolean).join(', '); };
+    const back = w.rejoinedAt && toDate(w.rejoinedAt) ? `rejoined at ${format(toDate(w.rejoinedAt)!, 'h:mm')}${toDate(w.lastLeftAt) ? `, left at ${format(toDate(w.lastLeftAt)!, 'h:mm')}` : ''}` : '';
+    return [g.service, sameGuestOf(w) ? 'their second service, at the same time' : party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone', back].filter(Boolean).join(', '); };
   const row = (g: Guest, i: number) => { const tm = timerFor(g); const on = sel === g.key; const sug = suggested.get(g.key); const w = g.walkIn || {};
     const code = w.shortCode || w.ticketCode || null; const queued = g.kind === 'walkin' && g.stage === 'waiting';
     return (
@@ -672,6 +684,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           <p className="flex min-w-0 items-center gap-2 text-[14.5px] font-semibold"><span className="truncate">{g.name}</span>
             {code && <span className="shrink-0 rounded-md px-1.5 text-[11px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{code}</span>}
             {g.held && <Pill tone="warn">Called, no answer</Pill>}
+            {queued && w.rejoinedAt && !g.held && !answerOf(g) && <Pill tone="ok">Back</Pill>}
             {(() => { const a = answerOf(g); return a ? <Pill tone={a.tone}>{a.label}</Pill> : null; })()}
             {g.awaitingDeposit && <Pill tone="warn">{(g.appt && heldOf(g.appt, tenant, null, now.getTime(), tz)?.cardText) || 'Deposit'}</Pill>}
             {(() => { const o = owedOf(g).find((x) => x.tone !== 'info'); return o && !g.awaitingDeposit ? <Pill tone="warn">{o.label}</Pill> : null; })()}</p>
@@ -687,11 +700,41 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         </div>
       </motion.div>
     ); };
-  const dayGroups: { key: string; title: string; icon: string; list: Guest[]; note?: ReactNode; always?: boolean; empty?: string }[] = [
+  // Left today (WK-06): everyone who came off the line today and can come back, newest first, each with "Rejoin" for a
+  // guest standing at the counter. Their old place or the end, by the business's rules (lib/walkin-rejoin-server).
+  const leftToday = (e.walkIns || []).filter((w: any) => !!w && canRejoinOf(w, now.getTime(), tz, rejoinRulesOf(tenant), 'desk') && !otherPlaceOf(w, e.walkIns || []) && atLocation(w, e.staff || [], allLocations || [], loc))
+    .sort((a: any, b: any) => leftAtOf(b) - leftAtOf(a));
+  const leftLine = (w: any) => { const how = leftHowOf(w); const ms = leftAtOf(w); const at = format(new Date(ms), 'h:mm');
+    const waited = Math.max(0, Math.round((ms - (toDate(w.checkInTime)?.getTime() || ms)) / 60000)); const asked = holdingForOf(w);
+    const head = how === 'hold' ? `Off the line at ${at}, not back in time` : how === 'desk' ? `Marked left at ${at}` : `Left at ${at} after waiting ${waited} ${waited === 1 ? 'minute' : 'minutes'}`;
+    return `${head}. ${w.serviceName || (w.serviceIds || []).map(svcName).filter(Boolean).join(' + ') || 'Walk-in'}, ${asked ? first(staffName(asked)) || 'someone' : 'anyone'}.`; };
+  const rejoinAtDesk = async (id: string) => {
+    if (!e.tenantId || rejoining) return; setRejoining(id); setRejoinSaid(null);
+    try { const u = getAuth().currentUser; const tk = u ? await u.getIdToken() : '';
+      const r = await fetch('/api/walkins', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) },
+        body: JSON.stringify({ tenantId: e.tenantId, action: 'rejoin', source: 'desk', walkInId: id }) });
+      const d = await r.json().catch(() => null);
+      if (!d?.ok) setRejoinSaid({ id, text: String(d?.error || 'That didn’t go through. Please try again.') });
+    } catch { setRejoinSaid({ id, text: 'That didn’t go through. Please check the connection and try again.' }); }
+    setRejoining(null); };
+  const leftList = leftToday.length ? (
+    <div className="mt-2">
+      <button type="button" onClick={() => setLeftListOpen((o) => !o)} aria-expanded={leftListOpen} className="flex min-h-[44px] w-full items-center gap-2 rounded-2xl px-1 text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>
+        <span style={{ color: 'var(--ink)' }}>Left today</span><span className="tabular-nums">{leftToday.length}</span><span className="ml-auto font-normal">{leftListOpen ? 'Hide' : 'Show'}</span>
+      </button>
+      {leftListOpen && <div className="space-y-1">{leftToday.map((w: any) => (
+        <div key={w.id} className="flex items-center gap-3 rounded-2xl px-3 py-2.5" style={{ border: '1px solid var(--line)' }}>
+          <div className="min-w-0 flex-1"><p className="truncate text-[14.5px] font-semibold">{w.clientName || w.customerName || 'Walk-in'}</p>
+            <p className="text-[12.5px]" style={{ color: 'var(--muted)' }}>{leftLine(w)}</p>
+            {rejoinSaid && rejoinSaid.id === w.id && <p role="alert" className="text-[12.5px]" style={{ color: 'var(--warn)' }}>{rejoinSaid.text}</p>}</div>
+          <Btn big onClick={() => rejoinAtDesk(String(w.id))} disabled={!!rejoining} label={`Rejoin ${w.clientName || w.customerName || 'this guest'}`}>{rejoining === w.id ? 'Rejoining' : 'Rejoin'}</Btn>
+        </div>))}</div>}
+    </div>) : null;
+  const dayGroups: { key: string; title: string; icon: string; list: Guest[]; note?: ReactNode; always?: boolean; empty?: string; foot?: ReactNode }[] = [
     { key: 'ready', title: 'Ready to pay', icon: 'card', list: active.filter((g) => g.stage === 'ready' && matches(g)) },
     { key: 'walkins', title: 'Walk-ins', icon: 'walk', list: walkQueue.filter(matches), always: kioskOn || walkQueue.length > 0 || (e.walkIns || []).length > 0,
       note: walkQueue.length ? (() => { const est = estWait(); return est ? `about ${est} min wait` : 'someone is free now'; })() : kioskOn && !kioskTaking ? 'Kiosk paused' : null,
-      empty: nextUp ? `No one waiting. The next walk-in goes to ${first(nextUp.name)}.` : 'No one waiting.' },
+      empty: nextUp ? `No one waiting. The next walk-in goes to ${first(nextUp.name)}.` : 'No one waiting.', foot: leftList },
     { key: 'service', title: 'In service', icon: 'clock', list: active.filter((g) => g.stage === 'service' && matches(g)) },
     { key: 'here', title: 'Here', icon: 'user', list: active.filter((g) => g.stage === 'waiting' && g.kind !== 'walkin' && matches(g)) },
     { key: 'arriving', title: 'Arriving', icon: 'calendar', list: active.filter((g) => g.stage === 'arriving' && matches(g)) },
@@ -708,6 +751,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           </h3>
           {gr.list.length ? <div className="space-y-1">{gr.list.map(row)}</div>
             : <p className="rounded-2xl px-4 py-3 text-[13px]" style={{ border: '1px dashed var(--line)', color: 'var(--muted)' }}>{gr.empty}</p>}
+          {gr.foot}
         </section>
       ))}
       {!anyShown && <Empty>{q ? `No one today matches “${q}”. Press Enter to look it up as a code.` : 'No one else today. A quiet moment.'}</Empty>}

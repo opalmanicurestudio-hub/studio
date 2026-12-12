@@ -85,6 +85,8 @@ type Step =
   | 'phone'
   | 'looking'
   | 'recognize'
+  // Left the line earlier today (WK-06): "Welcome back", rejoin in one tap.
+  | 'rejoin'
   | 'service'
   | 'options'
   | 'provider'
@@ -627,6 +629,8 @@ export default function WalkInKioskPage() {
         setStep('success');
         return;
       }
+      // Left the line earlier today: rejoining is one tap, with everything they told us (lib/walkin-rejoin).
+      if (d.leftToday?.walkInId && (!door || door.intent === 'walkin')) { setRejoinErr(''); setStep('rejoin'); return; }
 
       if (d.appointmentToday?.appointmentId) { setStep('checkin'); return; }
       if (d.boothToday?.reservationId) { setStep('booth'); return; }
@@ -643,6 +647,29 @@ export default function WalkInKioskPage() {
       setLookup(null);
       setStep('service');
     }
+  };
+
+  // ── 1. Back the same day (WK-06) ──────────────────────────────────────────
+  //
+  // The lookup said they left the line earlier today and where they'd be now, never the service (it answers to a
+  // number alone). Rejoining posts the number back with the place; the server matches the pair again, then names the
+  // service, and a new ticket prints with its short code. Their link stays the one they already have.
+  const [rejoinBusy, setRejoinBusy] = useState(false);
+  const [rejoinErr, setRejoinErr] = useState('');
+  const rejoinLine = async () => {
+    const left = lookup?.leftToday; if (rejoinBusy || !left?.walkInId) return;
+    setRejoinBusy(true); setRejoinErr('');
+    try {
+      const d = await post({ action: 'rejoin', phone, walkInId: left.walkInId });
+      if (d?.ok) {
+        setResult({ rejoined: true, oldPlace: !!d.oldPlace, walkInId: left.walkInId, position: Number(d.position) || 1, estWaitMin: Number(d.estWaitMin) || 0,
+          shortCode: d.shortCode || '', serviceName: d.serviceName || '', staffName: d.staffName || '',
+          waitingForRequested: !!d.staffName, clientName: d.clientName || lookup?.firstName || '' });
+        if (d.clientName || lookup?.firstName) setName(d.clientName || lookup?.firstName);
+        setStep('success');
+      } else setRejoinErr(String(d?.error || 'That didn’t go through. Please try again, or ask us.'));
+    } catch { setRejoinErr('That didn’t go through. Please check the connection and try again.'); }
+    setRejoinBusy(false);
   };
 
   // ── 1a. The guest who already has a booking ───────────────────────────────
@@ -1503,6 +1530,33 @@ export default function WalkInKioskPage() {
           </div>
         )}
 
+        {!kioskOff && step === 'rejoin' && lookup?.leftToday && (
+          <div className="w-full space-y-6">
+            <div className="text-center space-y-1.5">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-50 flex items-center justify-center mx-auto mb-3">
+                <UserCheck className="w-8 h-8 text-emerald-600" />
+              </div>
+              <h2 className="text-3xl font-semibold tracking-tight">Welcome back{lookup.firstName ? `, ${lookup.firstName}` : ''}</h2>
+              <p className="text-base text-slate-500">You were in line earlier today. Rejoin and everything you told us comes back with you.</p>
+            </div>
+            <div className="rounded-2xl border-2 border-slate-200 px-5 py-4 text-center">
+              <p className="text-xl font-semibold">
+                {lookup.leftToday.place ? `You’d be number ${lookup.leftToday.place}` : 'You’d be at the end of the line'}
+                {Number(lookup.leftToday.waitMin) > 0 ? `, about ${lookup.leftToday.waitMin} minutes` : ''}.
+              </p>
+            </div>
+            {rejoinErr && <p role="alert" className="text-sm text-amber-700 bg-amber-50 border-2 border-amber-100 rounded-xl px-4 py-3">{rejoinErr}</p>}
+            <button type="button" onClick={rejoinLine} disabled={rejoinBusy}
+              className="w-full min-h-[64px] rounded-2xl bg-slate-900 text-white text-lg font-semibold disabled:opacity-60">
+              {rejoinBusy ? 'Rejoining' : 'Rejoin the line'}
+            </button>
+            <button type="button" onClick={() => setStep(lookup.usual?.serviceId ? 'recognize' : 'service')} disabled={rejoinBusy}
+              className="w-full min-h-[56px] rounded-2xl border-2 border-slate-200 text-base font-semibold text-slate-700">
+              Something’s different
+            </button>
+          </div>
+        )}
+
         {!kioskOff && step === 'recognize' && lookup?.usual && (
           <div className="w-full space-y-6">
             <div className="text-center space-y-1.5">
@@ -2100,7 +2154,9 @@ export default function WalkInKioskPage() {
                 You’re in line{firstNameOf(name) ? `, ${firstNameOf(name)}` : ''}
               </h2>
               <p className="text-lg text-slate-500">
-                {result.alreadyInLine
+                {result.rejoined
+                  ? (result.oldPlace ? 'Welcome back. You’re in your old place, with everything as it was.' : 'Welcome back. You’re at the end of the line, with everything as it was.')
+                  : result.alreadyInLine
                   ? 'You were already on the list — you’re all set.'
                   : result.needsFrontDesk
                   ? 'You’re on the list. Please say hello at the front desk so we can match you with the right provider.'
