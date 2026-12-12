@@ -239,33 +239,41 @@ export function useWaitlist(params: {
   );
 
   // ── Notify a waitlist client and start the hold timer ──────────────────────
+  // The message goes out through the waitlist's own sender (/api/waitlist 'notify': text and email, logged), in the
+  // business's saved wording for "A spot opened up" (Settings, Messages), with the offered time and the hold. The
+  // server starts the hold and keeps the offered spot only once it really went out; when nothing could be sent, the
+  // desk is told so plainly. It's sent by hand, so it opens first (preview, then the team's version for this person
+  // only, board MS-01). One send at a time per person, however often Notify is tapped.
   const notifying = useRef<Set<string>>(new Set());
+  const offer = (entry: WaitlistEntry, slotDate: string, slotTime: string) => ({ tenantId, action: 'notify', entryId: entry.id, holdMinutes: HOLD_MINUTES, offeredSlot: { date: slotDate, time: slotTime } });
+  const previewWaitlistClient = useCallback(
+    async (entry: WaitlistEntry, slotDate: string, slotTime: string): Promise<any> => {
+      try {
+        const r = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await staffAuthHeader()) }, body: JSON.stringify({ ...offer(entry, slotDate, slotTime), preview: true }) });
+        return (await r.json().catch(() => null)) || { ok: false, error: 'Their message didn’t load. Please try again.' };
+      } catch { return { ok: false, error: 'Their message didn’t load. Please try again.' }; }
+    },
+    [tenantId],   // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const notifyWaitlistClient = useCallback(
-    async (entry: WaitlistEntry, slotDate: string, slotTime: string) => {
-      if (!firestore || !collectionPath || !tenantId || notifying.current.has(entry.id)) return;
-      // The message goes out through the waitlist's own sender (/api/waitlist 'notify': text and email, logged). The
-      // server starts the hold and keeps the offered spot only once it really went out; when nothing could be sent,
-      // the desk is told so plainly. One send at a time per person, however often Notify is tapped.
-      const svcName = services.find((s: any) => s.id === entry.serviceIds[0])?.name || '';
-      const slotAt = safeDate(`${slotDate}T${slotTime}`);
-      const slotLabel = slotAt.getTime() ? format(slotAt, 'EEE MMM d · h:mm a') : `${slotDate} ${slotTime}`;
-      const first = String(entry.clientName || '').trim().split(/\s+/)[0] || 'there';
-      const place = String(tenant?.name || '').trim();
-      const message = `Hi ${first}, a spot just opened up${svcName ? ` for your ${svcName}` : ''}${place ? ` at ${place}` : ''}: ${slotLabel}. It’s held for you for ${HOLD_MINUTES} minutes. Reply to this message and we’ll confirm it.`;
+    async (entry: WaitlistEntry, slotDate: string, slotTime: string, message?: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!firestore || !collectionPath || !tenantId || notifying.current.has(entry.id)) return { ok: false, error: 'Already sending.' };
       let res: any = null;
       notifying.current.add(entry.id);
       try {
         const r = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await staffAuthHeader()) },
-          body: JSON.stringify({ tenantId, action: 'notify', entryId: entry.id, message, holdMinutes: HOLD_MINUTES, offeredSlot: { date: slotDate, time: slotTime } }) });
+          body: JSON.stringify({ ...offer(entry, slotDate, slotTime), ...(message ? { message } : {}) }) });
         res = await r.json().catch(() => null);
       } catch { res = null; } finally { notifying.current.delete(entry.id); }
       if (!res?.ok) {
-        toast({ variant: 'destructive', title: 'Not sent', description: res?.error || 'The message didn’t go out. Give them a call instead.' });
-        return;
+        const error = res?.error || 'The message didn’t go out. Give them a call instead.';
+        toast({ variant: 'destructive', title: 'Not sent', description: error });
+        return { ok: false, error };
       }
       toast({ title: 'Client told', description: `${entry.clientName} has ${HOLD_MINUTES} minutes to take it.` });
+      return { ok: true };
     },
-    [firestore, collectionPath, services, tenant, toast, tenantId],
+    [firestore, collectionPath, toast, tenantId],   // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // ── Book from waitlist — creates a confirmed appointment ──────────────────
@@ -414,6 +422,7 @@ export function useWaitlist(params: {
     waitlistClients,
     addToWaitlist,
     notifyWaitlistClient,
+    previewWaitlistClient,
     bookFromWaitlist,
     removeFromWaitlist,
     autoFillOnCancellation,

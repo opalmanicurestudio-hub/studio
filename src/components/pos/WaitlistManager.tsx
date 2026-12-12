@@ -41,11 +41,13 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { cn as classMerge } from '@/lib/utils';
 import type { WaitlistEntry, AddToWaitlistInput } from '@/hooks/useWaitlist';
+import { OpenFirst } from '@/components/messages/OpenFirst';
 
 type Props = {
   waitlistClients: WaitlistEntry[];
   addToWaitlist: (input: AddToWaitlistInput) => Promise<string | null>;
-  notifyWaitlistClient: (entry: WaitlistEntry, slotDate: string, slotTime: string) => Promise<void>;
+  notifyWaitlistClient: (entry: WaitlistEntry, slotDate: string, slotTime: string, message?: string) => Promise<{ ok: boolean; error?: string }>;
+  previewWaitlistClient?: (entry: WaitlistEntry, slotDate: string, slotTime: string) => Promise<any>;
   bookFromWaitlist: (
     entry: WaitlistEntry,
     params: { staffId: string; date: string; time: string },
@@ -174,6 +176,7 @@ export function WaitlistManager({
   waitlistClients,
   addToWaitlist,
   notifyWaitlistClient,
+  previewWaitlistClient,
   bookFromWaitlist,
   removeFromWaitlist,
   services,
@@ -197,6 +200,10 @@ export function WaitlistManager({
   // Notify form state
   const [notifyDate, setNotifyDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [notifyTime, setNotifyTime] = useState('10:00');
+  // Their message, as it would go (sent by hand, so it opens first when the business has that on: board MS-01).
+  const [notifyPv, setNotifyPv] = useState<any>(null);
+  const [notifyLoading, setNotifyLoading] = useState(false);
+  const loadNotifyPreview = async () => { if (!activeEntry || !previewWaitlistClient || notifyLoading) return; setNotifyLoading(true); setNotifyPv(await previewWaitlistClient(activeEntry, notifyDate, notifyTime)); setNotifyLoading(false); };
 
   // Book form state
   const [bookStaffId, setBookStaffId] = useState('any');
@@ -224,6 +231,7 @@ export function WaitlistManager({
     await notifyWaitlistClient(activeEntry, notifyDate, notifyTime);
     setIsNotifyOpen(false);
     setActiveEntry(null);
+    setNotifyPv(null);
   };
 
   const handleBook = async () => {
@@ -373,14 +381,14 @@ export function WaitlistManager({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isNotifyOpen} onOpenChange={setIsNotifyOpen}>
+      <Dialog open={isNotifyOpen} onOpenChange={(o) => { setIsNotifyOpen(o); if (!o) setNotifyPv(null); }}>
         <DialogContent className="sm:max-w-md rounded-[2rem] border-4 shadow-2xl">
           <DialogHeader className="p-6 pb-0">
             <DialogTitle className="text-xl font-black uppercase tracking-tighter flex items-center gap-2">
               <Bell className="w-5 h-5 text-primary" /> Notify {activeEntry?.clientName}
             </DialogTitle>
             <DialogDescription className="text-xs font-bold uppercase tracking-widest opacity-60 mt-1">
-              Client will receive an SMS/email with a {15}-minute hold window.
+              They’re told by email, and by text once texting is set up, with 15 minutes to take it.
             </DialogDescription>
           </DialogHeader>
           <div className="p-6 space-y-4">
@@ -391,7 +399,7 @@ export function WaitlistManager({
                   aria-label="Date to offer them"
                   type="date"
                   value={notifyDate}
-                  onChange={(e) => setNotifyDate(e.target.value)}
+                  onChange={(e) => { setNotifyDate(e.target.value); setNotifyPv(null); }}
                   className="w-full h-11 rounded-xl border-2 px-3 font-bold text-sm bg-card"
                 />
               </div>
@@ -401,17 +409,28 @@ export function WaitlistManager({
                   aria-label="Time to offer them"
                   type="time"
                   value={notifyTime}
-                  onChange={(e) => setNotifyTime(e.target.value)}
+                  onChange={(e) => { setNotifyTime(e.target.value); setNotifyPv(null); }}
                   className="w-full h-11 rounded-xl border-2 px-3 font-bold text-sm bg-card"
                 />
               </div>
             </div>
-            <Button
-              onClick={handleNotify}
-              className="w-full h-12 rounded-2xl font-black uppercase text-[10px] tracking-widest shadow-xl shadow-primary/20"
-            >
-              Send Notification
-            </Button>
+            {!previewWaitlistClient ? (
+              <Button onClick={handleNotify} className="w-full h-12 rounded-2xl font-semibold">Send</Button>
+            ) : !notifyPv ? (
+              <Button onClick={loadNotifyPreview} disabled={notifyLoading} className="w-full h-12 rounded-2xl font-semibold">{notifyLoading ? 'Getting their message…' : 'Next: their message'}</Button>
+            ) : notifyPv.ok && notifyPv.openFirst && activeEntry ? (
+              <OpenFirst key={`${notifyDate}-${notifyTime}`} preview={notifyPv} savedName="A spot opened up"
+                send={(text) => notifyWaitlistClient(activeEntry, notifyDate, notifyTime, text)}
+                onDone={() => { setIsNotifyOpen(false); setActiveEntry(null); setNotifyPv(null); }}
+                note="A text option only once texting is approved. Until then, email. If you close this without pressing Send, nothing is sent." />
+            ) : notifyPv.ok ? (
+              <div className="space-y-3">
+                <p className="whitespace-pre-wrap rounded-xl bg-muted p-3 text-sm">{notifyPv.text}</p>
+                <Button onClick={handleNotify} className="w-full h-12 rounded-2xl font-semibold">Send</Button>
+              </div>
+            ) : (
+              <p role="alert" className="text-sm text-destructive">{notifyPv.error || 'Their message didn’t load. Please try again.'}</p>
+            )}
           </div>
         </DialogContent>
       </Dialog>

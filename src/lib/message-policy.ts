@@ -460,6 +460,20 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // (Was fixed wording in the waitlist's sender; customizable since round M1b. Sent by hand, so it opens first.)
+    id: 'waitlist_opening', group: 'Booking', label: 'A spot opened up',
+    when: 'Someone on your waitlist is told a spot opened, when your team chooses to tell them.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'It only goes when someone on your team chooses to send it.',
+    tokens: ['{{client_first}}', '{{service_part}}', '{{studio}}', '{{when_part}}', '{{hold_line}}'],
+    requiredTokens: [],
+    defaultSubject: 'A spot just opened up at {{studio}}',
+    // ({{service_part}} is " for your Gel manicure" or nothing; {{when_part}} is " on Sat, Dec 13 at 1:00 pm" or nothing;
+    // {{hold_line}} is "It’s held for you for 15 minutes." or nothing.)
+    defaultBody: 'Hi {{client_first}}, a spot just opened up{{service_part}} at {{studio}}{{when_part}}. {{hold_line}} Reply or give us a call and we’ll get you in.',
+    timing: 'immediate',
+  },
+  {
     id: 'online_purchase', group: 'Money', label: 'Bought online',
     when: 'A client buys a membership or package on your booking page.',
     channels: ['email', 'sms'], canDisable: false,

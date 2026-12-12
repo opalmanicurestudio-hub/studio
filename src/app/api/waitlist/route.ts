@@ -38,6 +38,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { sendNotification } from '@/lib/notify';
+import { resolveMessagePolicy, fillCustom, MESSAGE_KIND_BY_ID } from '@/lib/message-policy';
+import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { pageAccent } from '@/lib/studio-page';
 import { publicLook } from '@/lib/public-look';
 
@@ -116,10 +118,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, name: tenant.name || tenant.businessName || '', tenant: { name: tenant.name || '', brandColor: tenant.brandColor || null, bookingPageSettings: tenant.bookingPageSettings ? { cfPageConfig: { accentColor: pageAccent(tenant) || null } } : null, phone: tenant.phone || null }, look: publicLook(tenant), services: sv, providers: st });
     }
     // Everything below except joining is the team's: who's waiting, live openings, offering by hand.
+    let teamActor: any = null;
     if (action !== 'join') {
       const { requestActor } = await import('@/lib/request-actor');
       const w = await requestActor(db, req.headers.get('authorization'), tenantId);
       if (!w.ok) return NextResponse.json({ ok: false, error: w.error }, { status: w.status });
+      teamActor = w.actor;
       const W = await import('@/lib/waitlist-server');
       if (action === 'desk') return NextResponse.json(await W.deskView(db, tenantId));
       if (action === 'auto') { if (!(w.actor.isManager || w.actor.isOwner)) return NextResponse.json({ ok: false, error: 'Managers only.' }, { status: 403 });
@@ -281,18 +285,31 @@ export async function POST(req: NextRequest) {
     const who = str(entry.clientName || entry.name, 80) || 'there';
     const firstName = who.split(/\s+/)[0];
     const serviceName = str(entry.serviceName, 80);
-    const custom = str(body?.message, 480).trim();
     // The spot being offered and how long it's held: kept on the entry only once the message went out.
     const holdMinutes = Math.max(0, Math.min(240, Math.round(Number(body?.holdMinutes) || 0)));
     const slot = body?.offeredSlot && typeof body.offeredSlot === 'object' ? { date: str(body.offeredSlot.date, 10), time: str(body.offeredSlot.time, 10) } : null;
-    const text = custom
-      || `Hi ${firstName} — a spot just opened up${serviceName ? ` for your ${serviceName}` : ''} at ${studioName}. Reply to this message and we'll get you in.`;
+    // "A spot opened up" in the business's own wording when it wrote one (Settings, Messages), else ours. Sent by hand,
+    // so it opens first (lib/send-first): preview shows it as it would go; a send with a message is the team's
+    // version for this one person, and whether it was changed is worked out here, never taken from the browser.
+    const parts = { first: firstName, serviceName, studioName, slot, holdMinutes };
+    const built = openingMessage(tenant, email ? 'email' : 'sms', parts);
+    // (Each channel in its own saved wording: the text one is built for texts, and the team's own version goes to both.)
+    const builtSms = email ? openingMessage(tenant, 'sms', parts) : built;
+    const mayEdit = opensFirst(tenant, teamActor?.isManager === true || teamActor?.isOwner === true);
+    if (body?.preview === true) {
+      return NextResponse.json({ ok: true, text: built.text, subject: built.subject, channel: email ? 'email' : 'sms', to: who, openFirst: mayEdit,
+        facts: [serviceName ? { key: 'service', label: `Which service, ${serviceName}`, value: serviceName } : null, built.when ? { key: 'when', label: 'When', value: built.when } : null].filter(Boolean) });
+    }
+    const asked = str(body?.message, MAX_TEXT).trim();
+    const text = asked || built.text;
+    const edited = !sameText(text, built.text);
+    if (edited && !mayEdit) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
 
     const results: { channel: string; ok: boolean; status: string }[] = [];
     if (phone) {
       // (A spot held for minutes: during the business's quiet hours it isn't held for the morning, the desk is told to call.)
       const r = await sendNotification(db, {
-        tenantId, channel: 'sms', to: phone, text, kind: 'waitlist_opening', noHold: true,
+        tenantId, channel: 'sms', to: phone, text: edited ? text : builtSms.text, kind: 'waitlist_opening', noHold: true, wordingDone: true,
         clientId: entry.clientId || null, clientName: who,
         recipientType: 'client', recipientId: entry.clientId || null, recipientName: who,
       });
@@ -301,8 +318,8 @@ export async function POST(req: NextRequest) {
     if (email) {
       const r = await sendNotification(db, {
         tenantId, channel: 'email', to: email,
-        subject: `A spot just opened up at ${studioName}`,
-        text, kind: 'waitlist_opening',
+        subject: built.subject,
+        text, kind: 'waitlist_opening', wordingDone: true,
         clientId: entry.clientId || null, clientName: who,
         recipientType: 'client', recipientId: entry.clientId || null, recipientName: who,
       });
@@ -322,6 +339,7 @@ export async function POST(req: NextRequest) {
       notifyCount: Number(entry.notifyCount || 0) + 1,
       lastNotifyOk: anySent,
       lastNotifyDetail: results.map(r => `${r.channel}:${r.status}`).join(' '),
+      lastMessageBy: str(teamActor?.name, 60) || 'Front desk', lastMessageEdited: edited,
       ...(anySent ? { status: 'notified', notifiedTimestamp: now,
         ...(holdMinutes ? { holdExpiresAt: new Date(Date.now() + holdMinutes * 60_000).toISOString() } : {}),
         ...(slot && slot.date ? { offeredSlot: slot } : {}) } : {}),
@@ -343,4 +361,26 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     console.error('[waitlist]', e); return NextResponse.json({ ok: false, error: 'Something went wrong.' }, { status: 500 });
   }
+}
+
+/** "A spot opened up" (catalog kind waitlist_opening), in the business's wording when it wrote one, else ours, with
+ *  the offered time in the business's own day and clock when there is one. */
+function openingMessage(tenant: any, channel: 'email' | 'sms', o: { first: string; serviceName: string; studioName: string; slot: { date: string; time: string } | null; holdMinutes: number }) {
+  const when = slotWords(o.slot);
+  const tokens = { client_first: o.first, service_part: o.serviceName ? ` for your ${o.serviceName}` : '', studio: o.studioName,
+    when_part: when ? ` on ${when}` : '', hold_line: o.holdMinutes ? `It’s held for you for ${o.holdMinutes} minutes.` : '' };
+  const def = MESSAGE_KIND_BY_ID.waitlist_opening;
+  const pol = resolveMessagePolicy(tenant, 'waitlist_opening', channel);
+  let f = pol.custom && pol.body ? fillCustom('waitlist_opening', { body: pol.body, subject: pol.subject }, tokens) : null;
+  if (!f || !f.ok) f = fillCustom('waitlist_opening', { body: def.defaultBody, subject: def.defaultSubject || '' }, tokens);
+  const tidy = (v: string) => v.replace(/[ \t]{2,}/g, ' ').replace(/ \./g, '.').trim();
+  return f.ok ? { text: tidy(f.body), subject: tidy(f.subject || `A spot just opened up at ${o.studioName}`), when } : { text: '', subject: '', when };
+}
+/** "Sat, Dec 13 at 1:00 pm" from the offered spot's date and time, read as written (they're already the business's). */
+function slotWords(slot: { date: string; time: string } | null): string {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(slot?.date || ''); if (!d) return '';
+  const at = new Date(Date.UTC(+d[1], +d[2] - 1, +d[3]));
+  const day = `${at.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })}, ${at.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })} ${+d[3]}`;
+  const t = /^(\d{1,2}):(\d{2})$/.exec(slot?.time || ''); if (!t) return day;
+  const h = +t[1]; return `${day} at ${((h + 11) % 12) + 1}:${t[2]} ${h < 12 ? 'am' : 'pm'}`;
 }

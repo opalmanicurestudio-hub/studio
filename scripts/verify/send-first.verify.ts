@@ -21,6 +21,7 @@ M._load = function (request: string, ...rest: any[]) {
   if (request === '@/lib/audit' || /\/src\/lib\/audit(\.ts)?$/.test(request)) return fake(request, { logAuditAdmin: async () => {}, auditEntry: () => ({}) });
   if (request === '@/lib/notify' || /\/src\/lib\/notify(\.ts)?$/.test(request)) return fake(request, { sendNotification: async (_db: any, m: any) => { sent.push(m); return { ok: m.channel === 'email' }; } });
   if (request === '@/lib/staff-auth') return { verifyStaffActor: async () => (actor ? { ok: true, actor, tenant: {} } : { ok: false }) };
+  if (request === '@/lib/request-actor' || /\/src\/lib\/request-actor(\.ts)?$/.test(request)) return fake(request, { requestActor: async () => (actor ? { ok: true, actor } : { ok: false, error: 'Please sign in again.', status: 401 }) });
   return load.call(this, request, ...rest);
 };
 const T = 'tenants/t1';
@@ -110,8 +111,43 @@ const getReq = () => ({ headers: { get: () => null }, nextUrl: { origin: 'https:
   r = await W.POST(req({ tenantId: 't1', action: 'call_send', source: 'desk', walkInId: maiId, text: 'Changed by a shift lead' }));
   check('…a role with manager permissions (or the owner) can', r.body?.ok === true && (await get(`${T}/walkIns/${maiId}`)).guestMessageEdited === true, r);
 
+  console.log('Telling someone on the waitlist a spot opened (round M1b)');
+  const WL = await import('../../src/app/api/waitlist/route');
+  const wreq = (body: any) => ({ json: async () => body, headers: { get: () => 'Bearer t' }, nextUrl: { origin: 'https://app.test', searchParams: new URLSearchParams() } }) as any;
+  await db.doc(T).set({ messageSending: { openFirst: true, whoCanEdit: 'everyone' }, messagePolicy: {} }, { merge: true });
+  await db.doc(`${T}/waitlist/w1`).set({ status: 'waiting', clientName: 'Rosa Lee', email: 'rosa@example.test', serviceName: 'Gel manicure', notifyCount: 0 });
+  actor = { staffId: 'u3', name: 'Kai Lee', role: 'front_desk', isManager: false, isOwner: false };
+  const slot = { holdMinutes: 15, offeredSlot: { date: '2026-12-13', time: '13:00' } };
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', preview: true, ...slot }));
+  check('preview: the message as it would go, with the service, the offered time and the hold, and that it opens first', r.body?.ok && r.body.openFirst === true && r.body.to === 'Rosa Lee' && r.body.channel === 'email'
+    && r.body.text === 'Hi Rosa, a spot just opened up for your Gel manicure at Juniper Nails on Sun, Dec 13 at 1:00 pm. It’s held for you for 15 minutes. Reply or give us a call and we’ll get you in.'
+    && r.body.subject === 'A spot just opened up at Juniper Nails' && r.body.facts.map((f: any) => f.key).join() === 'service,when', r.body);
+  check('…nothing sent, nothing marked', !sent.length || !sent.some((m) => m.kind === 'waitlist_opening'), sent.map((m) => m.kind));
+  await db.doc(T).set({ messagePolicy: { waitlist_opening: { body: 'Good news {{client_first}}! A time opened{{when_part}}. {{hold_line}}' } } }, { merge: true });
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', preview: true, ...slot }));
+  check('…in the business’s own wording, when it wrote one (Settings, Messages)', r.body?.text === 'Good news Rosa! A time opened on Sun, Dec 13 at 1:00 pm. It’s held for you for 15 minutes.', r.body?.text);
+  sent.length = 0;
+  const mine = 'Good news Rosa! Linh can take you Sunday at 1:00. It’s held for 15 minutes.';
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', message: mine, ...slot }));
+  const wmail = sent.find((m) => m.kind === 'waitlist_opening');
+  const w1: any = await get(`${T}/waitlist/w1`);
+  check('sent as the team left it, to Rosa only, without the saved wording laid over it, and recorded as changed, by whom', r.body?.ok && !!wmail && wmail.text === mine && wmail.wordingDone === true && w1.lastMessageEdited === true && w1.lastMessageBy === 'Kai Lee' && w1.status === 'notified', { wmail, w1 });
+  await db.doc(T).set({ messageSending: { openFirst: true, whoCanEdit: 'managers' } }, { merge: true });
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', preview: true, ...slot }));
+  check('managers only: it doesn’t open first for someone who isn’t one', r.body?.ok && r.body.openFirst === false, r.body);
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', message: 'Something else', ...slot }));
+  check('…and a changed message from them is refused', r.status === 403, r);
+  sent.length = 0;
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', ...slot }));
+  check('…the saved wording goes as it is, recorded as not changed', r.body?.ok && (await get(`${T}/waitlist/w1`)).lastMessageEdited === false && /^Good news Rosa!/.test(sent.find((m) => m.kind === 'waitlist_opening')?.text || ''), r.body);
+  actor = { staffId: 'u2', name: 'Dee Park', role: 'shift_lead', isManager: true, isOwner: false };
+  r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', message: 'From a manager', ...slot }));
+  check('…a manager can change it', r.body?.ok === true, r);
+  const pol = await import('../../src/lib/message-policy');
+  check('“A spot opened up” is in Settings, Messages, under Booking, always on (it only goes when the team sends it)', pol.MESSAGE_KIND_BY_ID.waitlist_opening?.group === 'Booking' && pol.MESSAGE_KIND_BY_ID.waitlist_opening.canDisable === false);
+
   console.log('Every screen');
-  const desk = src('src/components/pos/desk/DeskPOS.tsx'); const sf = src('src/components/pos/desk/SendFirst.tsx'); const page = src('src/app/(app)/settings/messages/page.tsx'); const card = src('src/components/settings/SendFirstSettings.tsx');
+  const desk = src('src/components/pos/desk/DeskPOS.tsx'); const sf = src('src/components/pos/desk/SendFirst.tsx') + src('src/components/messages/OpenFirst.tsx'); const page = src('src/app/(app)/settings/messages/page.tsx'); const card = src('src/components/settings/SendFirstSettings.tsx');
   check('the desk: calling up, assigning and calling again all open the message first', /e\.handleAssignStaff\(g\.walkIn, staffId, open \? \{ guestMessagePending/.test(desk) && /label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: \(\) => callUp\(g\)/.test(desk)
     && /const callAgain = \(key: string\) => \{ const g = active\.find\(\(x\) => x\.key === key\); if \(g\) callUp\(g\); \};/.test(desk) && /<SendFirst tenantId=/.test(desk));
   check('…who may change it is the business’s own manager test, the owner included', /const mayEdit = isManagerRole\(tenant, e\.role\) \|\| \(!!tenant\?\.userId && tenant\.userId === e\.currentUser\?\.uid\);/.test(desk) && /opensFirst\(tenant, mayEdit\)/.test(desk)
@@ -120,8 +156,14 @@ const getReq = () => ({ headers: { get: () => null }, nextUrl: { origin: 'https:
     && /pendingCall\(w, at\)/.test(desk) && /action: 'call_send', walkInId: w\.id, saved: true/.test(desk) && /dueSent\.current\.has\(key\)/.test(desk));
   check('…the browser never says whether it was edited', !/edited/.test(sf.replace(/\/\/.*$/gm, '')), null);
   check('the sheet: Undo, Put it back, Send anyway, and Call without a message', /Sending to \{name\} in \{left\}/.test(sf) && /Put it back/.test(sf) && /Send anyway/.test(sf) && /Call without a message/.test(sf) && /Just for \{name\}\. Your saved wording stays the same/.test(sf) && /If you close this without sending, your saved wording goes out in about 2 minutes\./.test(sf));
+  const ws = src('src/components/planner/WaitlistSheet.tsx'); const wm = src('src/components/pos/WaitlistManager.tsx'); const hook = src('src/hooks/useWaitlist.ts');
+  check('the waitlist: both screens ask for the message first and open it when the business has that on; the hook no longer writes its own', /action: 'notify', entryId: row\.id, preview: true/.test(ws) && /if \(data\?\.ok && data\.openFirst\)/.test(ws) && /<OpenFirst preview=\{firstFor\.preview\} savedName="A spot opened up"/.test(ws)
+    && /notifyPv\.ok && notifyPv\.openFirst && activeEntry/.test(wm) && /savedName="A spot opened up"/.test(wm) && !/a spot just opened up/i.test(hook) && /preview: true/.test(hook));
   check('Settings, Messages: Sending by hand, and who can change a message', /<SendFirstSettings /.test(page) && /Open messages before sending/.test(card) && /Managers only/.test(card));
-  const ui = (sf + card).replace(/\/\/.*$/gm, '').replace(/className="[^"]*"/g, '');
+  const of = src('src/components/messages/OpenFirst.tsx');
+  check('the shared sheet’s colors: its own outside the desk, the desk’s inside it (light and dark), never pointing at themselves', /\.desk \.open-first\{--of-ink:var\(--ink\);--of-muted:var\(--muted\);--of-card:var\(--card\);--of-soft:var\(--soft\);--of-warn:var\(--warn\);--of-ok:var\(--ok\)/.test(of)
+    && !/--of-([a-z-]+):var\(--of-\1\)/.test(of) && /\.dark \.open-first\{/.test(of));
+  const ui = (sf + card + of).replace(/\/\/.*$/gm, '').replace(/className="[^"]*"/g, '');
   check('the new screens: no capitals styling, no “min”, no straight apostrophes in words', !/uppercase/.test(ui) && !/\bmin\b/.test(ui.replace(/min-h|min-w/g, '')) && !/>[^<{]*[a-z]'[a-z][^<{]*</i.test(ui), null);
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');

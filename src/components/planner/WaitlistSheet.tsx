@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { OpenFirst } from '@/components/messages/OpenFirst';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { useClientsByIds } from '@/hooks/use-clients';
@@ -162,11 +163,12 @@ export function WaitlistSheet({
     return { res, data } as { res: Response; data: any };
   };
 
-  const handleNotify = async (row: any) => {
-    if (busyId) return;
-    setBusyId(row.id);
+  // Telling someone a spot opened is sent by hand, so it opens first when the business has that on (board MS-01): the
+  // server says so with the message as it would go, and the person's version goes to them only.
+  const [firstFor, setFirstFor] = useState<null | { id: string; preview: any }>(null);
+  const sendNotify = async (row: any, message?: string): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const { res, data } = await call({ action: 'notify', entryId: row.id });
+      const { res, data } = await call({ action: 'notify', entryId: row.id, ...(message ? { message } : {}) });
       if (data?.ok) {
         // The route answers { ok: true, sent: ['sms'] | ['email'] | both }.
         const sent: string[] = Array.isArray(data.sent) ? data.sent : [];
@@ -186,28 +188,37 @@ export function WaitlistSheet({
           title: `${row.name} has been told`,
           description: label ? `Sent by ${label}.` : 'The message is on its way.',
         });
-      } else {
-        // A 502 means the send was attempted and did not land — the server
-        // records that attempt and deliberately leaves the row un-badged, so
-        // it still reads as someone still waiting. Any other error (no number
-        // on file, already handled) means nothing was attempted at all, so
-        // nothing is stamped here either.
-        if (res.status === 502) {
-          setOptimistic((p) => ({
-            ...p,
-            [row.id]: {
-              notifiedAt: new Date().toISOString(),
-              lastNotifyOk: false,
-              notifyCount: Number(row.e.notifyCount || 0) + 1,
-            },
-          }));
-        }
-        toast({
-          variant: 'destructive',
-          title: 'Nothing was sent',
-          description: data?.error || 'Give them a call instead.',
-        });
+        return { ok: true };
       }
+      // A 502 means the send was attempted and did not land — the server
+      // records that attempt and deliberately leaves the row un-badged, so
+      // it still reads as someone still waiting. Any other error (no number
+      // on file, already handled) means nothing was attempted at all, so
+      // nothing is stamped here either.
+      if (res.status === 502) {
+        setOptimistic((p) => ({
+          ...p,
+          [row.id]: {
+            notifiedAt: new Date().toISOString(),
+            lastNotifyOk: false,
+            notifyCount: Number(row.e.notifyCount || 0) + 1,
+          },
+        }));
+      }
+      return { ok: false, error: data?.error || 'Nothing was sent. Give them a call instead.' };
+    } catch {
+      return { ok: false, error: 'Nothing was sent. Check your connection and try again.' };
+    }
+  };
+
+  const handleNotify = async (row: any) => {
+    if (busyId) return;
+    setBusyId(row.id);
+    try {
+      const { data } = await call({ action: 'notify', entryId: row.id, preview: true });
+      if (data?.ok && data.openFirst) { setFirstFor({ id: row.id, preview: data }); return; }
+      const r = data?.ok ? await sendNotify(row) : { ok: false, error: data?.error || 'Nothing was sent. Give them a call instead.' };
+      if (!r.ok) toast({ variant: 'destructive', title: 'Nothing was sent', description: r.error });
     } catch {
       toast({ variant: 'destructive', title: 'Nothing was sent', description: 'Check your connection and try again.' });
     } finally {
@@ -332,7 +343,16 @@ export function WaitlistSheet({
           </p>
         )}
 
-        {row.isOpen && (
+        {row.isOpen && firstFor && firstFor.id === row.id && (
+          <div className="ml-14 rounded-2xl border p-4">
+            <OpenFirst preview={firstFor.preview} savedName="A spot opened up" onDone={() => setFirstFor(null)}
+              send={(text) => sendNotify(row, text)}
+              note="A text option only once texting is approved. Until then, email. If you close this without pressing Send, nothing is sent." />
+            <button type="button" onClick={() => setFirstFor(null)} className="mt-3 min-h-11 text-[14px] font-semibold text-muted-foreground">Close</button>
+          </div>
+        )}
+
+        {row.isOpen && firstFor?.id !== row.id && (
           <div className="flex flex-wrap gap-2 pl-14">
             <Button
               size="sm"

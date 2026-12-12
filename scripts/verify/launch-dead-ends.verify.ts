@@ -39,7 +39,7 @@ for (const f of ['src/components/shared/SmsConsent.tsx', 'src/components/rent/st
 
 console.log('Buttons that said they worked');
 const wl = read('src/hooks/useWaitlist.ts');
-check('waitlist Notify sends through the waitlist route', /fetch\('\/api\/waitlist'/.test(wl) && /action: 'notify', entryId: entry\.id, message/.test(wl) && /staffAuthHeader\(\)/.test(wl));
+check('waitlist Notify sends through the waitlist route', /fetch\('\/api\/waitlist'/.test(wl) && /action: 'notify', entryId: entry\.id, holdMinutes/.test(wl) && /\.\.\.\(message \? \{ message \} : \{\}\)/.test(wl) && /staffAuthHeader\(\)/.test(wl));
 check('…sends the hold and the offered spot with it, and says "Client told" only after the server says it went', /holdMinutes: HOLD_MINUTES, offeredSlot: \{ date: slotDate, time: slotTime \}/.test(wl) && wl.indexOf('if (!res?.ok)') > -1 && wl.indexOf('if (!res?.ok)') < wl.indexOf("title: 'Client told'") && !/status: 'notified'/.test(wl));
 check('…and a second tap while it’s sending does nothing', /notifying\.current\.has\(entry\.id\)/.test(wl) && /finally \{ notifying\.current\.delete\(entry\.id\); \}/.test(wl));
 const { POST } = await import('../../src/app/api/waitlist/route');
