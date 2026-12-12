@@ -25,10 +25,10 @@ export function ShopCreditNote({ firestore, tenantId, clientId, email }: { fires
   }, [firestore, tenantId, clientId, email]);
   if (!(cents > 0)) return null;
   return (
-    <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: '#ececee' }}>
-      <p className="text-[13px]" style={{ color: '#6d7075' }}>Online shop credit</p>
-      <p className="text-[22px] font-light" style={{ color: '#16171a' }}>{money(cents)}</p>
-      <p className="text-[12.5px]" style={{ color: '#6d7075' }}>Kept for the online shop under an email, and used there. It moves onto this account on its own when that email matches theirs and no other client has it.</p>
+    <div className="mt-4 rounded-2xl border border-border bg-card p-4 text-foreground">
+      <p className="text-[13px] text-muted-foreground">Online shop credit</p>
+      <p className="text-[22px] font-light">{money(cents)}</p>
+      <p className="text-[12.5px] text-muted-foreground">Kept for the online shop under an email, and used there. It moves onto this account on its own when that email matches theirs and no other client has it.</p>
     </div>
   );
 }

@@ -28,6 +28,7 @@ import { doc, arrayUnion, increment } from 'firebase/firestore';
 import { updateDocumentNonBlocking } from '@/firebase';
 import { nanoid } from 'nanoid';
 import { payPost } from '@/components/pay/pay-client';
+import { ClientWallet } from '@/components/clients/ClientWallet';
 import type { Client } from '@/lib/data';
 
 interface Props {
@@ -47,7 +48,7 @@ const STATUS_CONFIG = {
 const takenBackWords = (c: any) => c?.voidedWhy === 'refund' ? 'the payment it came from was refunded' : c?.voidedWhy === 'void' ? 'the sale it came from was voided' : String(c?.voidReason || '').replace(/\.$/, '').slice(0, 160);
 
 export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) => {
-  const { credits, availableCredits, totalAvailable } = useStoreCredit(client);
+  const { credits } = useStoreCredit(client);
   const { toast }    = useToast();
   // Turning a service credit for rebooked time into a refund to their card (api/credits/refund-to-card): which one is
   // open, its reason, and whether it's being sent.
@@ -123,22 +124,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
   return (
     <div className="space-y-6">
 
-      <div className="flex items-center justify-between p-5 rounded-[2rem] border-2 border-green-200 bg-green-50 shadow-inner">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-green-500 flex items-center justify-center">
-            <Wallet className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-green-700">Available Balance</p>
-            <p className="text-[9px] font-bold text-green-600 uppercase opacity-70">
-              {availableCredits.length} active credit{availableCredits.length !== 1 ? 's' : ''}
-            </p>
-          </div>
-        </div>
-        <p className="text-3xl font-black font-mono text-green-700 tracking-tighter">
-          ${totalAvailable.toFixed(2)}
-        </p>
-      </div>
+      <ClientWallet client={client} />
 
       {isOwnerOrAdmin && (
         <div className="space-y-3">
@@ -289,3 +275,4 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
     </div>
   );
 };
+
