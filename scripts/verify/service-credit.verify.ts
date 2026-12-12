@@ -58,6 +58,18 @@ import { check, failures } from './fake-db';
   const card = src('src/components/visit/ReferralCard.tsx');
   check('the client’s wallet card in sentence case', !/label: '[A-Z]{2,}[A-Z ]*'/.test(card) && !/'REFERRAL CREDIT'|'CREDIT'/.test(card) && /'Referral credit' : 'Credit'/.test(card) && !/tracking-\[0\.18em\]/.test(card) && !/toUpperCase\(\)/.test(card));
 
+  console.log('Voiding a sale gives the credit back');
+  const spent = S.creditPlan(client, 60, { checkoutSessionId: 'cs1' }, now, 110).patch;
+  const after = { ...client, ...spent };
+  const back = S.restoreCredits(after, 'cs1', 'r1', '2026-12-12T13:00:00Z');
+  check('every credit the sale used is available again, with the balance back', back.applied === 60 && back.total === 95 && S.creditBalance({ storeCredits: back.list }, now) === 95, back);
+  check('…and only that sale’s', S.restoreCredits(after, 'cs2', 'r1', 'x').applied === 0);
+  const late = S.restoreCredits(after, 'cs1', 'r1', '2027-03-05T00:00:00.000Z').list.find((x: any) => x.id === 'ref');
+  check('…one that ended meanwhile gets 30 days, so a void never costs the client credit', late.expiresAt === '2027-04-04T00:00:00.000Z' && late.extendedByVoid === true, late);
+  const vo = src('src/app/api/checkout/void/route.ts');
+  check('the void puts it back in the same guarded save as everything else (one write to the client, read once), and says so', /restoreCredits\(c, String\(rc0\.checkoutSessionId\), receiptId, now\)/.test(vo) && /batch\.update\(cRef, patch, \{ lastUpdateTime: cs\.updateTime \}\)/.test(vo)
+    && /voidStoreCreditBack: creditBack/.test(vo) && /of store credit is back on/.test(vo) && vo.indexOf('restoreCredits(c,') < vo.indexOf('// Owed fees back on whoever owed them.'));
+
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

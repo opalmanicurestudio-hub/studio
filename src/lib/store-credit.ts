@@ -40,6 +40,18 @@ export function creditPlan(c: any, amount: number, o: { appointmentId?: string |
   const applied = r2(want - left); if (!applied) return { applied: 0, ids: [], patch: null };
   return { applied, ids, patch: { storeCredits: [...all.map((x: any) => byId.get(x.id) || x), ...extra], totalStoreCredit: Math.max(0, r2((Number(c?.totalStoreCredit) || 0) - applied)) } };
 }
+/** A voided sale's store credit, back on the client's account (pure): every credit it marked used on that sale is
+ *  available again, with what it was (a credit split on that sale comes back as the part it used). The ledger line it
+ *  wrote is reversed with the sale's other payment lines. */
+export function restoreCredits(c: any, checkoutSessionId: string, ref: string, at: string): { applied: number; list: any[]; total: number } {
+  const all = Array.isArray(c?.storeCredits) ? c.storeCredits : []; let applied = 0;
+  const list = all.map((x: any) => { if (!checkoutSessionId || x?.status !== 'used' || x.usedOnCheckout !== checkoutSessionId) return x;
+    applied += Number(x.amount) || 0;
+    // (One that ended meanwhile gets 30 days from now, so the client never loses credit to a void.)
+    const ended = x.expiresAt && ms(x.expiresAt) < ms(at); const until = ended ? new Date(ms(at) + 30 * 86400000).toISOString() : x.expiresAt;
+    return { ...x, status: 'available', usedAt: null, usedOnAppointmentId: null, usedOnCheckout: null, restoredByVoid: ref, restoredAt: at, ...(ended ? { expiresAt: until, extendedByVoid: true } : {}) }; });
+  return { applied: r2(applied), list, total: r2((Number(c?.totalStoreCredit) || 0) + applied) };
+}
 /** The record of credit used on a sale (a ledger line). */
 export const creditLine = (tenantId: string, id: string, clientId: string, applied: number, ids: string[], o: { appointmentId?: string | null; checkoutSessionId?: string | null; by?: string | null }, at: string) =>
   ({ id, tenantId, appointmentId: o.appointmentId || null, checkoutSessionId: o.checkoutSessionId || null, clientId, type: 'store_credit_redemption', category: 'Store Credit Applied', amount: -applied, amountCents: -Math.round(applied * 100), status: 'applied', creditIdsUsed: ids, appliedBy: o.by || 'checkout', createdAt: at });

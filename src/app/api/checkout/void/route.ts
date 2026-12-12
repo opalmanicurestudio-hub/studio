@@ -137,14 +137,26 @@ export async function POST(req: NextRequest) {
       if (inv?.exists && b2) batch.update(invRef, { totalStock: FieldValue.increment(qty), batches: JSON.parse(JSON.stringify(b2)), ...Object.fromEntries(back.map(([at, q]) => [`stockAt.${at}`, FieldValue.increment(q)])) }, { lastUpdateTime: inv.updateTime });
       else batch.set(invRef, { totalStock: FieldValue.increment(qty), ...(back.length ? { stockAt: Object.fromEntries(back.map(([at, q]) => [at, FieldValue.increment(q)])) } : {}) }, { merge: true });
     }
-    // A package session given back: its sessions are worked out from the client's record as read.
-    if (R.redeemed?.clientId && R.redeemed.type === 'package') {
-      const cRef = db.doc(`${T}/clients/${R.redeemed.clientId}`); const cs = await cRef.get(); const c: any = cs.data() || {};
-      const list: any[] = Array.isArray(c.activePackages) ? c.activePackages : [];
-      const has = list.some((p: any) => p.packageId === R.redeemed.id);
-      const next = has ? list.map((p: any) => (p.packageId === R.redeemed.id ? { ...p, sessionsRemaining: num(p.sessionsRemaining) + 1 } : p)) : [...list, { packageId: R.redeemed.id, sessionsRemaining: 1, restoredByVoid: receiptId }];
-      if (cs.exists) batch.update(cRef, { activePackages: next }, { lastUpdateTime: cs.updateTime });
-      else batch.set(cRef, { activePackages: next }, { merge: true });
+    // The client's record, read once (one guarded write each): a package session given back, and the store credit the
+    // sale used back on their account (lib/store-credit restoreCredits), both worked out from the record as read.
+    let creditBack = 0;
+    const pkgClient = R.redeemed?.clientId && R.redeemed.type === 'package' ? String(R.redeemed.clientId) : '';
+    const creditClient = rc0.clientId && rc0.checkoutSessionId ? String(rc0.clientId) : '';
+    for (const cid of Array.from(new Set([pkgClient, creditClient].filter(Boolean)))) {
+      const cRef = db.doc(`${T}/clients/${cid}`); const cs = await cRef.get(); const c: any = cs.data() || {}; const patch: any = {};
+      if (cid === pkgClient) {
+        const list: any[] = Array.isArray(c.activePackages) ? c.activePackages : [];
+        const has = list.some((p: any) => p.packageId === R.redeemed.id);
+        patch.activePackages = has ? list.map((p: any) => (p.packageId === R.redeemed.id ? { ...p, sessionsRemaining: num(p.sessionsRemaining) + 1 } : p)) : [...list, { packageId: R.redeemed.id, sessionsRemaining: 1, restoredByVoid: receiptId }];
+      }
+      if (cid === creditClient && cs.exists) {
+        const { restoreCredits } = await import('@/lib/store-credit');
+        const r = restoreCredits(c, String(rc0.checkoutSessionId), receiptId, now);
+        if (r.applied > 0) { patch.storeCredits = r.list; patch.totalStoreCredit = r.total; creditBack = r.applied; }
+      }
+      if (!Object.keys(patch).length) continue;
+      if (cs.exists) batch.update(cRef, patch, { lastUpdateTime: cs.updateTime });
+      else if (patch.activePackages) batch.set(cRef, { activePackages: patch.activePackages }, { merge: true });
     }
     for (const x of (Array.isArray(R.rentPayments) ? R.rentPayments : [])) reverseRentPayment(batch, db, T, x, now, reason);   // rent: the payment stops counting; its charges are owed again
     // What the desk collected for renters on this sale is no longer owed to them.
@@ -239,8 +251,8 @@ export async function POST(req: NextRequest) {
     }
     // The receipt is marked voided in the same save — only if it's exactly as this request left it.
     batch.update(rRef, { voided: true, voidedAt: now, voidedBy: approvedBy, requestedBy: auth.actor.name, voidReason: reason, ...(refunded ? { voidRefunded: true } : {}), ...(cashBack ? { cashReturned: cashBack } : {}),
-      ...(giftBack.length ? { voidGiftCardsBack: giftBack } : {}), voidClaimAt: FieldValue.delete(), voidClaimId: FieldValue.delete(), voidClaimBy: FieldValue.delete() }, { lastUpdateTime: snap.updateTime });
-    return { batch, cashBack, tillNote, giftOwners };
+      ...(giftBack.length ? { voidGiftCardsBack: giftBack } : {}), ...(creditBack ? { voidStoreCreditBack: creditBack } : {}), voidClaimAt: FieldValue.delete(), voidClaimId: FieldValue.delete(), voidClaimBy: FieldValue.delete() }, { lastUpdateTime: snap.updateTime });
+    return { batch, cashBack, tillNote, giftOwners, creditBack };
   };
   // Something it was worked out from changed between the reads and the save (nothing in the save happened).
   const changedUnder = (e: any) => Number(e?.code) === 9 || /FAILED_PRECONDITION/i.test(String(e?.message || ''));
@@ -257,7 +269,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: refunded ? 'The card was refunded, but the records didn’t update — press Void again (it won’t refund twice).' : 'The void didn’t save — nothing changed. Please try again.' }, { status: 500 });
     }
   }
-  const { cashBack, tillNote, giftOwners } = saved;
+  const { cashBack, tillNote, giftOwners, creditBack } = saved;
   // The cards' owners see their gift card total as it is now.
   if (giftOwners.size) { try { const { syncClientGift } = await import('@/lib/gift-cards'); for (const cid of giftOwners) await syncClientGift(db, tenantId, cid).catch(() => {}); } catch { /* the cards are right; the total catches up */ } }
   // Loyalty: undoing the sale takes back what it earned and gives back any reward it used (lib/loyalty-server).
@@ -265,9 +277,10 @@ export async function POST(req: NextRequest) {
   // Tuition: the Academy's ledger is add-only — a void ADDS a refund entry with the reason (after the rest is saved).
   for (const x of (Array.isArray(R.tuitionPayments) ? R.tuitionPayments : [])) { try { const { reverseTuitionPayment } = await import('@/lib/tuition-desk'); await reverseTuitionPayment(db, tenantId, x, reason, String(approvedBy || 'Front desk')); } catch (e) { console.error('[void] tuition', e); } }
   const warnings: string[] = [];
+  if (creditBack > 0) warnings.push(`${money(creditBack)} of store credit is back on ${rc0.clientName || 'the client'}’s account.`);
   for (const m of R.memberships || []) warnings.push(`${m.name || (m.type === 'membership' ? 'A membership' : 'A package')} was sold in this sale — cancel it from ${rc0.clientName || 'the client'}’s profile.`);
   await logAuditAdmin(db, tenantId, { action: 'checkout.voided', targetType: 'client', targetId: rc0.clientId || '', amount: num(rc0.total),
-    summary: `Sale voided — ${rc0.clientName || 'client'} · ${money(rc0.total)} (${R.method}) — ${reason} · approved by ${approvedBy}${refunded ? ' · card refunded' : ''}${cashBack ? ` · ${money(cashBack)} cash handed back` : ''}`,
+    summary: `Sale voided — ${rc0.clientName || 'client'} · ${money(rc0.total)} (${R.method}) — ${reason} · approved by ${approvedBy}${refunded ? ' · card refunded' : ''}${cashBack ? ` · ${money(cashBack)} cash handed back` : ''}${creditBack ? ` · ${money(creditBack)} store credit back on their account` : ''}`,
     actor: { type: 'user', id: auth.actor.uid, name: auth.actor.name, role: auth.actor.role } } as any).catch(() => {});
   try { const { takeBackForSale } = await import('@/lib/restocking-fund'); await takeBackForSale(db, tenantId, receiptId); } catch { /* best effort */ }
   // Rent / tuition taken on this sale no longer counts — tell the person whose account it was.
