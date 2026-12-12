@@ -105,6 +105,7 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   const { POST: voidSale } = await import('../../src/app/api/checkout/void/route');
   const S = await import('../../src/lib/released-credit-server');
 
+  const MP0 = await import('../../src/lib/message-policy');
   const { processCancellationEvent } = await import('../../src/lib/cancellation-events');
   const { POST: balance } = await import('../../src/app/api/clients/balance/route');
   const { settleFeesPaid } = await import('../../src/lib/fee-pay');
@@ -285,6 +286,41 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   check('a refund from Money is taken into account once it’s recorded, and again whenever it’s asked (it counts once)', /if \(refunded\) \{ const \{ takeBackForRefund \}/.test(src('src/lib/money-refund.ts')));
   check('what a visit paid counts every discount, a loyalty reward included', /paidDiscountShare/.test(src('src/app/api/checkout/complete/route.ts')) && /const paidDiscountShare = discountable > 0 \? Math\.min\(1, discount \/ discountable\) : 0;/.test(src('src/lib/checkout-calc.ts')));
   check('…never a waive (it writes nothing down)', !/noteFeesCollected/.test(src('src/app/api/clients/balance/route.ts').split("if (action === 'waive')")[1] || ''));
+
+  console.log('When her credit ends up lower than she was told');
+  const { sweepMoneyOnTheWay: sweep } = await import('../../src/lib/money-sweep');
+  const lowered = () => mails.filter((m) => /has changed/.test(String(m.subject)));
+  await fresh(); await maiCancelled(); await cardAtCancel(); await db.doc(`${T}/transactions/${feeLine.id}`).set(feeLine); await rosaPays();
+  await recordSaleRefund(db, 't1', feeLine.id, { sent: [{ pi: 'pi_fee1', cents: 2000 }], record: { reason: 'Half back' }, by: 'Ana Ruiz' });
+  await sweep(db, 't1', await get(T), { now: Date.now() + 10 * 60000 });
+  check('half her fee refunded: nothing is said straight away', lowered().length === 0 && !!(await get(`${T}/private/released_a1_cancel`)).loweredAt);
+  let sw2: any = await sweep(db, 't1', await get(T), { now: Date.now() + 61 * 60000 });
+  const lm = lowered()[0];
+  check('…an hour on, still $20: one email in the business’s words, never asking for anything back', sw2.byKind.releasedLowered?.recorded === 1 && lowered().length === 1 && /you now have \$20\.00 of it to use, because a payment it came from was refunded/.test(String(lm?.html)) && /Anything you’ve already used stays yours/.test(String(lm?.html)), lm?.subject);
+  await sweep(db, 't1', await get(T), { now: Date.now() + 120 * 60000 });
+  check('…once, and what she’s been told about is now $20', lowered().length === 1 && (await get(`${T}/private/released_a1_cancel`)).toldCents === 2000 && audits.some((e) => e.action === 'credit.released_time_lowered'));
+  await fresh(); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  await voidSale(req({ tenantId: 't1', receiptId: (await all(`${T}/receipts`))[0].id, reason: 'Wrong amount' }));
+  await payVisit(complete, 'v1', 65);
+  await sweep(db, 't1', await get(T), { now: Date.now() + 2 * 3600e3 });
+  check('a void fixed straight away (rung up again): she hears nothing more', lowered().length === 0 && mails.filter((m) => /service credit/.test(String(m.subject))).length === 1 && !(await get(`${T}/private/released_a1_cancel`)).loweredAt);
+  await fresh(); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  await voidSale(req({ tenantId: 't1', receiptId: (await all(`${T}/receipts`))[0].id, reason: 'Wrong client' }));
+  await sweep(db, 't1', await get(T), { now: Date.now() + 2 * 3600e3 });
+  check('a void that stays: an hour on she’s told it’s now $0.00', lowered().length === 1 && /you now have \$0\.00 of it to use, because a payment it came from was voided/.test(String(lowered()[0]?.html)));
+  await fresh(); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  await useCredit(db, 't1', 'c1', 15, { checkoutSessionId: 'later3', servicesDue: 15 });
+  const vline: any = (await all(`${T}/transactions`)).find((x: any) => x.appointmentId === 'v1' && x.type === 'income' && x.category === 'Service Revenue');
+  await recordSaleRefund(db, 't1', vline.id, { sent: [{ pi: 'pi_x', cents: 4000 }], record: { reason: 'Partly redone' }, by: 'Ana Ruiz' });
+  await sweep(db, 't1', await get(T), { now: Date.now() + 2 * 3600e3 });
+  check('she used $15, then Rosa was refunded $40: she’s told what’s left to use ($10), not $25', /you now have \$10\.00 of it to use/.test(String(lowered()[0]?.html)), lowered()[0]?.html);
+  await fresh(rules(), { }); await db.doc(T).set({ messagePolicy: { released_credit: { emailEnabled: false } } }, { merge: true });
+  await maiCancelled(); await cardAtCancel(); await rosaPays();
+  await voidSale(req({ tenantId: 't1', receiptId: (await all(`${T}/receipts`))[0].id, reason: 'Wrong client' }));
+  await sweep(db, 't1', await get(T), { now: Date.now() + 2 * 3600e3 });
+  check('with the first message turned off, she’s never told it changed either', lowered().length === 0 && mails.every((m) => !/service credit/i.test(String(m.subject))));
+  const mk: any = MP0.MESSAGE_KIND_BY_ID.released_credit_lowered;
+  check('…a message the business can reword or turn off, email only', !!mk && mk.channels.join() === 'email' && mk.canDisable === true && mk.requiredTokens.includes('{{amount}}'));
 
   console.log('Settings and screens');
   const page = src('src/app/(app)/settings/policies/page.tsx');

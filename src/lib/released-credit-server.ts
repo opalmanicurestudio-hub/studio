@@ -138,6 +138,52 @@ export async function takeBackForRefund(db: any, tenantId: string, line: any, re
   return { usedCents };
 }
 
+/** The five-minute check (lib/money-sweep): a service credit for rebooked time left lower than the client was told
+ *  about, an hour after the refund or void that lowered it (a mistake fixed straight away puts it back and sends
+ *  nothing). She gets one email in the business's words (Settings, Messages), once: what it's told about is then what
+ *  it is. Never asks her for anything back. */
+export async function tellLoweredCredits(db: any, tenantId: string, tenant: any, o: { now?: number } = {}): Promise<{ checked: number; recorded: number }> {
+  if (!releasedRulesOf(tenant).on) return { checked: 0, recorded: 0 };
+  const T = `tenants/${tenantId}`; const now = o.now || Date.now(); const cutoff = iso(now - 3600e3);
+  const docs = (await db.collection(`${T}/private`).where('loweredAt', '<=', cutoff).get()).docs.filter((d: any) => String(d.id).startsWith('released_')).slice(0, 50);
+  let told = 0;
+  for (const d of docs) {
+    const r = await db.runTransaction(async (tx: any) => {
+      const s2 = await tx.get(d.ref); const rec: any = s2.data() || {};
+      if (!rec.loweredAt || rec.loweredAt > cutoff) return null;
+      const given = Object.values(rec.fills || {}).reduce((n: number, c2: any) => n + (Number(c2) || 0), 0); const was = Math.round(Number(rec.toldCents) || 0);
+      if (given >= was) { tx.set(d.ref, { loweredAt: null, loweredWhy: null }, { merge: true }); return null; }
+      tx.set(d.ref, { toldCents: given, loweredAt: null, loweredWhy: null, loweredToldAt: iso(now) }, { merge: true });
+      return { given, was, clientId: String(rec.clientId || ''), start: String(rec.start || ''), why: rec.loweredWhy === 'refund' ? 'refund' : 'void', credits: Object.keys(rec.credits || {}) };
+    });
+    if (!r || !r.clientId) continue; told++;
+    const client: any = (await db.doc(`${T}/clients/${r.clientId}`).get()).data() || {};
+    // What's left of it to use (what she used stays hers, and isn't counted again here).
+    const leftCents = (Array.isArray(client.storeCredits) ? client.storeCredits : []).filter((x: any) => (!x.status || x.status === 'available') && !x.usedAt && r.credits.some((id: string) => lineage(x, id)))
+      .reduce((n: number, x: any) => n + Math.round((Number(x.amount) || 0) * 100), 0);
+    const when = visitWhen(r.start, tenant) || '';
+    try { const { logAuditAdmin } = await import('./audit');
+      await logAuditAdmin(db, tenantId, { action: 'credit.released_time_lowered', targetType: 'client', targetId: r.clientId, amount: r.given / 100,
+        summary: `${client.name || 'A client'}’s service credit for the time they gave back${when ? ` on ${when}` : ''} is now ${money(r.given)} in all (they were told ${money(r.was)}), ${money(leftCents)} left to use, after a ${r.why === 'refund' ? 'refund' : 'void'}.`, actor: { type: 'system', name: 'released-time credit' } });
+    } catch { /* told either way */ }
+    const email = String(client.email || '').trim(); if (!email) continue;
+    try {
+      const { resolveMessage } = await import('./message-policy');
+      const tokens = { client_first: String(client.name || '').trim().split(/\s+/)[0] || 'there', amount: money(leftCents), when, studio: String(tenant.name || '').trim(),
+        reason: r.why === 'refund' ? 'a payment it came from was refunded' : 'a payment it came from was voided' };
+      // (Only to someone who'd have been told about it: never while "Service credit for rebooked time" is off.)
+      if (!resolveMessage(tenant, 'released_credit', { ...tokens, ends_part: '' }, 'email').send) continue;
+      const m = resolveMessage(tenant, 'released_credit_lowered', tokens, 'email'); if (!m.send || !m.body) continue;
+      const { sendNotification } = await import('./notify'); const { brandedEmailHtml } = await import('./email-template');
+      const subject = m.subject || 'Your service credit has changed';
+      await sendNotification(db, { tenantId, channel: 'email', to: email, kind: 'released_credit_lowered', tokens, wordingDone: true, subject,
+        html: brandedEmailHtml({ studioName: String(tenant.name || ''), title: subject, bodyLines: m.body.split('\n').filter(Boolean) } as any),
+        clientId: r.clientId, clientName: client.name || null, recipientType: 'client', recipientId: r.clientId, recipientName: client.name || null } as any);
+    } catch (e) { console.error('[released-credit] lowered email not sent', e); }
+  }
+  return { checked: docs.length, recorded: told };
+}
+
 /** The five-minute check (lib/money-sweep): refunds recorded in the last few hours, taken into account in case the
  *  screen that recorded one never said so. Safe to run again and again: each refund counts once. */
 export async function catchUpReleasedRefunds(db: any, tenantId: string, tenant: any, o: { now?: number } = {}): Promise<{ checked: number; recorded: number }> {
@@ -243,6 +289,8 @@ async function addCredits(db: any, tenantId: string, tenant: any, rules: Release
     const givenAfter = Object.values(fillsAfter).reduce((n: number, c2: any) => n + (Number(c2) || 0), 0); const told = Math.max(0, Math.round(Number(rec.toldCents) || 0));
     tx.set(recRef, { appointmentId: p.appointmentId, clientId: p.clientId, part: p.key, staffId: p.staffId, start: iso(p.start), end: iso(p.end), paidCents: p.paidCents, capCents: p.capCents,
       fills: fillsAfter, toldCents: Math.max(told, givenAfter),
+      // (Back to what she was told about, a lowered credit is no longer anything to tell her.)
+      loweredAt: givenAfter >= told ? null : rec.loweredAt || null, loweredWhy: givenAfter >= told ? null : rec.loweredWhy || null,
       credits: { ...(rec.credits || {}), ...Object.fromEntries(entries.map((e) => [e.id, { fillId: e.filledBy, cents: e.amountCents }])) }, createdAt: rec.createdAt || at, updatedAt: at });
     for (const e of entries) {
       tx.set(db.doc(`${T}/private/releasedFill_${safe(e.filledBy)}`), { items: { [e.id]: { record: recRef.id, clientId: p.clientId, appointmentId: p.appointmentId, part: p.key, cents: e.amountCents, at } } }, { merge: true });
@@ -318,7 +366,10 @@ export async function revokeReleasedFor(db: any, tenantId: string, o: { visitIds
           const was = Math.round(Number(credits[it.creditId]?.cents) || 0) || taken + used; const still = Math.max(0, Math.round(Number(fills[it.fillId]) || 0) - was + used);
           if (still > 0) fills[it.fillId] = still; else delete fills[it.fillId];
           if (used > 0) credits[it.creditId] = { ...(credits[it.creditId] || { fillId: it.fillId }), cents: used, done: true }; else delete credits[it.creditId];
-          tx.set(recRef, { ...rec, fills, credits, updatedAt: at }); }
+          // Now less than she was told about: noted, and told an hour on if it stays that way (tellLoweredCredits).
+          const given = Object.values(fills).reduce((n: number, c2: any) => n + (Number(c2) || 0), 0);
+          const lowered = given < Math.round(Number(rec.toldCents) || 0) ? { loweredAt: rec.loweredAt || at, loweredWhy: o.why === 'refund' ? 'refund' : (rec.loweredWhy || 'void') } : {};
+          tx.set(recRef, { ...rec, fills, credits, ...lowered, updatedAt: at }); }
         if (fs.exists) { const f: any = fs.data() || {}; const kept = { ...(f.items || {}) }; if (used > 0 && kept[it.creditId]) kept[it.creditId] = { ...kept[it.creditId], cents: used, done: true }; else delete kept[it.creditId]; tx.set(fillRef, { ...f, items: kept }); }
         // The books: a line undoing what was taken back, as every void does.
         if (ls.exists && taken && !bs.exists) { const l: any = ls.data() || {};

@@ -317,6 +317,20 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // (lib/released-credit-server tellLoweredCredits: an hour after a refund or a void left it lower than she was told,
+    // so a mistake fixed straight away never sends it, and only when "Service credit for rebooked time" is on. {{amount}}
+    // is what's left of it to use; {{reason}} is "a payment it came from was refunded" or "a payment it came from was
+    // voided".)
+    id: 'released_credit_lowered', group: 'Money', label: 'Service credit for rebooked time changed',
+    when: 'A refund or a void lowers a service credit for rebooked time that the client was already told about.',
+    channels: ['email'], canDisable: true,
+    tokens: ['{{client_first}}', '{{amount}}', '{{when}}', '{{reason}}', '{{studio}}'],
+    requiredTokens: ['{{amount}}'],
+    defaultSubject: 'Your service credit from {{studio}} has changed',
+    defaultBody: 'Hi {{client_first}},\n\nThe service credit for the time you gave back on {{when}} has changed: you now have {{amount}} of it to use, because {{reason}}. Anything you’ve already used stays yours.\n\n{{studio}}',
+    timing: 'immediate',
+  },
+  {
     id: 'balance_outstanding', group: 'Money', label: 'Balance owing',
     when: 'A fee could not be collected and is recorded as owing, or a balance is still unpaid.',
     channels: ['email', 'sms'], canDisable: true,
