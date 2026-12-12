@@ -36,7 +36,7 @@ import { makeDb, check, failures } from './fake-db';
   console.log('On the client’s record');
   const note = src('src/components/clients/ShopCreditNote.tsx'); const page = src('src/app/(app)/clients/[id]/page.tsx');
   check('their online shop credit next to their account credit, by their id or email, store credit only', /<ShopCreditNote firestore=/.test(page) && /where\('clientEmail', '==', e\), where\('status', '==', 'available'\)/.test(note) && /isStoreCredit\(c\) && spendable\(c\)/.test(note));
-  check('it says plainly what it is and where it can be used, without guessing where it came from', /Credit kept for the online shop\. It’s used there, with their email, and doesn’t come off a visit at the desk\./.test(note) && !/returns and goodwill/.test(src('src/components/money/OwedToClients.tsx')));
+  check('it says plainly what it is, where it’s used and that it moves onto their account, without guessing where it came from', /Kept for the online shop under an email, and used there\. It moves onto this account on its own when that email matches theirs and no other client has it\./.test(note) && !/returns and goodwill/.test(src('src/components/money/OwedToClients.tsx')));
   check('the account credit card on Money says it’s account credit (the total below counts every kind)', /Owed to clients as account credit/.test(src('src/components/money/OwedToClientsCard.tsx')));
   const words = note.replace(/className="[^"]*"/g, '');
   const shown = words.split('return (')[1] || '';

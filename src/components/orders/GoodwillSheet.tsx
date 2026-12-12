@@ -31,7 +31,7 @@ export function GoodwillSheet({ tenantId, order, ticketId, isManager, rs, onClos
     } finally { setBusy(false); }
   };
   return (
-    <Sheet title={`Store credit for ${first}`} sub={email ? `Kept with ${email}, ready to use at checkout. They get an email with their balance.` : 'This order has no email, and store credit is kept by email. Add their email on the order first.'} onClose={onClose}>
+    <Sheet title={`Store credit for ${first}`} sub={email ? `Kept with ${email}, or on their account when they’re a client. They get an email with their balance.` : 'This order has no email, and store credit is kept by email. Add their email on the order first.'} onClose={onClose}>
       {email && <>
         {picks.length > 0 && <div role="group" aria-label="Amount" className="mt-2 flex flex-wrap gap-1.5">
           {picks.map((c) => <button key={c} type="button" aria-pressed={cents === c} onClick={() => setAmount((c / 100).toFixed(2))} className="cf-press h-11 rounded-full px-4 text-[15px] font-semibold" style={cents === c ? { background: C.ink, color: C.paper } : { background: C.soft, color: C.ink }}>{money(c)}</button>)}

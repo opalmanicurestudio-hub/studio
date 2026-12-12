@@ -201,7 +201,7 @@ export function ClaimCard({ fs, tenantId, claim, order: given, rs, canDecide, on
             {!waiting && <Btn kind="soft" className="w-full px-3 min-[420px]:flex-1" style={{ background: C.paper }} disabled={off} onClick={() => { setErr(''); setAsking(true); }}>Ask for something</Btn>}
             <Btn kind="soft" className="w-full px-3 min-[420px]:flex-1" style={{ background: C.paper }} disabled={off} onClick={() => { setErr(''); setDeclining(true); }}>Decline</Btn>
           </div>
-          <p className="m-0 text-[12.5px] leading-snug" style={muted}>{how === 'replacement' ? 'It goes the way the first one did, and its stock is held now.' : how === 'store_credit' ? 'Kept with their email, ready at checkout, and counted as money given back on the order.' : 'Approving adds the refund to the order’s refunds to send.'} Approving records the loss. {named ? `${first} is` : 'They’re'} told in your Claim decision wording.</p>
+          <p className="m-0 text-[12.5px] leading-snug" style={muted}>{how === 'replacement' ? 'It goes the way the first one did, and its stock is held now.' : how === 'store_credit' ? 'Kept with their email, or on their account when they’re a client, and counted as money given back on the order.' : 'Approving adds the refund to the order’s refunds to send.'} Approving records the loss. {named ? `${first} is` : 'They’re'} told in your Claim decision wording.</p>
         </div>
       ) : <p className="m-0 text-[14px]" style={muted}>A manager, or someone allowed to refund, decides on reports.</p>}
       {err && !asking && !declining && <p role="alert" className="m-0 text-[14px]" style={{ color: C.warn }}>{err}</p>}

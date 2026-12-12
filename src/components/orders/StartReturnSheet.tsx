@@ -136,7 +136,7 @@ export function StartReturnSheet({ fs, tenantId, order, returns, actor, rs, canR
       <p className="m-0 mt-4 text-[13px] font-semibold" style={muted} id="ret-res">How they get their money back</p>
       <div className="mt-1.5 space-y-2" role="group" aria-labelledby="ret-res">
         <Choice on={res === 'refund'} title="A refund to their card, once it’s checked in" onPick={() => setRes('refund')} />
-        {canCredit && <Choice on={res === 'store_credit'} title="Store credit, once it’s checked in" sub="Kept with their email, ready at checkout" onPick={() => setRes('store_credit')} />}
+        {canCredit && <Choice on={res === 'store_credit'} title="Store credit, once it’s checked in" sub="Kept with their email, or on their account when they’re a client" onPick={() => setRes('store_credit')} />}
         <Choice on={res === 'replacement'} title="A replacement" sub="Sent again at no charge once it’s checked in" onPick={() => setRes('replacement')} />
       </div>
 

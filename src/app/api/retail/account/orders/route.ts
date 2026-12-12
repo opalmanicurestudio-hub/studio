@@ -93,9 +93,11 @@ export async function GET(req: NextRequest) {
         : 0,
     }));
 
-  // Store credit only (a booking's deposit isn't spendable in the shop), from what's left on it (lib/credit-pools).
+  // Store credit only (a booking's deposit isn't spendable in the shop), from what's left on it (lib/credit-pools), and
+  // their account credit when the email is one of the business's clients (never service credit: lib/shop-wallet).
   const { storeCreditBalance } = await import('@/lib/credit-pools');
-  const creditCents = storeCreditBalance(creditSnap.docs.map((d: any) => d.data() || {}));
+  const { walletCentsForEmail } = await import('@/lib/shop-wallet');
+  const creditCents = storeCreditBalance(creditSnap.docs.map((d: any) => d.data() || {})) + await walletCentsForEmail(db, tenantId, email).catch(() => 0);
 
   // ── One shelf for everything they've ever bought that isn't a parcel.
   // Assembled across ALL their orders, newest first, deduped by product so

@@ -12,6 +12,7 @@ import { nonCardPaid, withNonCardRecord } from './non-card-back';
 import { ensureNonCardRecord } from './non-card-record';
 import { cardPaidCents } from './retail-money';
 import { refundTaxPart } from './refund-tax';
+import { thenMoveShopCredit } from './shop-credit-move';
 
 const c0 = (v: any): number => Math.max(0, Math.round(Number(v) || 0));
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
@@ -64,7 +65,7 @@ export async function resolveCreditReturn(db: any, t: string, returnId: string, 
       if (p0) await ensureNonCardRecord(db, t, String(p0.id), p0);
     }
   } catch { /* worked out from what's recorded */ }
-  return db.runTransaction(async (tx: any): Promise<CreditResult> => {
+  return thenMoveShopCredit(db, t, db.runTransaction(async (tx: any): Promise<CreditResult> => {
     const get = (r: any) => tx.get(r);
     const rs = await get(rRef);
     if (!rs.exists) return { ok: false, status: 404, message: 'Return not found.' };
@@ -176,5 +177,5 @@ export async function resolveCreditReturn(db: any, t: string, returnId: string, 
         ? `${money(cents)} store credit issued${shipping}. The other ${money(capped)} is more than is left of what they paid on this order, so it wasn’t added.`
         : `${money(cents)} store credit issued${shipping}, ready to use at checkout.`;
     return { ok: true, message, creditCents: cents, cappedCents: capped, orderQrToken: String(order.qrToken || '') };
-  });
+  }), () => cRef.id);
 }

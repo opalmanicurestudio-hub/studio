@@ -1,8 +1,11 @@
+
 // src/lib/goodwill-credit.ts — STORE CREDIT FOR THE TROUBLE, GIVEN ON THE ORDER. The team gives a customer store credit
 // from the order or its problem (a late parcel, a mix-up), worked out and saved here on the server, never by the screen:
 // managers give any amount; anyone else on the team up to the shop's limit for the whole order (Policies, "Staff can
 // give store credit up to", $25 unless set). The credit is kept by the customer's email and spent at checkout (lib/credit-pools);
-// the order's history says who gave it and why. Asked twice with the same key, it's given once. Server only.
+// the order's history says who gave it and why. Asked twice with the same key, it's given once. When their email is one
+// client's, it then goes onto that client's account (lib/shop-credit-move). Server only.
+import { thenMoveShopCredit } from './shop-credit-move';
 
 export const GOODWILL_MAX_CENTS = 500000;
 const money = (c: number) => `$${(Math.max(0, c) / 100).toFixed(2)}`;
@@ -20,7 +23,7 @@ export async function giveGoodwillCredit(db: any, t: string, a: { orderId: strin
   const note = String(a.note || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   const oRef = db.doc(`tenants/${t}/retailOrders/${a.orderId}`);
   const cRef = db.doc(`tenants/${t}/depositCredits/goodwill_${a.orderId}_${key}`);
-  return db.runTransaction(async (tx: any): Promise<GoodwillResult> => {
+  return thenMoveShopCredit(db, t, db.runTransaction(async (tx: any): Promise<GoodwillResult> => {
     const [os, cs, ts] = [await tx.get(oRef), await tx.get(cRef), await tx.get(db.doc(`tenants/${t}`))];
     // Given already (a second tap, or a retry whose answer was lost).
     if (cs.exists) { const c: any = cs.data() || {}; return { ok: true, already: true, message: `${money(Number(c.amountCents) || 0)} store credit was given.`, creditId: cRef.id, cents: Number(c.amountCents) || 0, orderId: a.orderId }; }
@@ -50,5 +53,5 @@ export async function giveGoodwillCredit(db: any, t: string, a: { orderId: strin
     const ev = db.collection(`tenants/${t}/retailOrders/${a.orderId}/events`).doc();
     tx.set(ev, { id: ev.id, type: 'note', at: now, actorId: by.id, actorName: by.name, meta: { kind: 'goodwill_credit', cents, text: `${money(cents)} store credit given by ${by.name}${note ? `: ${note}` : ''}` } });
     return { ok: true, message: `${money(cents)} store credit given. It’s ready for ${String(o.customerName || 'them').split(' ')[0]} at checkout.`, creditId: cRef.id, cents, orderId: a.orderId };
-  });
+  }), (r) => r.creditId);
 }

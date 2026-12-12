@@ -1185,6 +1185,11 @@ async function handleCheckout(req: NextRequest) {
     && normalizeEmail(String(cs.e || '')) === normalizeEmail(String(customerEmail));
   if (creditProven) {
     try {
+      // Their account credit, when the email is one of the business's clients, never service credit (lib/shop-wallet),
+      // read first, so shop credit moving onto the account meanwhile (lib/shop-credit-move) is never counted twice. The
+      // order takes it when it's paid, read again then (lib/order-paid).
+      const { walletCentsForEmail } = await import('@/lib/shop-wallet');
+      const walletCents = await walletCentsForEmail(db, tenantId, customerEmail).catch(() => 0);
       // Store credit only, from what's left on it (lib/credit-pools): a deposit paid for a booking isn't the
       // customer's to spend in the shop.
       const credSnap = await db.collection(`tenants/${tenantId}/depositCredits`)
@@ -1192,10 +1197,7 @@ async function handleCheckout(req: NextRequest) {
         .where('status', '==', 'available')
         .limit(40).get();
       const { storeCreditBalance } = await import('@/lib/credit-pools');
-      // (And their account credit, when the email is one of the business's clients, never service credit: lib/shop-wallet.
-      // The order takes it when it's paid, read again then: lib/order-paid.)
-      const { walletCentsForEmail } = await import('@/lib/shop-wallet');
-      const rawAvailable = storeCreditBalance(credSnap.docs.map((d: any) => d.data() || {})) + await walletCentsForEmail(db, tenantId, customerEmail).catch(() => 0);
+      const rawAvailable = storeCreditBalance(credSnap.docs.map((d: any) => d.data() || {})) + walletCents;
       // Partial redemption: the customer may cap how much of their credit
       // this order spends. The cap only ever LOWERS what applies — the server
       // still enforces the real balance, so no amount typed on the page can

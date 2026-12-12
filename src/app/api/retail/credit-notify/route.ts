@@ -74,8 +74,10 @@ export async function POST(req: NextRequest) {
     const docs = allSnap.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
 
     // Store credit only (a booking's deposit isn't spendable in the shop), from what's left on it (lib/credit-pools).
+    // (And their account credit, when the email is one of the business's clients, never service credit: lib/shop-wallet.)
     const { isStoreCredit, storeCreditBalance } = await import('@/lib/credit-pools');
-    const balanceCents = storeCreditBalance(docs);
+    const { walletCentsForEmail } = await import('@/lib/shop-wallet');
+    const balanceCents = storeCreditBalance(docs) + await walletCentsForEmail(db, tenantId, email).catch(() => 0);
 
     const history: { at: string; label: string; deltaCents: number }[] = [];
     for (const c of docs.filter((x: any) => isStoreCredit(x))) {

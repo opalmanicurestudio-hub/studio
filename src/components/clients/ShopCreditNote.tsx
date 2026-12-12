@@ -1,7 +1,8 @@
 'use client';
 // src/components/clients/ShopCreditNote.tsx — A client's credit in the online shop, on their record (board CR-01, every
-// credit counted). Credit kept for the shop (returns, goodwill, claims) is kept by email apart from their account credit (lib/credit-pools),
-// so the team sees both: store credit only, from what's left on it, never a booking's deposit. Read only.
+// credit counted). Credit the shop gives (returns, goodwill, claims) is kept by email (lib/credit-pools) until it moves onto
+// their account (lib/shop-credit-move), so the team sees what hasn't moved yet: store credit only, from what's left on
+// it, never a booking's deposit. Read only.
 import * as React from 'react';
 import { collection, getDocs, query, where, type Firestore } from 'firebase/firestore';
 import { creditLeftCents, isStoreCredit, spendable } from '@/lib/credit-pools';
@@ -27,7 +28,7 @@ export function ShopCreditNote({ firestore, tenantId, clientId, email }: { fires
     <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: '#ececee' }}>
       <p className="text-[13px]" style={{ color: '#6d7075' }}>Online shop credit</p>
       <p className="text-[22px] font-light" style={{ color: '#16171a' }}>{money(cents)}</p>
-      <p className="text-[12.5px]" style={{ color: '#6d7075' }}>Credit kept for the online shop. It’s used there, with their email, and doesn’t come off a visit at the desk.</p>
+      <p className="text-[12.5px]" style={{ color: '#6d7075' }}>Kept for the online shop under an email, and used there. It moves onto this account on its own when that email matches theirs and no other client has it.</p>
     </div>
   );
 }

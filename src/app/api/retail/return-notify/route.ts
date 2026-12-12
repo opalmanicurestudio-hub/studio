@@ -137,7 +137,8 @@ export async function POST(req: NextRequest) {
           .where('clientEmail', '==', email).limit(50).get();
         // Store credit only (a booking's deposit isn't spendable in the shop), from what's left (lib/credit-pools).
         const { storeCreditBalance } = await import('@/lib/credit-pools');
-        balanceCents = storeCreditBalance(credSnap.docs.map((d: any) => d.data() || {}));
+        const { walletCentsForEmail } = await import('@/lib/shop-wallet');
+        balanceCents = storeCreditBalance(credSnap.docs.map((d: any) => d.data() || {})) + await walletCentsForEmail(db, tenantId, email).catch(() => 0);
         const mine = credSnap.docs.find((d: any) => (d.data() as any).sourceRetailReturnId === returnId);
         if (mine && !(mine.data() as any).grantEmailAt) {
           await mine.ref.set({ grantEmailAt: new Date().toISOString() }, { merge: true });

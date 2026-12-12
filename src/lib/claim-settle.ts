@@ -21,6 +21,7 @@ import { followUpDelivery } from './delivery-plan';
 import { buildEntry } from './stock-ledger';
 import { randomBytes } from 'crypto';
 import { closeCarrierIssue, type ClaimDecision } from './claim-decide';
+import { thenMoveShopCredit } from './shop-credit-move';
 
 export type SettleHow = 'replacement' | 'store_credit';
 export type SettleActor = { id: string; name: string; role?: string; isTenantOwner?: boolean };
@@ -47,7 +48,7 @@ export async function settleClaim(db: any, t: string, claimId: string, how: Sett
       if (os?.exists) { const ord = { ...(os.data() || {}), id: String(c0s.orderId) }; const p0 = isFollowUp(ord) ? await payingOrder((x: any) => x.get(), col, ord) : ord; if (p0) await ensureNonCardRecord(db, t, String(p0.id), p0); }
     } catch { /* worked out from what's recorded */ }
   }
-  return db.runTransaction(async (tx: any): Promise<SettleResult> => {
+  return thenMoveShopCredit(db, t, db.runTransaction(async (tx: any): Promise<SettleResult> => {
     const get = (r: any) => tx.get(r);
     const cs = await get(claimRef);
     if (!cs.exists) return { ok: false, status: 404, message: 'That report isn’t there any more.' };
@@ -201,5 +202,5 @@ export async function settleClaim(db: any, t: string, claimId: string, how: Sett
     const ev = oRef.collection('events').doc();
     tx.set(ev, { id: ev.id, type: 'note', at: now, actorId: by.decidedById, actorName: by.decidedBy, meta: { claimId, text: `Problem report settled with ${money(cents)} store credit${cents < chosen ? ` (all that was left of what they paid)` : ''}` } });
     return { ok: true, message: 'Approved', cents, orderId, creditCents: cents, creditId: credRef.id };
-  });
+  }), (r: any) => r.creditId);
 }
