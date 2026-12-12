@@ -20,6 +20,7 @@ import { resolvePolicy, sourceLabel, type Source } from '@/lib/booking-policies'
 import { bookingPolicyLines } from '@/lib/policy-copy';
 import { GRACE_EVENTS, PERMIT_LABEL, graceRule } from '@/lib/grace';
 import { downgradeRulesOf } from '@/lib/downgrade';
+import { PolicyRecommend } from '@/components/settings/PolicyRecommend';
 import { moduleEnabled } from '@/lib/modules';
 import { noShowWords, hasOldBoothFee, boothNoShowPolicyOf } from '@/lib/booth-no-show';
 import { privacyOf, BREACH_STEPS } from '@/lib/health-privacy';
@@ -135,7 +136,7 @@ export default function BookingPoliciesPage() {
   const { selectedTenant, role } = useTenant() as any;
   const { firestore, user } = useFirebase() as any;
   const { toast } = useToast();
-  const { services } = useInventory() as any;
+  const { services, staff } = useInventory() as any;
   const t: any = selectedTenant || {};
   const tenantId = t.id;
   const isMgr = ['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase()) || (!!t.userId && t.userId === user?.uid);
@@ -169,6 +170,8 @@ export default function BookingPoliciesPage() {
 
       <div className="grid gap-6">
         <div className="space-y-6">
+          <PolicyRecommend firestore={(firestore as Firestore) || null} tenantId={tenantId || null} tenant={t} services={services || []} staff={staff || []} canEdit={isMgr}
+            onSaved={(n) => toast({ title: n === 1 ? 'Recommendation saved' : `${n} recommendations saved` })} />
           <Section n={1} q="What does the client owe?">
             <Row label="Deposits" note="Set on each service. These services take one:">
               {depositServices.length ? depositServices.map((s: any) => <span key={s.id} className="rounded-full bg-secondary px-3 py-1 text-xs">{s.name} · {resolvePolicy(t, s).deposit.kind.value === 'percent' ? `${s.depositAmount}%` : resolvePolicy(t, s).deposit.kind.value === 'full' ? 'full price' : resolvePolicy(t, s).deposit.kind.value === 'breakeven' ? 'costs covered' : `$${Number(s.depositAmount).toFixed(2)}`}</span>)

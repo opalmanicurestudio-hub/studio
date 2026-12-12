@@ -90,6 +90,37 @@ import { check, failures } from './fake-db';
   const staffSaid = ['src/components/planner/RescheduleAppointmentDialog.tsx', 'src/components/pos/desk/DeskDelay.tsx', 'src/components/pos/desk/DeskReschedule.tsx', 'src/components/pos/desk/DeskCancel.tsx', 'src/app/api/grace/route.ts'].map(src).join('\n');
   check('the team’s screens say courtesy waiver too, without separators', !/Use grace for this|approves grace|Grace allowance|No grace left|Courtesy waivers?<\/b> ·|None left —/.test(staffSaid) && /Apply a courtesy waiver/.test(staffSaid));
 
+  console.log('Recommended for your business (step 1c)');
+  const PR = await import('../../src/lib/policy-recommend');
+  const longSvcs = [{ id: 'a', name: 'Full set', duration: 150, price: 160 }, { id: 'b', name: 'Fill', duration: 90, price: 120 }, { id: 'x', name: 'Shine', duration: 5, price: 5, type: 'addon' }];
+  const none = { visits: 0, cancels: 0, noShows: 0, downgrades: 0 };
+  let recs = PR.recommendPolicies({}, longSvcs, none, { solo: true });
+  const byId = (id: string) => recs.find((r) => r.id === id)!;
+  check('long visits: a 48-hour window, with the reason from their own numbers', byId('window').suggest === '48 hours' && /average 120 minutes and \$140/.test(byId('window').why) && byId('window').now === 'None', byId('window'));
+  check('…short visits: 24 hours', PR.recommendPolicies({}, [{ id: 's', duration: 45, price: 40 }], none, { solo: true }).find((r) => r.id === 'window')!.suggest === '24 hours');
+  check('what the time costs you, downgrades from 30 minutes or $20, one courtesy waiver every 6 months, the full service for a missed appointment', byId('fee_mode').patch!.defaultCancellationMode === 'matrix' && byId('downgrades').patch!['bookingPolicies.downgrades.minMinutes'] === 30
+    && byId('waiver').patch!['bookingPolicies.grace.late_cancellation.allowance'] === 1 && byId('no_show').patch!.noShowFeeMode === 'full_service');
+  check('solo says “you”; a team says “your provider”', /costs you that hour/.test(byId('downgrades').why) && /costs your provider that hour/.test(PR.recommendPolicies({}, longSvcs, none, { solo: false }).find((r) => r.id === 'downgrades')!.why));
+  check('a deposit is pointed to (set on each service), never written', byId('deposit_hint').patch === null && /Your longest visit is 150 minutes/.test(byId('deposit_hint').why));
+  check('what the time costs you isn’t ticked to start with until the business’s bills give its real running cost', byId('fee_mode').preselect === false && /Add your bills first/.test(byId('fee_mode').why)
+    && PR.recommendPolicies({ tmhr: 38 }, longSvcs, none, { solo: true }).find((r) => r.id === 'fee_mode')!.preselect === true);
+  const shortSvcs = [{ id: 's', duration: 45, price: 40 }];
+  const dh = PR.recommendPolicies({}, shortSvcs, { visits: 20, cancels: 4, noShows: 0, downgrades: 0 }, { solo: true }).find((r) => r.id === 'deposit_hint')!;
+  check('…a deposit shown because of cancellations says so, never long visits the business doesn’t have', dh.title === 'Deposits' && /20% of visits so far were canceled/.test(dh.why) && !/2 hours/.test(dh.suggest), dh);
+  check('archived services and a renter’s own services don’t count in the averages', PR.visitShape([{ id: 'a', duration: 60, price: 50 }, { id: 'b', duration: 300, price: 900, archived: true }, { id: 'c', duration: 300, price: 900, ownerRenterId: 'r1' }]).minutes === 60);
+  recs = PR.recommendPolicies({}, longSvcs, { visits: 40, cancels: 2, noShows: 3, downgrades: 2 }, { solo: true });
+  check('…the history shows in the reasons', /3 missed appointments so far \(8% of visits\)/.test(byId('no_show').why) && /2 visits were made smaller late so far/.test(byId('downgrades').why) && /With 3 missed appointments so far/.test(byId('deposit_hint').why));
+  const setT = { cancellationWindowHours: 72, defaultCancellationMode: 'matrix', noShowFeeMode: 'full_service', bookingPolicies: { downgrades: { on: true, since }, grace: { late_cancellation: { enabled: true, allowance: 2, periodMonths: 12 } } } };
+  recs = PR.recommendPolicies(setT, longSvcs, none, { solo: true });
+  check('what’s already set says so, and isn’t written again (a downgrade start time is never reset)', recs.filter((r) => r.patch).every((r) => r.done) && Object.keys(PR.patchFor(recs, recs.map((r) => r.id), '2026-12-12T00:00:00.000Z')).length === 0);
+  recs = PR.recommendPolicies({}, longSvcs, none, { solo: true });
+  const patch = PR.patchFor(recs, ['window', 'downgrades'], '2026-12-12T00:00:00.000Z');
+  check('only the ones chosen, with the start time filled in', patch.cancellationWindowHours === 48 && patch['bookingPolicies.downgrades.since'] === '2026-12-12T00:00:00.000Z' && patch['bookingPolicies.downgrades.on'] === true && !('defaultCancellationMode' in patch), patch);
+  const allKeys = Object.keys(PR.patchFor(recs, recs.map((r) => r.id), 'x'));
+  check('never a price, a paid tool or a message', allKeys.length > 0 && allKeys.every((k) => !/price|Price|tool|Tool|addon|marketing|message/i.test(k)), allKeys);
+  const prc = src('src/components/settings/PolicyRecommend.tsx');
+  check('Settings, Policies shows it first; nothing changes until the owner chooses; managers only', /<PolicyRecommend firestore=/.test(src('src/app/(app)/settings/policies/page.tsx')) && /Nothing changes until you choose\. Service downgrades only apply to bookings made after you turn them on; the rest apply from the moment you save, to bookings already made too\./.test(prc) && /where\('cancellationAudit\.actorType', '==', 'no_show'\)/.test(prc) && /if \(!firestore \|\| !tenantId \|\| !canEdit \|\| busy\) return;/.test(prc) && (prc.match(/updateDoc\(/g) || []).length === 1);
+
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
