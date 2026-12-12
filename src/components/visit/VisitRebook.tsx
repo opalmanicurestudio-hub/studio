@@ -5,6 +5,7 @@
 // It leads with the best time ("Thu, Dec 4 at 3:30 PM": Book it, or Other times). Every color is the page's mood, with
 // plain fallbacks for pages outside the visit link.
 import * as React from 'react';
+import { creditWords } from '@/lib/visit-credit';
 
 async function call(body: any) {
   return fetch('/api/visit-rebook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false, error: 'No connection. Please try again.' }));
@@ -59,7 +60,8 @@ export function VisitRebook({ token, bookHref }: { token: string; bookHref?: str
   // If that time has just gone, the other times open so they can pick another.
   const choose = (sl: any) => { if (oneTap) { setErr(null); void book(sl).then((done) => { if (!done) setOthers(true); }); } else pick(sl); };
   const best = (rb.suggestions || [])[0];
-  const about = <Muted>{rb.serviceName}{rb.staffName ? ` with ${rb.staffName}` : ''}{rb.why ? ` · ${rb.why}` : ''}</Muted>;
+  const creditLine = rb.credit ? creditWords(rb.credit) : '';
+  const about = <><Muted>{rb.serviceName}{rb.staffName ? ` with ${rb.staffName}` : ''}{rb.why ? ` · ${rb.why}` : ''}</Muted>{creditLine && <Muted>{creditLine}</Muted>}</>;
   const fine = <>{rb.prebookPct > 0 && <p className="text-[14px] font-semibold">Book now and save {rb.prebookPct}% on this visit.</p>}{rb.policy && <p className="text-[12.5px] leading-snug" style={{ color: C.muted }}>{rb.policy}</p>}</>;
   const errLine = err && <p role="alert" className="text-[14px] font-semibold" style={{ color: C.warn }}>{err}</p>;
 
@@ -67,6 +69,7 @@ export function VisitRebook({ token, bookHref }: { token: string; bookHref?: str
     <div className="rounded-2xl p-4 text-center" style={soft}><p className="text-[17px] font-semibold">{picked.dayLabel} · {picked.label}</p>{picked.staffName ? <p className="text-[14px]">with {picked.staffName}</p> : null}</div>
     {rb.standing && <label className="flex min-h-11 items-center gap-3 text-[14.5px]"><input type="checkbox" checked={standing} onChange={(e) => setStanding(e.target.checked)} className="h-5 w-5" style={{ accentColor: C.accent }} />Make it every {rb.standing.every} weeks ({rb.standing.count} visits)</label>}
     {deposit > 0 && <><p className="text-[14.5px]">A {money(deposit)} deposit holds this time</p><div className="grid gap-2" role="radiogroup" aria-label="How to pay the deposit">{depOpts.map(([k, l, sub]) => <button key={k} type="button" role="radio" aria-checked={dep === k} onClick={() => setDep(k)} className="min-h-[52px] rounded-2xl px-4 py-3 text-left text-[14.5px] font-semibold" style={dep === k ? solid : soft}>{l}<span className="block text-[12.5px] font-normal opacity-80">{sub}</span></button>)}</div></>}
+    {creditLine && <Muted>{creditLine}</Muted>}
     {fine}
     <div className="grid grid-cols-2 gap-2"><button type="button" onClick={() => setPicked(null)} className={btn} style={soft}>Back</button><button type="button" disabled={busy || (deposit > 0 && !dep)} onClick={() => book(picked)} className={btn} style={solid}>{busy ? 'Booking…' : 'Book it'}</button></div>
     {errLine}{more}</>);

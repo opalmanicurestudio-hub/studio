@@ -691,6 +691,7 @@ export default function CheckInPage() {
                 stillToDo={!!formsCard || !!photosCard}
                 notify={notifySlot}
                 sooner={tenantId && safeDate(appointmentData!.startTime).getTime() - Date.now() > 24 * 3600e3 ? { tenantId, token, on: !!(appointmentData as any)?.soonerOn } : null}
+                creditToken={(appointmentData as any)?.isRenterBooking ? null : token}
                 calendarUrl={tenantId && appointmentData?.id
                     ? `/api/appt?tenantId=${encodeURIComponent(tenantId)}&apptId=${encodeURIComponent(appointmentData.id)}&k=${encodeURIComponent(token)}`
                     : null}

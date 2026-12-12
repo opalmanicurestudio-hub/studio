@@ -37,7 +37,10 @@ export async function POST(req: NextRequest) {
     return fetch(`${req.nextUrl.origin}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cf-internal': secret }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false, error: 'Couldn’t reach the booking service.' })); };
   const post = (path: string, body: any) => fetch(`${req.nextUrl.origin}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({ ok: false }));
 
-  if (action === 'start') { const r: any = await rebookStart(db, ctx, 'visit_link'); return NextResponse.json(r, { status: r.ok ? 200 : 400 }); }
+  if (action === 'start') { const r: any = await rebookStart(db, ctx, 'visit_link');
+    // Their credit by kind (lib/visit-credit), so they see it as they book: as of the best time offered.
+    if (r?.ok && r.rebook) { try { const { creditOfClient } = await import('@/lib/visit-credit'); const cr = await creditOfClient(db, tenantId, ctx.clientId, Date.parse(String(r.rebook.suggestions?.[0]?.startIso || '')) || Date.now()); r.rebook.credit = { serviceCents: cr.serviceCents, otherCents: cr.otherCents }; } catch { /* booking goes on without it */ } }
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 }); }
   if (action === 'day') {
     // Only the plan's service and provider — worked out here from the visit, not sent by the page.
     const { engineFor, returnPlanOf } = await import('@/lib/rebook');

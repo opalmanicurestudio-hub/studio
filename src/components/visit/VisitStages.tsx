@@ -16,6 +16,7 @@ import { DisruptionCard } from '@/components/booking/DisruptionCard';
 import { VisitTimeline } from '@/components/visit/VisitTimeline';
 import { VisitRebook } from '@/components/visit/VisitRebook';
 import { ReferralCard } from '@/components/visit/ReferralCard';
+import { VisitCredit } from '@/components/visit/VisitCredit';
 import { greeting } from '@/components/booking/VisitHero';
 import { wallDate } from '@/lib/tenant-time';
 
@@ -90,7 +91,7 @@ export function ComeInSooner({ tenantId, token, on: on0 }: { tenantId: string; t
 }
 
 // ── Before the day ────────────────────────────────────────────────────────────
-export function TooEarlyView({ brand, first, startTime, serviceName, providerName, place, visit, address, freeUntil, onReschedule, onCancel, onMessage, calendarUrl, disruption, hasDeposit, onDisruptionCancel, sooner, notice, notify, stillToDo }: {
+export function TooEarlyView({ brand, first, startTime, serviceName, providerName, place, visit, address, freeUntil, onReschedule, onCancel, onMessage, calendarUrl, disruption, hasDeposit, onDisruptionCancel, sooner, notice, notify, stillToDo, creditToken }: {
   brand: VisitBrand; first?: string | null; startTime: string; serviceName?: string | null; providerName?: string | null;
   place?: ServicePlace | null; visit?: VisitNotes | null; address?: string | null; freeUntil?: string;
   onReschedule?: () => void; onCancel?: () => void; onMessage?: () => void; calendarUrl?: string | null;
@@ -98,6 +99,8 @@ export function TooEarlyView({ brand, first, startTime, serviceName, providerNam
   sooner?: { tenantId: string; token: string; on: boolean } | null; notice?: React.ReactNode; notify?: React.ReactNode;
   /** Something is still to do before the visit (a form): "You're all set" isn't said yet. */
   stillToDo?: boolean;
+  /** The visit's own link: their credit shows (VisitCredit). */
+  creditToken?: string | null;
 }) {
   // Shown on the business's own clock (when it has set its zone).
   const at = wallDate(safeDate(startTime), brand.zone); const now = wallDate(new Date(), brand.zone);
@@ -113,6 +116,7 @@ export function TooEarlyView({ brand, first, startTime, serviceName, providerNam
         calendarUrl && { key: 'cal', icon: ico(Calendar), text: 'Add to my calendar', href: calendarUrl },
         onMessage && { key: 'msg', icon: ico(MessageSquare), text: 'Message us', onClick: onMessage },
       ]} />
+      {creditToken && <VisitCredit token={creditToken} />}
       {isStudio && <VisitGettingHere address={address} notes={visit} />}
       {sooner && <ComeInSooner tenantId={sooner.tenantId} token={sooner.token} on={sooner.on} />}
       {notify}

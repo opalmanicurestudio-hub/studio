@@ -24,7 +24,7 @@ async function fromVisit(db: any, token: string) {
   const tenantId = String(ci.tenantId); const a: any = ((await db.doc(`tenants/${tenantId}/appointments/${String(ci.id || ci.appointmentId)}`).get()).data()) || null;
   if (!a || (a.checkInToken && a.checkInToken !== token) || !a.clientId || a.isRenterBooking) return null;
   if (Date.parse(a.startTime) < Date.now() - 365 * 864e5) return null;
-  return { tenantId, clientId: String(a.clientId) };
+  return { tenantId, clientId: String(a.clientId), startTime: String(a.startTime || '') };
 }
 
 export async function POST(req: NextRequest) {
@@ -45,6 +45,8 @@ export async function POST(req: NextRequest) {
     const pv = b.preview && b.tenantId ? await clientOfPreview(db, String(b.tenantId).slice(0, 120), String(b.preview)) : null;
     const v = pv ? { tenantId: String(b.tenantId).slice(0, 120), clientId: pv } : await fromVisit(db, String(b.token || '')); if (!v) return j({ ok: false, error: 'This link isn’t valid.' }, 404);
     if (action === 'mine') return j(await mine(db, v.tenantId, v.clientId));
+    // Their credit by kind, before a visit (lib/visit-credit): the visit link's own client only, as of the visit's time.
+    if (action === 'credit') { const { creditOfClient } = await import('@/lib/visit-credit'); return j(await creditOfClient(db, v.tenantId, v.clientId, Date.parse(String((v as any).startTime || '')) || Date.now())); }
     if (action === 'optin') { if (pv) return j({ ok: false, error: 'Only the client can choose this.' }, 403); const { setOptIn } = await import('@/lib/circle-server'); return j(await setOptIn(db, v.tenantId, v.clientId, b.on === true)); }
     if (action === 'campaigns') { const { creatorCampaigns } = await import('@/lib/creator-campaigns-server'); const { linkOrigin } = await import('@/lib/app-origin');
       const td = (await db.doc(`tenants/${v.tenantId}`).get()).data() || {}; return j(await creatorCampaigns(db, v.tenantId, v.clientId, linkOrigin(td, '') || null)); }
