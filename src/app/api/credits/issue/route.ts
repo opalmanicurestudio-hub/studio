@@ -82,6 +82,7 @@ const VALID_SOURCES = [
   'membership_adjustment',
   'manual_credit',
   'provider_delay',
+  'released_time',   // a released hour rebooked and paid: service credit, when the business gives credits (board RP-01)
 ];
 // Ids named after what they record.
 const keyPart = (v: any) => String(v || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100);

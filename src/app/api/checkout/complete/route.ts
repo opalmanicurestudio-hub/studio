@@ -712,7 +712,8 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   ]);
   const tenant: any = tSnap.data() || {}; const client: any = cSnap.exists ? { id: clientId, ...(cSnap.data() as any) } : null;
   // Store credit is used when the sale is paid, not before (lib/store-credit): never more than the client really has.
-  if (b.creditAtPayment === true) { const { creditBalance } = await import('@/lib/store-credit'); b.storeCredit = Math.min(Math.max(0, num(b.storeCredit)), client ? creditBalance(client) : 0); }
+  // (A request without it never takes credit off: the desk always says so, and credit off with nothing spent is free money.)
+  if (b.creditAtPayment === true) { const { creditBalance } = await import('@/lib/store-credit'); b.storeCredit = Math.min(Math.max(0, num(b.storeCredit)), client ? creditBalance(client) : 0); } else b.storeCredit = 0;
   if (!client) return json({ ok: false, error: 'That client wasn’t found.' }, 404);
   const rows = (s: any) => s.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
   const staff = await withPay(db, tenantId, rows(stSnap)), services = rows(svSnap), inventory = rows(invSnap), memberships = rows(mSnap), packages = rows(pSnap), allDiscounts = rows(dSnap);
@@ -867,6 +868,7 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   // (The desk's location: its own sales tax rates when it has them. The same one the desk itself works its total out at.)
   const taxAt: string | null = await hereOf(db, tenantId, b.locationId).catch(() => null);
   const calcArgs: any = { taxAt, tenant, visits, staff, redeemedOffer, waivedIds, items, fees, discounts, client, memberships, tip, storeCredit: Math.max(0, num(b.storeCredit)), staffDiscount: null as any, skipGroupDiscount: b.skipGroupDiscount === true, skipMemberDiscount: b.skipMemberDiscount === true };
+  let svcDue = 0;   // what service credit may pay for on this sale (set below, before gift cards are planned)
   const salonOffers = resolveOffers(tenant);   // studio cards for renters' visits: off, on for every renter, or an add-on each renter has or hasn't (lib/renter-offers)
   const giftUse: { id: string; code: string; cents: number; holdId: string | null; done?: boolean; owner: string | null; forRenters: Record<string, number> }[] = [];
   const giftTopUps: Record<string, number> = {};
@@ -939,7 +941,18 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   if (loyaltyGifts.length) { const extra = loyaltyGifts.reduce((t2, g) => t2 + g.cents, 0);
     loyaltyReward = { cents: (loyaltyReward?.cents || 0) + extra, label: [loyaltyReward?.label, ...loyaltyGifts.map((g) => (g.kind === 'surprise' ? `Surprise: ${g.name}` : g.name))].filter(Boolean).join(' · '), rewardId: loyaltyReward?.rewardId || '' }; calcArgs.loyaltyReward = loyaltyReward; }
   { const sdPre = b.staffDiscount && ['pct', 'amt'].includes(b.staffDiscount.kind) && num(b.staffDiscount.value) > 0 ? { kind: b.staffDiscount.kind as 'pct' | 'amt', value: Math.max(0, num(b.staffDiscount.value)) } : null;
-    const calc0 = computeCheckout({ ...calcArgs, staffDiscount: sdPre, giftCard: 0, momentReward: moment && b.skipMomentReward !== true ? { pct: moment.rewardPct, label: moment.rewardLabel || 'Thank-you', key: moment.key } : null });
+    const momentArg = moment && b.skipMomentReward !== true ? { pct: moment.rewardPct, label: moment.rewardLabel || 'Thank-you', key: moment.key } : null;
+    // Service credit only pays for services, and no credit pays for more than the bill (lib/store-credit, board CR-01):
+    // worked out with every discount the bill gets, before gift cards are planned. Never refused, since a card may already
+    // be charged: anything over is left on their account, and a sale that differs from what was paid is flagged as always.
+    if (num(b.storeCredit) > 0 && client) {
+      const { usableCredit } = await import('@/lib/store-credit');
+      const pre = computeCheckout({ ...calcArgs, staffDiscount: sdPre, storeCredit: 0, giftCard: 0, momentReward: momentArg }); svcDue = num((pre as any).serviceDue);
+      const allowed = Math.round(Math.min(usableCredit(client, svcDue), num(pre.total)) * 100) / 100;
+      if (num(b.storeCredit) > allowed + 0.009) b.storeCredit = allowed;
+      calcArgs.storeCredit = num(b.storeCredit);
+    }
+    const calc0 = computeCheckout({ ...calcArgs, staffDiscount: sdPre, giftCard: 0, momentReward: momentArg });
     const err = await giftPlan(calc0); if (err) return json({ ok: false, error: err }, 400); }
   const calc = computeCheckout({ taxAt, tenant, visits, staff, redeemedOffer, waivedIds, items, fees, discounts, client, memberships, tip, loyaltyReward, storeCredit: Math.max(0, num(b.storeCredit)), giftCard: giftUse.reduce((s2, g) => s2 + g.cents, 0) / 100, staffDiscount: sdIn, skipGroupDiscount: b.skipGroupDiscount === true, skipMemberDiscount: b.skipMemberDiscount === true, momentReward: moment && b.skipMomentReward !== true ? { pct: moment.rewardPct, label: moment.rewardLabel || 'Thank-you', key: moment.key } : null });
   const recoveryAmount = Math.min(Math.max(0, num(b.recovery?.amount)), calc.subtotal);
@@ -1549,7 +1562,7 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   // The client's store credit, now that the sale is recorded (lib/store-credit).
   if (b.creditAtPayment === true && clientId && num((calc as any).storeCredit) > 0) {
     try { const { useCredit } = await import('@/lib/store-credit');
-      const u = await useCredit(db, tenantId, clientId, num((calc as any).storeCredit), { appointmentId: visits[0]?.appointment?.id || null, checkoutSessionId, by: auth.actor.name || null });
+      const u = await useCredit(db, tenantId, clientId, num((calc as any).storeCredit), { appointmentId: visits[0]?.appointment?.id || null, checkoutSessionId, by: auth.actor.name || null, servicesDue: svcDue });
       if (u.applied + 0.009 < num((calc as any).storeCredit)) warnings.push(`Only ${'$'}${u.applied.toFixed(2)} of store credit was left to use. Please check the balance with the client.`);
     } catch (e) { console.error('[checkout] store credit', e); warnings.push('The store credit couldn’t be marked as used. Please check the client’s balance.'); }
   }

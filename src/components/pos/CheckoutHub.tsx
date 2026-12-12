@@ -461,6 +461,7 @@ export const CheckoutHub = ({
   tenantId,
   cashierName,
   storeCreditApplied,
+  servicesDue,
   onStoreCreditApplied,
   loyaltyReward = null, setLoyaltyReward, loyaltyBill,
   giftApplied = [], setGiftApplied, giftCardValue = 0, giftHoldId = '', addGiftCardToCart,
@@ -1379,6 +1380,7 @@ export const CheckoutHub = ({
            appointmentId={appointmentsData[0]?.appointment?.id || ''}
            staffId={cashierName ? (staff || []).find((s: any) => s.name === cashierName)?.id || '' : ''}
            appliedAmount={storeCreditApplied}
+           servicesDue={servicesDue}
            onCreditApplied={(result: { appliedAmount: number; remainingBalance: number }) => {
              onStoreCreditApplied?.(result);
            }}

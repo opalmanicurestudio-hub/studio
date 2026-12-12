@@ -7,7 +7,7 @@ import { creditBalance, availableCredits } from '@/lib/store-credit';
 import { useClientsWithCredit } from '@/hooks/use-clients';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const SRC: Record<string, string> = { referral_reward: 'Referral rewards', service_recovery: 'Making it right', recovery: 'Making it right', refund: 'Refunds as credit', manual: 'Added by hand' };
+const SRC: Record<string, string> = { referral_reward: 'Referral rewards', service_recovery: 'Making it right', recovery: 'Making it right', refund: 'Refunds as credit', manual: 'Added by hand', released_time: 'Service credit, from released hours' };
 
 export function OwedToClientsCard() {
   const { clients } = useClientsWithCredit();   // only clients holding store credit

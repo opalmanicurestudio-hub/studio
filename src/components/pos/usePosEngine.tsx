@@ -52,7 +52,7 @@ import { cn, safeNumber } from '@/lib/utils';
 // check-in URL, and hand back every spelling of a short code worth trying,
 // because Firestore equality is case-sensitive.
 import { parseScan, codeVariants } from '@/lib/scan-codes';
-import { posTaxAmount, posTaxLabel } from '@/lib/pos-tax';
+import { posTaxAmount, posTaxRates, posTaxLabel } from '@/lib/pos-tax';
 
 // ── NEW IMPORTS — four feature additions ──────────────────────────────────────
 import { useWaitlist } from '@/hooks/useWaitlist';
@@ -504,6 +504,7 @@ export function usePosEngine() {
   const selectedClient = useMemo(() => clients.find((c: Client) => c.id === selectedClientId), [selectedClientId, clients]);
 
   const taxPartsRef = useRef<{ services: number; products: number }>({ services: 0, products: 0 });
+  const servicesDueRef = useRef(0);   // the services part of the bill, what service credit may pay for (lib/store-credit)
   const eligibleServicesRef = useRef(0);   // services + add-ons + counter services (what a team / family discount applies to)   // what's taxable (fees never are)
   const subtotalCalc = useMemo(() => {
     const servicesSub = readyForCheckoutAppointments.filter(a => selectedAppointmentIds.has(a.id)).reduce((acc, data) => {
@@ -527,6 +528,7 @@ export function usePosEngine() {
     taxPartsRef.current = { services: safeNumber(servicesSub - rescheduleFees + itemSum('service')), products: safeNumber(itemSum('product')) };
     eligibleServicesRef.current = readyForCheckoutAppointments.filter(a => selectedAppointmentIds.has(a.id)).reduce((acc, d) => { const o = d.appointment.checkoutState?.serviceStaffOverrides || {}; const who = (id: string) => (staff || []).find((m: any) => m.id === (o[id] || d.appointment.staffId));
       return acc + (redeemedOffer?.itemId === d.service?.id ? 0 : safeNumber(getServicePrice(d.service, who(d.service?.id)))) + addOnIdsOf(d.appointment).reduce((x: number, id: string) => { const ad = (services || []).find((sv: any) => sv.id === id); return x + (ad && redeemedOffer?.itemId !== id ? safeNumber(getServicePrice(ad, who(id))) : 0); }, 0); }, 0) + itemSum('service');
+    servicesDueRef.current = safeNumber(servicesSub + itemSum('service'));
     return safeNumber(servicesSub + retailSub + adjustmentSub);
   }, [readyForCheckoutAppointments, selectedAppointmentIds, retailItems, appliedAdjustments, clients, waivedAppointmentFees, staff, redeemedOffer]);
 
@@ -625,6 +627,10 @@ export function usePosEngine() {
   // (Like the server's: only with more than one location, and only one of them.)
   const deskAt = (() => { const places = businessLocations(allLocations); if (places.length < 2) return null; try { const v = localStorage.getItem('cf.desk.location') || ''; return places.some((p: any) => p.id === v) ? v : null; } catch { return null; } })();
   const taxCalc = posTaxAmount(selectedTenant, taxPartsRef.current, deskAt);   // Settings → Payments → Sales tax
+  // What service credit may pay for: services after their share of the discounts, with their tax (the same as lib/checkout-calc's serviceDue).
+  const svcGross = servicesDueRef.current;
+  const svcNetDesk = subtotalCalc > 0 ? Math.max(0, svcGross - discountValue * Math.min(1, svcGross / subtotalCalc)) : svcGross;
+  const servicesDueCalc = Math.max(0, Math.round((svcNetDesk + svcGross * ((posTaxRates(selectedTenant, deskAt).servicesPct || 0) / 100)) * 100) / 100);
   const taxLabel = posTaxLabel(selectedTenant, deskAt);
   const beforeGiftCalc = Math.max(0, subtotalCalc + taxCalc + tipAmount - discountValue - membershipDiscountValue - storeCreditApplied);
   const giftItemsTotal = retailItems.filter((i: any) => i.type === 'giftcard').reduce((s: number, i: any) => s + safeNumber(i.price) * safeNumber(i.quantity || 1), 0);
@@ -1796,7 +1802,7 @@ export function usePosEngine() {
     onRequestOverride: () => { setIsCartSheetOpen(false); setTimeout(() => setIsRecoveryOverrideOpen(true), 300); },
     tenantId,
     cashierName: (staff || []).find((s: any) => s.id === currentUser?.uid)?.name || (staff || []).find((s: any) => s.role === 'owner')?.name || '',
-    storeCreditApplied, giftApplied, setGiftApplied, giftCardValue, giftHoldId: giftHoldRef.current, addGiftCardToCart,
+    storeCreditApplied, servicesDue: servicesDueCalc, giftApplied, setGiftApplied, giftCardValue, giftHoldId: giftHoldRef.current, addGiftCardToCart,
     onStoreCreditApplied: ({ appliedAmount }: { appliedAmount: number; remainingBalance: number }) => {
       setStoreCreditApplied(appliedAmount);
     },

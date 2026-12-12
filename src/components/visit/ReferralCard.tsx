@@ -44,11 +44,11 @@ export function ReferralCard({ token, preview, tenantId }: { token: string; prev
   if (!d?.ok) return null;
   const w = d.wallet || {}; const lines: any[] = d.lines || [];
   const cards: Card[] = [
-    ...(w.membership ? [{ key: 'm', label: 'MEMBERSHIP', big: w.membership.name, sub: w.membership.renews ? `renews ${day(w.membership.renews)}` : 'active', bg: 'linear-gradient(135deg,#5b6470,#2f353d)', detail: [{ a: 'Membership', b: w.membership.name }] }] : []),
-    ...(w.packages || []).map((p: any, i: number) => ({ key: `p${i}`, label: 'PACKAGE', big: `${p.left} visit${p.left === 1 ? '' : 's'}`, sub: `left on ${p.name}`, bg: 'linear-gradient(135deg,#55585e,#26282d)', detail: [{ a: p.name, b: `${p.left} left` }] })),
-    ...((w.gift || []).length ? [{ key: 'g', label: 'GIFT CARD', big: money(w.gift.reduce((n: number, g: any) => n + g.cents, 0)), sub: w.gift.length === 1 && w.gift[0].from ? `from ${w.gift[0].from}` : `${w.gift.length} gift card${w.gift.length === 1 ? '' : 's'}`, bg: 'linear-gradient(135deg,#3a3d44,#16171a)',
+    ...(w.membership ? [{ key: 'm', label: 'Membership', big: w.membership.name, sub: w.membership.renews ? `renews ${day(w.membership.renews)}` : 'active', bg: 'linear-gradient(135deg,#5b6470,#2f353d)', detail: [{ a: 'Membership', b: w.membership.name }] }] : []),
+    ...(w.packages || []).map((p: any, i: number) => ({ key: `p${i}`, label: 'Package', big: `${p.left} visit${p.left === 1 ? '' : 's'}`, sub: `left on ${p.name}`, bg: 'linear-gradient(135deg,#55585e,#26282d)', detail: [{ a: p.name, b: `${p.left} left` }] })),
+    ...((w.gift || []).length ? [{ key: 'g', label: 'Gift card', big: money(w.gift.reduce((n: number, g: any) => n + g.cents, 0)), sub: w.gift.length === 1 && w.gift[0].from ? `from ${w.gift[0].from}` : `${w.gift.length} gift card${w.gift.length === 1 ? '' : 's'}`, bg: 'linear-gradient(135deg,#3a3d44,#16171a)',
       detail: w.gift.map((g: any) => ({ a: g.from ? `From ${g.from}` : 'Gift card', b: `${money(g.cents)}${g.endsAt ? ` · ends ${day(g.endsAt)}` : ''}`, warn: soon(g.endsAt) })) }] : []),
-    ...(d.creditCents > 0 ? [{ key: 'c', label: lines.some((l) => l.referral) ? 'REFERRAL CREDIT' : 'CREDIT', big: money(d.creditCents), sub: 'ready for your next visit', bg: 'linear-gradient(135deg,#2a8a5c,#145236)',
+    ...(d.creditCents > 0 ? [{ key: 'c', label: lines.some((l) => l.referral) ? 'Referral credit' : 'Credit', big: money(d.creditCents), sub: 'ready for your next visit', bg: 'linear-gradient(135deg,#2a8a5c,#145236)',
       tag: lines.find((l) => soon(l.endsAt)) ? `${money(lines.find((l) => soon(l.endsAt)).cents)} ends ${day(lines.find((l) => soon(l.endsAt)).endsAt).replace(/, \d{4}$/, '')}` : undefined,
       detail: lines.map((l) => ({ a: l.referral ? l.why : l.why, b: `${money(l.cents)}${l.endsAt ? ` · ends ${day(l.endsAt)}` : ''}`, warn: soon(l.endsAt) })) }] : []),
   ];
@@ -66,7 +66,7 @@ export function ReferralCard({ token, preview, tenantId }: { token: string; prev
   const cardFace = (c: Card, big = false) => (
     <div className="relative h-full overflow-hidden rounded-[22px] p-[18px] text-white" style={{ background: c.bg, boxShadow: '0 18px 36px -20px rgba(22,23,26,.7)' }}>
       <span aria-hidden="true" className="absolute -right-10 -top-10 h-36 w-36 rounded-full" style={{ background: 'rgba(255,255,255,.10)' }} />
-      <div className="flex justify-between gap-3 text-[11px] tracking-[0.18em] opacity-90"><span className="shrink-0">{c.label}</span><span className="min-w-0 truncate text-right">{String(d.business || '').toUpperCase().slice(0, 16)}</span></div>
+      <div className="flex justify-between gap-3 text-[12.5px] font-medium opacity-90"><span className="shrink-0">{c.label}</span><span className="min-w-0 truncate text-right">{String(d.business || '').slice(0, 24)}</span></div>
       <p className={`${big ? 'mt-4 text-[44px]' : 'mt-3 text-[36px]'} font-light leading-none tracking-[-0.03em]`}>{c.key === 'c' && big ? <Count to={d.creditCents} still={still} /> : c.big}</p>
       <p className="mt-1 text-[12.5px] opacity-90">{c.sub}</p>
       {c.tag && <span className="absolute bottom-4 right-4 rounded-full px-2.5 py-1 text-[11px]" style={{ background: 'rgba(255,255,255,.22)' }}>{c.tag}</span>}

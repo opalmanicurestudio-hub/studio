@@ -7,6 +7,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Wallet } from 'lucide-react';
 import { useStoreCredit, formatCreditExpiry, isCreditExpiringSoon } from '@/hooks/useStoreCredit';
 import type { Client } from '@/lib/data';
+import { usableCredit } from '@/lib/store-credit';
 
 interface Props {
   client: Client | null | undefined;
@@ -16,13 +17,17 @@ interface Props {
   staffId: string;
   onCreditApplied: (result: { appliedAmount: number; remainingBalance: number }) => void;
   appliedAmount?: number;
+  /** The services part of the bill: service credit only pays for that (lib/store-credit). */
+  servicesDue?: number;
 }
 
 const money = (n: number) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
 
-export const StoreCreditPanel: React.FC<Props> = ({ client, totalOwed, onCreditApplied, appliedAmount = 0 }) => {
+export const StoreCreditPanel: React.FC<Props> = ({ client, totalOwed, onCreditApplied, appliedAmount = 0, servicesDue }) => {
   const { availableCredits, totalAvailable } = useStoreCredit(client);
-  const maxApplicable = useMemo(() => Math.max(0, Math.round(Math.min(totalAvailable, totalOwed) * 100) / 100), [totalAvailable, totalOwed]);
+  // (Service credit only comes off services: what this sale can use, never more than the bill.)
+  const usable = useMemo(() => (servicesDue === undefined ? totalAvailable : usableCredit(client, servicesDue)), [client, servicesDue, totalAvailable]);
+  const maxApplicable = useMemo(() => Math.max(0, Math.round(Math.min(usable, totalOwed) * 100) / 100), [usable, totalOwed]);
   const [editing, setEditing] = useState(false); const [val, setVal] = useState('');
   const skipped = useRef<string>(''); const autoFor = useRef<string>('');
   const cid = String((client as any)?.id || '');
@@ -41,7 +46,8 @@ export const StoreCreditPanel: React.FC<Props> = ({ client, totalOwed, onCreditA
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: on ? '#1f7a4d' : '#9a9ca3' }}><Wallet className="h-4 w-4 text-white" aria-hidden="true" /></span>
           <div className="min-w-0"><p className="text-[14px] font-semibold">{on ? `Store credit: −${money(appliedAmount)}` : `Store credit: ${money(totalAvailable)} available`}</p>
-            <p className="text-[12.5px]" style={{ color: 'var(--muted, #6d7075)' }}>{on ? `Used when this sale is paid${totalAvailable - appliedAmount > 0.004 ? ` · ${money(totalAvailable - appliedAmount)} stays for next time` : ''}` : 'Not used on this sale'}{soon ? ` · ${formatCreditExpiry(soon.expiresAt)}` : ''}</p></div></div>
+            <p className="text-[12.5px]" style={{ color: 'var(--muted, #6d7075)' }}>{on ? `Used when this sale is paid${totalAvailable - appliedAmount > 0.004 ? ` · ${money(totalAvailable - appliedAmount)} stays for next time` : ''}` : 'Not used on this sale'}{soon ? ` · ${formatCreditExpiry(soon.expiresAt)}` : ''}</p>
+            {totalAvailable - usable > 0.004 && <p className="text-[12.5px]" style={{ color: 'var(--muted, #6d7075)' }}>{money(totalAvailable - usable)} is service credit, for services only, so it stays for their next visit.</p>}</div></div>
         <div className="flex shrink-0 gap-1.5">
           {on ? <>
             <button type="button" onClick={() => { setVal(appliedAmount.toFixed(2)); setEditing(!editing); }} className="h-9 rounded-full bg-card px-3 text-[13px] font-semibold">Change</button>

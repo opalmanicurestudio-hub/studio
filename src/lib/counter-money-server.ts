@@ -10,7 +10,7 @@ import { totalsOf } from '@/lib/counter-orders';
 import { cardBusy } from '@/lib/counter-server';
 import { cleanTip, discountsOf, discountCents, discountWords, itemsCentsOf, rewardCentsOf, tipCentsOf, tendersOf, dueCentsOf, codeEnd, isPaidPart, paidPartsOf, tenderRoomOf, giftCentsOf, GIFT_CASH_WORDS, type Discount, type Tender } from '@/lib/counter-money';
 import { findByCode, giftSpendPlan, holdGiftCard, releaseHold } from '@/lib/gift-cards';
-import { creditBalance } from '@/lib/store-credit';
+import { usableCredit } from '@/lib/store-credit';
 
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
 type Fail = { ok: false; error: string; status: number; code?: string };
@@ -137,7 +137,8 @@ export async function addTender(db: any, tenantId: string, orderId: string, ask:
     else {
       if (!o.clientId || o.points?.verified !== true) return fail('Store credit is used with their rewards code.', 409, 'needs_code');
       if (list.some((x) => x.kind === 'credit')) return fail('Their store credit is on this order already.', 409, 'twice');
-      const have = Math.round(creditBalance(client) * 100); if (have <= 0) return fail('They have no store credit to use.', 409, 'empty');
+      // (Service credit stays for visits: the counter's sales use only credit spendable on anything.)
+      const have = Math.round(usableCredit(client, 0) * 100); if (have <= 0) return fail('They have no store credit to use.', 409, 'empty');
       t = { kind: 'credit', clientId: String(o.clientId), cents: cap(Math.min(have, due)), ...(upTo !== null ? { part: true } : {}) };
     }
     tx.set(ref, { tenders: [...list, t], updatedAt: nowIso(), tenderBy: { id: who.id || null, name: who.name } }, { merge: true });
@@ -181,7 +182,7 @@ export async function tendersStillCover(tx: any, db: any, tenantId: string, o: a
     } else if (t.kind === 'credit') {
       if (t.clientId !== o?.clientId || o?.points?.verified !== true) return 'Store credit is used with their rewards code. Take it off, or add their code again.';
       const c: any = (await tx.get(db.doc(`tenants/${tenantId}/clients/${t.clientId}`))).data() || {};
-      if (Math.round(creditBalance(c) * 100) < need) return 'Their store credit changed. Take it off and set it aside again.';
+      if (Math.round(usableCredit(c, 0) * 100) < need) return 'Their store credit changed. Take it off and set it aside again.';
     }
   }
   return null;

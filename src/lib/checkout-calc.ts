@@ -5,7 +5,7 @@
 //   • only real products are taxed as products (memberships, packages, deposits and rentals aren't)
 import { groupDiscountFor, groupDiscountAmount } from '@/lib/team-discount';
 import { getServicePrice } from '@/lib/data';
-import { posTaxAmount, posTaxLabel } from '@/lib/pos-tax';
+import { posTaxAmount, posTaxLabel, posTaxRates } from '@/lib/pos-tax';
 
 const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -32,7 +32,7 @@ export interface VisitCalc { appointmentId: string; mainStaffId: string; mainPri
 export function computeCheckout(i: CalcInput) {
   const staffById = (id: string) => (i.staff || []).find((s: any) => s.id === id);
   const visits: VisitCalc[] = [];
-  let servicesSub = 0, taxableServices = 0, renterSub = 0;
+  let servicesSub = 0, taxableServices = 0, renterSub = 0, svcTaxable = 0;   // svcTaxable: what service credit's tax is (below)
   for (const v of i.visits) {
     const a = v.appointment || {}; const cs = a.checkoutState || {}; const overrides = cs.serviceStaffOverrides || {};
     const mainStaffId = overrides[v.service?.id] || a.staffId;
@@ -58,6 +58,7 @@ export function computeCheckout(i: CalcInput) {
     const taxedMain = renter || v.service?.taxExempt === true ? 0 : mainPrice;
     const taxedAddOns = renter ? 0 : addOns.reduce((s: number, x: any) => s + (x.addon?.taxExempt === true ? 0 : x.price), 0);
     taxableServices += taxedMain + taxedAddOns + (v.service?.taxExempt === true ? 0 : timeOverage + materialOverage) + additionalCharge + refreshSum;   // not the reschedule fee
+    if (!renter) svcTaxable += taxedMain + taxedAddOns + (v.service?.taxExempt === true ? 0 : timeOverage);
     visits.push({ appointmentId: a.id, mainStaffId, mainPrice, mainRedeemed, mainList: listPrice, addOns, rescheduleFee, dayChangeFee, timeOverage, materialOverage, additionalCharge, refreshments, waived, renter, renterStaffId: renter ? (renterStaff?.id || a.renterProviderId || mainStaffId) : null });
   }
   const retailSub = (i.items || []).reduce((s, it) => s + num(it.price) * num(it.quantity), 0);
@@ -99,9 +100,20 @@ export function computeCheckout(i: CalcInput) {
   const giftable = round2(Math.max(0, beforeGift - (i.items || []).filter((it) => it.type === 'giftcard').reduce((s, it) => s + num(it.price) * num(it.quantity), 0)));
   const giftCard = round2(Math.min(giftable, Math.max(0, num(i.giftCard))));
   const total = round2(beforeGift - giftCard);
+  // What service credit may pay for (lib/store-credit, board CR-01): the business's own services on this sale (booked
+  // visits and services added at checkout, never a renter's), after their share of the discounts, with their tax.
+  // Services, their add-ons and extra time: never drinks, fees or product used. A birthday or milestone treat comes off
+  // services alone; the other discounts by share. Their tax at the services rate.
+  const svcGross = Math.max(0, visits.filter((v) => !v.renter).reduce((s, v) => s + (v.mainRedeemed ? 0 : v.mainPrice) + v.addOns.reduce((a: number, x: any) => a + (num(x.price) || 0), 0) + num(v.timeOverage), 0)
+    + (i.items || []).filter((it) => it.type === 'service').reduce((s, it) => s + num(it.price) * num(it.quantity), 0));
+  const otherDiscount = Math.max(0, discount - momentDiscount);
+  const svcNet = Math.max(0, svcGross - momentDiscount - (discountable > 0 ? otherDiscount * Math.min(1, svcGross / discountable) : 0));
+  // (The tax the sale really charges on those services: on their taxable price, at the services rate, as posTaxAmount does.)
+  const svcTax = (svcTaxable + (i.items || []).filter((it) => it.type === 'service').reduce((s, it) => s + num(it.price) * num(it.quantity), 0)) * ((posTaxRates(i.tenant, i.taxAt).servicesPct || 0) / 100);
+  const serviceDue = round2(svcNet + svcTax);
   // The share of the discountable total taken off by discounts — commission "on what the client paid" uses it.
   // A loyalty reward is paid by the business: commission stays on the full price unless the business chose otherwise.
   const commissionCut = i.tenant?.loyalty?.commission === 'paid' ? discount : discount - loyaltyDiscount;
   const discountShare = discountable > 0 ? Math.min(1, commissionCut / discountable) : 0;
-  return { discountShare, memberLabel, visits, renterSub: round2(renterSub), servicesSub: round2(servicesSub), retailSub: round2(retailSub), feeSub: round2(feeSub), subtotal, discount, codeDiscount, staffDiscount, groupDiscount, momentDiscount, loyaltyDiscount, loyaltyLabel: loyaltyDiscount > 0 ? i.loyaltyReward!.label : null, moment: momentDiscount > 0 && i.momentReward ? i.momentReward : null, group: group && groupDiscount > 0 ? { type: group.type, label: group.label, staffId: group.staffId } : null, memberDiscount, tax, taxLabel: posTaxLabel(i.tenant, i.taxAt), taxableServices: round2(taxableServices), taxableProducts: round2(taxableProducts), tip, storeCredit, giftCard, giftable, total };
+  return { discountShare, memberLabel, visits, renterSub: round2(renterSub), servicesSub: round2(servicesSub), retailSub: round2(retailSub), feeSub: round2(feeSub), subtotal, discount, codeDiscount, staffDiscount, groupDiscount, momentDiscount, loyaltyDiscount, loyaltyLabel: loyaltyDiscount > 0 ? i.loyaltyReward!.label : null, moment: momentDiscount > 0 && i.momentReward ? i.momentReward : null, group: group && groupDiscount > 0 ? { type: group.type, label: group.label, staffId: group.staffId } : null, memberDiscount, tax, taxLabel: posTaxLabel(i.tenant, i.taxAt), taxableServices: round2(taxableServices), taxableProducts: round2(taxableProducts), tip, storeCredit, giftCard, giftable, total, serviceDue };
 }
