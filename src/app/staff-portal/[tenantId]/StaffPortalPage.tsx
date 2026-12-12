@@ -146,6 +146,9 @@ import { shapeOf } from '@/lib/business-shape';
 import { BottomNav, Segments, navOf, type NavKey } from '@/components/staff-portal/PortalChrome';
 import { brandAccent, brandLogo } from '@/lib/brand-accent';
 import { can, isManagerRole } from '@/lib/permissions';
+import { SendFirst, postWalkIns } from '@/components/pos/desk/SendFirst';
+import { opensFirst, pendingCall } from '@/lib/send-first';
+import { sameGuestOf } from '@/lib/walkin-party';
 import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
@@ -2092,7 +2095,7 @@ const WALKIN_ACTIVE: string[] = [...WALKIN_OPEN, ...WALKIN_WORKING];
 
 function WalkInLeaderboard({
   allWalkIns, allStaff, allShifts, services,
-  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork,
+  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork, tenant, mayEdit,
 }: any) {
   // Turns (lib/turns): while the business has them on, the line goes by the day's turns, as the desk and kiosk do.
   const standing = useTurnStanding(tenantId, turnsOn === true);
@@ -2100,6 +2103,37 @@ function WalkInLeaderboard({
   const [view, setView]             = useState<'floor' | 'queue'>('queue');
   const [processing, setProcessing] = useState<string | null>(null);
   const [actionSheet, setActionSheet] = useState<{ walkIn: any; type: 'cancel' | 'noshow' | 'skip' } | null>(null);
+  // Calling their guest up from here, as at the desk (board MS-01, lib/send-first): their "Your turn" message opens first
+  // to change for this one guest, or goes in the saved wording when the business doesn't open messages first. While it's
+  // open, the call waits for it; closed without sending, the saved wording goes about 2 minutes later (sent from here
+  // for their own guests, or by the desk or the wall's board, whichever is first: the server sends it once).
+  const [sendFor, setSendFor] = useState<string | null>(null); const [callSaid, setCallSaid] = useState('');
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setTick(Date.now()), 30000); return () => window.clearInterval(t); }, []);
+  const reachable = (w: any) => !!(w?.phone || w?.email || w?.clientPhone || w?.clientEmail || sameGuestOf(w));
+  const callUp = async (w: any) => {
+    if (!firestore || !tenantId || !w?.id) return;
+    const t = new Date().toISOString(); const open = reachable(w) && opensFirst(tenant || {}, mayEdit === true);
+    setProcessing(`call-${w.id}`); setCallSaid('');
+    try {
+      await updateDoc(doc(firestore, `tenants/${tenantId}/walkIns`, w.id), { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
+      if (open) setSendFor(String(w.id));
+      else if (reachable(w)) { const d = await postWalkIns({ tenantId, action: 'call_send', walkInId: w.id, saved: true, byHand: true }).catch(() => null);
+        setCallSaid(d?.ok ? (d.delivered ? 'They’ve been told it’s their turn.' : 'That didn’t reach them. Let them know in person.') : String(d?.error || 'They’re called up. Their message didn’t go, so let them know in person.')); }
+      else setCallSaid('Called up. We have no email or number for them, so let them know in person.');
+    } catch { toast({ variant: 'destructive', title: 'Couldn’t call them up', description: 'Check the connection and try again.' }); }
+    finally { setProcessing(null); }
+  };
+  useEffect(() => { if (!sendFor || !firestore || !tenantId) return; const id = sendFor;
+    const t = window.setInterval(() => { void updateDoc(doc(firestore, `tenants/${tenantId}/walkIns`, id), { guestMessagePending: new Date().toISOString() }).catch(() => {}); }, 60000);
+    return () => window.clearInterval(t); }, [sendFor, firestore, tenantId]);
+  const dueSent = useRef<Set<string>>(new Set());
+  useEffect(() => { if (!tenantId || !currentStaffId) return;
+    for (const w of (allWalkIns || []) as any[]) { const key = `${w?.id}:${w?.guestMessagePending}`;
+      if (!w?.id || w.staffId !== currentStaffId || String(w.status || '') !== 'notified' || w.guestNotifiedAt || !w.guestMessagePending || pendingCall(w, tick)
+        || tick - Date.parse(String(w.guestMessagePending)) > 60 * 60 * 1000 || sendFor === w.id || dueSent.current.has(key)) continue;
+      dueSent.current.add(key); void postWalkIns({ tenantId, action: 'call_send', walkInId: w.id, saved: true }).catch(() => {}); }
+  }, [allWalkIns, tick, tenantId, currentStaffId, sendFor]);
   // Turns (lib/turns): with them on, passing on a guest is a skip with a reason, kept in the day's activity.
   const [skipFor, setSkipFor] = useState<any>(null); const [skipOther, setSkipOther] = useState('');
   // Their own turns today (api/turns 'mine'): how many, place in line, asked for by name; nobody else's.
@@ -2319,7 +2353,18 @@ function WalkInLeaderboard({
           </div>
         </div>)}
       <AnimatePresence>
-        {actionSheet && (
+        {callSaid && <div role="status" className="fixed bottom-6 left-1/2 z-50 flex min-h-12 -translate-x-1/2 items-center gap-3 rounded-full bg-[#16171a] px-5 text-[14px] text-white">
+        {callSaid}<button type="button" onClick={() => setCallSaid('')} className="min-h-11 px-2 font-semibold">Close</button></div>}
+      {sendFor && tenantId && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-modal="true" aria-label="Their message">
+          <div className="max-h-[92vh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl bg-background p-5 text-foreground sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between"><p className="text-[16px] font-semibold">Their message</p>
+              <button type="button" onClick={() => setSendFor(null)} className="min-h-11 px-3 text-[14px] font-semibold text-muted-foreground">Close</button></div>
+            <SendFirst tenantId={tenantId} walkInId={sendFor} staffId={currentStaffId || null} onDone={(said) => { setSendFor(null); setCallSaid(said || ''); }} />
+          </div>
+        </div>
+      )}
+      {actionSheet && (
           <div className="fixed inset-0 z-[9999] bg-black/60 flex items-end" onClick={() => setActionSheet(null)}>
             <motion.div
               initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
@@ -2531,6 +2576,12 @@ function WalkInLeaderboard({
                         </div>
                         {isMe && (
                           <div className="flex flex-col gap-1 shrink-0">
+                            {!isArrived && !isNotified && !isHeld && !away && (
+                              <button onClick={() => callUp(w)} disabled={!!processing} aria-label={`Call ${String(w.customerName || w.clientName || 'them').split(' ')[0]} up`}
+                                className="min-h-11 px-3 rounded-xl border border-[#ececee] bg-white text-[#16171a] font-semibold text-[13px] active:scale-95 disabled:opacity-50">
+                                {processing === `call-${w.id}` ? 'Calling' : 'Call up'}
+                              </button>
+                            )}
                             {isArrived ? (
                               <button onClick={() => startService(w)} disabled={!!processing}
                                 className="h-9 px-3 rounded-xl bg-green-500 text-white font-semibold text-[11px] flex items-center gap-1 active:scale-95 disabled:opacity-50 shadow-sm">
@@ -4478,7 +4529,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <button onClick={() => setViewingWalkIns(false)} className="text-[14px] font-semibold text-[#6d7075]">‹ Today</button>
               <h2 className="text-[22px] font-extrabold">Walk-ins</h2>
               {floorPicker}
-              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} />
+              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} tenant={portalTenant} mayEdit={isMgr} />
             </div>
           )}
           {activeTab==='today' && !viewingWalkIns && (
@@ -4576,6 +4627,8 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   currentStaffId={staffMember?.id}
                   activityLogs={activityLogs || []}
                   turnsOn={turnsOn}
+                  tenant={portalTenant}
+                  mayEdit={isMgr}
                 />}
                 {turnsOn && !isRenter && <TurnsFeedCard tenantId={tenantId} />}
                 {todayView !== 'now' && <p className="px-1 pt-1 text-[13px] font-bold tracking-wide text-[#6d7075]">{todayView === 'floor' ? 'The floor today' : 'Rest of today'}</p>}

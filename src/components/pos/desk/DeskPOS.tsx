@@ -489,7 +489,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     e.handleAssignStaff(g.walkIn, staffId, open ? { guestMessagePending: new Date().toISOString() } : undefined); setAssigning(null);
     if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId }); } };
   const callUp = (g: Guest) => { const t = new Date().toISOString(); const open = firstFor(g.walkIn);
-    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
+    // (Called up by hand: any offer to take them is over, so a later hold that runs out never passes them on.)
+    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
     if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId: g.staffId || null }); } };
 
   const actionFor = (g: Guest) => {

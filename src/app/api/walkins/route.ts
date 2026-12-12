@@ -1198,7 +1198,8 @@ async function handleCall(db: any, tenantId: string, tenant: any, body: any, bas
   if (action === 'call_send' && !text) return NextResponse.json({ ok: false, error: 'There’s nothing to send.' }, { status: 400 });
   if (edited && !opensFirst(tenant, actor?.isManager === true)) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
   // (A saved-wording send is the desk's timer for a call nobody answered in time: it went on its own, so it says so.)
-  const auto = action === 'call_send' && body?.saved === true;
+  // (byHand: someone tapped Call up where messages don't open first, so the saved wording went by their hand, and says so.)
+  const auto = action === 'call_send' && body?.saved === true && body?.byHand !== true;
   const nowIso = new Date().toISOString(); const by = auto ? 'Walk-ins' : str(actor?.name, 60) || 'Front desk';
   const claimed = await db.runTransaction(async (tx: any) => {
     const cur: any = (await tx.get(ref)).data();
