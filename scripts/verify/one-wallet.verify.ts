@@ -30,12 +30,17 @@ import { makeDb, check, failures } from './fake-db';
   check('the online shop’s credit counted, from what’s left on it: never a booking’s deposit, never one ended or used up', o.shop.cents === 2500 + 2000 + 1500 && o.shop.customers === 2, o.shop);
   check('the total is every kind, gift cards included', o.totalCents === 4000 + 1000 + 500 + 6000 + 2000, o.totalCents);
   check('what ends in the next 30 days includes the shop’s', o.credit.endingSoonCents === 1000 + 2000, o.credit.endingSoonCents);
+  await db.doc('tenants/t1').set({ modules: { retail: false } }, { merge: true });
+  const off: any = await owedToClients(db, 't1', now);
+  check('a business without the online shop: nothing about the shop shows, and what it gave before is still owed, as store credit', off.shop.cents === 0 && off.shop.customers === 0 && off.credit.otherCents === 1000 + 6000 && off.totalCents === o.totalCents && off.credit.endingSoonCents === o.credit.endingSoonCents, off);
+  await db.doc('tenants/t1').set({ modules: { retail: true } }, { merge: true });
   const view = src('src/components/money/OwedToClients.tsx');
   check('Money shows each kind, the shop’s with how many customers', /line\('Service credit', d\.credit\.serviceCents, 'from rebooked time, for services only'\)/.test(view) && /line\('Online shop credit', d\.shop\?\.cents \|\| 0,/.test(view));
 
   console.log('On the client’s record');
   const note = src('src/components/clients/ShopCreditNote.tsx'); const page = src('src/app/(app)/clients/[id]/page.tsx');
   check('their online shop credit next to their account credit, by their id or email, store credit only', /<ShopCreditNote firestore=/.test(page) && /where\('clientEmail', '==', e\), where\('status', '==', 'available'\)/.test(note) && /isStoreCredit\(c\) && spendable\(c\)/.test(note));
+  check('…only while the business has the online shop', /shopOn=\{moduleEnabled\(selectedTenant, 'retail'\)\}/.test(page) && /if \(!shopOn \|\| !\(cents > 0\)\) return null;/.test(note));
   check('it says plainly what it is, where it’s used and that it moves onto their account, without guessing where it came from', /Kept for the online shop under an email, and used there\. It moves onto this account on its own when that email matches theirs and no other client has it\./.test(note) && !/returns and goodwill/.test(src('src/components/money/OwedToClients.tsx')));
   check('the account credit card on Money says it’s account credit (the total below counts every kind)', /Owed to clients as account credit/.test(src('src/components/money/OwedToClientsCard.tsx')));
   const words = note.replace(/className="[^"]*"/g, '');

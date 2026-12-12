@@ -117,6 +117,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { motion, AnimatePresence } from 'framer-motion';
 import { StoreCreditHistory } from '@/components/clients/StoreCreditHistory';
+import { moduleEnabled } from '@/lib/modules';
 import { ShopCreditNote } from '@/components/clients/ShopCreditNote';
 import { Wallet } from 'lucide-react';
 import { isPoorHistory } from '@/lib/deposit-policy';
@@ -1007,7 +1008,7 @@ export default function ClientDetailPage() {
               <TabsContent value="credits" className="m-0 animate-in fade-in duration-500 text-left">
                 {tenantId && clientId ? <div className="mb-6"><ClientRewards tenantId={tenantId} clientId={String(clientId)} manager={!!isOwnerOrAdmin} /></div> : null}
                 <StoreCreditHistory client={client} isOwnerOrAdmin={isOwnerOrAdmin} />
-                <ShopCreditNote firestore={(firestore as any) || null} tenantId={tenantId || null} clientId={clientId ? String(clientId) : null} email={(client as any)?.email || null} />
+                <ShopCreditNote firestore={(firestore as any) || null} tenantId={tenantId || null} clientId={clientId ? String(clientId) : null} email={(client as any)?.email || null} shopOn={moduleEnabled(selectedTenant, 'retail')} />
               </TabsContent>
               {activeMembership && <TabsContent value="membership" className="m-0 space-y-6 text-left">
                   <div className="space-y-4 text-left">

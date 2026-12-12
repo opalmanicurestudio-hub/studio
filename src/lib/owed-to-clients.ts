@@ -5,6 +5,7 @@
 // it's spent. Ending in the next 30 days is shown on its own. (Board CR-01: every credit counted.)
 import { availableCredits, servicesOnly } from '@/lib/store-credit';
 import { creditLeftCents, isStoreCredit, spendable } from '@/lib/credit-pools';
+import { moduleEnabled } from '@/lib/modules';
 
 const T = (t: string) => `tenants/${t}`;
 const ms = (v: any) => (typeof v === 'string' ? Date.parse(v) || 0 : Number(v) || 0);
@@ -20,14 +21,18 @@ export async function owedToClients(db: any, t: string, now = Date.now()) {
       if (c.expiresAt && ms(c.expiresAt) <= soon) credit.endingSoonCents += v; } }
   // The online shop's credit (by customer email): store credit only, from what's left on it, never a booking's deposit.
   const shop = { cents: 0, customers: 0 }; const who = new Set<string>();
+  const tenant: any = (await db.doc(T(t)).get()).data() || {}; const shopOn = moduleEnabled(tenant, 'retail');
   const ss = await db.collection(`${T(t)}/depositCredits`).where('status', '==', 'available').get();
   const byId = new Set<string>();
   for (const d of ss.docs) { const c: any = d.data() || {}; if (!isStoreCredit(c) || !spendable(c, now)) continue; const v = creditLeftCents(c); if (v <= 0) continue;
     shop.cents += v; const e = String(c.clientEmail || '').trim().toLowerCase(); if (e) who.add(e); else if (c.clientId) byId.add(String(c.clientId)); else who.add(d.id);
     if (c.expiresAt && ms(c.expiresAt) <= soon) credit.endingSoonCents += v; }
   // (A credit kept only under the client: counted as the same customer as one kept under their email.)
-  for (const id of Array.from(byId).slice(0, 200)) { const e = String(((await db.doc(`${T(t)}/clients/${id}`).get()).data() || {}).email || '').trim().toLowerCase(); who.add(e || `id:${id}`); }
+  if (shopOn) for (const id of Array.from(byId).slice(0, 200)) { const e = String(((await db.doc(`${T(t)}/clients/${id}`).get()).data() || {}).email || '').trim().toLowerCase(); who.add(e || `id:${id}`); }
   shop.customers = who.size;
+  // A business without the online shop (lib/modules) sees nothing about the shop: credit the shop gave before it was
+  // turned off is still owed, so it counts as store credit, never under the shop's name.
+  if (!shopOn) { credit.otherCents += shop.cents; shop.cents = 0; shop.customers = 0; }
   const gift = { cents: 0, cards: 0 };
   const gs = await db.collection(`${T(t)}/giftCards`).where('status', '==', 'active').get();
   for (const d of gs.docs) { const g: any = d.data() || {}; const v = Math.max(0, Math.round(Number(g.balanceCents) || 0)); if (v > 0 && !g.renterId && !g.ownerRenterId) { gift.cents += v; gift.cards++; } }
