@@ -10,6 +10,7 @@ import { settingsOf, clientPolicyLine } from '@/lib/making-it-right';
 import { resolveDepositPolicy, holdMinutesOf } from '@/lib/deposit-policy';
 import { resolvePolicy, unpaidFeeLine, unpaidFeeRuleOf } from '@/lib/booking-policies';
 import { graceLines } from '@/lib/grace';
+import { downgradePolicyLine } from '@/lib/downgrade';
 import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
 import { noShowWords } from '@/lib/booth-no-show';
 import { publicService } from '@/lib/agent-access';
@@ -89,6 +90,8 @@ export function bookingPolicyLines(tenant: any, service?: any, opts: { depositCe
   if (t.cancellationPolicy) out.push(`Cancellation policy: ${clip(t.cancellationPolicy)}`);
   else if (windowH > 0) out.push(`You're welcome to change or cancel your appointment from your visit link up to ${hrs(windowH)} before it starts.${fee ? ` ${/kept$/.test(fee) ? `If you cancel within ${hrs(windowH)} of your appointment, we'll keep your deposit.` : `If you cancel within ${hrs(windowH)} of your appointment, ${fee} applies.`}` : ''}`);
   else out.push("You're welcome to change or cancel your appointment at any time from your visit link.");
+  // Service downgrades: a partial cancellation, when the business turned that on (lib/downgrade, board RP-01).
+  const dg = downgradePolicyLine(t); if (dg) out.push(`Service downgrade policy: ${dg}`);
   // Moving a booking — the rules now in force (change-rules.ts).
   const ch = resolvePolicy(t, service).change;
   const cut = Number(ch.cutoffHours.value) || 0, lim = Number(ch.limit.value) || 0;
@@ -149,12 +152,14 @@ export function pagePolicies(tenant: any, services: any[] = []): { title: string
     const later = lc === 'deposit' && deposits.length ? ' Later than that, a deposit is kept.' : fee ? ` Later than that, ${fee}.` : '';
     out.push({ title: 'Changing or canceling', text: whole(`Free up to ${hrs(windowH)} before.${later}${differs}`) });
   }
+  // Service downgrades: a partial cancellation, when the business turned that on (lib/downgrade, board RP-01).
+  const dg = downgradePolicyLine(t); if (dg) out.push({ title: 'Service downgrades', text: dg });
   // Running late: their written policy, or the grace time / fee they set.
   const late = resolvePolicy(t).late; const lateFee = Number(late.fee.value) || 0;
   if (t.lateArrivalPolicy) out.push({ title: 'Running late', text: short(t.lateArrivalPolicy) });
   else if (late.graceMinutes.source === 'business' || lateFee > 0) {
     const grace = Number(late.graceMinutes.value) || 0;
-    out.push({ title: 'Running late', text: whole(`${grace > 0 ? `We hold your time for ${grace} minutes, then ${late.autoCancel.value ? 'it may be canceled' : 'may need to shorten your service'}.` : 'Please be on time; a late start may need to be shortened.'}${lateFee > 0 ? ` A ${money(lateFee)} late fee may apply.` : ''}`) });
+    out.push({ title: 'Running late', text: whole(`${grace > 0 ? `We hold your time for ${grace} minutes, then ${late.autoCancel.value ? 'it may be canceled' : 'your service may need to be adjusted'}.` : 'Please be on time; a late start may mean adjusting your service.'}${lateFee > 0 ? ` A ${money(lateFee)} late fee may apply.` : ''}`) });
   }
   // Deposits: only when they're collected. Paid in full is said as that, not as a deposit.
   if (deposits.length) {

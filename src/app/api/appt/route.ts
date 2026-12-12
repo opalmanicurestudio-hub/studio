@@ -322,7 +322,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ...(alsoCancelled > 0 ? { alsoCancelled } : {}) });
     }
 
-    // Running late, past the grace time → they chose from the options we sent (a shorter visit, another provider, a new time).
+    // Running late, past the grace time → they chose from the options we sent (an adjusted service, another provider, a new time).
     if (action === 'late_choice') {
       const lc = a.lateChoices;
       if (!lc || lc.status !== 'sent' || lc.choice) return NextResponse.json({ ok: false, error: "These options are no longer available, but our team will be in touch with you shortly." }, { status: 409 });
@@ -336,9 +336,9 @@ export async function POST(req: NextRequest) {
         const drop: string[] = Array.isArray(lc.dropAddOnIds) ? lc.dropAddOnIds : [];
         const names = (lc.dropNames || []).join(' and ') || 'the add-ons';
         await put({ ...answered, addOnIds: (a.addOnIds || []).filter((id: string) => !drop.includes(id)), droppedAddOnIds: drop,
-          lateReply: { kind: 'condense', message: `Thank you for letting us know. We'll do a shorter visit today, without ${names}, so that you finish on time.`, at: nowIso, by: who, clientAgreed: true } });
-        await tellTeam(`${who} is running late and has chosen a shorter visit, without ${names}.`);
-        await logAuditAdmin(db, tenantId, { action: 'late.client_chose', targetType: 'appointment', targetId: apptId, summary: `${who} chose a shorter visit (without ${names}) after running late`, actor: { type: 'user', name: who, role: 'client', via: 'visit link' } }).catch(() => {});
+          lateReply: { kind: 'condense', message: `Thank you for letting us know. We’ll adjust your service today, without ${names}, so that you finish on time.`, at: nowIso, by: who, clientAgreed: true } });
+        await tellTeam(`${who} is running late and has chosen an adjusted service, without ${names}.`);
+        await logAuditAdmin(db, tenantId, { action: 'late.client_chose', targetType: 'appointment', targetId: apptId, summary: `${who} chose an adjusted service (without ${names}) after running late`, actor: { type: 'user', name: who, role: 'client', via: 'visit link' } }).catch(() => {});
         return NextResponse.json({ ok: true, choice });
       }
       if (choice === 'switch') {

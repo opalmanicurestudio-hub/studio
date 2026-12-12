@@ -1548,7 +1548,7 @@ const MidServiceHandoffDialog = ({
 // ─── Main component ────────────────────────────────────────────────────────────
 /** RUNNING LATE — decide on the planner, and the client is told straight away
  *  (text/email + their visit link). The front desk's panel has the fuller
- *  options (shorter visit, switch provider, late fee). */
+ *  options (an adjusted service, switch provider, late fee). */
 
 /** ONLINE APPOINTMENTS — Join, and this booking's own link (a private room instead of the service's shared one). */
 function OnlineLinkCard({ appointment, tenantId, service }: { appointment: any; tenantId: string; service: any }) {
@@ -1622,7 +1622,7 @@ function LateBanner({ appointment, tenantId, onCancel, onDone }: { appointment: 
         <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" variant="outline" disabled={!!busy} onClick={() => send('move')}>{busy === 'move' ? 'Saving…' : 'Ask them to pick a new time'}</Button>
         {onCancel && <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" variant="outline" disabled={!!busy} onClick={() => onCancel(appointment.id, !!appointment.isWalkIn)}>Not today (cancel)…</Button>}
       </div>
-      <p className="text-xs">Shorter visit, another provider or a late fee: use <b>Running late</b> at the front desk.</p>
+      <p className="text-xs">An adjusted service, another provider or a late fee: use <b>Running late</b> at the front desk.</p>
       {msg && <p className="text-sm font-semibold">{msg}</p>}
     </section>
   );

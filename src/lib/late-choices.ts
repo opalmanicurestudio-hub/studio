@@ -1,7 +1,7 @@
 // src/lib/late-choices.ts — CHOICES FOR A CLIENT RUNNING LATE (server).
 // When they're past the grace time and the full visit no longer fits before the
 // provider's next booking, work out what still could:
-//   condense   — a shorter visit: drop add-ons (last first), only as many as needed
+//   condense   — an adjusted service: drop add-ons (last first), only as many as needed
 //   switch     — another qualified provider who's free for the full visit from their ETA
 //   reschedule — always
 // Nothing here changes the booking. The client chooses (or staff decide).
@@ -38,7 +38,7 @@ export async function planLateChoices(db: any, tenantId: string, apptId: string,
   const base: LateChoicesPlan = { needed: false, etaAt: new Date(eta).toISOString(), options: [] };
   if (begin + total * 60000 <= limit) return base;                     // the full visit still fits — nothing to choose
   const options: LateChoice[] = [];
-  // A shorter visit: drop add-ons (last first) until it fits — never the main service.
+  // An adjusted service: drop add-ons (last first) until it fits — never the main service.
   let dropIds: string[] = []; let remaining = total;
   for (const x of [...addOns].reverse()) { if (begin + remaining * 60000 <= limit) break; dropIds.push(x.id); remaining -= x.min; }
   if (dropIds.length && begin + remaining * 60000 <= limit) options.push('condense'); else dropIds = [];
@@ -55,7 +55,7 @@ export async function planLateChoices(db: any, tenantId: string, apptId: string,
 /** The client's message listing their choices. */
 export function lateChoicesText(o: { first: string; lateMin: number; graceMin: number; plan: LateChoicesPlan; providerFirst?: string | null; when?: string | null; link?: string | null }): string {
   const parts: string[] = [];
-  if (o.plan.options.includes('condense')) parts.push(`a shorter visit today (without ${(o.plan.dropNames || []).join(' and ') || 'the add-ons'})`);
+  if (o.plan.options.includes('condense')) parts.push(`an adjusted service today (without ${(o.plan.dropNames || []).join(' and ') || 'the add-ons'})`);
   if (o.plan.options.includes('switch')) parts.push(`${String(o.plan.toStaffName || 'another of our team').split(' ')[0]} can see you${o.when ? ` at ${o.when}` : ''}`);
   parts.push('a new appointment time');
   return `Hi ${o.first}, thank you for letting us know you're running about ${o.lateMin} minutes late. We can allow up to ${o.graceMin} minutes for a late arrival, so unfortunately your full appointment won't fit${o.providerFirst ? ` before ${o.providerFirst}’s next appointment` : ''}. Please let us know which you'd prefer: ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}` : parts[0]}. What happens next: ${o.link ? `choose one here, and we'll take care of the rest: ${o.link}` : `reply to this message with your choice, and we'll take care of the rest.`}`;

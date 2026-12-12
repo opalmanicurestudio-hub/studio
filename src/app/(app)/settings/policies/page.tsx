@@ -19,6 +19,7 @@ import { useInventory } from '@/context/InventoryContext';
 import { resolvePolicy, sourceLabel, type Source } from '@/lib/booking-policies';
 import { bookingPolicyLines } from '@/lib/policy-copy';
 import { GRACE_EVENTS, PERMIT_LABEL, graceRule } from '@/lib/grace';
+import { downgradeRulesOf } from '@/lib/downgrade';
 import { moduleEnabled } from '@/lib/modules';
 import { noShowWords, hasOldBoothFee, boothNoShowPolicyOf } from '@/lib/booth-no-show';
 import { privacyOf, BREACH_STEPS } from '@/lib/health-privacy';
@@ -139,6 +140,7 @@ export default function BookingPoliciesPage() {
   const tenantId = t.id;
   const isMgr = ['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase()) || (!!t.userId && t.userId === user?.uid);
   const P = useMemo(() => resolvePolicy(t), [t]);
+  const dg = downgradeRulesOf(t);
   const dp = P.deposit.outcomes;
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -147,7 +149,10 @@ export default function BookingPoliciesPage() {
     setBusy(field);
     // Words typed over an old booth fee left at the same field: the fee moves to its own field in the same write.
     const keepBoothFee = field === 'noShowPolicy' && hasOldBoothFee(t) && !t.boothNoShowPolicy ? { boothNoShowPolicy: boothNoShowPolicyOf(t) } : {};
-    try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { [field]: value, ...keepBoothFee }); toast({ title: `${label} saved` }); }
+    // Downgrades as partial cancellations apply only to bookings made from the moment it's turned on (lib/downgrade).
+    // (Saving it on again while it's already on keeps the original start.)
+    const since = field === 'bookingPolicies.downgrades.on' && (value !== true || !downgradeRulesOf(t).on) ? { 'bookingPolicies.downgrades.since': value === true ? new Date().toISOString() : null } : {};
+    try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { [field]: value, ...keepBoothFee, ...since }); toast({ title: `${label} saved` }); }
     catch (e: any) { toast({ variant: 'destructive', title: `Couldn’t save ${label.toLowerCase()}`, description: e?.message }); }
     finally { setBusy(null); }
   };
@@ -239,6 +244,13 @@ export default function BookingPoliciesPage() {
             <Row label="When they move a booking, the notice deadline…" source={P.change.deadline.source}>
               <Choice field="bookingPolicies.rescheduleDeadline" value={P.change.deadline.value} label="Reschedule deadline" options={[['original', 'Stays with the original time'], ['new', 'Moves to the new time']]} />
             </Row>
+            <Row label="Service downgrades" note="Off until you turn it on. On, removing a service or changing to a smaller one inside your cancellation window is a partial cancellation, and your cancellation fee applies to what’s removed. It only applies to bookings made after you turn it on, never to a change you make or recommend, and a courtesy waiver for a late cancellation can cover it." source={dg.on ? 'business' : 'default'}>
+              <Choice field="bookingPolicies.downgrades.on" value={dg.on} label="Service downgrades" options={[[false, 'Off'], [true, 'Partial cancellations']]} />
+              {dg.on && <>
+                <Num field="bookingPolicies.downgrades.minMinutes" value={dg.minMinutes} unit="minutes released at least, or" label="Downgrade minimum time" max={480} />
+                <Num field="bookingPolicies.downgrades.minDollars" value={dg.minDollars} unit="dollars" label="Downgrade minimum amount" max={1000} />
+              </>}
+            </Row>
             <Row label="Running late" source={P.late.graceMinutes.source}>
               <Num field="lateArrivalGracePeriod" value={P.late.graceMinutes.value} unit="minutes grace" label="Grace period" max={120} />
               <Num field="lateArrivalFee" value={P.late.fee.value} unit="dollars late fee after that" label="Late fee" step={0.5} />
@@ -272,7 +284,7 @@ export default function BookingPoliciesPage() {
             </Row>
           </Section>
 
-          <Section n={3} q="Grace — flexibility for the occasional slip">
+          <Section n={3} q="Courtesy waivers, for the occasional slip">
             <p className="mb-3 text-sm text-muted-foreground">A set allowance per client, separate from your standard policy and from a manager’s override. Each event has its own allowance, so a late arrival doesn’t use up their late-cancellation grace. Every use is recorded, and a manager can undo one that was misclassified. Clients see these in your policy wording.</p>
             {GRACE_EVENTS.map((g) => { const r = graceRule(t, g.id); const f = (k: string) => `bookingPolicies.grace.${g.id}.${k}`; return (
               <Row key={g.id} label={g.label} source={r.enabled ? 'business' : 'default'}>
@@ -299,7 +311,7 @@ export default function BookingPoliciesPage() {
             <Row label="Your cancellation policy, in your words" note="Shown on your booking page and in messages. Leave blank to use the wording built from your settings.">
               <Text field="cancellationPolicy" value={t.cancellationPolicy} label="Cancellation policy" placeholder="e.g. We ask for 24 hours’ notice…" />
             </Row>
-            <Row label="Late arrivals, in your words"><Text field="lateArrivalPolicy" value={t.lateArrivalPolicy} label="Late arrival policy" placeholder="e.g. After 15 minutes we may need to shorten your service…" /></Row>
+            <Row label="Late arrivals, in your words"><Text field="lateArrivalPolicy" value={t.lateArrivalPolicy} label="Late arrival policy" placeholder="e.g. After 15 minutes we may need to adjust your service…" /></Row>
             <Row label="Missed appointments, in your words"><Text field="noShowPolicy" value={noShowWords(t)} label="No-show policy" placeholder="e.g. Missed appointments are charged…" /></Row>
             <Row label="Offering another provider" note="When a client can’t be seen as booked, the desk sees a ranked shortlist: free for the whole visit (using each provider’s own recorded time), then a fair turn. The client always chooses.">
               <Choice field="bookingPolicies.providerOffers.who" value={t.bookingPolicies?.providerOffers?.who || 'managers'} label="Who can offer" options={[['managers', 'Managers'], ['desk', 'Managers and front desk']]} />
@@ -325,7 +337,7 @@ export default function BookingPoliciesPage() {
             <Row label="Video and phone appointments" note="Paid in full when booked — there’s no desk to pay at afterwards. Needs online payments switched on.">
               <Choice field="bookingPolicies.remotePayInFull" value={t.bookingPolicies?.remotePayInFull !== false} label="Video and phone appointments" options={[[true, 'Paid in full when booked'], [false, 'Your usual deposit rules']]} />
             </Row>
-            <Row label="Offer late clients their choices" note="When a client tells us they’re running late past your grace time and the full visit won’t fit, work out what still can: a shorter visit (dropping add-ons), another free provider, or a new time. Nothing changes until they choose.">
+            <Row label="Offer late clients their choices" note="When a client tells us they’re running late past your grace time and the full visit won’t fit, work out what still can: an adjusted service (dropping add-ons), another free provider, or a new time. Nothing changes until they choose.">
               <Choice field="bookingPolicies.lateChoices" value={t.bookingPolicies?.lateChoices || 'off'} label="Offer late clients their choices" options={[['off', 'Off — staff decide'], ['prepare', 'Prepare them; staff send'], ['send', 'Send them automatically']]} />
               {(t.bookingPolicies?.lateChoices || 'off') !== 'off' && <Num field="bookingPolicies.lateChoicesWaitMinutes" value={Number(t.bookingPolicies?.lateChoicesWaitMinutes) || 10} unit="minutes to reply, then staff decide" label="Wait for a reply" min={5} max={60} />}
             </Row>

@@ -71,8 +71,10 @@ export function graceLines(tenant: any): string[] {
     const r = graceRule(tenant, g.id); if (!r.enabled || r.allowance <= 0) continue;
     const n = r.allowance === 1 ? 'one' : String(r.allowance);
     const label = g.id === 'no_show' ? 'missed appointment' : g.label.toLowerCase();   // client wording (message-voice.md)
-    const what = r.permits === 'waive_fee' ? "we'll waive the fee" : r.permits === 'reduce_fee' ? `we'll reduce the fee by ${r.reducePercent}%` : r.permits === 'transfer_deposit' ? 'your deposit can move to a new booking' : r.permits === 'free_reschedule' ? 'you can reschedule for free' : `you'll have ${r.extendMinutes} extra minutes to arrive`;
-    out.push(`We understand that life happens, so we allow ${n} ${label}${r.allowance === 1 ? '' : 's'} every ${r.periodMonths} months as a courtesy. When you use it, ${what}.`);
+    const what = r.permits === 'waive_fee' ? 'waives the fee' : r.permits === 'reduce_fee' ? `reduces the fee by ${r.reducePercent}%` : r.permits === 'transfer_deposit' ? 'moves your deposit to a new booking' : r.permits === 'free_reschedule' ? 'lets you reschedule for free' : `gives you ${r.extendMinutes} extra minutes to arrive`;
+    // (Courtesy waivers, in the words clients see everywhere: board RP-02. A late cancellation's also covers a partial one.)
+    const partial = g.id === 'late_cancellation' && tenant?.bookingPolicies?.downgrades?.on === true ? ' It can also cover a partial cancellation.' : '';
+    out.push(`We understand that life happens. Each client has ${n} courtesy waiver${r.allowance === 1 ? '' : 's'} for ${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label} every ${r.periodMonths} months, which ${what}.${partial}`);
   }
   return out;
 }

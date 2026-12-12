@@ -3,7 +3,7 @@
 // "Hi Dana — See you at 3:30", what and with whom, then the one thing to do next: "I'm on my way" (or "I'm here" once
 // they're close), with "Running a few minutes late" beside it. Getting here (the address, parking, the way in, a
 // video) from the business's own notes, the pass for the desk, and changing or canceling with until when it's free.
-// Everything that can come up on the day is answered right here: running past the grace time (shorter visit, another
+// Everything that can come up on the day is answered right here: running past the grace time (an adjusted service, another
 // provider, a new time), the provider running behind, another provider offered, a disruption, a message from the
 // business, sharing the trip (distance only, ends at check-in), online and phone appointments, and visits at home.
 import type { ServicePlace } from '@/lib/service-place';
@@ -102,7 +102,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const lcOpen = lateChoices?.status === 'sent' && !lateChoices.choice;
     const pickLate = async (c: 'condense' | 'switch' | 'reschedule') => { if (!onLateChoice) return; setLcBusy(c); const d = await onLateChoice(c); setLcBusy(null);
         if (!d?.ok) { setLcMsg(d?.error || 'That didn’t go through. Please try again.'); return; }
-        setLcMsg(c === 'condense' ? 'Thanks. We’ll do a shorter visit so you finish on time.' : c === 'switch' ? (d.accepted ? `Done. ${String(lateChoices?.toStaffName || 'Our team').split(' ')[0]} will see you.` : d.error || 'That time has just gone. We’ll be in touch.') : 'Choose a new time below.'); };
+        setLcMsg(c === 'condense' ? 'Thanks. We’ll adjust your service so you finish on time.' : c === 'switch' ? (d.accepted ? `Done. ${String(lateChoices?.toStaffName || 'Our team').split(' ')[0]} will see you.` : d.error || 'That time has just gone. We’ll be in touch.') : 'Choose a new time below.'); };
     const [pdBusy, setPdBusy] = useState<string | null>(null); const [pdMsg, setPdMsg] = useState<string | null>(null); const [pdConfirmCancel, setPdConfirmCancel] = useState(false);
     const pdOpen = !!providerDelay && !providerDelay.reply;
     const [poBusy, setPoBusy] = useState<string | null>(null); const [poMsg, setPoMsg] = useState<string | null>(null);
@@ -145,7 +145,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                 <p className="pub-accent-text text-[13px] font-semibold">Your options for today</p>
                 {lcMsg ? <p className="text-[15px]">{lcMsg}</p> : <>
                     <p className="text-[15px]">You’re running past our grace time, so your full visit won’t fit. Choose what works for you:</p>
-                    {(lateChoices.options || []).includes('condense') && <VisitButton disabled={!!lcBusy} onClick={() => pickLate('condense')}>{lcBusy === 'condense' ? 'Saving…' : `Shorter visit today${lateChoices.dropNames?.length ? ` (without ${lateChoices.dropNames.join(' and ')})` : ''}`}</VisitButton>}
+                    {(lateChoices.options || []).includes('condense') && <VisitButton disabled={!!lcBusy} onClick={() => pickLate('condense')}>{lcBusy === 'condense' ? 'Saving…' : `Adjusted service today${lateChoices.dropNames?.length ? ` (without ${lateChoices.dropNames.join(' and ')})` : ''}`}</VisitButton>}
                     {(lateChoices.options || []).includes('switch') && <VisitButton quiet disabled={!!lcBusy} onClick={() => pickLate('switch')}>{lcBusy === 'switch' ? 'Saving…' : `See ${String(lateChoices.toStaffName || 'another of our team').split(' ')[0]}${lateChoices.etaAt ? ` at ${format(at(lateChoices.etaAt), 'h:mm a')}` : ''}`}</VisitButton>}
                     {onReschedule && <VisitButton quiet disabled={!!lcBusy} onClick={async () => { await pickLate('reschedule'); onReschedule(); }}>Choose a new time</VisitButton>}
                 </>}
@@ -209,7 +209,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                     if (failed(d)) { setActErr(d?.error || DIDNT); return; }
                     setLateOpen(false);
                     const g = Number(d?.graceMinutes ?? graceMinutes) || 0; const over = g > 0 ? mins > g : false; setPast(over);
-                    setSaid(over ? `Thanks for telling us. ${mins} minutes is past our ${g}-minute grace period, so we may need to shorten your service or move it. ${who || 'We'}’ll let you know.` : `Thanks. We’ve let ${who || 'the team'} know.${g > 0 ? ` We can hold your time for up to ${g} minutes.` : ''}`);
+                    setSaid(over ? `Thanks for telling us. ${mins} minutes is past our ${g}-minute grace period, so we may need to adjust your service or move it. ${who || 'We'}’ll let you know.` : `Thanks. We’ve let ${who || 'the team'} know.${g > 0 ? ` We can hold your time for up to ${g} minutes.` : ''}`);
                 }}>Let them know</VisitButton>
                 {actErr && <p className="text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
             </section>}

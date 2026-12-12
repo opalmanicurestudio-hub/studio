@@ -4,7 +4,7 @@
 // provider sees running late (with the estimated arrival and their note), on
 // the way (with the trip ETA), arrived — and can decide what happens when a
 // client is late, with the client told straight away (text/email + their visit
-// link). The front desk has the fuller panel (shorter visit, switch, late fee).
+// link). The front desk has the fuller panel (an adjusted service, switch, late fee).
 import React from 'react';
 import { getAuth } from 'firebase/auth';
 import { opsStatus } from '@/lib/appointment-ops';
@@ -48,7 +48,7 @@ export function ClientStatusCard({ apt, tenantId }: { apt: any; tenantId?: strin
             <button type="button" disabled={!!busy} onClick={() => decide('keep')} className="rounded-full bg-amber-900 px-3 py-1.5 font-semibold text-white disabled:opacity-60">{busy === 'keep' ? 'Saving…' : 'Still see them'}</button>
             <button type="button" disabled={!!busy} onClick={() => decide('move')} className="rounded-full border border-amber-900 px-3 py-1.5 font-semibold disabled:opacity-60">{busy === 'move' ? 'Saving…' : 'Ask them to reschedule'}</button>
           </div>
-          <p className="opacity-80">Shorter visit, another provider or a late fee: the front desk’s “Running late”.</p>
+          <p className="opacity-80">An adjusted service, another provider or a late fee: the front desk’s “Running late”.</p>
         </>
       )}
       {msg && <p className="font-semibold">{msg}</p>}

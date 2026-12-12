@@ -3,7 +3,7 @@
 // A CLIENT IS RUNNING LATE → WE DECIDE → THEY'RE TOLD, straight away.
 // Used by the front desk (after its running-late panel saves) and the planner.
 //   keep     — as planned
-//   condense — a shorter visit (the add-ons the desk dropped)
+//   condense — an adjusted service (the add-ons the desk dropped)
 //   switch   — another provider will look after them
 //   move     — we can't keep this time; choose a new one (their visit link lets
 //              them move it even past the usual cutoff / change limit — we asked)
@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
     } catch (e) { console.error('[late-decision] send failed', e); }
   }
   await logAuditAdmin(db, tenantId, { action: 'appointment.late_reply', targetType: 'appointment', targetId: appointmentId,
-    summary: `Running late → ${option === 'move' ? 'asked them to choose a new time' : option === 'condense' ? 'shorter visit' : option === 'switch' ? 'another provider' : 'come in as planned'}. ${told.email || told.sms ? `Told by ${[told.email && 'email', told.sms && 'text'].filter(Boolean).join(' + ')}.` : b.tell === false ? 'Not messaged.' : 'No contact on file.'}`,
+    summary: `Running late → ${option === 'move' ? 'asked them to choose a new time' : option === 'condense' ? 'adjusted service' : option === 'switch' ? 'another provider' : 'come in as planned'}. ${told.email || told.sms ? `Told by ${[told.email && 'email', told.sms && 'text'].filter(Boolean).join(' + ')}.` : b.tell === false ? 'Not messaged.' : 'No contact on file.'}`,
     actor: { type: 'user', id: by.uid, name: by.name, role: auth.actor.role, via: 'staff' } }).catch(() => {});
   return NextResponse.json({ ok: true, message, told });
 }

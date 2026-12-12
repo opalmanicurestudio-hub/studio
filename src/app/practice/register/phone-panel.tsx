@@ -97,7 +97,7 @@ export function CallCard({ s, narrow, talkEl, twoPlayer, done, beforeAct }: Prop
         {found && !oc.outcome && <>
           {row(<button style={mini} disabled={oc.offeredAnotherDay} onClick={() => run(() => R.offerAnotherDay(s))}>{oc.offeredAnotherDay ? 'Offered another day ✓' : '“Would another day work better?”'}</button>)}
           <div style={{ fontSize: 12, fontWeight: 700 }}>Move it to</div>{row(R.OPEN_SLOTS.map((sl) => <button key={sl} style={mini} onClick={() => run(() => R.callReschedule(s, sl))}>{sl}</button>))}
-          <div style={{ fontSize: 12, fontWeight: 700 }}>Or cancel</div>{row(<><button style={mini} onClick={() => run(() => R.callCancel(s, false))}>Cancel{found.day === 'Sun' ? ', use a courtesy (no fee)' : ''}</button>{found.day === 'Sun' && <button style={mini} onClick={() => run(() => R.callCancel(s, true))}>Cancel, charge ${R.CANCEL_FEE}</button>}</>)}</>}
+          <div style={{ fontSize: 12, fontWeight: 700 }}>Or cancel</div>{row(<><button style={mini} onClick={() => run(() => R.callCancel(s, false))}>Cancel{found.day === 'Sun' ? ', apply a courtesy waiver (no fee)' : ''}</button>{found.day === 'Sun' && <button style={mini} onClick={() => run(() => R.callCancel(s, true))}>Cancel, charge ${R.CANCEL_FEE}</button>}</>)}</>}
       </>)}
       {k === 'price' && !oc.did.offeredBook && section('QUOTE FROM THE MENU', row(group('quote').map(chip)))}
       {booking && section('NEW BOOKING', <>
