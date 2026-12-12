@@ -24,11 +24,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useToast } from '@/hooks/use-toast';
 import { useFirebase } from '@/firebase';
 import { useTenant } from '@/context/TenantContext';
-import { doc, arrayUnion, increment } from 'firebase/firestore';
+import { doc, arrayUnion, increment, collection, query, where, limit, getDocs, getDoc } from 'firebase/firestore';
+import { isDepositCredit, spendable, creditLeftCents } from '@/lib/credit-pools';
 import { updateDocumentNonBlocking } from '@/firebase';
 import { nanoid } from 'nanoid';
 import { payPost } from '@/components/pay/pay-client';
-import { ClientWallet } from '@/components/clients/ClientWallet';
+import { ClientWallet, type HeldDeposit } from '@/components/clients/ClientWallet';
 import type { Client } from '@/lib/data';
 
 interface Props {
@@ -56,6 +57,26 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
   const { firestore } = useFirebase();
   const { selectedTenant } = useTenant();
   const tenantId = selectedTenant?.id;
+  // Deposits still held for their bookings (depositCredits, lib/credit-pools), with when each visit is.
+  const [held, setHeld] = useState<HeldDeposit[]>([]);
+  React.useEffect(() => {
+    let live = true; if (!firestore || !tenantId || !client.id) { setHeld([]); return; }
+    (async () => {
+      const snap = await getDocs(query(collection(firestore, `tenants/${tenantId}/depositCredits`), where('clientId', '==', client.id), where('status', '==', 'available'), limit(10)));
+      const deps = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })).filter((c: any) => isDepositCredit(c) && spendable(c)).slice(0, 5);
+      const out: HeldDeposit[] = [];
+      for (const c of deps) {
+        const a: any = c.sourceAppointmentId ? (await getDoc(doc(firestore, `tenants/${tenantId}/appointments/${String(c.sourceAppointmentId)}`)).catch(() => null))?.data() || null : null;
+        // Held while its booking isn't finished (the desk's own list) and is today or still to come.
+        const start = a?.startTime ? String(a.startTime) : null; const st = String(a?.status || '').toLowerCase();
+        const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+        out.push({ id: c.id, cents: creditLeftCents(c), start, createdAt: c.createdAt || null, service: c.serviceName || a?.serviceName || null,
+          upcoming: !!start && (Date.parse(start) || 0) >= dayStart.getTime() && !['cancelled', 'canceled', 'completed', 'no_show', 'noshow', 'rescheduled'].includes(st) });
+      }
+      if (live) setHeld(out);
+    })().catch(() => { if (live) setHeld([]); });
+    return () => { live = false; };
+  }, [firestore, tenantId, client.id]);
 
   const [isIssuing,    setIsIssuing]    = useState(false);
   const [issueAmount,  setIssueAmount]  = useState('');
@@ -124,7 +145,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
   return (
     <div className="space-y-6">
 
-      <ClientWallet client={client} />
+      <ClientWallet client={client} held={held} />
 
       {isOwnerOrAdmin && (
         <div className="space-y-3">
