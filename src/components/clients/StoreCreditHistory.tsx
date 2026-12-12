@@ -242,6 +242,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
                     </span>
                   </div>
                 </div>
+                {status === 'used' && String((credit as any).usedOnCheckout || '').startsWith('order_') && <p className="text-[12px] text-muted-foreground">Used on an online shop order.</p>}
                 {status === 'voided' && <p className="text-[12px] text-muted-foreground">Taken back{(credit as any).voidedAt ? ` on ${format(safeDate((credit as any).voidedAt), 'MMM d')}` : ''}{takenBackWords(credit) ? `: ${takenBackWords(credit)}` : ''}. It wasn’t used, so nothing is owed.</p>}
 
                 {status === 'available' && credit.expiresAt && (

@@ -5,7 +5,8 @@
 //   · the order number (issued here and nowhere else, so the sequence has no gaps),
 //   · the stock held for it (or a pre-order's place in its run), with its line in the stock ledger,
 //   · the store credit it uses, from what's left on the customer's store credit, oldest first (never a booking's
-//     deposit: lib/credit-pools), read in the same step, so two orders paying at once can't spend the same credit,
+//     deposit: lib/credit-pools), then their account credit when they're one of the business's clients (never service
+//     credit: lib/shop-wallet), read in the same step, so two orders paying at once can't spend the same credit,
 //   · the gift card it uses, spent from the card in the same step (lib/gift-cards giftSpendPlan),
 //   · what it took by gift card and store credit, where only the server writes (lib/non-card-back),
 //   · the order marked paid, its history, and its lines in the books (lib/order-books): the sale, the shipping
@@ -18,6 +19,8 @@ import { buildEntry } from '@/lib/stock-ledger';
 import { giftSpendPlan } from '@/lib/gift-cards';
 import { orderBookLines, orderParts } from '@/lib/order-books';
 import { isStoreCredit, planCreditTake } from '@/lib/credit-pools';
+import { creditPlan } from '@/lib/store-credit';
+import { shopOrderKey, walletClientFor } from '@/lib/shop-wallet';
 import { makeQrToken } from '@/lib/order-qr';
 
 const c0 = (v: any): number => Math.max(0, Math.round(Number(v) || 0));
@@ -42,6 +45,16 @@ export async function payOrder(db: any, tenantId: string, orderId: string, pay: 
   const orderRef = db.doc(`${T}/retailOrders/${orderId}`);
   const counterRef = db.doc(`${T}/counters/retailOrders`);
   const recordRef = db.doc(`${T}/private/nonCardPaid/orders/${orderId}`);
+  // The client the order's email belongs to (lib/shop-wallet), found before the step (a search can't run inside it) and
+  // read again inside it: their account credit can pay too, and what goes back as credit goes onto their account. Only
+  // when the order uses credit or a gift card. Always from the email, which only the server sets; which client it was
+  // is kept in the server's own record below, never on the order, which the team can edit.
+  let walletId: string | null = null;
+  try { const o0: any = (await orderRef.get()).data() || {};
+    const usesAny = pay.via !== 'card' || c0(o0.storeCreditRequestedCents) > 0 || c0(o0.giftCardCents) > 0;
+    if (o0.stage === 'placed' && usesAny && o0.customerEmail) walletId = await walletClientFor(db, tenantId, String(o0.customerEmail));
+  } catch { walletId = null; }
+  const walletRef = walletId ? db.doc(`${T}/clients/${walletId}`) : null;
   const out = await db.runTransaction(async (tx: any): Promise<Paid> => {
     // ── Reads (all of them before any write) ─────────────────────────────────
     const os = await tx.get(orderRef);
@@ -66,6 +79,7 @@ export async function payOrder(db: any, tenantId: string, orderId: string, pay: 
       const fresh = await Promise.all((q?.docs || []).map((d: any) => tx.get(d.ref)));
       creditDocs = fresh.filter((s: any) => s?.exists).map((s: any) => ({ ref: s.ref, data: s.data() || {} })).filter((x: any) => isStoreCredit(x.data));
     }
+    const walletSnap = walletRef && creditWant > 0 ? await tx.get(walletRef) : null; const wallet: any = walletSnap?.exists ? walletSnap.data() || {} : null;
     // The gift card to spend: the one the checkout set aside (a card payment), or the one paying for all of it.
     const giftId = pay.via === 'gift_card' ? String(pay.gift.id) : pay.via === 'card' && c0(o.giftCardCents) > 0 && o.giftCardId && !o.giftSpentAt ? String(o.giftCardId) : '';
     const giftWant = pay.via === 'gift_card' ? c0(pay.gift.cents) : giftId ? c0(o.giftCardCents) : 0;
@@ -77,7 +91,10 @@ export async function payOrder(db: any, tenantId: string, orderId: string, pay: 
     // From what's left on the customer's store credit, oldest first; the gift card from what's on it (its own hold
     // for this order doesn't count against it).
     const plan = planCreditTake(creditDocs.map((x) => x.data), creditWant, Date.parse(at) || Date.now());
-    const creditTaken = creditWant > 0 ? plan.taken : 0;
+    // Then their account credit, for what the shop's credit didn't cover (never service credit: servicesDue 0).
+    const wPlan = wallet && creditWant > plan.taken ? creditPlan(wallet, (creditWant - plan.taken) / 100, { checkoutSessionId: shopOrderKey(orderId) }, Date.parse(at) || Date.now(), 0) : null;
+    const walletTaken = wPlan && wPlan.patch ? Math.round(wPlan.applied * 100) : 0;
+    const creditTaken = creditWant > 0 ? plan.taken + walletTaken : 0;
     const creditShortfall = Math.max(0, creditWant - creditTaken);
     // Paid with store credit alone: all of it must be there, or it isn't paid this way (checkout takes a card instead).
     if (pay.via === 'store_credit' && creditShortfall > 0) return { won: false, reason: 'credit_short' };
@@ -128,6 +145,7 @@ export async function payOrder(db: any, tenantId: string, orderId: string, pay: 
       const d = creditDocs[t.index];
       tx.set(d.ref, { usedCents: t.usedAfter, status: t.used ? 'used' : 'available', lastUsedAt: at, lastUsedOnRetailOrderId: orderId }, { merge: true });
     }
+    if (walletRef && wPlan?.patch && walletTaken > 0) tx.set(walletRef, wPlan.patch, { merge: true });
 
     // ── The gift card: spent in the same step ─────────────────────────────────
     let giftSpent = 0; let giftShortfall = 0; let giftNote = '';
@@ -141,7 +159,8 @@ export async function payOrder(db: any, tenantId: string, orderId: string, pay: 
     // What it really took by gift card and store credit, where only the server writes: what a refund or cancellation
     // gives back (lib/non-card-back).
     if (creditWant > 0 || giftSpent > 0) {
-      tx.set(recordRef, { at, ...(creditWant > 0 ? { creditCents: creditTaken } : {}), ...(giftSpent > 0 ? { giftCents: giftSpent, giftCardId: giftId } : {}) }, { merge: true });
+      tx.set(recordRef, { at, ...(creditWant > 0 ? { creditCents: creditTaken } : {}), ...(giftSpent > 0 ? { giftCents: giftSpent, giftCardId: giftId } : {}),
+        ...(walletId ? { walletClientId: walletId } : {}), ...(walletTaken > 0 ? { walletCreditCents: walletTaken } : {}) }, { merge: true });
     }
 
     // ── The order, paid ───────────────────────────────────────────────────────
@@ -199,6 +218,15 @@ export async function payOrder(db: any, tenantId: string, orderId: string, pay: 
 
     return { won: true, orderNumber: number, creditTaken, creditShortfall, giftSpent, giftShortfall, giftCardId: giftId || null, order: { ...o, ...paid, id: orderId } };
   });
+  // The checkout took credit off what the card paid, but some of it was spent elsewhere before the payment came through
+  // (another order, or a visit using the same account credit): the card paid that much too little, so the people who run
+  // the business hear about it. Best effort.
+  if (out?.won && pay.via === 'card' && out.creditShortfall > 0) {
+    try { const { tellManagers } = await import('./tell-managers'); const tenant = (await db.doc(T).get()).data() || {};
+      await tellManagers(db, tenantId, tenant, { type: 'shop_credit_short', link: `/retail-orders?order=${orderId}`,
+        message: `Online order #${String(out.orderNumber).padStart(4, '0')} was paid with ${money(out.creditShortfall)} less store credit than its checkout took off, because that credit was used somewhere else first. The card paid ${money(out.creditShortfall)} less than the order.` });
+    } catch { /* the order's history says so too */ }
+  }
   // The customer's order page shows it paid as it happens (lib/order-tracking). Best effort.
   if (out?.won) { try { const { syncTracking } = await import('./order-tracking'); await syncTracking(db, tenantId, orderId); } catch { /* the page asks again */ } }
   return out;

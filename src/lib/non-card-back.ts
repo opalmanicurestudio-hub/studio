@@ -47,11 +47,21 @@ export async function readGift(tx: any, db: any, t: string, payer: any): Promise
   return { ref, data: s.exists ? s.data() || null : null };
 }
 
+/** Reads (inside a transaction, before any write) the account of the client the paying order belongs to (lib/shop-wallet),
+ *  when something may go back as credit: it goes onto their account (board CR-01, one wallet). `payer` is the order as
+ *  withNonCardRecord gives it, so the client is the one the server recorded when it was paid. */
+export async function readWallet(tx: any, db: any, t: string, payer: any): Promise<any | null> {
+  if (!payer?.walletClientId || roomCents(payer) <= 0) return null;
+  const ref = db.doc(`tenants/${t}/clients/${String(payer.walletClientId)}`);
+  const s = await tx.get(ref);
+  return s.exists ? { ref, data: s.data() || {} } : null;
+}
+
 /** Writes (inside the same transaction, after every read) up to `want` cents back the way `payer` paid: its gift card
- *  first, then store credit. Returns what went back, by kind. `payerRef` is the paying order; the caller writes nothing
- *  else to nonCardRestored. */
+ *  first, then store credit (onto the client's account when `wallet` was read for it, otherwise the shop's credit).
+ *  Returns what went back, by kind. `payerRef` is the paying order; the caller writes nothing else to nonCardRestored. */
 export function writeGiveBack(tx: any, db: any, t: string, payerRef: any, payer: any, gift: any | null, want: number,
-  why: { note: string; by: string; kind: 'refund' | 'order_cancelled'; forOrderId: string }): NonCard & { toCreditFromGift: number } {
+  why: { note: string; by: string; kind: 'refund' | 'order_cancelled'; forOrderId: string }, wallet: any | null = null): NonCard & { toCreditFromGift: number } {
   const room = nonCardRoom(payer);
   let left = c0(want);
   const giftPart = Math.min(left, room.giftCents); left -= giftPart;
@@ -72,7 +82,15 @@ export function writeGiveBack(tx: any, db: any, t: string, payerRef: any, payer:
       asCredit += giftPart; toCreditFromGift = giftPart;
     }
   }
-  if (asCredit > 0) {
+  if (asCredit > 0 && wallet?.ref) {
+    // Onto their account: spendable at a visit, the counter and online (never service credit). Named after the order and
+    // how many have gone back for it, so each give-back is its own.
+    const list: any[] = Array.isArray(wallet.data?.storeCredits) ? wallet.data.storeCredits : [];
+    const base = `shopback_${String(why.forOrderId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100)}`; const n = list.filter((x: any) => String(x?.id || '').startsWith(base)).length;
+    const entry = { id: n ? `${base}_${n + 1}` : base, tenantId: t, clientId: String(payer.walletClientId), amountCents: asCredit, amount: asCredit / 100, type: 'earned', source: 'shop_refund',
+      reason: why.note.slice(0, 200), sourceRetailOrderId: why.forOrderId, sourceKind: why.kind, createdBy: why.by || 'system', expiresAt: null, createdAt: iso(), usedAt: null, usedOnAppointmentId: null, status: 'available' };
+    tx.set(wallet.ref, { storeCredits: [...list, entry], totalStoreCredit: Math.round(((Number(wallet.data?.totalStoreCredit) || 0) + asCredit / 100) * 100) / 100 }, { merge: true });
+  } else if (asCredit > 0) {
     const ref = db.collection(`tenants/${t}/depositCredits`).doc();
     tx.set(ref, {
       id: ref.id, tenantId: t, clientId: payer.clientId || null,
@@ -128,5 +146,8 @@ export async function withNonCardRecord(get: (r: any) => Promise<any>, db: any, 
     ...o, ...(o?.chargedCents == null ? { chargedCents: cardPaidCents(o) } : {}),
     giftCardId: (gift > 0 && rec.giftCardId) || o?.giftCardId || null, giftCardCents: gift, giftSpentAt: gift > 0 ? o?.giftSpentAt || rec.at || iso() : null,
     storeCreditRequestedCents: credit, creditShortfallCents: 0,
+    // The client whose account what goes back as credit goes onto: only as the server recorded it when the order was
+    // paid (lib/order-paid), never as the order says.
+    walletClientId: typeof rec.walletClientId === 'string' && rec.walletClientId && !rec.walletClientId.includes('/') ? rec.walletClientId : null,
   };
 }

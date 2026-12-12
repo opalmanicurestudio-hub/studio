@@ -6,7 +6,7 @@
 // transaction with the gift card and the credit, so a retry can never give it twice; the order is stamped once
 // everything due has gone back. Server only.
 import { refundTaxPart, refundTipPart } from '@/lib/refund-tax';
-import { giveBackLine, readGift, roomCents, saleBooked, withNonCardRecord, writeGiveBack } from './non-card-back';
+import { giveBackLine, readGift, readWallet, roomCents, saleBooked, withNonCardRecord, writeGiveBack } from './non-card-back';
 import { ensureNonCardRecord } from './non-card-record';
 import { cancelWithFollowUps, familyRefundableCents, followUpsOf, isFollowUp } from './order-family';
 import { returnCreditGiven } from './return-credit';
@@ -39,11 +39,11 @@ export async function restoreNonCardPayment(db: any, t: string, orderId: string,
     const credited = await returnCreditGiven((r: any) => tx.get(r), db, t, orderId, fam.filter((f: any) => isFollowUp(f)).map((f: any) => String(f.id)));
     const { spokenCents } = cancelWithFollowUps(o, fam, () => false);
     const want = Math.min(room, Math.max(0, familyRefundableCents(o, fam) + room - spokenCents - credited - c0(o.pendingRefundCents)));
-    const gift = want > 0 ? await readGift(tx, db, t, o) : null;
+    const gift = want > 0 ? await readGift(tx, db, t, o) : null; const wallet = want > 0 ? await readWallet(tx, db, t, o) : null;
     const num = `#${String(o.orderNumber ?? '').padStart(4, '0')}`;
     const at = new Date().toISOString();
     const g = want > 0
-      ? writeGiveBack(tx, db, t, ref, o, gift, want, { note: `Order ${num} cancelled`, by, kind: 'order_cancelled', forOrderId: orderId })
+      ? writeGiveBack(tx, db, t, ref, o, gift, want, { note: `Order ${num} cancelled`, by, kind: 'order_cancelled', forOrderId: orderId }, wallet)
       : { giftCents: 0, creditCents: 0, toCreditFromGift: 0 };
     out = { giftCents: g.giftCents, creditCents: g.creditCents };
     order = o;

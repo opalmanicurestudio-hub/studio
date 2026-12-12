@@ -1,6 +1,6 @@
 import { refundAllowed } from '@/lib/money-limits';
 import { familyRefundableCents, followUpLabel, followUpsOf, isFollowUp, payingOrder, sameCustomer } from '@/lib/order-family';
-import { giveBackLine, readGift, roomCents, saleBooked, withNonCardRecord, writeGiveBack } from '@/lib/non-card-back';
+import { giveBackLine, readGift, readWallet, roomCents, saleBooked, withNonCardRecord, writeGiveBack } from '@/lib/non-card-back';
 import { ensureNonCardRecord } from '@/lib/non-card-record';
 import { returnCreditGiven } from '@/lib/return-credit';
 import { backSoFarCents, refundTaxPart, refundTipPart, splitTax } from '@/lib/refund-tax';
@@ -418,7 +418,7 @@ async function handle(req: NextRequest) {
         const pSnap = follow ? await tx.get(pRef) : null;
         const p = pSnap ? pSnap.data() || {} : null;
         const payerHere = await withNonCardRecord((r: any) => tx.get(r), db, tenantId, payerId, follow ? { ...(p || {}), id: payerId } : { ...cur, id: orderId });
-        const gift = other > 0 ? await readGift(tx, db, tenantId, payerHere) : null;
+        const gift = other > 0 ? await readGift(tx, db, tenantId, payerHere) : null; const wallet = other > 0 ? await readWallet(tx, db, tenantId, payerHere) : null;
         const autoSnap = policyPath ? await tx.get(autoRef) : null;
         // Written down already: by another tap (on the first try), or by this request's own earlier try, whose write
         // went through though it reported an error (on a later one): what that try worked out (kept below) is what was
@@ -431,7 +431,7 @@ async function handle(req: NextRequest) {
         if (want > 0) {
           const g = writeGiveBack(tx, db, tenantId, follow ? pRef : oRef, payerNow, gift, want, {
             note: `Refund on order #${order.orderNumber}${follow ? ` (${what.replace(/^the /, '')})` : ''}`, by: actor.name, kind: 'refund', forOrderId: orderId,
-          });
+          }, wallet);
           giveNow = { giftCents: g.giftCents, creditCents: g.creditCents };
           fromGiftNow = g.giftCents + g.toCreditFromGift;
         }

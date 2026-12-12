@@ -1192,7 +1192,10 @@ async function handleCheckout(req: NextRequest) {
         .where('status', '==', 'available')
         .limit(40).get();
       const { storeCreditBalance } = await import('@/lib/credit-pools');
-      const rawAvailable = storeCreditBalance(credSnap.docs.map((d: any) => d.data() || {}));
+      // (And their account credit, when the email is one of the business's clients, never service credit: lib/shop-wallet.
+      // The order takes it when it's paid, read again then: lib/order-paid.)
+      const { walletCentsForEmail } = await import('@/lib/shop-wallet');
+      const rawAvailable = storeCreditBalance(credSnap.docs.map((d: any) => d.data() || {})) + await walletCentsForEmail(db, tenantId, customerEmail).catch(() => 0);
       // Partial redemption: the customer may cap how much of their credit
       // this order spends. The cap only ever LOWERS what applies — the server
       // still enforces the real balance, so no amount typed on the page can
