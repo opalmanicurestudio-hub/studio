@@ -1,7 +1,8 @@
 'use client';
 // src/components/settings/WalkInRejoinCard.tsx — COMING BACK (WK-06, round W2h): the business's rules for a walk-in who
 // left the line and comes back the same day, set once and used the same way on their link, at the kiosk, in their
-// messages and on the desk (lib/walkin-rejoin rejoinRulesOf, rejoinSentence). Saved on the business as walkInRejoin.
+// messages and on the desk (lib/walkin-rejoin rejoinRulesOf, rejoinSentence); and whether a guest can change their
+// visit from their link while waiting (round W2i). Saved on the business as walkInRejoin.
 // The 2-minute undo right after leaving is always there; a guest taken off for not being back in time, or marked
 // left by the desk, always rejoins at the end.
 import * as React from 'react';
@@ -54,6 +55,11 @@ export function WalkInRejoinCard({ tenantId, tenant, canEdit }: { tenantId: stri
           <input type="checkbox" className="mt-1 h-5 w-5" disabled={!canEdit} checked={rules.fromLink} onChange={(e) => set({ fromLink: e.target.checked })} />
           <span><span className="block text-[15px] font-medium">Let them rejoin from their link</span>
             <span className="block text-[13px] cf-muted">The same day, from their link or the “you’re off the line” message. Off, they rejoin at the kiosk or the desk.</span></span>
+        </label>
+        <label className={`${row} flex items-start gap-3`} style={{ borderColor: 'var(--line)' }}>
+          <input type="checkbox" className="mt-1 h-5 w-5" disabled={!canEdit} checked={rules.changeFromLink} onChange={(e) => set({ changeFromLink: e.target.checked })} />
+          <span><span className="block text-[15px] font-medium">Let them change their visit from their link</span>
+            <span className="block text-[13px] cf-muted">Their service, add-ons and who they’d like, until they’re called, seeing their new wait before they save. They keep their place. Off, they ask the desk.</span></span>
         </label>
       </div>
       <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--soft, #f5f5f7)' }}>

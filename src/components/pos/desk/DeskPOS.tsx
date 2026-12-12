@@ -670,7 +670,10 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     // (A second service at the same time is the same guest, not one more in the party: lib/walkin-party.)
     const party = w.groupId ? walkQueue.filter((x) => x.walkIn?.groupId === w.groupId && !sameGuestOf(x.walkIn)).length : 1;
     const back = w.rejoinedAt && toDate(w.rejoinedAt) ? `rejoined at ${format(toDate(w.rejoinedAt)!, 'h:mm')}${toDate(w.lastLeftAt) ? `, left at ${format(toDate(w.lastLeftAt)!, 'h:mm')}` : ''}` : '';
-    return [g.service, sameGuestOf(w) ? 'their second service, at the same time' : party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone', back].filter(Boolean).join(', '); };
+    // (Changed from their link while waiting, round W2i: when, and what it was.)
+    const was = String(w.changedFrom?.serviceName || ''); const changed = w.changedAt && toDate(w.changedAt)
+      ? `changed at ${format(toDate(w.changedAt)!, 'h:mm')}${was && was !== String(w.serviceName || '') ? `, was ${was.charAt(0).toLowerCase()}${was.slice(1)}` : ''}` : '';
+    return [g.service, sameGuestOf(w) ? 'their second service, at the same time' : party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone', back, changed].filter(Boolean).join(', '); };
   const row = (g: Guest, i: number) => { const tm = timerFor(g); const on = sel === g.key; const sug = suggested.get(g.key); const w = g.walkIn || {};
     const code = w.shortCode || w.ticketCode || null; const queued = g.kind === 'walkin' && g.stage === 'waiting';
     return (
@@ -684,7 +687,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           <p className="flex min-w-0 items-center gap-2 text-[14.5px] font-semibold"><span className="truncate">{g.name}</span>
             {code && <span className="shrink-0 rounded-md px-1.5 text-[11px] font-semibold tabular-nums" style={{ background: 'var(--soft)', color: 'var(--muted)' }}>{code}</span>}
             {g.held && <Pill tone="warn">Called, no answer</Pill>}
-            {queued && w.rejoinedAt && !g.held && !answerOf(g) && <Pill tone="ok">Back</Pill>}
+            {queued && !g.held && !answerOf(g) && (w.rejoinedAt || w.changedAt) && ((toDate(w.changedAt)?.getTime() || 0) > (toDate(w.rejoinedAt)?.getTime() || 0) ? <Pill>Changed</Pill> : <Pill tone="ok">Back</Pill>)}
             {(() => { const a = answerOf(g); return a ? <Pill tone={a.tone}>{a.label}</Pill> : null; })()}
             {g.awaitingDeposit && <Pill tone="warn">{(g.appt && heldOf(g.appt, tenant, null, now.getTime(), tz)?.cardText) || 'Deposit'}</Pill>}
             {(() => { const o = owedOf(g).find((x) => x.tone !== 'info'); return o && !g.awaitingDeposit ? <Pill tone="warn">{o.label}</Pill> : null; })()}</p>

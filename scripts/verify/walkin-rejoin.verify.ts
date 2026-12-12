@@ -35,7 +35,7 @@ const req = (body: any) => ({ json: async () => body, headers: { get: () => null
   const NOW = Date.now(); const min = 60000; const TZ = 'America/Chicago';
 
   console.log('The rules, and who may come back');
-  check('by default: the end of the line, and rejoining from their link is on', JSON.stringify(R.rejoinRulesOf({})) === JSON.stringify({ place: 'end', fromLink: true })
+  check('by default: the end of the line, and rejoining from their link is on', JSON.stringify(R.rejoinRulesOf({})) === JSON.stringify({ place: 'end', fromLink: true, changeFromLink: true })
     && R.rejoinRulesOf({ walkInRejoin: { place: 'soon', fromLink: false } }).place === 'soon' && R.rejoinRulesOf({ walkInRejoin: { place: 'nope', fromLink: 'x' } }).place === 'end'
     && R.rejoinRulesOf({ walkInRejoin: { place: 'nope', fromLink: 'x' } }).fromLink === true);
   check('how they came off: their link, not back in time, the desk, or removed as a mistake', R.leftHowOf({ status: 'cancelled', leftBy: 'guest' }) === 'guest'
@@ -49,12 +49,12 @@ const req = (body: any) => ({ json: async () => body, headers: { get: () => null
     && !R.canRejoinOf(left(30), NOW, TZ, { ...rules, fromLink: false }, 'link') && R.canRejoinOf(left(30), NOW, TZ, { ...rules, fromLink: false }, 'kiosk'));
   check('…never a place removed as a mistake, another day’s, or a second service on its own', !R.canRejoinOf({ status: 'removed', removedAt: iso(NOW) }, NOW, TZ, rules, 'desk')
     && !R.canRejoinOf(left(26 * 60), NOW, TZ, rules, 'desk') && !R.canRejoinOf(left(5, { sameGuestAs: 'lead' }), NOW, TZ, rules, 'desk'));
-  const soon = { place: 'soon' as const, fromLink: true };
+  const soon = { place: 'soon' as const, fromLink: true, changeFromLink: true };
   check('where they go: their old place on an undo, or within 10 minutes when the business keeps it; else the end', R.rejoinPlaceOf(left(1), NOW, rules) === 'old' && R.rejoinPlaceOf(left(5), NOW, rules) === 'end'
     && R.rejoinPlaceOf(left(5), NOW, soon) === 'old' && R.rejoinPlaceOf(left(12), NOW, soon) === 'end' && R.rejoinPlaceOf(left(5, { leftBy: 'hold', cancellationReason: 'not_back' }), NOW, soon) === 'end'
     && R.rejoinPlaceOf({ status: 'no_show', leftBy: 'desk', leftAt: iso(NOW - 3 * min) }, NOW, soon) === 'end');
   check('said the same way everywhere', /undo it for 2 minutes/.test(R.rejoinSentence(rules)) && /end of the line\.$/.test(R.rejoinSentence(rules))
-    && /within 10 minutes/.test(R.rejoinSentence(soon)) && /put them back where they were/.test(R.rejoinSentence({ place: 'desk', fromLink: true })));
+    && /within 10 minutes/.test(R.rejoinSentence(soon)) && /put them back where they were/.test(R.rejoinSentence({ place: 'desk', fromLink: true, changeFromLink: true })));
   check('their messages: the undo right after leaving, and rejoining from their link while that’s on', /undo it from your link in the next 2 minutes/.test(R.rejoinLine(rules, 'https://x/l', { undo: true }))
     && /rejoin from the same link/.test(R.rejoinLine(rules, 'https://x/l', { undo: true })) && !/rejoin/.test(R.rejoinLine({ ...rules, fromLink: false }, 'https://x/l', { undo: true }).replace(/undo/g, ''))
     && R.rejoinLine({ ...rules, fromLink: false }, 'https://x/l') === '' && R.rejoinLine(rules, '') === '' && /https:\/\/x\/l$/.test(R.rejoinLine(rules, 'https://x/l')));

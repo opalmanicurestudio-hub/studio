@@ -447,6 +447,19 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // (Was fixed wording in the kiosk's check-in; customizable since round W2i.)
+    id: 'checkin_link', group: 'Booking', label: 'Forms at check-in',
+    when: 'A booked client checks in at the kiosk with forms still to sign: the link to finish them while they wait.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'They need it to sign their forms before the visit.',
+    tokens: ['{{client_first}}', '{{whose}}', '{{forms}}', '{{link}}', '{{studio}}'],
+    requiredTokens: ['{{link}}'],
+    defaultSubject: 'Before {{whose}} visit: {{forms}} to finish',
+    // ({{whose}} is "your", or "Ana’s" when it goes to the person checking a guest in; {{forms}} is "your form" or "their 2 forms".)
+    defaultBody: 'Hi {{client_first}}, before {{whose}} visit today, please complete {{forms}} using this link: {{link}}',
+    timing: 'immediate',
+  },
+  {
     id: 'online_purchase', group: 'Money', label: 'Bought online',
     when: 'A client buys a membership or package on your booking page.',
     channels: ['email', 'sms'], canDisable: false,

@@ -100,6 +100,7 @@ import { publicVisitCopy } from '@/lib/public-visit-copy';
 import { searchFields } from '@/lib/client-search';
 import { inPersonFromDb } from '@/lib/business-shape';
 import { moduleEnabled } from '@/lib/modules';
+import { closingMs, eligibleProviders, fmtCloseTime, remainingCapacity } from '@/lib/walkin-capacity';
 import { ranksOf, type TurnStanding } from '@/lib/turns';
 import { atWorkToday, callOverdue, callWaitOf, estimateWait, freeNowOf, holdRulesOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, STEP_OUT_MIN } from '@/lib/walkin-line';
 import { publicStation, stationFor } from '@/lib/where-to-go';
@@ -566,21 +567,7 @@ async function healStale(db: any, tenantId: string, stale: any[], nowIso: string
  * consent mechanism here — a renter who doesn't want house walk-ins turns it
  * off, and both the board and this route respect that immediately.
  */
-function eligibleProviders(staff: any[], atWork: Set<string>, service: any): any[] {
-  // `atWork`: who's at work today (lib/walkin-line atWorkToday), the same test the wall, the desk and the staff app
-  // use, on the business's own day and clock (readFloor works it out once).
-  const required: string[] = Array.isArray(service?.requiredSkills) ? service.requiredSkills : [];
-  const certified: string[] = Array.isArray(service?.certifiedStaffIds) ? service.certifiedStaffIds : [];
-
-  return (staff || []).filter((s: any) => {
-    if (!s || s.isActive === false) return false;
-    if (s.acceptingWalkIns === false) return false;
-    if (required.length && !required.every(k => (s.skillSet || []).includes(k))) return false;
-    if (certified.length && !certified.includes(s.id)) return false;
-    if (!atWork.has(String(s.id))) return false;
-    return true;
-  });
-}
+// (Who can take walk-ins for a service: lib/walkin-capacity eligibleProviders, one rule with rejoining.)
 
 // (estimateWait: lib/walkin-line, so the guest's own link quotes the same number.)
 
@@ -696,36 +683,9 @@ async function findClient(db: any, tenantId: string, phone: string, email: strin
  */
 async function readRequirements(db: any, tenantId: string, service: any, clientId: string, clientData: any) {
   const nowMs = Date.now();
-  const requiredIds: string[] = (Array.isArray(service?.requiredFormIds) ? service.requiredFormIds : [])
-    .map((v: any) => str(v, 120)).filter(Boolean);
-
-  // One rule for "still on file" (lib/forms): the wording they signed is the wording now, and it's within the
-  // business's time limit. The map on the client record first; the signedConsents copy for anything the map doesn't
-  // have (the kiosk used to write only there).
-  const { formStateOf, onFileEntry, formRulesOf, formOnFileEnough, scheduleOf } = await import('@/lib/forms');
-  const tenantDoc: any = ((await db.doc(`tenants/${tenantId}`).get().catch(() => null))?.data?.()) || {};
-  const rules = formRulesOf(tenantDoc);
-  const defSnaps = await Promise.all(requiredIds.map(fid => db.doc(`tenants/${tenantId}/consentForms/${fid}`).get().catch(() => null)));
-  const defs = new Map<string, any>(requiredIds.map((fid, i) => [fid, defSnaps[i]?.exists ? { id: fid, ...((defSnaps[i].data() as any) || {}) } : null]));
-  const satisfied = new Set<string>();
-  // A form asked only at a first visit: a guest who's been before isn't asked (a new guest, with no record, always is).
-  let firstVisit: boolean | undefined = clientData?.beenBefore === true ? false : undefined;
-  if (firstVisit === undefined && clientId && [...defs.values()].some((d) => d && scheduleOf(d, rules).ask === 'first_visit')) {
-    try { const { isFirstVisit } = await import('@/lib/forms-server'); firstVisit = await isFirstVisit(db, tenantId, clientId, null); } catch { firstVisit = undefined; }
-  }
-  if (clientId) {
-    for (const fid of requiredIds) {
-      let entry = onFileEntry(clientData, fid);
-      if (!entry) {
-        try { const sc = await db.doc(`tenants/${tenantId}/clients/${clientId}/signedConsents/${fid}`).get(); const d: any = sc?.exists ? sc.data() : null;
-          if (d?.signedAt && !d.revokedAt) entry = { signedAt: typeof d.signedAt === 'string' ? d.signedAt : new Date(toMs(d.signedAt)).toISOString(), version: d.version || null, guardian: !!d.guardianName };
-        } catch { /* unreadable history means we ask again: asking twice is a small annoyance, skipping a waiver is not */ }
-      }
-      if (formOnFileEnough(formStateOf(defs.get(fid) || null, entry, rules, new Date(nowMs), { firstVisit }))) satisfied.add(fid);
-    }
-  }
-
-  const outstandingIds = requiredIds.filter(f => !satisfied.has(f));
+  // Which forms are still needed: one rule for the kiosk and for changing the visit from their link (lib/walkin-forms-server).
+  const { outstandingForms } = await import('@/lib/walkin-forms-server');
+  const { requiredIds, outstandingIds, defs } = await outstandingForms(db, tenantId, service, clientId, clientData, nowMs);
 
   // Titles for the forms we're about to put in front of the guest. Missing
   // definitions are still returned — with the id as the label — because a
@@ -1385,7 +1345,7 @@ async function handleLookup(db: any, tenantId: string, body: any, tenant: any) {
   // with, for the same reason a booking's aren't named above: this answers to a number alone.
   let leftToday: any = null;
   if (!mine && clientId) { const R = await import('@/lib/walkin-rejoin-server');
-    if (!R.rejoinClosedFor(tenant, 'kiosk')) leftToday = R.leftTodayFor({ staff, rows, atWork }, clientId, tenant, Date.now()); }
+    if (!R.rejoinClosedFor(tenant, 'kiosk')) leftToday = await R.leftTodayFor(db, tenantId, { staff, rows, atWork }, clientId, tenant, Date.now()); }
 
   return NextResponse.json({
     ok: true,
@@ -1434,7 +1394,7 @@ async function handleLookup(db: any, tenantId: string, body: any, tenant: any) {
 /** Mark one visit arrived (timeline + synced copies) and handle what's still needed: unsigned forms are sent as a link to
  *  the client's own phone or email — or, for a guest with neither, to the person checking them in (`fallback`) — and a
  *  balance or unpaid deposit only sets `seeDesk`. Never returns contact details or amounts. */
-async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: string, fallback: { phone: string; email: string; smsOk: boolean } | null) {
+async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: string, fallback: { phone: string; email: string; smsOk: boolean; name?: string } | null) {
   const nowIso = new Date().toISOString();
   const already = ['arrived', 'checked_in', 'checkedIn'].includes(String(a.checkInStatus || ''));
   if (!already) {
@@ -1480,12 +1440,15 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
       let toPhone = String(c.phone || a.clientPhone || ''), toEmail = String(c.email || a.clientEmail || ''); let smsOk = c.smsConsent !== false && c.smsOptOut !== true; let forWhom = '';
       if (!toPhone && !toEmail && fallback) { toPhone = fallback.phone; toEmail = fallback.email; smsOk = fallback.smsOk; forWhom = firstName(a.clientName) || 'your guest'; }
       const what = `${formsDue === 1 ? 'form' : `${formsDue} forms`}`;
-      const text = forWhom ? `Before ${forWhom}'s visit today, please complete their ${what} using this link: ${link}` : `Before your visit today, please complete your ${what} using this link: ${link}`;
+      // (Our wording from Settings, Messages, "Forms at check-in"; the business's own when they wrote one, filled from the same tokens.)
+      const fTokens = { client_first: (forWhom ? fallback?.name : firstName(c.name || a.clientName)) || 'there', whose: forWhom ? `${forWhom}’s` : 'your', forms: forWhom ? `their ${what}` : `your ${what}`, link, studio: String(tn.name || tn.businessName || '').slice(0, 80) || 'the studio' };
+      const def = MESSAGE_KIND_BY_ID.checkin_link; const ours = def ? fillCustom('checkin_link', { body: def.defaultBody, subject: def.defaultSubject }, fTokens) : null;
+      const text = ours && ours.ok ? ours.body : forWhom ? `Before ${forWhom}’s visit today, please complete their ${what} using this link: ${link}` : `Before your visit today, please complete your ${what} using this link: ${link}`;
       const channel: 'sms' | 'email' | null = toPhone && smsOk ? 'sms' : toEmail ? 'email' : null;
       if (channel) { const r: any = await sendNotification(db, { tenantId, channel, to: channel === 'sms' ? toPhone : toEmail, text,
-        ...(channel === 'email' ? { subject: forWhom ? `${forWhom}’s form for today` : 'Your form for today', html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(tn.name || tn.businessName || ''), eyebrow: 'Before your visit', title: forWhom ? `${forWhom}’s form for today` : 'Your form for today',
+        ...(channel === 'email' ? { subject: ours && ours.ok && ours.subject ? ours.subject : forWhom ? `${forWhom}’s form for today` : 'Your form for today', html: (await import('@/lib/email-template')).brandedEmailHtml({ studioName: String(tn.name || tn.businessName || ''), eyebrow: 'Before your visit', title: ours && ours.ok && ours.subject ? ours.subject : forWhom ? `${forWhom}’s form for today` : 'Your form for today',
           bodyLines: [text.replace(`: ${link}`, '.').replace(/:\s*$/, '.')], cta: { label: 'Open the form', url: link } }) } : {}),
-        kind: 'checkin_link', clientId: cid || null, clientName: c.name || a.clientName || null, appointmentId: a.id || null } as any).catch(() => null);
+        kind: 'checkin_link', tokens: fTokens, clientId: cid || null, clientName: c.name || a.clientName || null, appointmentId: a.id || null } as any).catch(() => null);
         formsSent = !!r && !['failed', 'skipped_no_provider', 'skipped_by_policy'].includes(String(r.status)); }
     }
     seeDesk = String(a.status || '').toLowerCase() === 'deposit_pending' || Number(a.balanceDueCents) > 0 || Number(c.outstandingBalance) > 0;
@@ -1547,7 +1510,7 @@ async function handleCheckIn(db: any, tenantId: string, body: any) {
   if (body?.party === true && a.groupId) {
     try {
       const c0: any = a.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${a.clientId}`).get()).data() || {}) : {};
-      const fallback = { phone: String(c0.phone || a.clientPhone || ''), email: String(c0.email || a.clientEmail || ''), smsOk: c0.smsConsent !== false && c0.smsOptOut !== true };
+      const fallback = { phone: String(c0.phone || a.clientPhone || ''), email: String(c0.email || a.clientEmail || ''), smsOk: c0.smsConsent !== false && c0.smsOptOut !== true, name: firstName(c0.name || a.clientName) };
       const day = toMs(a.startTime);
       const mates = (await db.collection(`tenants/${tenantId}/appointments`).where('groupId', '==', String(a.groupId)).limit(20).get()).docs
         .map((d: any) => ({ ref: d.ref, id: d.id, ...(d.data() || {}) }))
@@ -1792,24 +1755,7 @@ const todayTurns = async (db: any, tenantId: string, tenant: any): Promise<Today
 };
 
 // ── Capacity helpers ─────────────────────────────────────────────────────────
-function closingMs(tenant: any, nowMs: number): number | null {
-  const raw = String(tenant?.walkInCloseTime || '').trim();
-  if (!raw) return null;
-  const [hh, mm] = raw.split(':').map(Number);
-  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
-  const d = new Date(nowMs); d.setHours(hh, mm, 0, 0); return d.getTime();
-}
-function remainingCapacity(tenant: any, queue: any[], working: any[], providers: any[], avgMin: number, nowMs: number): number {
-  const closeMs = closingMs(tenant, nowMs);
-  if (!closeMs || closeMs <= nowMs) return Infinity;
-  const freeProviders = Math.max(1, providers.length - working.length);
-  return Math.max(0, Math.floor(((closeMs - nowMs) / 60000 - avgMin) / avgMin * freeProviders) - queue.length);
-}
-function fmtCloseTime(tenant: any, nowMs: number): string {
-  const ms = closingMs(tenant, nowMs);
-  if (!ms) return '';
-  try { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch { return ''; }
-}
+// The close time and room left in the line: lib/walkin-capacity (closingMs, remainingCapacity, fmtCloseTime).
 
 // ─── join — taking a place in line ─────────────────────────────────────────────
 

@@ -9,6 +9,7 @@ import { moduleEnabled } from '@/lib/modules';
 import { accessLockOf } from '@/lib/tenant-access';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { readFloor, type Floor } from '@/lib/walkin-moments-server';
+import { closingMs, eligibleProviders, fmtCloseTime, hardCloseMin, remainingCapacity } from '@/lib/walkin-capacity';
 import { isOpenWalkIn, isWorkingWalkIn, lineOrder, placeAtOf, waitsOf } from '@/lib/walkin-line';
 import { sameGuestOf } from '@/lib/walkin-party';
 import { canRejoinOf, leftAtOf, leftHowOf, otherPlaceOf, rejoinPlaceOf, rejoinRulesOf, undoUntilOf, UNDO_MIN, type RejoinRules } from '@/lib/walkin-rejoin';
@@ -54,6 +55,22 @@ export function rejoinClosedFor(tenant: any, from: RejoinFrom): string | null {
   return null;
 }
 
+/** Room in today's line for them to rejoin: the same rule a new guest joins by (lib/walkin-capacity), near closing and
+ *  when it's full. Null when there's room; otherwise what they're told. */
+export async function rejoinRoomFor(db: any, tenantId: string, tenant: any, floor: Floor, row: any, nowMs: number): Promise<string | null> {
+  const close = closingMs(tenant, nowMs); if (!close) return null;
+  const minsLeft = (close - nowMs) / 60000; const at = fmtCloseTime(tenant, nowMs);
+  if (minsLeft <= 0) return 'The line has closed for today.';
+  if (minsLeft <= hardCloseMin(tenant)) return at ? `We’re not taking anyone new into the line now, as we close at ${at}.` : 'We’re not taking anyone new into the line now.';
+  const id = String(row.id); const queue = lineOrder(floor.rows.filter((r: any) => isOpenWalkIn(r.status) && String(r.id) !== id));
+  const working = floor.rows.filter((r: any) => isWorkingWalkIn(r.status));
+  // (The same inputs a new guest's join uses: who can take the service, and the service's own length.)
+  const sid = String(row.serviceId || ''); const service: any = /^[A-Za-z0-9_-]{1,200}$/.test(sid) ? ((await db.doc(`tenants/${tenantId}/services/${sid}`).get().catch(() => null))?.data?.() || null) : null;
+  const providers = eligibleProviders(floor.staff, floor.atWork, service);
+  const cap = remainingCapacity(tenant, queue, working, providers, Number(service?.duration) > 0 ? Number(service.duration) : 30, nowMs);
+  return Number.isFinite(cap) && cap <= 0 ? (at ? `The line is full until we close at ${at}.` : 'The line is full right now.') : null;
+}
+
 /** A called guest's undo: still called by the same person, unless that person has since started with someone else. */
 function undoStatus(row: any, floor: Floor): { status: string; dropStaff: boolean } {
   const was = String(row.leftFrom || 'waiting'); if (!isOpenWalkIn(was)) return { status: 'waiting', dropStaff: false };
@@ -87,6 +104,9 @@ export async function rejoinWalkIn(db: any, tenantId: string, tenant: any, walkI
   if (o.undo) { if (!undoUntilOf(row, nowMs)) return no(`It’s been more than ${UNDO_MIN} minutes, so leaving can’t be undone now. You can still rejoin the line.`); }
   else if (!canRejoinOf(row, nowMs, tz, rules, o.from)) return no(o.from === 'link' && leftHowOf(row) && leftHowOf(row) !== 'removed' && !rules.fromLink
     ? 'To rejoin, please ask us when you’re here.' : 'This can’t be rejoined from here. Please ask us.');
+
+  // Full, or near closing: as for anyone new. Not for an undo (they left a moment ago), and the desk can always put someone back.
+  if (!o.undo && o.from !== 'desk') { const room = await rejoinRoomFor(db, tenantId, tenant, floor, row, nowMs); if (room) return no(room); }
 
   const pv = rejoinPreview(floor, row, nowMs, rules, { undo: o.undo });
   const how = leftHowOf(row); const leftMs = leftAtOf(row);
@@ -138,12 +158,13 @@ export async function rejoinWalkIn(db: any, tenantId: string, tenant: any, walkI
 
 /** Today's place they could rejoin, for the kiosk's "Welcome back": the latest row of theirs that left today and can be
  *  rejoined from the kiosk, with where they'd be. Never the service or who with: the kiosk only has their number. */
-export function leftTodayFor(floor: Floor, clientId: string, tenant: any, nowMs: number): { walkInId: string; leftAt: string; place: number | null; waitMin: number | null } | null {
+export async function leftTodayFor(db: any, tenantId: string, floor: Floor, clientId: string, tenant: any, nowMs: number): Promise<{ walkInId: string; leftAt: string; place: number | null; waitMin: number | null } | null> {
   if (!clientId) return null;
   const rules = rejoinRulesOf(tenant); const tz = zoneOf(tenant);
   const mine = floor.rows.filter((r: any) => String(r.clientId || '') === clientId && canRejoinOf(r, nowMs, tz, rules, 'kiosk') && !otherPlaceOf(r, floor.rows))
     .sort((a: any, b: any) => leftAtOf(b) - leftAtOf(a))[0];
   if (!mine) return null;
+  if (await rejoinRoomFor(db, tenantId, tenant, floor, mine, nowMs)) return null;   // (full or closing: the kiosk's join says so)
   const pv = rejoinPreview(floor, mine, nowMs, rules);
   return { walkInId: String(mine.id), leftAt: new Date(leftAtOf(mine)).toISOString(), place: pv.place, waitMin: pv.waitMin };
 }

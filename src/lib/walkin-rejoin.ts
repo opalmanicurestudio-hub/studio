@@ -8,6 +8,8 @@
 //             'soon' back in their old place if they return within REJOIN_SOON_MIN of leaving
 //             'desk' at the end, and the desk can put them back where they were
 //   fromLink  they can rejoin from their own link the same day (off: at the kiosk or the desk)
+//   changeFromLink  while waiting, they can change their service, add-ons and who they'd like from their link, until
+//             they're called (round W2i, lib/walkin-change-server; off: they ask the desk)
 // Whatever the rules, a guest taken off for not being back in time, or marked left by the desk, rejoins at the end.
 import { ymdIn } from '@/lib/life';
 import { isOpenWalkIn, isWorkingWalkIn, msOf } from '@/lib/walkin-line';
@@ -17,13 +19,14 @@ export const UNDO_MIN = 2;
 export const REJOIN_SOON_MIN = 10;
 
 export type RejoinPlace = 'end' | 'soon' | 'desk';
-export type RejoinRules = { place: RejoinPlace; fromLink: boolean };
-export const REJOIN_DEFAULTS: RejoinRules = { place: 'end', fromLink: true };
+export type RejoinRules = { place: RejoinPlace; fromLink: boolean; changeFromLink: boolean };
+export const REJOIN_DEFAULTS: RejoinRules = { place: 'end', fromLink: true, changeFromLink: true };
 const PLACES: readonly RejoinPlace[] = ['end', 'soon', 'desk'];
 
 export function rejoinRulesOf(tenant: any): RejoinRules {
   const r = tenant?.walkInRejoin || {};
-  return { place: PLACES.includes(r.place) ? r.place : REJOIN_DEFAULTS.place, fromLink: typeof r.fromLink === 'boolean' ? r.fromLink : REJOIN_DEFAULTS.fromLink };
+  return { place: PLACES.includes(r.place) ? r.place : REJOIN_DEFAULTS.place, fromLink: typeof r.fromLink === 'boolean' ? r.fromLink : REJOIN_DEFAULTS.fromLink,
+    changeFromLink: typeof r.changeFromLink === 'boolean' ? r.changeFromLink : REJOIN_DEFAULTS.changeFromLink };
 }
 
 /** How they came off today's line: 'guest' (they left from their link), 'hold' (not back in time after stepping out),

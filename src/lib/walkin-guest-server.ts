@@ -9,6 +9,7 @@
 //               → See whoever's free first (when they asked for someone)
 //   in line     → Leave the line
 //   off the line → Undo, for 2 minutes after leaving (their place exactly) · Rejoin, the same day (WK-06, lib/walkin-rejoin)
+//   waiting     → Change my visit: service, add-ons and who they'd like, until they're called (W2i, lib/walkin-change-server)
 // Every answer is checked against the row as it is now, in one transaction, so two taps or a desk change in between
 // can't leave it half done. Nothing private goes back: first names, a photo, the station's label, the service's name.
 
@@ -78,7 +79,7 @@ const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
     first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
 const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
   canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
-  holdLine: '', canMore: false, holdEnd: null, part: null, alsoPart: null, how: null, leftAt: null, undoUntil: null, undoPlace: null, rejoin: null });
+  holdLine: '', canMore: false, holdEnd: null, part: null, alsoPart: null, how: null, leftAt: null, undoUntil: null, undoPlace: null, rejoin: null, rejoinNote: null as string | null, canChange: false });
 
 /** Off the line (WK-06): how they came off, and whether they can undo it (for 2 minutes, their place exactly) or rejoin
  *  today from here, with where they'd be and what comes back with them. The line is read only when one of those is open. */
@@ -93,7 +94,10 @@ async function leftView(db: any, g: GuestWalkIn, me: any, see: string, nowMs: nu
   // (Already back in today's line another way: nothing to undo or rejoin here.)
   if (otherPlaceOf({ ...me, id: g.walkInId }, floor.rows)) return out;
   if (undo) { out.undoUntil = new Date(undo).toISOString(); out.undoPlace = R.rejoinPreview(floor, me, nowMs, rules, { undo: true }).place; }
-  if (can) {
+  // (Full, or near closing: not offered, and they're told why, as anyone new would be.)
+  const room = can ? await R.rejoinRoomFor(db, g.tenantId, g.tenant, floor, { ...me, id: g.walkInId }, nowMs) : null;
+  if (room) out.rejoinNote = room;
+  if (can && !room) {
     const pv = R.rejoinPreview(floor, me, nowMs, rules);
     // What comes back with them: their service and add-ons, who they asked for, and their second service at the same time.
     const ids = (Array.isArray(me.addOnIds) ? me.addOnIds : []).map(String).filter((x: string) => ID.test(x)).slice(0, 6);
@@ -153,6 +157,9 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
   const station = withId ? await rowStation(db, tenantId, tenant, subj, nowMs, staff) : null;
   const reply = sState === 'called' || sState === 'held' ? callReplyOf(subj) : null;
   const away = awayOf(me, nowMs); const rules = holdRulesOf(tenant);
+  // (Changing their visit from here, while the business allows it: lib/walkin-change-server.)
+  const canChange = state === 'waiting' && subj === me && String(me.status || 'waiting') === 'waiting' && !sameGuestOf(me) && rejoinRulesOf(tenant).changeFromLink
+    && !(await import('@/lib/walkin-rejoin-server')).rejoinClosedFor(tenant, 'link');
   // The heartbeat rides on their link too (lib/walkin-moments-server), on the floor already read here.
   { const { sweepMoments } = await import('@/lib/walkin-moments-server'); await sweepMoments(db, tenantId, tenant, { base: o.base, floor: { staff, rows, atWork }, nowMs }).catch(() => null); }
   return {
@@ -165,7 +172,8 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
     part: subj !== me ? String(subj.serviceName || '').slice(0, 80) || null : null,
     alsoPart: twin && subj === me ? String(twin.serviceName || '').slice(0, 80) || null : null,
     away: away ? { until: new Date(away.until).toISOString(), extended: away.extended, over: away.over } : null,
-    canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && canSwitchOf(me),
+    canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && canSwitchOf(me), canChange,
+    changed: me.changedAt ? new Date(String(me.changedAt)).toISOString() : null,
     finding, askedPassed,
     behind: state === 'waiting' && me.behindToldAt && !me.behindSeenAt ? { late: Math.max(BEHIND_MIN, Math.round((Number(me.behindMin) || 0) / 5) * 5), waitMin } : null,
     // (The business's hold rules: how long, what happens after, said the same way as everywhere else.)
@@ -205,13 +213,15 @@ async function mirrorTwins(db: any, g: GuestWalkIn, op: GuestOp, nowMs: number) 
   }
 }
 
-export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'wait_for', 'keep', 'leave', 'undo', 'rejoin'] as const;
+export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'wait_for', 'keep', 'leave', 'undo', 'rejoin', 'change'] as const;
 export type GuestOp = typeof GUEST_OPS[number];
 type Act = { ok: true } | { ok: false; error: string; status: number };
 const no = (error: string, status = 409): Act => ({ ok: false, error, status });
 
 /** One answer from their link, checked against the row as it is now. */
-export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now(), o: { base?: string } = {}): Promise<Act> {
+export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now(), o: { base?: string; change?: any } = {}): Promise<Act> {
+  // Changing their visit while they wait (lib/walkin-change-server), checked against this link's token.
+  if (op === 'change') { const C = await import('@/lib/walkin-change-server'); const x = await C.changeWalkIn(db, g, o.change, nowMs); return x.ok ? { ok: true } : x; }
   // Off the line: "Undo" right after leaving, or rejoining today (lib/walkin-rejoin-server), checked against this link's token.
   if (op === 'undo' || op === 'rejoin') {
     const R = await import('@/lib/walkin-rejoin-server');

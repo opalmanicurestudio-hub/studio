@@ -476,7 +476,7 @@ export default function CheckInPage() {
     if (appointmentData?.status === 'cancelled' && walkInVisit) {
         const lb = brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null);
         // Just undone or rejoined: their place, while the visit catches up.
-        if (line.view?.inLine) return withFooter(<WalkInLine brand={lb} view={line.view} act={line.act} finish={null} />);
+        if (line.view?.inLine) return withFooter(<WalkInLine brand={lb} view={line.view} act={line.act} ask={line.ask} finish={null} />);
         return withFooter(<LeftLineView brand={lb}
             first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null}
             see={line.view?.see || inPerson((appointmentData as any)?.shape)} byGuest={(appointmentData as any)?.cancellationReason === 'left_line'}
@@ -502,7 +502,7 @@ export default function CheckInPage() {
             const lb = brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null);
             return withFooter(line.view.state === 'left'
                 ? <LeftLineView brand={lb} first={line.view.first || null} see={line.view.see} byGuest={line.view.byGuest} view={line.view} act={line.act} />
-                : <WalkInLine brand={lb} view={line.view} act={line.act} finish={isCompletionPending && completionJustDone === null ? () => setLineFinish(true) : null} />);
+                : <WalkInLine brand={lb} view={line.view} act={line.act} ask={line.ask} finish={isCompletionPending && completionJustDone === null ? () => setLineFinish(true) : null} />);
         }
     }
 

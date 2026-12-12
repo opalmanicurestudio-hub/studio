@@ -154,7 +154,8 @@ const src = (p: string) => readFileSync(p, 'utf8');
     check('…the day is the business’s: someone who clocked out at 10:30pm there clocked out today',
       [...L.atWorkToday(crew2, [], { day: D, tz: TZ, now: late })].join() === 'ben'); }
   check('the kiosk and the wall use it, worked out once per read on the business’s day and clock', /const atWork = atWorkToday\(staff, shifts, \{ day: ymdIn\(new Date\(nowMs\), tz\), tz, now: nowMs, autoOutHours: Number\(tn\.autoClockOutHours\) \|\| 12 \}\);/.test(walkR)
-    && /function eligibleProviders\(staff: any\[\], atWork: Set<string>, service: any\)/.test(walkR) && /const providers = eligibleProviders\(staff, atWork, service\);/.test(walkR) && /if \(!atWork\.has\(String\(s\.id\)\)\) return false;/.test(walkR)
+    // (eligibleProviders lives in lib/walkin-capacity since round W2i, one rule with rejoining.)
+    && /export function eligibleProviders\(staff: any\[\], atWork: Set<string>, service: any\)/.test(src('src/lib/walkin-capacity.ts')) && /const providers = eligibleProviders\(staff, atWork, service\);/.test(walkR) && /if \(!atWork\.has\(String\(s\.id\)\)\) return false;/.test(src('src/lib/walkin-capacity.ts'))
     && /\.filter\(\(s: any\) => s\.isActive !== false && atWork\.has\(String\(s\.id\)\)\)/.test(walkR) && !/onShiftIds|published && !onShift/.test(walkR));
   check('the desk’s assign next and its line use it (by turns, the turn sheet’s working instead)', /where\('date', '>=', shiftDay\), where\('date', '<', `\$\{shiftDay\}~`\)/.test(eng)
     && /const atWork = atWorkToday\(staff as any\[\], shiftsToday, \{ day: shiftDay, tz: shiftTz,/.test(eng) && /const shiftDay = todayIn\(shiftTz\);/.test(eng)

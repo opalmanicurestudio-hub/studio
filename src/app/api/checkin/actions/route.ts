@@ -68,10 +68,16 @@ export async function POST(req: NextRequest) {
       if (open === 'revoked') return bad(await turnedOff(db, g.tenantId), 410);
       if (open === 'verify') return bad('Please confirm it’s you first, with the code we send.', 403); }
     const op = String(b.op || 'view');
+    // Changing the visit while waiting (lib/walkin-change-server): what they can choose from, and what a change would mean.
+    if (op === 'change_options' || op === 'change_preview') {
+      const C = await import('@/lib/walkin-change-server');
+      const r: any = op === 'change_options' ? await C.changeOptions(db, g) : await C.changePreview(db, g, b.change);
+      return r.ok ? NextResponse.json(r, { headers: { 'Cache-Control': 'no-store' } }) : bad(r.error, r.status);
+    }
     if (op !== 'view') {
       if (!(W.GUEST_OPS as readonly string[]).includes(op)) return bad('That isn’t something this link can do.');
       const { linkOrigin } = await import('@/lib/app-origin');
-      const r = await W.guestLineAct(db, g, op as any, Date.now(), { base: linkOrigin(g.tenant, null) });
+      const r = await W.guestLineAct(db, g, op as any, Date.now(), { base: linkOrigin(g.tenant, null), change: b.change });
       if (!r.ok) return bad(r.error, r.status);
       g.row = { ...((await g.ref.get()).data() || {}), id: g.walkInId };
     }

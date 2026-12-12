@@ -13,7 +13,9 @@
 //   held      → called with no answer: still near the front; I'm on my way
 //   left      → off the line (LeftLineView, also shown once the visit is canceled): right after leaving, "Undo" for 2
 //               minutes, their place exactly; then rejoin today in one tap with everything they told us (W2h, WK-06,
-//               lib/walkin-rejoin); otherwise welcome back any time. Changing the visit while waiting comes next.
+//               lib/walkin-rejoin); otherwise welcome back any time.
+//   change    → while waiting, change their service, add-ons and who they'd like, seeing their place and wait before
+//               saving (W2i, lib/walkin-change-server; ChangeVisit).
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { format } from 'date-fns';
@@ -43,18 +45,25 @@ export type LineView = {
    *  rejoining today from here, with where they'd be and what comes back with them. */
   how: 'guest' | 'hold' | 'desk' | null; leftAt: string | null; undoUntil: string | null; undoPlace: number | null;
   rejoin: { place: number | null; waitMin: number | null; old: boolean; service: string; with: Person | null; also: string | null } | null;
+  /** Off the line with no room to rejoin now (full, or near closing): why. */
+  rejoinNote: string | null;
+  /** While waiting: whether they can change their visit from here, and when they last did. */
+  canChange: boolean; changed: string | null;
 };
-type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave' | 'undo' | 'rejoin';
+type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave' | 'undo' | 'rejoin' | 'change';
+type Act = (op: Op, extra?: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
+/** What their link can look up without changing anything: the choices for changing the visit, and what a change would mean. */
+type Ask = (op: 'change_options' | 'change_preview', extra?: Record<string, unknown>) => Promise<any>;
 
 /** Their line, read every 15 seconds while the page is in view and whenever it comes back into view. `tried` turns true after the first
  *  answer (or none), so the page can fall through to the visit screens when this isn't a walk-in in line. */
 export function useWalkInLine(token: string, on: boolean) {
   const [view, setView] = useState<LineView | null>(null);
   const [tried, setTried] = useState(false);
-  const call = useCallback(async (op: 'view' | Op = 'view'): Promise<{ ok: boolean; error?: string }> => {
+  const call = useCallback(async (op: 'view' | Op = 'view', extra?: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> => {
     try {
       const r = await fetch('/api/checkin/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-        body: JSON.stringify({ action: 'line', token, op, device: visitDevice() }) });
+        body: JSON.stringify({ ...(extra || {}), action: 'line', token, op, device: visitDevice() }) });
       const d = await r.json().catch(() => null);
       if (d?.ok) { setView(d as LineView); return { ok: true }; }
       return { ok: false, error: String(d?.error || 'That didn’t go through. Please try again.') };
@@ -75,7 +84,14 @@ export function useWalkInLine(token: string, on: boolean) {
     document.addEventListener('visibilitychange', back);
     return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', back); };
   }, [on, token, call, stopped, every]);
-  return { view, tried, act: call };
+  const ask = useCallback<Ask>(async (op, extra) => {
+    try {
+      const r = await fetch('/api/checkin/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+        body: JSON.stringify({ ...(extra || {}), action: 'line', token, op, device: visitDevice() }) });
+      return await r.json().catch(() => null);
+    } catch { return null; }
+  }, [token]);
+  return { view, tried, act: call, ask };
 }
 
 const LINE_CSS = `.v-good-block{background:var(--good);color:#fff}.pub[data-mood=night] .v-good-block{color:#16171a}`;
@@ -134,14 +150,89 @@ function WhoCard({ v, onAnyone, onWait, busy }: { v: LineView; onAnyone?: () => 
   );
 }
 
-export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand; view: LineView; act: (op: Op) => Promise<{ ok: boolean; error?: string }>; finish?: (() => void) | null }) {
-  const [mode, setMode] = useState<'line' | 'stepout' | 'leave'>('line');
+type Choice = { id: string; name: string; minutes: number; price: number };
+type Options = { services: (Choice & { addOns: Choice[]; people: string[] })[]; people: (Person & { id: string })[]; current: Draft };
+type Draft = { serviceId: string; addOnIds: string[]; staffId: string | null };
+const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
+/** One choice in a list: 44px or more, the chosen one outlined. */
+function Pick({ on, onClick, children, label }: { on: boolean; onClick: () => void; children: React.ReactNode; label?: string }) {
+  return <button type="button" role="radio" aria-checked={on} aria-label={label} onClick={onClick} className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl px-4 py-2.5 text-left"
+    style={{ background: 'var(--card)', boxShadow: on ? 'inset 0 0 0 2px var(--ink)' : 'inset 0 0 0 1px var(--line)' }}>{children}</button>;
+}
+
+/** Change their visit while waiting (W2i): service, add-ons and who they'd like. What it would mean (their place, about
+ *  how long, and with whom) shows before anything changes; nothing changes until they save. */
+function ChangeVisit({ v, ask, act, onDone, onBack }: { v: LineView; ask: Ask; act: Act; onDone: () => void; onBack: () => void }) {
+  const [opts, setOpts] = useState<Options | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [pv, setPv] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
+  useEffect(() => { let live = true; void ask('change_options').then((d) => { if (!live) return; if (d?.ok) { setOpts(d); setDraft(d.current); } else setSaid({ text: d?.error || 'Your choices didn’t load. Please try again.', ok: false }); });
+    return () => { live = false; }; }, [ask]);
+  const key = draft ? `${draft.serviceId}|${[...draft.addOnIds].sort().join(',')}|${draft.staffId || ''}` : '';
+  useEffect(() => { if (!draft) return; let live = true; setPv(null);
+    const t = setTimeout(() => { void ask('change_preview', { change: draft }).then((d) => { if (live) setPv(d?.ok ? d : { error: d?.error || 'That couldn’t be checked. Please try again.' }); }); }, 250);
+    return () => { live = false; clearTimeout(t); }; }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const svc = opts && draft ? opts.services.find((s) => s.id === draft.serviceId) || null : null;
+  const people = svc && opts ? opts.people.filter((p) => svc.people.includes(p.id)) : [];
+  // (A new service keeps only the add-ons and the person that go with it.)
+  const pickService = (id: string) => { const s = opts?.services.find((x) => x.id === id); if (!s || !draft) return;
+    setDraft({ serviceId: id, addOnIds: draft.addOnIds.filter((a) => s.addOns.some((x) => x.id === a)), staffId: draft.staffId && s.people.includes(draft.staffId) ? draft.staffId : null }); };
+  const save = async () => {
+    if (busy || !draft) return; setBusy(true); setSaid(null);
+    const r = await act('change', { change: draft }); setBusy(false);
+    if (!r.ok) { setSaid({ text: r.error || 'That didn’t go through. Please try again.', ok: false }); return; }
+    onDone();
+  };
+  const ready = pv && !pv.error;
+  return <>
+    {!opts || !draft ? <VisitCard><p className="text-[15px]">{said ? said.text : 'Getting your choices…'}</p></VisitCard> : <>
+      <VisitCard>
+        <p className="text-[16px] font-semibold">Service</p>
+        <div role="radiogroup" aria-label="Service" className="space-y-2">
+          {opts.services.map((s) => <Pick key={s.id} on={s.id === draft.serviceId} onClick={() => pickService(s.id)}>
+            <span className="min-w-0 flex-1"><span className="block text-[15px] font-semibold">{s.name}</span><span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{minutes(s.minutes)}{s.price ? `, ${money(s.price)}` : ''}</span></span>
+          </Pick>)}
+        </div>
+      </VisitCard>
+      {svc && svc.addOns.length > 0 && <VisitCard>
+        <p className="text-[16px] font-semibold">Add-ons</p>
+        <div className="flex flex-wrap gap-2">
+          {svc.addOns.map((a) => { const on = draft.addOnIds.includes(a.id);
+            return <button key={a.id} type="button" aria-pressed={on} onClick={() => setDraft({ ...draft, addOnIds: on ? draft.addOnIds.filter((x) => x !== a.id) : [...draft.addOnIds, a.id] })}
+              className="min-h-[44px] rounded-full px-4 text-[14.5px] font-medium" style={on ? { background: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>
+              {a.name}{a.price ? `, ${money(a.price)}` : ''}</button>; })}
+        </div>
+      </VisitCard>}
+      <VisitCard>
+        <p className="text-[16px] font-semibold">Who you’d like</p>
+        <div role="radiogroup" aria-label="Who you’d like" className="space-y-2">
+          <Pick on={!draft.staffId} onClick={() => setDraft({ ...draft, staffId: null })}><span className="text-[15px] font-semibold">Whoever’s free first</span></Pick>
+          {people.map((p) => <Pick key={p.id} on={draft.staffId === p.id} onClick={() => setDraft({ ...draft, staffId: p.id })}><Face p={p} size={36} /><span className="text-[15px] font-semibold">{p.first}</span></Pick>)}
+        </div>
+        {!people.length && <p className="text-[14px]" style={{ color: 'var(--muted)' }}>Nobody here does this service right now, so you’d be with whoever’s free first.</p>}
+      </VisitCard>
+      <p className="text-[15.5px]" aria-live="polite">{!pv ? 'Checking…' : pv.error ? pv.error : pv.same ? 'That’s what you have now.'
+        : `With this change you’d be ${pv.place ? `number ${pv.place}` : 'in line'}${pv.waitMin ? `, about ${minutes(pv.waitMin)}` : pv.waitMin === 0 ? ', any moment now' : ''}${pv.with ? `, with ${pv.with.first}` : ''}. All together, about ${minutes(pv.minutes)}${pv.price ? `, ${money(pv.price)}` : ''}. Nothing changes until you save.`}</p>
+      {ready && pv.needsForm && <VisitCard tone="warn"><p className="text-[15px]">That service needs a form we don’t have from you yet, so it can’t be changed from here. Please ask us, and we’ll help.</p></VisitCard>}
+      <VisitButton good onClick={save} disabled={busy || !ready || pv.same || pv.needsForm}>{busy ? 'Saving' : ready && !pv.same && pv.place ? `Save, number ${pv.place}${pv.with ? ` with ${pv.with.first}` : ''}` : 'Save'}</VisitButton>
+    </>}
+    <VisitButton quiet onClick={onBack} disabled={busy}>Back</VisitButton>
+    <VisitMuted>You can change your visit until you’re called.{v.place ? ` You keep your place, number ${v.place}.` : ''}</VisitMuted>
+    <VisitSaid text={opts ? said?.text : undefined} ok={said?.ok} />
+  </>;
+}
+
+export function WalkInLine({ brand, view: v, act, ask, finish }: { brand: VisitBrand; view: LineView; act: Act; ask?: Ask; finish?: (() => void) | null }) {
+  const [mode, setMode] = useState<'line' | 'stepout' | 'leave' | 'change'>('line');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
   const [, setTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 15000); return () => clearInterval(t); }, []);
-  // A step-out or leave screen closes on its own if they're called meanwhile.
-  useEffect(() => { if (v.state !== 'waiting' && mode === 'stepout') setMode('line'); }, [v.state, mode]);
+  // A step-out or change screen closes on its own if they're called meanwhile.
+  useEffect(() => { if (v.state !== 'waiting' && (mode === 'stepout' || mode === 'change')) setMode('line'); }, [v.state, mode]);
   const go = async (op: Op, ok?: string) => {
     if (busy) return; setBusy(true); setSaid(null);
     const r = await act(op); setBusy(false);
@@ -197,6 +288,9 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
   const place = v.place ? (v.place === 1 ? <>You’re <b>next</b></> : <>You’re <b>number {v.place}</b></>) : <>You’re <b>in line</b></>;
   const wait = v.waitMin === null ? 'We’ll let you know when it’s your turn.' : v.waitMin === 0 ? 'Any moment now.' : `About ${minutes(v.waitMin)}.`;
 
+  if (mode === 'change' && v.canChange && ask) return shell({ chip: 'In line', title: <>Your <b>visit</b></>, subtitle: `${v.place ? `Number ${v.place}` : 'In line'}. ${wait}` },
+    <ChangeVisit v={v} ask={ask} act={act} onBack={() => setMode('line')} onDone={() => { setMode('line'); setSaid({ text: 'Done. Your visit is changed, and you keep your place.', ok: true }); }} />);
+
   if (mode === 'stepout' && v.canStepOut) {
     const until = clock(new Date(Date.now() + v.holdMin * 60000), zone);
     return shell({ chip: 'In line', title: <>Stepping <b>out</b></>, subtitle: `${v.place ? `Number ${v.place}${v.with ? ` with ${v.with.first}` : ''}. ` : ''}${wait}` }, <>
@@ -238,6 +332,7 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
       onWait={() => go('wait_for', v.askedPassed ? `Done. You’re waiting for ${v.askedPassed.first}, and you keep your place.` : undefined)} />
     {finish && <VisitCard tone="warn"><p className="text-[15px]">There’s something to finish for your visit. You can do it here while you wait.</p>
       <VisitButton onClick={finish}>Finish it now</VisitButton></VisitCard>}
+    {v.canChange && ask && <VisitButton quiet onClick={() => { setSaid(null); setMode('change'); }} disabled={busy}>Change my visit</VisitButton>}
     {v.canStepOut && <VisitButton quiet onClick={() => { setSaid(null); setMode('stepout'); }} disabled={busy}>I’m stepping out</VisitButton>}
     {leaveBtn}
     <VisitMuted>This page updates on its own, so you can keep it open.</VisitMuted>
@@ -254,7 +349,7 @@ const lower = (t: string) => `${t.charAt(0).toLowerCase()}${t.slice(1)}`;
  *  the same day and while the business allows it, rejoining is one tap with everything they told us; otherwise they're
  *  welcome back any time. `view` and `act` come from their link (useWalkInLine); without them it's the welcome back. */
 export function LeftLineView({ brand, first, see, byGuest, view, act }: { brand: VisitBrand; first?: string | null; see: string; byGuest: boolean;
-  view?: LineView | null; act?: (op: 'view' | Op) => Promise<{ ok: boolean; error?: string }> }) {
+  view?: LineView | null; act?: (op: 'view' | Op, extra?: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }> }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -306,7 +401,7 @@ export function LeftLineView({ brand, first, see, byGuest, view, act }: { brand:
   return (
     <VisitShell brand={brand} chip="Off the line" title={byGuest ? <>You’ve left <b>the line</b></> : <>You’re off <b>today’s line</b></>}
       subtitle={byGuest ? `Thank you for letting us know${name ? `, ${name}` : ''}. We hope to see you again soon.` : 'You’re no longer on today’s line.'}>
-      <VisitCard><p className="text-[15px]">You’re always welcome back. If you come in again today, just {letKnow(see)} when you arrive.</p></VisitCard>
+      <VisitCard><p className="text-[15px]">{view?.rejoinNote ? `${view.rejoinNote} You’re always welcome back another day.` : `You’re always welcome back. If you come in again today, just ${letKnow(see)} when you arrive.`}</p></VisitCard>
       <VisitSaid text={said?.text} ok={said?.ok} />
     </VisitShell>
   );
