@@ -240,20 +240,30 @@ async function keptDepositCents(db: any, T: string, appointmentId: string): Prom
     .reduce((s: number, x: any) => s + Math.max(0, Number(x.amountDollars) || 0) * 100, 0));
 }
 
+/** Nothing is due for that time any more (no paid visit fills it now, its fee was refunded or voided, or the client
+ *  owes again): nothing waits for the desk for it either. */
+async function clearWaiting(db: any, T: string, appointmentId: string, part: 'cancel' | 'change'): Promise<void> {
+  const ref = db.doc(`${T}/private/released_${safe(appointmentId)}_${part}`);
+  try { await db.runTransaction(async (tx: any) => { const s = await tx.get(ref); if (!s.exists || !(Number((s.data() || {}).waitingCents) > 0)) return;
+    tx.set(ref, { waitingList: [], waitingCents: 0, waitingSince: null, updatedAt: new Date().toISOString() }, { merge: true }); }); } catch { /* cleared at the next settle */ }
+}
+
 async function settleOne(db: any, tenantId: string, tenant: any, rules: ReleasedRules, appointmentId: string): Promise<ReleasedIssued[]> {
   const T = `tenants/${tenantId}`;
   const a: any = (await db.doc(`${T}/appointments/${appointmentId}`).get()).data();
-  if (!a?.clientId) return [];
-  const cRef = db.doc(`${T}/clients/${a.clientId}`); const c0: any = (await cRef.get()).data(); if (!c0) return [];
+  const clearAll = async () => { for (const k of ['cancel', 'change'] as const) await clearWaiting(db, T, appointmentId, k); };
+  if (!a?.clientId) { await clearAll(); return []; }
+  const cRef = db.doc(`${T}/clients/${a.clientId}`); const c0: any = (await cRef.get()).data(); if (!c0) { await clearAll(); return []; }
   const kept = a.status === 'cancelled' ? await keptDepositCents(db, T, appointmentId) : 0;
   const paid: any = (await paidRef(db, T, appointmentId).get()).data() || {};
   const parts = releasedParts({ ...a, id: appointmentId }, { rules, keptDepositCents: kept, owes: owesFor(c0, appointmentId), collected: { cancel: sumOf(paid.cancel), change: sumOf(paid.change) } });
   const out: ReleasedIssued[] = [];
+  for (const k of ['cancel', 'change'] as const) if (!parts.some((p) => p.key === k)) await clearWaiting(db, T, appointmentId, k);
   for (const p of parts) {
     const near = await db.collection(`${T}/appointments`).where('startTime', '>=', iso(p.start - DAY)).where('startTime', '<', iso(p.end)).get();
     const fills = near.docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) })).map((v: any) => ({ id: String(v.id), cents: fillCents(p, v), at: ms(v.checkedOutAt) || ms(v.completedAt) || 0, sale: v.checkoutSessionId || null }))
       .filter((f: any) => f.cents > 0).sort((x: any, y: any) => x.at - y.at || (x.id < y.id ? -1 : 1));
-    if (!fills.length) continue;
+    if (!fills.length) { await clearWaiting(db, T, appointmentId, p.key); continue; }
     const got = await addCredits(db, tenantId, tenant, rules, p, fills, cRef);
     if (got.items.length) { out.push(...got.items); await afterAdded(db, tenantId, tenant, rules, p, got.items, got.tellCents, c0); }
   }
@@ -273,10 +283,25 @@ async function addCredits(db: any, tenantId: string, tenant: any, rules: Release
   return db.runTransaction(async (tx: any) => {
     const rs = await tx.get(recRef); const cs = await tx.get(cRef);
     const rec: any = rs.exists ? rs.data() || {} : {}; const c: any = cs.data() || {};
-    if (!cs.exists || owesFor(c, p.appointmentId)) return { items: [], tellCents: 0 };
+    if (!cs.exists || owesFor(c, p.appointmentId)) {
+      if (Number(rec.waitingCents) > 0) tx.set(recRef, { waitingList: [], waitingCents: 0, waitingSince: null, updatedAt: at }, { merge: true });
+      return { items: [], tellCents: 0 };
+    }
     const counted: Record<string, number> = rec.fills && typeof rec.fills === 'object' ? rec.fills : {};
     const list: any[] = Array.isArray(c.storeCredits) ? c.storeCredits : [];
-    const add = newCredits(p, fills, counted); if (!add.length) return { items: [], tellCents: 0 };
+    // Never for a visit the desk chose not to give it for. When the business approves each one, what isn't approved yet
+    // waits for the desk (Today), worked out again each time, so it always says what approving would give now.
+    const declined: Record<string, any> = rec.declined && typeof rec.declined === 'object' ? rec.declined : {};
+    const approved: Record<string, any> = rec.approved && typeof rec.approved === 'object' ? rec.approved : {};
+    const due = newCredits(p, fills.filter((f) => !declined[f.id]), counted);
+    const add = rules.approve ? due.filter((x) => approved[x.id]) : due; const wait = rules.approve ? due.filter((x) => !approved[x.id]) : [];
+    const waitCents = wait.reduce((s2, x) => s2 + x.cents, 0);
+    const waiting = { waitingList: wait.map((x) => ({ fillId: x.id, cents: x.cents })), waitingCents: waitCents, waitingSince: waitCents > 0 ? rec.waitingSince || at : null, clientName: String(c.name || '').slice(0, 80), whenLabel: when };
+    if (!add.length) {
+      if (waitCents > 0 || Number(rec.waitingCents) > 0) tx.set(recRef, { appointmentId: p.appointmentId, clientId: p.clientId, part: p.key, staffId: p.staffId, start: iso(p.start), end: iso(p.end), paidCents: p.paidCents, capCents: p.capCents,
+        ...waiting, createdAt: rec.createdAt || at, updatedAt: at }, { merge: true });
+      return { items: [], tellCents: 0 };
+    }
     const idFor = (fillId: string) => { const base = `rt_${safe(p.appointmentId)}_${p.key}_${safe(fillId)}`; const re = new RegExp(`^${base}(_\\d+)?$`);
       const n = list.filter((y: any) => re.test(String(y?.id || ''))).length; return n ? `${base}_${n + 1}` : base; };
     const entries = add.map((x) => ({ id: idFor(x.id), tenantId, clientId: p.clientId, appointmentId: p.appointmentId,
@@ -288,7 +313,7 @@ async function addCredits(db: any, tenantId: string, tenant: any, rules: Release
     const fillsAfter = { ...counted, ...Object.fromEntries(entries.map((e) => [e.filledBy, Math.max(0, Math.round(Number(counted[e.filledBy]) || 0)) + e.amountCents])) };
     const givenAfter = Object.values(fillsAfter).reduce((n: number, c2: any) => n + (Number(c2) || 0), 0); const told = Math.max(0, Math.round(Number(rec.toldCents) || 0));
     tx.set(recRef, { appointmentId: p.appointmentId, clientId: p.clientId, part: p.key, staffId: p.staffId, start: iso(p.start), end: iso(p.end), paidCents: p.paidCents, capCents: p.capCents,
-      fills: fillsAfter, toldCents: Math.max(told, givenAfter),
+      fills: fillsAfter, toldCents: Math.max(told, givenAfter), ...waiting,
       // (Back to what she was told about, a lowered credit is no longer anything to tell her.)
       loweredAt: givenAfter >= told ? null : rec.loweredAt || null, loweredWhy: givenAfter >= told ? null : rec.loweredWhy || null,
       credits: { ...(rec.credits || {}), ...Object.fromEntries(entries.map((e) => [e.id, { fillId: e.filledBy, cents: e.amountCents }])) }, createdAt: rec.createdAt || at, updatedAt: at });
@@ -383,4 +408,66 @@ export async function revokeReleasedFor(db: any, tenantId: string, o: { visitIds
     }
   } catch (e) { console.error('[released-credit] not taken back', e); }
   return res;
+}
+
+// ── WHEN THE DESK APPROVES EACH ONE (Policies, "How it’s added") ─────────────────────────────────────────────────────
+// What waits is kept on the time's own record (tenants/{t}/private/released_{visit}_{part}: waitingList, waitingCents),
+// which only the server reads; Today lists it for whoever sees every booking (api/released-credit).
+export type ReleasedWaiting = { id: string; clientId: string; clientName: string; when: string; cents: number; since: string | null };
+const REC = /^released_[A-Za-z0-9_-]{1,200}_(cancel|change)$/;
+
+/** Every credit waiting for the desk, oldest first. */
+export async function releasedWaiting(db: any, tenantId: string): Promise<ReleasedWaiting[]> {
+  const snap = await db.collection(`tenants/${tenantId}/private`).where('waitingCents', '>', 0).limit(60).get();
+  // The business stopped approving each one: what was waiting is given on its own now (worked out again), not listed.
+  const tenant = (await db.doc(`tenants/${tenantId}`).get()).data() || {}; const rules = releasedRulesOf(tenant);
+  // (Turned off altogether: no credit for rebooked time is given, so none waits.)
+  if (!rules.on) return [];
+  if (!rules.approve) {
+    const visits: string[] = Array.from(new Set<string>((snap.docs || []).filter((d: any) => REC.test(d.id)).map((d: any) => String((d.data() || {}).appointmentId || '')).filter(Boolean))).slice(0, 10);
+    for (const id of visits) { try { await settleOne(db, tenantId, tenant, rules, id); } catch { /* the next look */ } }
+    return [];
+  }
+  return (snap.docs || []).filter((d: any) => REC.test(d.id)).map((d: any) => { const r: any = d.data() || {};
+    return { id: d.id, clientId: String(r.clientId || ''), clientName: String(r.clientName || ''), when: String(r.whenLabel || ''), cents: Math.max(0, Math.round(Number(r.waitingCents) || 0)), since: r.waitingSince || null }; })
+    .filter((x: ReleasedWaiting) => x.cents > 0 && x.clientId).sort((a: ReleasedWaiting, b: ReleasedWaiting) => (ms(a.since) || 0) - (ms(b.since) || 0)).slice(0, 40);
+}
+
+/** The desk gives it: what's waiting on this record is approved and added now, worked out again from what's paid now
+ *  (a visit since voided or refunded gives less, or nothing), with the client's email. Returns what was added. */
+export async function approveReleased(db: any, tenantId: string, recordId: string, by: { id?: string; name: string }): Promise<{ ok: boolean; cents?: number; error?: string }> {
+  if (!REC.test(recordId)) return { ok: false, error: 'That credit isn’t there any more.' };
+  const T = `tenants/${tenantId}`; const recRef = db.doc(`${T}/private/${recordId}`);
+  const rec: any = (await recRef.get()).data() || null;
+  const list: any[] = Array.isArray(rec?.waitingList) ? rec.waitingList : [];
+  if (!rec?.appointmentId || !list.length) return { ok: false, error: 'Nothing is waiting here any more. It was given or turned down already.' };
+  const at = new Date().toISOString();
+  await recRef.set({ approved: Object.fromEntries(list.map((x: any) => [String(x.fillId), { by: String(by.name || 'The desk').slice(0, 80), at }])) }, { merge: true });
+  const tenant = (await db.doc(T).get()).data() || {};
+  const issued = await settleOne(db, tenantId, tenant, releasedRulesOf(tenant), String(rec.appointmentId));
+  const cents = issued.filter((g) => g.part === rec.part).reduce((n, g) => n + g.cents, 0);
+  try { const { logAuditAdmin } = await import('./audit');
+    await logAuditAdmin(db, tenantId, { action: 'credit.released_time_approved', targetType: 'client', targetId: String(rec.clientId || ''), amount: cents / 100,
+      summary: cents > 0 ? `${by.name || 'The desk'} gave ${rec.clientName || 'a client'} a ${money(cents)} service credit for the time they gave back${rec.whenLabel ? ` on ${rec.whenLabel}` : ''}.`
+        : `${by.name || 'The desk'} approved ${rec.clientName || 'a client'}’s service credit, but nothing was left to give: what booked the time was voided or refunded.`, actor: { type: 'user', id: by.id, name: by.name || 'The desk' } });
+  } catch { /* given either way */ }
+  return { ok: true, cents };
+}
+
+/** The desk doesn't give it: what's waiting on this record is turned down for those visits, and never offered again. */
+export async function declineReleased(db: any, tenantId: string, recordId: string, by: { id?: string; name: string }): Promise<{ ok: boolean; cents?: number; error?: string }> {
+  if (!REC.test(recordId)) return { ok: false, error: 'That credit isn’t there any more.' };
+  const recRef = db.doc(`tenants/${tenantId}/private/${recordId}`); const at = new Date().toISOString();
+  const out = await db.runTransaction(async (tx: any) => {
+    const rec: any = (await tx.get(recRef)).data() || null; const list: any[] = Array.isArray(rec?.waitingList) ? rec.waitingList : [];
+    if (!rec || !list.length) return { cents: 0, rec };
+    tx.set(recRef, { declined: Object.fromEntries(list.map((x: any) => [String(x.fillId), { by: String(by.name || 'The desk').slice(0, 80), at, cents: Math.round(Number(x.cents) || 0) }])),
+      waitingList: [], waitingCents: 0, waitingSince: null, updatedAt: at }, { merge: true });
+    return { cents: list.reduce((n: number, x: any) => n + Math.round(Number(x.cents) || 0), 0), rec };
+  });
+  if (out.cents > 0) { try { const { logAuditAdmin } = await import('./audit');
+    await logAuditAdmin(db, tenantId, { action: 'credit.released_time_declined', targetType: 'client', targetId: String(out.rec?.clientId || ''), amount: out.cents / 100,
+      summary: `${by.name || 'The desk'} chose not to give ${out.rec?.clientName || 'a client'} a ${money(out.cents)} service credit for the time they gave back${out.rec?.whenLabel ? ` on ${out.rec.whenLabel}` : ''}.`, actor: { type: 'user', id: by.id, name: by.name || 'The desk' } });
+  } catch { /* turned down either way */ } }
+  return { ok: true, cents: out.cents };
 }

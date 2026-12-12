@@ -21,7 +21,9 @@ export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tel
   | { type: 'gap-leave'; openingId: string; what: string } | { type: 'clock-out'; staffId: string; name: string }
   | { type: 'dayoff-approve'; requestId: string; staffId: string; date: string } | { type: 'dayoff-send'; requestId: string; staffId: string; date: string }
   /** On your no-deposit list and missed a visit (lib/no-deposit): keep them on it, or take them off. */
-  | { type: 'nodep-keep'; clientId: string; name: string } | { type: 'nodep-off'; clientId: string; name: string };
+  | { type: 'nodep-keep'; clientId: string; name: string } | { type: 'nodep-off'; clientId: string; name: string }
+  /** Service credit for rebooked time waiting for the desk (lib/today-released): give it, or not. */
+  | { type: 'credit-approve'; recordId: string; name: string } | { type: 'credit-decline'; recordId: string; name: string };
 export type TodayAction =
   | { kind: 'link'; label: string; href: string }
   /** `pending` shows for the six seconds, with Undo; `done` once it has happened. */

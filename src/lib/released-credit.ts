@@ -12,7 +12,7 @@
 //     part inside that time, booked after the time was given back), and the credit: never more than their share of what
 //     they paid, never more than the new visits paid for that time, each visit counted once.
 
-export type ReleasedRules = { on: boolean; since: string | null; earnedBy: 'both' | 'cancellations' | 'changes'; pct: number; endsMonths: number };
+export type ReleasedRules = { on: boolean; since: string | null; earnedBy: 'both' | 'cancellations' | 'changes'; pct: number; endsMonths: number; /** The desk approves each one before it's added. */ approve: boolean };
 export const RELEASED_PCTS = [100, 75, 50, 25] as const;
 export const RELEASED_ENDS = [0, 12, 6] as const;
 
@@ -21,7 +21,7 @@ export function releasedRulesOf(t: any): ReleasedRules {
   const pct = Number(r.pct); const ends = Number(r.endsMonths);
   return { on: r.on === true, since: typeof r.since === 'string' ? r.since : null,
     earnedBy: r.earnedBy === 'cancellations' || r.earnedBy === 'changes' ? r.earnedBy : 'both',
-    pct: (RELEASED_PCTS as readonly number[]).includes(pct) ? pct : 100, endsMonths: ends === 6 || ends === 12 ? ends : 0 };
+    pct: (RELEASED_PCTS as readonly number[]).includes(pct) ? pct : 100, endsMonths: ends === 6 || ends === 12 ? ends : 0, approve: r.approve === true };
 }
 
 /** Time one visit gave back: its whole time (a late cancellation) or the time taken off its end (a service downgrade). */

@@ -28,12 +28,14 @@ M._load = function (request: string, ...rest: any[]) {
   if (request === 'firebase-admin/app') return { initializeApp: () => ({ name: 'admin' }), getApps: () => [{ name: 'admin' }], cert: () => ({}) };
   if (request === 'firebase-admin/firestore' || /firebase-admin\/lib\/firestore\/index\.js$/.test(request)) return fake(request, { getFirestore: () => db, FieldValue: FV });
   if (request === '@/lib/staff-auth') return { verifyStaffActor: async () => ({ ok: true, actor, tenant: {} }) };
+  if (request === '@/lib/request-actor' || /\/src\/lib\/request-actor(\.ts)?$/.test(request)) return fake(request, { requestActor: async () => ({ ok: true, actor: deskActor }) });
   if (request === '@/lib/route-guard' || /\/src\/lib\/route-guard(\.ts)?$/.test(request)) return fake(request, { requireRole: async () => ({ actor }), requireCan: async () => ({ actor }), staffOrServer: async () => true });
   if (request === '@/lib/audit' || /\/src\/lib\/audit(\.ts)?$/.test(request) || request === './audit') return fake(request, { logAuditAdmin: async (_db: any, _t: any, e: any) => { audits.push(e); }, auditEntry: () => ({}) });
   if (request === 'firebase/firestore') return webMock;
   return load.call(this, request, ...rest);
 };
 const audits: any[] = [];
+let deskActor: any = { staffId: 'm1', name: 'Ana Ruiz', role: 'manager', isManager: true, isOwner: false, portal: false, caps: [] };
 const mails: any[] = [];
 (globalThis as any).fetch = async (url: string, init: any) => { if (String(url).includes('resend')) mails.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ id: `m${mails.length}` }), text: async () => '' }; };
 
@@ -67,7 +69,7 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   const R = await import('../../src/lib/released-credit');
 
   console.log('The rules');
-  check('off until the business turns it on, all of what they paid, never ending', JSON.stringify(R.releasedRulesOf({})) === JSON.stringify({ on: false, since: null, earnedBy: 'both', pct: 100, endsMonths: 0 }));
+  check('off until the business turns it on, all of what they paid, never ending', JSON.stringify(R.releasedRulesOf({})) === JSON.stringify({ on: false, since: null, earnedBy: 'both', pct: 100, endsMonths: 0, approve: false }));
   check('only the choices offered are read', R.releasedRulesOf({ bookingPolicies: { releasedCredit: { on: true, pct: 33, endsMonths: 3, earnedBy: 'x' } } }).pct === 100 && R.releasedRulesOf({ bookingPolicies: { releasedCredit: { on: true, pct: 50, endsMonths: 6 } } }).endsMonths === 6);
   const on = R.releasedRulesOf({ bookingPolicies: { releasedCredit: rules() } });
   const a = { id: 'a1', clientId: 'c1', staffId: 'st1', startTime: iso(base + 3 * H), endTime: iso(base + 4 * H), status: 'cancelled', cancelledAt: iso(base - H), cancellationFeeCharged: 40, cancellationAudit: { actorType: 'client' } };
@@ -343,6 +345,65 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   check('the desk’s sale never waits on it, and only when it’s on', /if \(releasedRulesOf\(tenant\)\.on\) \{/.test(src('src/app/api/checkout/complete/route.ts')));
   const words = [page.match(/label="When released time is filled"[\s\S]*?<\/Row>/)?.[0] || '', k.defaultBody, k.defaultSubject, k.label, k.when, R.releasedPolicyLine({ bookingPolicies: { releasedCredit: rules({ endsMonths: 12 }) } })].join(' ');
   check('the words: curly apostrophes, no capitals styling, no dashes for pauses, no “min”', !/[A-Za-z]'[a-z]/.test(words.replace(/className="[^"]*"/g, '')) && !/uppercase|font-black| — | · |\bmin\b/.test(words) && !/salon|stylist|booth|chair|studio/i.test(words.replace(/\{\{studio\}\}/g, '')));
+
+  console.log('When the desk approves each one');
+  const { POST: desk } = await import('../../src/app/api/released-credit/route');
+  const { releasedItems } = await import('../../src/lib/today-released');
+  await fresh(rules({ approve: true })); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  let w: any = await desk(req({ tenantId: 't1', action: 'waiting' }));
+  check('Rosa pays: nothing is added or emailed yet, it waits for the desk with what it would give', (await credits()).length === 0 && !mails.some((m) => /service credit/.test(String(m.subject)))
+    && w.body.ok && w.body.items.length === 1 && w.body.items[0].id === 'released_a1_cancel' && w.body.items[0].cents === 4000 && w.body.items[0].clientName === 'Mai Tran', w.body);
+  const card = releasedItems(w.body.items)[0];
+  check('…on Today it asks plainly, with Give it and Not this time', card.title === 'Give Mai Tran a $40.00 service credit?' && card.action.kind === 'undo' && card.action.label === 'Give it' && card.dismiss?.label === 'Not this time' && card.stream === 'money' && card.share === true, card);
+  deskActor = { ...deskActor, role: 'staff', isManager: false, caps: [] };
+  w = await desk(req({ tenantId: 't1', action: 'waiting' }));
+  check('…only for the owner, managers and the front desk', w.status === 403);
+  deskActor = { ...deskActor, role: 'front_desk', caps: ['bookings.all'] };
+  w = await desk(req({ tenantId: 't1', action: 'approve', recordId: 'released_a1_cancel' }));
+  mine = await credits();
+  check('the front desk gives it: $40 on her account now, as service credit, worked out from what’s paid', w.body.ok && w.body.cents === 4000 && sum(live(mine)) === 40 && mine[0].appliesTo === 'services', { b: w.body, mine });
+  check('…with her email and the activity log naming who gave it', mails.some((m) => /\$40\.00 service credit/.test(String(m.subject))) && audits.some((e) => e.action === 'credit.released_time_approved' && e.amount === 40 && e.actor?.name === 'Ana Ruiz'));
+  check('…nothing waits any more, and giving it twice gives nothing more', (await get(`${T}/private/released_a1_cancel`))?.waitingCents === 0
+    && (await desk(req({ tenantId: 't1', action: 'approve', recordId: 'released_a1_cancel' }))).status === 409 && sum(live(await credits())) === 40);
+  await S.settleReleasedTime(db, 't1', { visits: [{ id: 'v1', staffId: 'st1', startTime: iso(base + 3 * H), endTime: iso(base + 4 * H) }], feeAppointmentIds: ['a1'] });
+  check('…and checked again later, still counted once', sum(live(await credits())) === 40);
+
+  await fresh(rules({ approve: true })); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  w = await desk(req({ tenantId: 't1', action: 'decline', recordId: 'released_a1_cancel' }));
+  check('not this time: nothing is added, nothing waits, and it’s in the activity log', w.body.ok && (await credits()).length === 0 && (await get(`${T}/private/released_a1_cancel`))?.waitingCents === 0
+    && audits.some((e) => e.action === 'credit.released_time_declined' && e.amount === 40), w.body);
+  await S.settleReleasedTime(db, 't1', { visits: [{ id: 'v1', staffId: 'st1', startTime: iso(base + 3 * H), endTime: iso(base + 4 * H) }], feeAppointmentIds: ['a1'] });
+  check('…checked again: never offered again for Rosa’s visit', (await credits()).length === 0 && !((await get(`${T}/private/released_a1_cancel`))?.waitingCents > 0));
+  await db.doc(T).set({ bookingPolicies: { releasedCredit: rules({ approve: false }) } }, { merge: true });
+  await S.settleReleasedTime(db, 't1', { visits: [{ id: 'v1', staffId: 'st1', startTime: iso(base + 3 * H), endTime: iso(base + 4 * H) }], feeAppointmentIds: ['a1'] });
+  check('…not even once the business stops approving each one', (await credits()).length === 0);
+
+  await fresh(rules({ approve: true })); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  const rosaSale: any = (await all(`${T}/receipts`)).find((x: any) => x.clientId === 'c2');
+  await voidSale(req({ tenantId: 't1', receiptId: rosaSale.id, reason: 'Rung up wrong' }));
+  w = await desk(req({ tenantId: 't1', action: 'approve', recordId: 'released_a1_cancel' }));
+  check('Rosa’s sale voided before the desk got to it: approving gives nothing, and says so', w.body.ok && w.body.cents === 0 && (await credits()).filter((x) => x.status === 'available').length === 0
+    && audits.some((e) => e.action === 'credit.released_time_approved' && /nothing was left to give/.test(String(e.summary))), w.body);
+  w = await desk(req({ tenantId: 't1', action: 'waiting' }));
+  check('…and the card is gone, not declined: Rosa’s visit rung up again can still earn it', w.body.ok && w.body.items.length === 0 && !(await get(`${T}/private/released_a1_cancel`))?.declined, w.body);
+
+  await fresh(rules({ approve: true })); await maiCancelled(); await cardAtCancel(); await rosaPays();
+  await db.doc(T).set({ bookingPolicies: { releasedCredit: rules({ approve: true, on: false }) } }, { merge: true });
+  const off: any = await desk(req({ tenantId: 't1', action: 'waiting' }));
+  check('turned off altogether: nothing waits on Today', off.body.items?.length === 0);
+  await db.doc(T).set({ bookingPolicies: { releasedCredit: rules({ approve: false }) } }, { merge: true });
+  w = await desk(req({ tenantId: 't1', action: 'waiting' }));
+  check('the business stops approving each one: what was waiting is given on its own, and no longer listed', w.body.ok && w.body.items.length === 0 && sum(live(await credits())) === 40, { b: w.body, c: await credits() });
+
+  await fresh(rules({ approve: true }), owed); await maiCancelled(); await cardAtCancel();
+  await db.doc(`${T}/clients/c1`).set({ unpaidFees: [] }, { merge: true }); await rosaPays();
+  check('waiting for the desk', (await get(`${T}/private/released_a1_cancel`))?.waitingCents === 4000);
+  await db.doc(`${T}/clients/c1`).set({ unpaidFees: [{ feeId: 'late-a1', appointmentId: 'a1', feeAmount: 10, reason: 'Late fee' }] }, { merge: true });
+  await S.settleReleasedTime(db, 't1', { visits: [{ id: 'v1', staffId: 'st1', startTime: iso(base + 3 * H), endTime: iso(base + 4 * H) }], feeAppointmentIds: ['a1'] });
+  check('…then something for that visit is owed again: nothing waits until it’s paid', (await get(`${T}/private/released_a1_cancel`))?.waitingCents === 0);
+  check('the setting is in Policies, in plain words', /How it’s added\. When the desk approves each one, it waits on Today for the owner, managers and the front desk, and nothing is added or emailed until it’s given:/.test(src('src/app/(app)/settings/policies/page.tsx'))
+    && /\[\[false, 'On its own'\], \[true, 'The desk approves each one'\]\]/.test(src('src/app/(app)/settings/policies/page.tsx')));
+  check('Today lists them and carries out both buttons', /releasedItems\(\(w\.released \|\| \[\]\) as any\[\]\)/.test(src('src/components/today/useNeedsYou.ts')) && /action: give \? 'approve' : 'decline'/.test(src('src/components/today/useNeedsYou.ts')));
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);

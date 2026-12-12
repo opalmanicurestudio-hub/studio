@@ -28,6 +28,7 @@ import { noDepositItems } from '@/lib/no-deposit';
 import { noDepositPost } from '@/lib/no-deposit-client';
 import { moneyItems } from '@/lib/today-money';
 import { academyItems } from '@/lib/today-academy';
+import { releasedItems } from '@/lib/today-released';
 import { dayShape, closeNightItem, closeDayOf, stillClockedIn } from '@/lib/day-shape';
 import { houseWeek } from '@/lib/ahead-hours';
 import { navShown } from '@/lib/nav';
@@ -139,6 +140,15 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
     void load(); const id = setInterval(load, 60000); return () => { live = false; clearInterval(id); };
   }, [tenantId, seesAll, gapsTick]);
   const reloadGaps = React.useCallback(() => setGapsTick((n) => n + 1), []);
+  // Service credit for rebooked time waiting for the desk (api/released-credit), when the business approves each one:
+  // for whoever sees every booking. Read by the server only.
+  const [released, setReleased] = React.useState<any[]>([]); const [releasedTick, setReleasedTick] = React.useState(0);
+  React.useEffect(() => {
+    if (!tenantId || !seesAll) { setReleased([]); return; } let live = true;
+    const load = () => payPost('/api/released-credit', { tenantId, action: 'waiting' }).then((r: any) => { if (live && r?.ok) setReleased(r.items || []); }).catch(() => {});
+    void load(); const id = setInterval(load, 5 * 60000); return () => { live = false; clearInterval(id); };
+  }, [tenantId, seesAll, releasedTick]);
+  const reloadReleased = React.useCallback(() => setReleasedTick((n) => n + 1), []);
   // Open problems (design board O): one gone unanswered, or with no one to fix it, comes to a manager. (The same query
   // as Today's Maintenance part, so one listener serves both.)
   // A day off asked for (design board O): approved from Needs you, with the clients booked that day asked to choose.
@@ -148,7 +158,7 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
   const { data: problems } = useCollection<any>(useMemoFirebase(() => (m ? col('tickets', where('status', 'in', ['open', 'in_progress']), limit(100)) : null), [firestore, tenantId, m]));
   // Your no-deposit list (board RX-02 R1): one who missed a visit since they were added comes to a manager to decide.
   const { data: noDeposit } = useCollection<any>(useMemoFirebase(() => (m ? col('clients', where('noDeposit.on', '==', true), limit(300)) : null), [firestore, tenantId, m]));
-  return useMemo(() => ({ noDeposit, problems, dayOffs, dayOffSends, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [noDeposit, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems, dayOffs, dayOffSends]);
+  return useMemo(() => ({ noDeposit, problems, dayOffs, dayOffSends, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, released, reloadReleased, stranded, callbacks, calls, leftOpen, shopData, moneyData, school }), [noDeposit, applications, invites, tasks, rentInvoices, leases, renters, pendingRent, cases, notes, opps, gaps, reloadGaps, released, reloadReleased, stranded, callbacks, calls, leftOpen, shopData, moneyData, school, problems, dayOffs, dayOffSends]);
 }
 
 /** Who you are here, today's visits, and everything that waits on you, with the buttons' work. `via` names the page in
@@ -242,6 +252,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(isManager && fullAccount ? repairItems((w.problems || []) as any[], now, zone) : []),
       // On your no-deposit list and missed a visit since (lib/no-deposit): keep them on it, or take them off.
       ...(isManager && fullAccount ? noDepositItems((w.noDeposit || []) as any[], (appointments || []) as any[]) : []),
+      // Service credit for rebooked time waiting for the desk (lib/today-released), when the business approves each one.
+      ...(seesAll ? releasedItems((w.released || []) as any[]) : []),
       ...(isManager && fullAccount ? dayOffItems((w.dayOffs || []) as any[], Object.fromEntries(((staff || []) as any[]).map((s) => [String(s.id), String(s.name || '')])), todayIn(zone, nowD)) : []),
       ...(isManager && fullAccount ? dayOffSendItems((w.dayOffSends || []) as any[], Object.fromEntries(((staff || []) as any[]).map((s) => [String(s.id), String(s.name || '')])), todayIn(zone, nowD), now) : []),
       ...(quick && !rush.mode ? rushItem(busyOf(rush.data), shape.dayOf || todayIn(zone, nowD)) : []),
@@ -343,6 +355,16 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       if (!r?.ok) { if (!keep) toast({ title: 'That didn’t go through', description: r?.error || 'Try again from their profile.' }); return { ok: false, error: r?.error || 'That didn’t go through. Try again from their profile.' }; }
       logDone('done', keep ? `${op.name}, kept on the no-deposit list` : `${op.name}, off the no-deposit list`);
       return { ok: true, said: keep ? `${first} stays on the list` : undefined };
+    }
+    if (op.type === 'credit-approve' || op.type === 'credit-decline') {
+      // Given now (with the client's email, when that message is on), worked out again from what's paid now; or not given
+      // for those visits (api/released-credit).
+      const give = op.type === 'credit-approve'; const first = String(op.name || 'The client').split(/\s+/)[0];
+      const r: any = await payPost('/api/released-credit', { tenantId, action: give ? 'approve' : 'decline', recordId: op.recordId }).catch(() => null); waitingData.reloadReleased();
+      if (!r?.ok) return { ok: false, error: String(r?.error || 'That didn’t go through. Try again.') };
+      if (!give) return { ok: true, said: `No credit for ${first} this time` };
+      const cents = Math.round(Number(r.cents) || 0);
+      return cents > 0 ? { ok: true, said: `${first} has a $${(cents / 100).toFixed(2)} service credit` } : { ok: true, said: `Nothing was left to give ${first}: what booked the time was refunded or voided`, warn: true };
     }
     if (op.type === 'clock-out') {
       // The time clock's own route (api/timeclock/punch): a manager clocking someone else out, recorded as done by them.

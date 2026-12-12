@@ -267,6 +267,8 @@ export default function BookingPoliciesPage() {
                 <Choice field="bookingPolicies.releasedCredit.pct" value={rc.pct} label="How much comes back" options={[[100, 'All of it'], [75, '75%'], [50, 'Half'], [25, '25%']]} />
                 <span className="w-full text-xs text-muted-foreground">When the credit ends (some places limit prepaid credit that ends, so check yours first):</span>
                 <Choice field="bookingPolicies.releasedCredit.endsMonths" value={rc.endsMonths} label="When the credit ends" options={[[0, 'Never'], [12, 'After 12 months'], [6, 'After 6 months']]} />
+                <span className="w-full text-xs text-muted-foreground">How it’s added. When the desk approves each one, it waits on Today for the owner, managers and the front desk, and nothing is added or emailed until it’s given:</span>
+                <Choice field="bookingPolicies.releasedCredit.approve" value={rc.approve} label="How it’s added" options={[[false, 'On its own'], [true, 'The desk approves each one']]} />
                 <span className="w-full pt-2 text-xs font-semibold">If a payment is refunded or voided later</span>
                 <span className="w-full text-xs text-muted-foreground">The client’s fee, or the new visit that filled the time, refunded or voided: the credit that came from it is taken back if they haven’t used it, and worked out again from what’s still paid. A part refunded takes back that part.</span>
                 <span className="w-full text-xs text-muted-foreground">Credit they already used stays used. It shows in your activity log, so you can decide whether anything is owed. The app never asks them to pay it back.</span>
