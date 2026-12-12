@@ -105,7 +105,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('the desk shows called-with-no-answer guests in their place, tagged, with what to do', /if \(!\(isOpenWalkIn\(st\) \|\| isWorkingWalkIn\(st\)\) \|\| \(mirror && !queued\(mirror\)\)\) continue;/.test(desk)
     && /walkIn: w, held: st === 'held',/.test(desk) && /stage: isWorkingWalkIn\(st\) \? 'service' : 'waiting'/.test(desk) && !/stays out of sight/.test(desk)
     && (desk.match(/Called, no answer/g) || []).length === 4 && /\{g\.held \? 'Called, no answer' : heroLabel\[g\.stage\]\}/.test(desk) && /g\.held && \{ label: 'They’re here'/.test(desk) && /g\.held && \{ label: 'Call them again'/.test(desk)
-    && /setWalkIn\(g, \{ status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t \}\)/.test(desk)
+    && /setWalkIn\(g, \{ status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, \.\.\.\(open \? \{ guestMessagePending: t \} : \{\}\), updatedAt: t \}\)/.test(desk)
     && /buildHereNow\(\{ guests: guests\.filter\(\(g: Guest\) => !g\.held\), door:/.test(desk)
     && /facts\.push\(\['In line', `\$\{walkQueue\.findIndex\(\(x\) => x\.key === g\.key\) \+ 1\} of \$\{walkQueue\.length\}`\]\)/.test(desk));
   check('no screen writes ‘in_service’ to a walk-in any more', !/walkIns[^\n]{0,200}status: 'in_service'/.test(portal + desk + eng + walkR));

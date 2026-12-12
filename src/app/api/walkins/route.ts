@@ -109,7 +109,8 @@ import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 import { linkOrigin } from '@/lib/app-origin';
 import { cleanAddOns, isAddOn, MAX_ADD_ONS, seatMinutes, seatWords } from '@/lib/walkin-party';
-import { fillCustom, MESSAGE_KIND_BY_ID } from '@/lib/message-policy';
+import { fillCustom, MESSAGE_KIND_BY_ID, resolveMessagePolicy } from '@/lib/message-policy';
+import { MAX_TEXT, opensFirst, pendingCall, sameText } from '@/lib/send-first';
 
 export const dynamic = 'force-dynamic';
 
@@ -326,6 +327,8 @@ async function messageGuest(
     clientId: string;
     clientName: string;
     walkInId: string;
+    /** Sent as written, edited by the desk before sending (lib/send-first): the business's saved wording isn't laid over it. */
+    wordingDone?: boolean;
   },
 ): Promise<{ sentSms: boolean; sentEmail: boolean; delivered: boolean }> {
   const kind = o.kind === 'ready' ? 'walkin_ready' : 'walkin_queued';
@@ -346,8 +349,8 @@ async function messageGuest(
   if (o.phone) {
     try {
       const r = await sendNotification(db, {
-        tenantId, channel: 'sms', to: o.phone, text: o.msg.text, ...who,
-      });
+        tenantId, channel: 'sms', to: o.phone, text: o.msg.text, ...who, ...(o.wordingDone ? { wordingDone: true } : {}),
+      } as any);
       sentSms = r.ok;
     } catch { sentSms = false; }
   }
@@ -361,8 +364,8 @@ async function messageGuest(
     try {
       const r = await sendNotification(db, {
         tenantId, channel: 'email', to: o.email,
-        subject: o.msg.subject, text: o.msg.text, ...who,
-      });
+        subject: o.msg.subject, text: o.msg.text, ...who, ...(o.wordingDone ? { wordingDone: true } : {}),
+      } as any);
       sentEmail = r.ok;
     } catch { sentEmail = false; }
   }
@@ -402,7 +405,9 @@ async function dispatchCallForwards(
       && (str(r?.phone, 40) || str(r?.email, 160) || str(r?.sameGuestAs, 200))
       // A guest called forward hours ago should not be texted because a board
       // came back online. Only rows flipped recently are still news.
-      && Date.now() - toMs(r?.notifiedAt || r?.updatedAt || r?.checkInTime) < 60 * 60 * 1000,
+      && Date.now() - toMs(r?.notifiedAt || r?.updatedAt || r?.checkInTime) < 60 * 60 * 1000
+      // The desk opened their message first (lib/send-first): it's theirs to send, for 2 minutes, then ours goes.
+      && !pendingCall(r, Date.now()),
   ).slice(0, DISPATCH_PER_POLL);
   if (!pending.length) return 0;
 
@@ -1014,7 +1019,7 @@ export async function POST(req: NextRequest) {
     if (!tenantId) return NextResponse.json({ ok: false, error: 'Missing studio.' }, { status: 400 });
     // 'checkin' (a booked client at the kiosk) and 'booth-arrived' have handlers below but were missing here, so both
     // always failed with "Unknown action" — the kiosk couldn't check in anyone with an appointment.
-    if (!['join', 'lookup', 'options', 'complete', 'notify', 'checkin', 'booth-arrived', 'code', 'event', 'rejoin'].includes(action)) {
+    if (!['join', 'lookup', 'options', 'complete', 'notify', 'checkin', 'booth-arrived', 'code', 'event', 'rejoin', 'call_preview', 'call_send', 'call_skip'].includes(action)) {
       return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 });
     }
     // A paused or closed business takes no one new into the line (lib/tenant-access).
@@ -1038,6 +1043,11 @@ export async function POST(req: NextRequest) {
     const deskAuth: any = body?.source === 'desk' ? await verifyStaffActor(req, tenantId).catch(() => null) : null;   // "Add a walk-in" (and "Rejoin") at the desk
     const deskStaff = deskAuth?.ok === true;
     if (action === 'rejoin' && body?.source === 'desk' && !deskStaff) return NextResponse.json({ ok: false, error: 'Please sign in again to do that.' }, { status: 401 });
+    // Calling a walk-in up, opened first at the desk (board MS-01, lib/send-first): staff only, whatever the kiosk switch.
+    if (action === 'call_preview' || action === 'call_send' || action === 'call_skip') {
+      if (!deskStaff) return NextResponse.json({ ok: false, error: 'Please sign in again to do that.' }, { status: 401 });
+      return await handleCall(db, tenantId, tenant, body, othersOrigin(tenant), deskAuth.actor);
+    }
     if (!deskStaff && !(await rateLimit(db, tenantId, 'walkInRate', 120))) {
       return NextResponse.json({ ok: false, error: 'Too many requests. Please try again shortly.' }, { status: 429 });
     }
@@ -1150,6 +1160,70 @@ async function findBoothToday(db: any, tenantId: string, phone: string) {
 // standing at an unattended iPad guessing numbers learns almost nothing, and
 // the one thing they could learn (a first name) is what the guest would have
 // typed in themselves ten seconds later anyway.
+
+/** Calling a walk-in up from the desk, opened first (board MS-01, lib/send-first). call_preview: their "Your turn"
+ *  message as it would go, filled from the business's own wording when it wrote one, with the facts it's there to give.
+ *  call_send: sent as the desk left it, to that guest only (the saved wording is never changed), once. call_skip: called
+ *  up without a message. Both record on their visit what happened and who did it. Staff only (checked by the caller). */
+async function handleCall(db: any, tenantId: string, tenant: any, body: any, base: string, actor: any) {
+  const action = str(body?.action, 20); const walkInId = str(body?.walkInId, 200);
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(walkInId)) return NextResponse.json({ ok: false, error: 'That isn’t a place in today’s line.' }, { status: 400 });
+  const ref = db.doc(`tenants/${tenantId}/walkIns/${walkInId}`);
+  const row0: any = (await ref.get()).data(); if (!row0) return NextResponse.json({ ok: false, error: 'That isn’t a place in today’s line.' }, { status: 404 });
+  const row: any = { ...row0, id: walkInId };
+  const staffId = str(body?.staffId, 120) || str(row.staffId, 120);
+  const staffDoc: any = /^[A-Za-z0-9_-]{1,120}$/.test(staffId) ? ((await db.doc(`tenants/${tenantId}/staff/${staffId}`).get().catch(() => null))?.data?.() || null) : null;
+  const providerName = str(staffDoc?.name || row.staffName, 80);
+  const via: any = !str(row.phone, 40) && !str(row.email, 160) ? await sameGuestContact(db, tenantId, row) : row;
+  const token = str(via?.checkInToken, 40); const link = base && token ? `${base}/check-in/${token}` : '';
+  const { rowStation } = await import('@/lib/walkin-guest-server');
+  const station = await rowStation(db, tenantId, tenant, { ...row, staffId }).catch(() => null);
+  const guest = str(row.customerName || row.clientName, 80);
+  const email = str(via?.email, 160); const phone = str(via?.phone, 40);
+  const channel: 'email' | 'sms' | null = email ? 'email' : phone ? 'sms' : null;
+  let msg = readyMessage({ studioName: str(tenant?.name || tenant?.businessName, 80), guestName: guest, providerName, link, see: await seeWho(db, tenantId, tenant), station, part: via !== row ? str(row.serviceName, 60) : '' });
+  // (The business's own wording, when it wrote one, filled the way sending would: Settings, Messages.)
+  const pol = resolveMessagePolicy(tenant, 'walkin_ready', channel === 'sms' ? 'sms' : 'email');
+  if (pol.custom && pol.body) { const f = fillCustom('walkin_ready', { body: pol.body, subject: pol.subject }, msg.tokens || {}); if (f.ok) msg = { ...msg, text: f.body, subject: f.subject || msg.subject }; }
+  const first = firstName(providerName);
+  const facts = [link ? { key: 'link', label: 'Their link', value: link } : null, first ? { key: 'staff', label: `Who’s ready, ${first}`, value: first } : null,
+    station?.name ? { key: 'station', label: `Where, ${station.name}`, value: station.name } : null].filter(Boolean);
+  if (action === 'call_preview') return NextResponse.json({ ok: true, text: msg.text, subject: msg.subject, channel, to: guest, facts });
+
+  // (saved: the saved wording as it is, which the desk sends for a call nobody answered in time. Whether the text was
+  // changed is worked out here, never taken from the browser.)
+  const text = action === 'call_send' ? (body?.saved === true ? msg.text : str(body?.text, MAX_TEXT).trim()) : '';
+  const edited = action === 'call_send' && !sameText(text, msg.text);
+  if (action === 'call_send' && !channel) return NextResponse.json({ ok: false, error: 'We have no email or number for them.' }, { status: 409 });
+  if (action === 'call_send' && !text) return NextResponse.json({ ok: false, error: 'There’s nothing to send.' }, { status: 400 });
+  if (edited && !opensFirst(tenant, actor?.isManager === true)) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
+  // (A saved-wording send is the desk's timer for a call nobody answered in time: it went on its own, so it says so.)
+  const auto = action === 'call_send' && body?.saved === true;
+  const nowIso = new Date().toISOString(); const by = auto ? 'Walk-ins' : str(actor?.name, 60) || 'Front desk';
+  const claimed = await db.runTransaction(async (tx: any) => {
+    const cur: any = (await tx.get(ref)).data();
+    if (!cur || cur.guestNotifiedAt || String(cur.status || '') !== 'notified') return false;
+    tx.set(ref, { guestNotifiedAt: nowIso, guestMessagePending: null, guestMessageBy: by, ...(action === 'call_skip' ? { guestNotifySkippedAt: nowIso } : { guestMessageEdited: edited }), updatedAt: nowIso }, { merge: true });
+    return true;
+  }).catch(() => false);
+  if (!claimed) return NextResponse.json({ ok: false, error: 'They’ve already been told.' }, { status: 409 });
+  let delivered = false; let byText = false;
+  if (action === 'call_send') {
+    const r = await messageGuest(db, tenantId, { kind: 'ready', msg: { subject: msg.subject, text, tokens: msg.tokens }, phone, email, clientId: str(row.clientId, 120), clientName: guest, walkInId, wordingDone: true });
+    delivered = r.delivered; byText = r.sentSms;
+    if (!delivered) await ref.set({ guestNotifyFailedAt: nowIso }, { merge: true }).catch(() => {});
+  }
+  // On their visit's history (the last 60 entries, as everywhere): what went out (exactly), how, by whom, and whether
+  // it was changed first.
+  const vRef = db.doc(`tenants/${tenantId}/appointments/apt-walkin-${walkInId}`);
+  const said = action === 'call_skip' ? 'Called up without a message' : `Your turn, ${delivered ? `by ${byText ? 'text' : 'email'}` : 'not delivered'}${edited ? ', edited before sending' : ''}${auto ? ', sent on its own' : ''}`;
+  const entry = { at: nowIso, kind: 'message', text: said, by, via: 'desk', ...(action === 'call_send' ? { sent: text } : {}) };
+  await db.runTransaction(async (tx: any) => {
+    const v: any = (await tx.get(vRef)).data(); if (!v) return;
+    tx.set(vRef, { timeline: [...(Array.isArray(v.timeline) ? v.timeline : []), entry].slice(-60), updatedAt: nowIso }, { merge: true });
+  }).catch(() => {});
+  return NextResponse.json({ ok: true, delivered });
+}
 
 /** Rejoin today's line (WK-06). The desk (signed in, checked by the caller) puts a guest back; at the kiosk the guest's
  *  number is matched to the client again and must own the place (the pair is the credential, as for a booking's

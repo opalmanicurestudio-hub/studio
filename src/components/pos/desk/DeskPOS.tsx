@@ -87,6 +87,9 @@ import { atWorkToday, awayOf, callReplyOf, holdEndOf, holdingForOf, holdRulesOf,
 import { WalkInMoments, type MomentItem } from '@/components/pos/desk/WalkInMoments';
 import { sameGuestOf } from '@/lib/walkin-party';
 import { canRejoinOf, leftAtOf, leftHowOf, otherPlaceOf, rejoinRulesOf } from '@/lib/walkin-rejoin';
+import { opensFirst, pendingCall } from '@/lib/send-first';
+import { isManagerRole } from '@/lib/permissions';
+import { SendFirst, postWalkIns } from './SendFirst';
 import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
@@ -129,6 +132,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [leftListOpen, setLeftListOpen] = useState(false);
   const [rejoining, setRejoining] = useState<string | null>(null);
   const [rejoinSaid, setRejoinSaid] = useState<{ id: string; text: string } | null>(null);
+  // Calling a walk-in up opens their message first (board MS-01, lib/send-first), and what happened after.
+  const [sendFor, setSendFor] = useState<{ walkInId: string; staffId: string | null } | null>(null);
+  const [sentNote, setSentNote] = useState('');
   // Operations lives here: today's cases that need attention (late, overdue, payment, provider delays, offers).
   // Its cases and follow-ups are cards in Waiting on you (lib/desk-attention); a card's button opens it here, at that
   // case. /pos?attention=1 opens it, and /pos?case=<visit> opens it at one case (from Today).
@@ -271,6 +277,19 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const [now, setNow] = useState(() => new Date());
   const stationRows = useMemo(() => stationReadiness(allResources || [], todaysAppts, e.services || [], now.getTime(), e.staff || [], protocols || []), [allResources, todaysAppts, e.services, now]);   // the desk's clock keeps the count fresh
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(t); }, []);
+  // While a guest's message is open here, their call keeps waiting for it. Closed without sending, the saved wording goes
+  // about 2 minutes after it was last open, sent from here or by the wall's board, whichever is first (the server sends
+  // it once), so it never depends on a wall screen being on (lib/send-first).
+  useEffect(() => { if (!sendFor || !e.firestore || !e.tenantId) return; const id = sendFor.walkInId;
+    const t = setInterval(() => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'walkIns', id), { guestMessagePending: new Date().toISOString() }), 60000);
+    return () => clearInterval(t); }, [sendFor, e.firestore, e.tenantId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dueSent = useRef<Set<string>>(new Set());
+  useEffect(() => { if (!e.tenantId) return; const at = now.getTime();
+    for (const w of (e.walkIns || []) as any[]) { const key = `${w?.id}:${w?.guestMessagePending}`;
+      if (!w?.id || String(w.status || '') !== 'notified' || w.guestNotifiedAt || !w.guestMessagePending || pendingCall(w, at) || at - Date.parse(String(w.guestMessagePending)) > 60 * 60 * 1000
+        || sendFor?.walkInId === w.id || dueSent.current.has(key)) continue;
+      dueSent.current.add(key); void postWalkIns({ tenantId: e.tenantId, action: 'call_send', walkInId: w.id, saved: true }).catch(() => {}); }
+  }, [e.walkIns, now, e.tenantId, sendFor]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Time-based text ("now", minutes late) is drawn in the browser only — the
   // server's clock and the browser's can differ by a minute (hydration mismatch).
   const [mounted, setMounted] = useState(false);
@@ -462,7 +481,16 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // with the minutes left; the hold ran out; deposit due; or the desk is holding it.
   const heldLabel = (g: Guest) => (g.appt && heldWords(g.appt, tenant, now.getTime(), tz)) || (g.appt?.depositDeskHold ? 'Deposit not paid, your call' : 'Awaiting deposit');
   const checkout = (g: Guest) => { if (!e.selectedAppointmentIds?.has?.(g.appt.id)) e.handleSelectAppointment(g.appt.id); setCheckoutOpen(true); };
-  const assign = (g: Guest, staffId: string) => { e.handleAssignStaff(g.walkIn, staffId); setAssigning(null); };
+  // (Their message opens first when the business has it on and they can be reached: lib/send-first. With changes kept to
+  // managers, the business's own manager test decides, the owner included.)
+  const mayEdit = isManagerRole(tenant, e.role) || (!!tenant?.userId && tenant.userId === e.currentUser?.uid);
+  const firstFor = (w: any) => !!w && opensFirst(tenant, mayEdit) && !!(w.phone || w.email || w.clientPhone || w.clientEmail || sameGuestOf(w));
+  const assign = (g: Guest, staffId: string) => { const open = firstFor(g.walkIn);
+    e.handleAssignStaff(g.walkIn, staffId, open ? { guestMessagePending: new Date().toISOString() } : undefined); setAssigning(null);
+    if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId }); } };
+  const callUp = (g: Guest) => { const t = new Date().toISOString(); const open = firstFor(g.walkIn);
+    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
+    if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId: g.staffId || null }); } };
 
   const actionFor = (g: Guest) => {
     if (g.stage === 'arriving') {
@@ -510,7 +538,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           // (Their second service at the same time moves back with them: lib/walkin-party.)
           const id = String(g.walkIn.id); const lead = sameGuestOf(g.walkIn) || id;
           for (const x of active) { const w = x.walkIn; if (!w || String(w.status || 'waiting') !== 'waiting') continue; if (String(w.id) === lead || sameGuestOf(w) === lead) setWalkIn(x, { lineAt: was, rejoinWasAt: null, movedBackAt: t, updatedAt: t }); } } },
-      g.held && { label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: () => { const t = new Date().toISOString(); setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t }); } },
+      g.held && { label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: () => callUp(g) },
       ph && { label: 'Text', onSelect: () => { window.location.href = `sms:${ph}`; } },
       { label: 'Skip for now', hint: 'Leaves the queue; they can be returned later', onSelect: () => setWalkIn(g, { status: 'skipped' }) },
       { label: 'Remove from the queue…', tone: 'danger' as const, onSelect: () => e.handleCancelAction(g.walkIn.id, true) },
@@ -591,8 +619,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       && (Array.isArray(w.skippedBy) ? w.skippedBy.length : 0) >= 2; }).map((g): MomentItem => { const w = g.walkIn || {}; const notes = skipNotesOf(w);
       return { kind: 'passed', key: g.key, name: g.name, times: w.skippedBy.length, notes: notes.length ? notes : w.skippedBy.map((id: string) => ({ by: first(staffName(id)) || 'Someone', reason: 'Couldn’t take them' })) }; }),
   ];
-  const callAgain = (key: string) => { const g = active.find((x) => x.key === key); if (!g) return; const t = new Date().toISOString();
-    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t }); };
+  const callAgain = (key: string) => { const g = active.find((x) => x.key === key); if (g) callUp(g); };
   // Their provider takes the next guest who's here; they stay at the front with nobody, so they're next when they come up.
   const takeNext = (key: string): string | null => { const g = active.find((x) => x.key === key); if (!g) return null; const sid = g.staffId;
     if (!sid) return 'Nobody was given them yet, so there’s no one to hand the next guest to.';
@@ -1042,6 +1069,11 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           <p style={{ color: 'var(--muted)' }}>So the check isn’t opened short. Void {tabMissed.length === 1 ? 'it' : 'them'} on the table’s tab, or check {tabMissed.length === 1 ? 'the item' : 'the items'} in Inventory, then check out the table again.</p>
           <button type="button" onClick={() => setTabMissed(null)} className="min-h-[44px] w-full rounded-full text-[15px] font-semibold" style={{ background: 'var(--soft)' }}>OK</button></div>}
       </Drawer>
+      <Drawer accent={accent} open={!!sendFor} onClose={() => setSendFor(null)} title="Their message">
+        {sendFor && e.tenantId && <SendFirst tenantId={e.tenantId} walkInId={sendFor.walkInId} staffId={sendFor.staffId} onDone={(said) => { setSendFor(null); setSentNote(said || ''); }} />}
+      </Drawer>
+      {sentNote && <div role="status" className="fixed bottom-6 left-1/2 z-50 flex min-h-[48px] -translate-x-1/2 items-center gap-3 rounded-full px-5 text-[14.5px]" style={{ background: 'var(--ink)', color: 'var(--card)' }}>
+        {sentNote}<button type="button" onClick={() => setSentNote('')} className="min-h-[44px] px-2 font-semibold">Close</button></div>}
       <Drawer accent={accent} open={!!overFor} onClose={() => setOverFor(null)} title="Running over">
         {overFor && (() => { const ov = serviceOverrun(overFor.appt, minsOf(overFor), now); return <OverrunPanel tenant={e.selectedTenant} tenantId={e.tenantId} role={e.role} inService={overFor.appt} today={todaysAppts} overMin={ov?.overMin || 0} plannedEnd={ov?.plannedEnd || null} providerName={staffName(overFor.appt.staffId || null)} />; })()}
       </Drawer>

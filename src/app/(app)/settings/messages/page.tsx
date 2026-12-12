@@ -26,6 +26,7 @@ import { useTenant } from '@/context/TenantContext';
 import { useFirebase } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { WinBackSettings } from '@/components/settings/WinBackSettings';
+import { SendFirstSettings } from '@/components/settings/SendFirstSettings';
 import { MessageEditor } from '@/components/settings/MessageEditor';
 import {
   MESSAGE_KINDS, resolveMessagePolicy, resolveQuietHours, resolveAddressPolicy,
@@ -366,6 +367,7 @@ export default function MessageSettingsPage() {
             <p className="text-xs text-muted-foreground">Replies to the email go to your business email, when one is set. The caller is never promised a time unless the desk chose one.</p>
           </CardContent>
         </Card>
+        {tenantId && <div className="pt-4"><SendFirstSettings tenantId={tenantId} tenant={selectedTenant} canEdit={isMgr} /></div>}
         {tenantId && <div id="win-back" className="space-y-2 pt-4"><h2 className="px-2 text-lg font-semibold">Winning clients back, and renter campaigns</h2>
           <WinBackSettings tenantId={tenantId} tenant={selectedTenant} canEdit={isMgr} /></div>}
 

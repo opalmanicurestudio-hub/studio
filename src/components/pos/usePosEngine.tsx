@@ -898,7 +898,8 @@ export function usePosEngine() {
     setIsTechnicianReviewOpen(false);
   }, [firestore, tenantId, appointmentsFromInventory, walkIns]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleAssignStaff = useCallback((walkIn: WalkIn, staffId: string) => {
+  // `extra`: more fields for the walk-in's row, e.g. guestMessagePending when the desk opens their message first (lib/send-first).
+  const handleAssignStaff = useCallback((walkIn: WalkIn, staffId: string, extra?: Record<string, unknown>) => {
     if (!firestore || !tenantId || !services) return;
     // Turns (lib/turns): they go to the back of the line on every screen here at once, before the next assign.
     noteTurnGiven(staffId);
@@ -937,6 +938,7 @@ export function usePosEngine() {
       status: 'notified',
       notifiedTimestamp: now.toISOString(),
       notifiedAt: now.toISOString(),
+      ...(extra || {}),
     }), { merge: true });
     batch.set(doc(firestore, 'tenants', tenantId, 'appointments', appointmentId), sanitizeForFirestore({
       id: appointmentId,
