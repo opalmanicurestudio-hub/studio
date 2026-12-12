@@ -8,6 +8,11 @@
 //   cancel (no fee). Their visit link shows the same choice. The appointment
 //   time itself is NOT changed — the new start is shown alongside it.
 // minutes = 0 → back on time: clears it. Staff only; who can decide applies.
+// Opened first (board MS-01, lib/send-first): { ..., preview: true } returns each affected client's message as it would
+// go (the business's "Provider running late" wording, lib/provider-late), how, and the new time it must give, with the
+// moment it was worked out (`at`). The send passes `at` back, so the times are the ones they saw, and `texts` (by visit)
+// for any changed for that one client. Whether a message was changed is worked out here, never taken from the browser;
+// a change is refused, before anything is sent or saved, when the business keeps changes to managers and this isn't one.
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -17,6 +22,9 @@ import { linkOrigin } from '@/lib/app-origin';
 import { opsCan, opsLevelOf, providerDelayImpact, canSendOverrun } from '@/lib/appointment-ops';
 
 import { tenantTimeZone } from '@/lib/tenant-time';
+import { providerLateWords, providerLateSubject, lateClock, type ProviderLateFacts } from '@/lib/provider-late';
+import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
+import { canText, textsOff } from '@/lib/delay-tick';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -32,30 +40,35 @@ export async function POST(req: NextRequest) {
   const overrun = b.reason === 'overrun';
   if (!opsCan(auth.actor.role, opsLevelOf(tenant), staffId === auth.actor.uid, 'provider_late') && !(overrun && canSendOverrun(tenant, auth.actor.role)))
     return NextResponse.json({ ok: false, error: overrun ? 'A manager sends the running-over message here.' : 'Only the provider or a manager can say they’re running late.' }, { status: 403 });
+  const preview = b.preview === true;
   // Told ONCE per running-over service (several devices may notice at the same moment).
   const inServiceRef = overrun && b.inServiceId ? db.doc(`${T}/appointments/${String(b.inServiceId)}`) : null;
   if (inServiceRef) {
     const cur: any = (await inServiceRef.get()).data() || {};
-    if (cur.overrunNotifiedAt && Date.now() - Date.parse(cur.overrunNotifiedAt) < 45 * 60000) return NextResponse.json({ ok: true, already: true, affected: [] });
-    await inServiceRef.set({ overrunNotifiedAt: new Date().toISOString(), overrunExtraMinutes: minutes }, { merge: true });
+    if (cur.overrunNotifiedAt && Date.now() - Date.parse(cur.overrunNotifiedAt) < 45 * 60000) return NextResponse.json({ ok: true, already: true, affected: [], ...(preview ? { guests: [] } : {}) });
   }
   const provider: any = ((await db.doc(`${T}/staff/${staffId}`).get()).data() as any) || {};
   const pFirst = String(provider.name || 'Your provider').split(' ')[0];
 
-  const now = new Date(); const dayEnd = new Date(now); dayEnd.setHours(23, 59, 59, 999);
+  // (The moment the messages were worked out when they opened first, up to 15 minutes ago, so the new times sent are the
+  // ones they saw; otherwise now.)
+  const asked = Date.parse(String(b.at || '')); const nowMs = Date.now();
+  const now = new Date(!preview && Number.isFinite(asked) && asked <= nowMs + 60000 && asked >= nowMs - 15 * 60000 ? asked : nowMs);
+  const dayEnd = new Date(now); dayEnd.setHours(23, 59, 59, 999);
   const q = await db.collection(`${T}/appointments`).where('staffId', '==', staffId).get();
   const todays = q.docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }))
     .filter((a: any) => { const s = Date.parse(a.startTime); return Number.isFinite(s) && s >= now.getTime() - 4 * 3600000 && s <= dayEnd.getTime(); });
   const active = todays.filter((a: any) => ['confirmed', 'pending_payment', 'deposit_pending', 'waiting', 'checked_in'].includes(String(a.status || '')));
   const inService = todays.find((a: any) => ['servicing', 'in_service'].includes(String(a.status || '')));
   const upcoming = active.filter((a: any) => Date.parse(a.startTime) >= now.getTime() - 60 * 60000);
-  const nowIso = now.toISOString();
+  const nowIso = new Date().toISOString();
   const mirror = async (a: any, fields: any) => a.checkInToken && Promise.all([
     db.doc(`appointmentCheckIns/${a.checkInToken}`).set(fields, { merge: true }).catch(() => {}),
     db.doc(`${T}/appointmentCheckIns/${a.checkInToken}`).set(fields, { merge: true }).catch(() => {}),
   ]);
 
   // Back on time — clear it everywhere.
+  if (minutes === 0 && preview) return NextResponse.json({ ok: true, at: now.toISOString(), guests: [] });
   if (minutes === 0) {
     for (const a of upcoming.filter((x: any) => x.providerDelay)) {
       const f = { providerDelay: null, providerLateMinutes: 0 };
@@ -73,32 +86,66 @@ export async function POST(req: NextRequest) {
 
   const base = linkOrigin(tenant, req.nextUrl.origin);
   const studio = tenant.name || tenant.businessName || 'the studio';
+  const tz = tenantTimeZone(tenant); const credit = Number(tenant.bookingPolicies?.providerDelayCredit) || 0;
+  const factsOf = (a: any, delayMin: number, newStart: Date): ProviderLateFacts => ({ first: String(a.clientName || '').split(' ')[0] || 'there', provider: pFirst, delayMin, newStart, timeZone: tz, credit, studio });
+  const clientOf = async (a: any) => { const cl: any = a.clientId ? (((await db.doc(`${T}/clients/${a.clientId}`).get()).data() as any) || {}) : {};
+    return { cl, email: String(cl.email || a.clientEmail || '').trim(), phone: String(cl.phone || a.clientPhone || '').trim() }; };
+
+  // Opened first: each client's message as it would go, nothing saved or sent.
+  if (preview) {
+    const guests = await Promise.all(impact.map(async ({ appt: a, delayMin, newStart }) => {
+      const f = factsOf(a, delayMin, newStart); const text = providerLateWords(tenant, f); const when = lateClock(newStart, tz);
+      const { cl, email, phone } = await clientOf(a);
+      const via = [...(email.includes('@') ? ['email'] : []), ...((await canText(db, tenantId, cl, phone)) ? ['text'] : [])];
+      return { id: a.id, to: String(a.clientName || 'A client'), line: `Booked ${lateClock(Date.parse(a.startTime), tz)}, now about ${when}`, text, subject: providerLateSubject(tenant, f), via,
+        facts: text.includes(when) ? [{ key: 'time', label: `The new time, ${when}`, value: when }] : [] };
+    }));
+    return NextResponse.json({ ok: true, at: now.toISOString(), guests });
+  }
+
+  // Changed for one client: checked against the words they would have had, before anything is saved or sent.
+  const texts: Record<string, string> = b.texts && typeof b.texts === 'object' && b.tell !== false ? b.texts : {};
+  const ownWords = new Map<string, string>();
+  for (const { appt: a, delayMin, newStart } of impact) {
+    if (typeof texts[a.id] !== 'string') continue;
+    const raw = String(texts[a.id]).replace(/\s+/g, ' ').trim();
+    if (raw && !sameText(raw, providerLateWords(tenant, factsOf(a, delayMin, newStart)))) ownWords.set(a.id, raw.slice(0, MAX_TEXT));
+  }
+  if (ownWords.size && !opensFirst(tenant, auth.actor?.isManager === true)) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
+  // (Claimed in one step, so two screens noticing the same running-over service at once tell the next clients once.)
+  if (inServiceRef) {
+    const claimed = await db.runTransaction(async (tx: any) => {
+      const cur: any = (await tx.get(inServiceRef)).data() || {};
+      if (cur.overrunNotifiedAt && Date.now() - Date.parse(cur.overrunNotifiedAt) < 45 * 60000) return false;
+      tx.set(inServiceRef, { overrunNotifiedAt: new Date().toISOString(), overrunExtraMinutes: minutes }, { merge: true }); return true;
+    });
+    if (!claimed) return NextResponse.json({ ok: true, already: true, affected: [] });
+  }
+
   const told: string[] = [];
   const { sendNotification } = await import('@/lib/notify');
   const { brandedEmailHtml } = await import('@/lib/email-template');
   for (const { appt: a, delayMin, newStart } of impact) {
-    const when = newStart.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(tenant) });
+    const when = lateClock(newStart, tz);
     const pd = { minutes: delayMin, newStartAt: newStart.toISOString(), at: nowIso, by: auth.actor.name, reply: null };
     const f = { providerDelay: pd, providerLateMinutes: delayMin };
     await db.doc(`${T}/appointments/${a.id}`).set(f, { merge: true }); await mirror(a, f);
     if (b.tell !== false) {
-      const first = String(a.clientName || '').split(' ')[0] || 'there';
-      const credit = Number(tenant.bookingPolicies?.providerDelayCredit) || 0;
-      const msg = `Hi ${first}, ${pFirst} is running about ${delayMin} minute${delayMin === 1 ? '' : 's'} behind schedule today, so your appointment is now expected to start at about ${when}. We're sorry for the wait, and thank you for your patience. What happens next: to keep your appointment, there's nothing you need to do. If the new time doesn't work for you, you're welcome to reschedule or cancel at no charge using your visit link.${credit > 0 ? ` If you're able to wait, we'll add a $${credit.toFixed(2)} credit to your account as a thank-you.` : ''}`;
+      const facts = factsOf(a, delayMin, newStart);
+      const msg = ownWords.get(a.id) || providerLateWords(tenant, facts);
       const link = a.checkInToken ? `${base}/check-in/${a.checkInToken}` : null;
       try {
-        const cl: any = a.clientId ? (((await db.doc(`${T}/clients/${a.clientId}`).get()).data() as any) || {}) : {};
-        const email = String(cl.email || a.clientEmail || '').trim(), phone = String(cl.phone || a.clientPhone || '').trim();
+        const { cl, email, phone } = await clientOf(a);
         let ok = false;
-        if (email.includes('@')) ok = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: `${studio}: an update on your appointment today`, kind: 'provider_late',
+        if (email.includes('@')) ok = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: providerLateSubject(tenant, facts), kind: 'provider_late', wordingDone: true,
           html: brandedEmailHtml({ studioName: studio, title: 'An update on your appointment today', bodyLines: [msg, `Kind regards, ${studio}`], cta: link ? { label: 'View my options', url: link } : null }), appointmentId: a.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok || ok;
-        if (phone) ok = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'provider_late', text: `${msg}${link ? ` Your options: ${link}` : ''}`, appointmentId: a.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok || ok;
+        if (phone && !textsOff(cl)) ok = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'provider_late', wordingDone: true, text: `${msg}${link ? ` Your options: ${link}` : ''}`, appointmentId: a.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok || ok;
         if (ok) told.push(a.id);
       } catch (e) { console.error('[provider-late] send failed', e); }
     }
     await logAuditAdmin(db, tenantId, { action: 'appointment.provider_late', targetType: 'appointment', targetId: a.id,
-      summary: `${overrun ? 'Service running over — ' : ''}${provider.name || 'Provider'} running ~${delayMin} min behind — new estimated start ${when}${told.includes(a.id) ? '; guest asked to choose (keep / reschedule / cancel, no fee)' : ''}`,
+      summary: `${overrun ? 'Service running over — ' : ''}${provider.name || 'Provider'} running ~${delayMin} min behind — new estimated start ${when}${told.includes(a.id) ? `; guest asked to choose (keep / reschedule / cancel, no fee)${ownWords.has(a.id) ? ', edited before sending' : ''}` : ''}`,
       actor: { type: 'user', id: auth.actor.uid, name: auth.actor.name, role: auth.actor.role } }).catch(() => {});
   }
-  return NextResponse.json({ ok: true, affected: impact.map((x) => ({ id: x.appt.id, clientName: x.appt.clientName || null, delayMin: x.delayMin, newStartAt: x.newStart.toISOString(), told: told.includes(x.appt.id) })) });
+  return NextResponse.json({ ok: true, affected: impact.map((x) => ({ id: x.appt.id, clientName: x.appt.clientName || null, delayMin: x.delayMin, newStartAt: x.newStart.toISOString(), told: told.includes(x.appt.id), ...(ownWords.has(x.appt.id) ? { edited: true } : {}) })) });
 }

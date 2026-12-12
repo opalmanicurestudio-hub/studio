@@ -56,7 +56,7 @@ const clean = (s: string) => !/ · | — |\bmin\b|call us|ASAP|appt\b|!{2,}/i.te
   const D = await import('../../src/lib/delay');
   const f = { first: 'Eve', provider: 'Dani', startMs: Date.UTC(2026, 11, 10, 22, 45), timeZone: 'America/New_York', choiceFromMin: 15 };
   check('running behind: always a next step, with or without the choice', /To keep your appointment, there's nothing you need to do\./.test(D.delayTokens({ ...f, expectedMs: f.startMs + 20 * 60000 }).choice_line) && D.delayTokens({ ...f, expectedMs: f.startMs + 5 * 60000 }).choice_line === `There's nothing you need to do, and we'll see you soon.`);
-  check('a provider running late: sorry, thanks, and what happens next', /We're sorry for the wait, and thank you for your patience\. What happens next: to keep your appointment, there's nothing you need to do\./.test(src('src/app/api/appointments/provider-late/route.ts')));
+  check('a provider running late: sorry, thanks, and what happens next', /We\\'re sorry for the wait, and thank you for your patience\. What happens next: to keep your appointment, there\\'s nothing you need to do\./.test(src('src/lib/message-policy.ts')) && /providerLateWords\(tenant, facts\)/.test(src('src/app/api/appointments/provider-late/route.ts')));
   const LC = await import('../../src/lib/late-choices');
   const plan: any = { needed: true, options: ['condense', 'reschedule'], dropNames: ['nail art'] };
   const withLink = LC.lateChoicesText({ first: 'Nora', lateMin: 20, graceMin: 15, plan, link: 'https://x.test/c' }); const noLink = LC.lateChoicesText({ first: 'Nora', lateMin: 20, graceMin: 15, plan });

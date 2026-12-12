@@ -11,11 +11,11 @@ export type OpenFirstPreview = { text: string; subject?: string; channel: 'email
 type Result = { ok: boolean; said?: string; error?: string };
 const firstOf = (v: string) => String(v || '').trim().split(/\s+/)[0] || 'them';
 // Its own colors, so it reads the same on the desk (following the desk's light or dark), in the planner and anywhere else.
-const CSS = `.open-first{--of-ink:#16171a;--of-muted:#6d7075;--of-card:#fff;--of-soft:#f5f5f7;--of-warn:#a15c07;--of-ok:#1f7a4d;--of-accent:#16171a;--of-accent-ink:#fff;color:var(--of-ink)}
+export const OPEN_FIRST_CSS = `.open-first{--of-ink:#16171a;--of-muted:#6d7075;--of-card:#fff;--of-soft:#f5f5f7;--of-warn:#a15c07;--of-ok:#1f7a4d;--of-accent:#16171a;--of-accent-ink:#fff;color:var(--of-ink)}
 .dark .open-first{--of-ink:#f5f5f7;--of-muted:#9a9ca3;--of-card:#0c0c0e;--of-soft:#18181b;--of-warn:#f0b35a;--of-ok:#7fd1a5;--of-accent:#f5f5f7;--of-accent-ink:#000}
 .desk .open-first{--of-ink:var(--ink);--of-muted:var(--muted);--of-card:var(--card);--of-soft:var(--soft);--of-warn:var(--warn);--of-ok:var(--ok);--of-accent:var(--accent);--of-accent-ink:var(--accent-ink)}
 .open-first :focus-visible{outline:3px solid var(--of-accent);outline-offset:2px}`;
-function Btn({ children, onClick, quiet, disabled }: { children: React.ReactNode; onClick?: () => void; quiet?: boolean; disabled?: boolean }) {
+export function OpenFirstBtn({ children, onClick, quiet, disabled }: { children: React.ReactNode; onClick?: () => void; quiet?: boolean; disabled?: boolean }) {
   return <button type="button" onClick={onClick} disabled={disabled} className="inline-flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-6 text-[15px] font-semibold transition active:scale-[.97] disabled:opacity-40"
     style={quiet ? { background: 'var(--of-soft)', color: 'var(--of-ink)' } : { background: 'var(--of-accent)', color: 'var(--of-accent-ink)' }}>{children}</button>;
 }
@@ -70,9 +70,9 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
     try { finish(await run(), 'That didn’t go through. Please try again.'); } catch { finish({ ok: false }, 'That didn’t go through. Please try again.'); } };
   const putBack = () => { const f = missing[0]; if (f) setText((t) => `${t.trimEnd()}${t.trim() ? ' ' : ''}${f.value}`); };
 
-  if (!pv) return <div className="open-first"><style>{CSS}</style><p className="text-[15px]" style={{ color: err ? 'var(--of-warn)' : 'var(--of-muted)' }}>{err || 'Getting their message…'}</p></div>;
+  if (!pv) return <div className="open-first"><style>{OPEN_FIRST_CSS}</style><p className="text-[15px]" style={{ color: err ? 'var(--of-warn)' : 'var(--of-muted)' }}>{err || 'Getting their message…'}</p></div>;
   return (
-    <div className="open-first space-y-4"><style>{CSS}</style>
+    <div className="open-first space-y-4"><style>{OPEN_FIRST_CSS}</style>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[18px] font-semibold">{savedName}</p>
         <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>{pv.channel === 'email' ? `To ${pv.to}, by email` : pv.channel === 'sms' ? `To ${pv.to}, by text once texting is set up` : `${pv.to} has no email or number`}</p>
@@ -89,19 +89,19 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
         </ul>}
         {missing.length > 0 && !anyway && <div className="space-y-2.5 rounded-2xl px-4 py-3" style={{ background: 'color-mix(in srgb, var(--of-warn) 10%, transparent)' }}>
           <p className="text-[14px] font-semibold" style={{ color: 'var(--of-warn)' }}>{whyItMatters(missing[0].key)}</p>
-          <div className="flex flex-wrap gap-2"><Btn quiet onClick={putBack}>Put it back</Btn><Btn quiet onClick={() => setAnyway(true)}>Send anyway</Btn></div>
+          <div className="flex flex-wrap gap-2"><OpenFirstBtn quiet onClick={putBack}>Put it back</OpenFirstBtn><OpenFirstBtn quiet onClick={() => setAnyway(true)}>Send anyway</OpenFirstBtn></div>
         </div>}
         <p className="text-[13px]" style={{ color: 'var(--of-muted)' }}>Just for {name}. Your saved wording stays the same; to change it for everyone, edit “{savedName}” in Settings, Messages.</p>
         {left !== null ? <div className="flex min-h-[48px] items-center justify-between gap-3 rounded-2xl px-4" role="status" style={{ background: 'var(--of-ink)', color: 'var(--of-card)' }}>
             <span className="text-[14.5px]">Sending to {name} in {left} {left === 1 ? 'second' : 'seconds'}</span>
             <button type="button" onClick={undo} className="min-h-[44px] px-3 text-[14.5px] font-bold">Undo</button></div>
           : <div className="flex flex-wrap gap-2">
-            <Btn onClick={go} disabled={busy || !text.trim() || (missing.length > 0 && !anyway)}>{busy ? 'Sending' : `Send to ${name}`}</Btn>
-            {skip && <Btn quiet onClick={() => other(skip.run)} disabled={busy}>{skip.label}</Btn>}</div>}
+            <OpenFirstBtn onClick={go} disabled={busy || !text.trim() || (missing.length > 0 && !anyway)}>{busy ? 'Sending' : `Send to ${name}`}</OpenFirstBtn>
+            {skip && <OpenFirstBtn quiet onClick={() => other(skip.run)} disabled={busy}>{skip.label}</OpenFirstBtn>}</div>}
         <p className="text-[12.5px]" style={{ color: 'var(--of-muted)' }}>{note}</p>
       </> : <>
         <p className="text-[14.5px]">{noContact?.text || `We have no email or number for ${name}, so they can’t be told by message.`}</p>
-        {noContact && <Btn onClick={() => other(noContact.run)} disabled={busy}>{noContact.label}</Btn>}
+        {noContact && <OpenFirstBtn onClick={() => other(noContact.run)} disabled={busy}>{noContact.label}</OpenFirstBtn>}
       </>}
       {err && <p role="alert" className="text-[14px]" style={{ color: 'var(--of-warn)' }}>{err}</p>}
     </div>

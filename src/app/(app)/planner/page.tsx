@@ -1,6 +1,7 @@
 'use client';
 
 import { hourlyRate } from '@/lib/product-cost';
+import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
 import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentsInRange, useAppointmentById } from '@/hooks/use-appointments';
 import { useClient, useClientsByIds } from '@/hooks/use-clients';
@@ -448,15 +449,20 @@ function PlannerPageContent() {
   const dayAppointments = useMemo(() => (appointments || []).filter((a: any) => { try { return isSameDay(safeDate(a.startTime), currentDate); } catch { return false; } }), [appointments, currentDate]);
 
   // "Tell them we're late": the provider-late route works out who moves and gives each client their choice.
+  // (Where messages open first, each client's message opens to change before it goes: board MS-01.)
+  const [lateFirst, setLateFirst] = useState<LateAsk | null>(null);
   const tellLate = async (minutes: number) => { if (!tenantId || !lateAsk) return; const staffId = lateAsk.staffId; setLateAsk(null);
-    try { const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
-      const r: any = await fetch('/api/appointments/provider-late', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, staffId, minutes }) }).then((x) => x.json()).catch(() => null);
+    if (lateOpensFirst(selectedTenant, role, currentUser?.uid)) { setLateFirst({ staffId, minutes }); return; }
+    try { const r: any = await postProviderLate({ tenantId, staffId, minutes }).catch(() => null);
       if (!r?.ok) { toast({ title: r?.error || 'That wasn’t sent. Please try again.', variant: 'destructive' }); return; }
+      lateSaid(r, minutes);
+    } catch { toast({ title: 'That wasn’t sent. Please try again.', variant: 'destructive' }); } };
+  const lateSaid = (r: any, minutes: number) => {
       // Who was told, and what happens next for each of them (the route gives each client their choice).
       const all: any[] = Array.isArray(r.affected) ? r.affected : []; const told = all.filter((a: any) => a.told); const notTold = all.filter((a: any) => !a.told);
       toast(!all.length ? { title: 'Nobody else needed to be told', description: 'There are no more visits booked after this one today.' }
         : { title: `${told.length} client${told.length === 1 ? '' : 's'} told you’re running about ${minutes} minutes behind`, description: `Each one can keep their appointment, or reschedule or cancel at no charge from their visit link.${notTold.length ? ` ${notTold.map((a: any) => String(a.clientName || 'One client').split(' ')[0]).join(', ')} couldn’t be messaged, so please let them know another way.` : ''}`, ...(notTold.length ? { variant: 'destructive' as const } : {}) });
-    } catch { toast({ title: 'That wasn’t sent. Please try again.', variant: 'destructive' }); } };
+  };
   // Board density, remembered on this device.
   const [density, setDensity] = useState<'roomy' | 'compact'>(() => { try { return (localStorage.getItem('cf_planner_density') as any) || 'roomy'; } catch { return 'roomy'; } });
   // A card dropped on a new time: ask the server (hours, clashes, the client's say) before it lands; managers may move anyway.
@@ -1733,6 +1739,7 @@ function PlannerPageContent() {
             {panelAppt && <div className="hidden w-[380px] shrink-0 lg:block"><VisitPanel appointment={dayAppointments.find((a: any) => a.id === panelAppt.id) || panelAppt} appointments={appointments || []} clients={clients || []} services={services || []} staff={allStaff || []}
               onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nextA: any) => setLateAsk(nextA)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
           </div>)}
+        {lateFirst && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateFirst} onClose={() => setLateFirst(null)} onSent={(r) => lateSaid(r, lateFirst.minutes)} />}
         {lateAsk && <div role="dialog" aria-label="How far behind?" className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.35)' }} onClick={() => setLateAsk(null)}>
           <div className="w-full max-w-sm space-y-3 rounded-3xl p-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
             <p className="text-[17px] font-semibold">How far behind?</p><p className="text-[14px]" style={{ color: 'var(--muted)' }}>Everyone affected today is told and can keep their time, move, or cancel without a fee.</p>

@@ -369,6 +369,17 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    id: 'provider_late', group: 'Booking', label: 'Provider running late',
+    when: 'A provider says they’re running behind, from the planner, a visit or the front desk, or a service runs over. Each client after them who moves is told, and can keep their time, reschedule or cancel at no charge.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'They would otherwise wait without knowing why, and the new time may not work for them.',
+    tokens: ['{{client_first}}', '{{staff}}', '{{late}}', '{{new_time}}', '{{wait_credit}}', '{{studio}}'],
+    requiredTokens: ['{{new_time}}'],
+    defaultSubject: '{{studio}}: an update on your appointment today',
+    defaultBody: 'Hi {{client_first}}, {{staff}} is running about {{late}} behind schedule today, so your appointment is now expected to start at about {{new_time}}. We\'re sorry for the wait, and thank you for your patience. What happens next: to keep your appointment, there\'s nothing you need to do. If the new time doesn\'t work for you, you\'re welcome to reschedule or cancel at no charge using your visit link. {{wait_credit}}',
+    timing: 'immediate',
+  },
+  {
     id: 'rent_charge_upcoming', group: 'Renters', label: 'Rent charge coming up',
     when: 'Ahead of an automatic rent charge, on the cadence for that renter.',
     channels: ['email', 'sms'], canDisable: true,

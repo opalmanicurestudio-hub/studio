@@ -15,6 +15,7 @@ import { getAuth } from 'firebase/auth';
 import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { opsStatus, fitCheck, opsCan, opsLevelOf, paymentOutstanding, serviceOverrun, overrunImpact, type OpsView } from '@/lib/appointment-ops';
 import { OverrunPanel } from '@/components/ops/OverrunPanel';
+import { ProviderLateFirst, lateOpensFirst, type LateAsk } from '@/components/ops/ProviderLateFirst';
 import { disruptionTotals } from '@/lib/disruptions';
 import { moduleEnabled } from '@/lib/modules';
 import { CallbackQueue } from '@/components/ops/CallbackQueue';
@@ -118,12 +119,17 @@ function ProviderLate({ tenantId, staff, role, uid, tenant }: { tenantId: string
   const who = pick || (mine.length === 1 ? mine[0].id : '');
   const [mins, setMins] = useState(15); const [tell, setTell] = useState(true);
   const [busy, setBusy] = useState(false); const [res, setRes] = useState<string | null>(null);
+  const [ask, setAsk] = useState<LateAsk | null>(null);
   if (!mine.length || opsLevelOf(tenant) === 'view' && !mgr) return null;
+  const said = (r: any, m: number) => (!r?.ok ? r?.error || 'That didn’t send.' : m === 0 ? 'Back on time — cleared.' : r.affected?.length ? `${r.affected.length} guest${r.affected.length === 1 ? '' : 's'} affected: ${r.affected.map((x: any) => `${String(x.clientName || 'Guest').split(' ')[0]} (+${x.delayMin} min${x.told ? ', told' : ''})`).join(', ')}.` : 'Nobody’s affected — there’s room in the schedule.');
   const send = async (m: number) => {
-    setBusy(true); setRes(null);
+    setRes(null);
+    // (Telling them, where messages open first: each client's message opens to change before it goes, board MS-01.)
+    if (m > 0 && tell && lateOpensFirst(tenant, role, uid)) { setAsk({ staffId: who, minutes: m }); return; }
+    setBusy(true);
     const r = await staffPost('/api/appointments/provider-late', { tenantId, staffId: who, minutes: m, tell });
     setBusy(false);
-    setRes(!r?.ok ? r?.error || 'That didn’t send.' : m === 0 ? 'Back on time — cleared.' : r.affected?.length ? `${r.affected.length} guest${r.affected.length === 1 ? '' : 's'} affected: ${r.affected.map((x: any) => `${String(x.clientName || 'Guest').split(' ')[0]} (+${x.delayMin} min${x.told ? ', told' : ''})`).join(', ')}.` : 'Nobody’s affected — there’s room in the schedule.');
+    setRes(said(r, m));
   };
   return (
     <section className="space-y-2 rounded-3xl border bg-card p-4">
@@ -138,6 +144,7 @@ function ProviderLate({ tenantId, staff, role, uid, tenant }: { tenantId: string
         <button type="button" disabled={!who || busy} onClick={() => send(0)} className="rounded-full border px-4 py-2 text-sm">Back on time</button>
       </div>
       {res && <p className="text-sm">{res}</p>}
+      {ask && <ProviderLateFirst tenantId={tenantId} ask={ask} onClose={() => setAsk(null)} onSent={(r) => setRes(said(r, ask.minutes))} />}
     </section>
   );
 }

@@ -33,6 +33,7 @@ import { GiveShareBack } from '@/components/planner/GiveShareBack';
 import { RequestDecisionPanel } from '@/components/appointments/RequestDecisionPanel';
 import { HeldBooking } from '@/components/planner/HeldBooking';
 import { isManagerRole } from '@/lib/permissions';
+import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
 import { isAwaitingApproval } from '@/lib/booking-approval';
 import { PrivateImg, resolvePrivateUrl, openPrivateFile } from '@/components/shared/private-file';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
@@ -2193,10 +2194,15 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     const what = { aftercare: 'Aftercare', review: '“How was your visit?”', rebook: 'Booking link', visit_link: 'Visit link' }[kind];
     toast(out.ok ? { title: `${what} sent`, description: `${out.via === 'sms' ? 'Texted' : 'Emailed'} to ${client?.name || 'the client'}.` } : { variant: 'destructive', title: 'Not sent', description: out.reason || out.error || 'Try again.' });
   };
+  // (Where messages open first, each client's message opens to change before it goes: board MS-01.)
+  const [lateFirst, setLateFirst] = useState<LateAsk | null>(null);
+  const lateToast = (r2: any, minutes: number) => { const n = Array.isArray(r2?.affected) ? r2.affected.filter((x: any) => x.told).length : 0;
+    toast(r2?.ok ? { title: n ? `Told ${n} client${n === 1 ? '' : 's'} you’re running about ${minutes} minutes behind` : 'Nobody else needed to be told' } : { variant: 'destructive', title: r2?.error || 'Couldn’t send that' }); };
   const runningLate = async (minutes: number) => {
     if (!tenantId || !appointment?.staffId) return;
-    const r2: any = await fetch('/api/appointments/provider-late', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, staffId: appointment.staffId, minutes }) }).then((x) => x.json()).catch(() => null);
-    toast(r2?.ok ? { title: `Told ${r2.affected ?? r2.notified ?? 'the'} client${(r2.affected ?? r2.notified) === 1 ? '' : 's'} you’re running ${minutes} min late` } : { variant: 'destructive', title: r2?.error || 'Couldn’t send that' });
+    if (lateOpensFirst(selectedTenant, role)) { setLateFirst({ staffId: appointment.staffId, minutes }); return; }
+    const r2: any = await postProviderLate({ tenantId, staffId: appointment.staffId, minutes }).catch(() => null);
+    lateToast(r2, minutes);
   };
   // Afterwards: their next booked visit, and when the service says to come back (return plan) as a suggestion.
   const nextVisitForClient = useMemo(() => { if (!appointment?.clientId) return null; const t0 = Date.parse(String(appointment.startTime || '')) || Date.now();
@@ -3653,6 +3659,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       <SendToClient open={sendOpen} onClose={() => setSendOpen(false)} appointment={appointment} service={service} client={client} tenant={selectedTenant} forms={consentForms || []}
         onSendRequests={async (items) => { await handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); setSendOpen(false); }}
         onSendKind={sendKind} onRunningLate={runningLate} />
+      {lateFirst && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateFirst} onClose={() => setLateFirst(null)} onSent={(r) => lateToast(r, lateFirst.minutes)} />}
       {addOnOpen && firestore && tenantId && <MidServiceAddOnSheet apt={appointment} service={service} allServices={allServices || []} allStaff={staff || []} allShifts={[]} tenantId={tenantId} firestore={firestore} currentStaffId={appointment.staffId} onClose={() => setAddOnOpen(false)} />}
       <MidServiceHandoffDialog
         open={isHandoffOpen}

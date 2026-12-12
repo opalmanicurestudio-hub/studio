@@ -67,7 +67,17 @@ export async function delayTick(db: any, tenantId: string, tenant: any, now = Da
 }
 
 /** They said no to texts on their record: a late-start message goes by email instead. */
-const textsOff = (cl: any) => cl?.smsOptOut === true || cl?.smsConsent === false;
+export const textsOff = (cl: any) => cl?.smsOptOut === true || cl?.smsConsent === false;
+
+/** Could a text reach them now: texting set up, and they haven't said no, on their record or by replying STOP to this
+ *  business's number (lib/sms keeps that list by the number's digits). */
+export async function canText(db: any, tenantId: string, cl: any, phone: string): Promise<boolean> {
+  const { smsConfigured, toE164 } = await import('@/lib/sms');
+  if (!phone || !smsConfigured() || textsOff(cl)) return false;
+  const e164 = toE164(phone); if (!e164) return true;
+  const stops: any = ((await db.doc(`tenants/${tenantId}/private/smsOptOuts`).get().catch(() => null))?.data?.() as any) || {};
+  return !stops[e164.replace(/[^\d]/g, '')];
+}
 
 /** The facts a late-start message is worded from, the same for the words shown and the words sent. */
 function delayFacts(tenant: any, ap: any, expectedMs: number, providerFirst: string | null) {
@@ -84,11 +94,8 @@ export function delayWordsFor(tenant: any, ap: any, expectedMs: number, provider
 export async function delayPreview(db: any, tenantId: string, tenant: any, ap: any, expectedMs: number, providerFirst: string | null) {
   const cl: any = ap.clientId ? (((await db.doc(`tenants/${tenantId}/clients/${ap.clientId}`).get()).data() as any) || {}) : {};
   const em = String(cl.email || ap.clientEmail || '').trim(), phone = String(cl.phone || ap.clientPhone || '').trim();
-  const { smsConfigured, toE164 } = await import('@/lib/sms');
   // (Not by text to someone who said STOP, on their record or to this business's number: the send goes by email then.)
-  const e164 = phone ? toE164(phone) : null;
-  const stopped = textsOff(cl) || (!!e164 && !!((((await db.doc(`tenants/${tenantId}/private/smsOptOuts`).get().catch(() => null))?.data?.() as any) || {})[e164.replace(/[^\d]/g, '')]));
-  const channel: 'sms' | 'email' | null = phone && smsConfigured() && !stopped ? 'sms' : em.includes('@') ? 'email' : null;
+  const channel: 'sms' | 'email' | null = (await canText(db, tenantId, cl, phone)) ? 'sms' : em.includes('@') ? 'email' : null;
   const studio = tenant?.name || tenant?.businessName || 'the studio';
   const text = delayWordsFor(tenant, ap, expectedMs, providerFirst);
   const newTime = delayTokens(delayFacts(tenant, ap, expectedMs, providerFirst)).new_time;
