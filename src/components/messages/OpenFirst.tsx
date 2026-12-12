@@ -7,7 +7,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { missingFacts, UNDO_SECONDS, whyItMatters, type Fact } from '@/lib/send-first';
 
-export type OpenFirstPreview = { text: string; subject?: string; channel: 'email' | 'sms' | null; to: string; facts: Fact[] };
+export type OpenFirstPreview = { text: string; subject?: string; channel: 'email' | 'sms' | null; to: string; facts: Fact[]; /** Every way it goes, when more than one ('email', 'text'). */ via?: string[] };
 type Result = { ok: boolean; said?: string; error?: string };
 const firstOf = (v: string) => String(v || '').trim().split(/\s+/)[0] || 'them';
 // Its own colors, so it reads the same on the desk (following the desk's light or dark), in the planner and anywhere else.
@@ -75,7 +75,7 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
     <div className="open-first space-y-4"><style>{OPEN_FIRST_CSS}</style>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[18px] font-semibold">{savedName}</p>
-        <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>{pv.channel === 'email' ? `To ${pv.to}, by email` : pv.channel === 'sms' ? `To ${pv.to}, by text once texting is set up` : `${pv.to} has no email or number`}</p>
+        <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>{(pv.via || []).length > 1 ? `To ${pv.to}, by email and text` : pv.channel === 'email' ? `To ${pv.to}, by email` : pv.channel === 'sms' ? `To ${pv.to}, by text once texting is set up` : `${pv.to} has no email or number`}</p>
       </div>
       {pv.channel ? <>
         <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>Your saved wording from Settings, Messages, filled in for {name}. Change anything for this message.</p>

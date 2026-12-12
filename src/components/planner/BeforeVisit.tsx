@@ -14,6 +14,9 @@ import { wallDate, tenantTimeZone } from '@/lib/tenant-time';
 import { readinessRules } from '@/lib/readiness-rules';
 import { keptKey, keptDate, sameAnswer } from '@/lib/prep-questions';
 import { staffAuthHeader } from '@/lib/staff-fetch';
+import { opensFirstFor } from '@/lib/send-first';
+import { OpenFirst } from '@/components/messages/OpenFirst';
+import { OpenFirstSheet } from '@/components/messages/OpenFirstSheet';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { PrivateImg, openPrivateFile, resolvePrivateUrl } from '@/components/shared/private-file';
 import { PhotoCompare } from '@/components/markup/PhotoCompare';
@@ -31,7 +34,7 @@ const Pill = ({ children, onClick, ink, disabled }: { children: React.ReactNode;
   <button type="button" onClick={onClick} disabled={disabled} className="inline-flex min-h-11 items-center rounded-full px-4 text-[14px] font-medium disabled:opacity-50"
     style={ink ? { background: INK, color: '#fff', fontWeight: 600 } : { background: SOFT, color: INK }}>{children}</button>);
 
-export function BeforeVisit({ tenantId, tenant, appointment, client, services, forms, signedConsents, canSeeHealth = false, formsLoading, me, solo = false }: {
+export function BeforeVisit({ tenantId, tenant, appointment, client, services, forms, signedConsents, canSeeHealth = false, formsLoading, me, solo = false, role }: {
   tenantId: string; tenant: any; appointment: any; client: any; services: any[]; forms: any[]; signedConsents?: any[] | null;
   /** May this person read private answers (Settings › privacy: care notes)? */
   canSeeHealth?: boolean;
@@ -41,8 +44,11 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
   me?: { uid?: string | null; name?: string | null };
   /** One person sees every client (lib/business-shape): no "team" in the words. */
   solo?: boolean;
+  /** Their role here: whether a reminder they send opens first (lib/send-first). */
+  role?: string | null;
 }) {
   const [open, setOpen] = React.useState<string | null>(null);
+  const [remindFirst, setRemindFirst] = React.useState(false);
   const [waiving, setWaiving] = React.useState<string | null>(null);
   const [reason, setReason] = React.useState('');
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -235,7 +241,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
                     <div className="flex gap-2"><Pill ink disabled={!reason.trim() || busy === `w${a.formId}`} onClick={async () => { if (await act(`w${a.formId}`, { action: 'waive', formId: a.formId, reason }, 'Waived for this visit.')) { setWaiving(null); setReason(''); } }}>Waive it</Pill><Pill onClick={() => { setWaiving(null); setReason(''); setSaid(null); }}>Keep asking</Pill></div>
                   </div>
                 : <div className="mt-3 flex flex-wrap gap-2 pl-[38px]">
-                    <Pill disabled={busy === 'remind'} onClick={() => void act('remind', { action: 'remind' }, `Reminder sent to ${first}.`)}>{busy === 'remind' ? 'Sending…' : 'Send a reminder'}</Pill>
+                    <Pill disabled={busy === 'remind'} onClick={() => { if (opensFirstFor(tenant, role, me?.uid)) { setSaid(null); setRemindFirst(true); } else void act('remind', { action: 'remind' }, `Reminder sent to ${first}.`); }}>{busy === 'remind' ? 'Sending…' : 'Send a reminder'}</Pill>
                     <Pill onClick={() => { setWaiving(a.formId); setReason(''); setSaid(null); }}>Waive, with a reason</Pill>
                   </div>)}
             </div>);
@@ -288,6 +294,12 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
         nowUrl={nowP?.url || null} solo={solo} onClose={(text) => { setMarking(null); if (text) setSaid({ text, ok: true }); }} />}
       {Array.isArray(comparing) && <OverSheet label="Compare"><PhotoCompare inline viewer="team" now={{ src: comparing[0], label: 'Now' }} goals={comparing.slice(1).map((src, i) => ({ src, label: comparing.length > 2 ? `Photo ${i + 1}` : 'Goal' }))} onClose={() => setComparing(null)} /></OverSheet>}
       {said && <p role={said.ok ? 'status' : 'alert'} className="px-1 text-[13.5px]" style={{ color: said.ok ? GOOD : WARN }}>{said.text}</p>}
+      {remindFirst && <OpenFirstSheet title="Their message" onClose={() => setRemindFirst(false)}>
+        <OpenFirst load={() => call({ action: 'remind', preview: true })} savedName="Forms still to finish" onDone={(t) => { setRemindFirst(false); if (t) setSaid({ text: t, ok: true }); }}
+          send={async (text) => { const d = await call({ action: 'remind', text }).catch(() => null); return d?.ok ? { ok: true, said: `Reminder sent to ${first}.` } : { ok: false, error: String(d?.error || 'That didn’t send. Please try again.') }; }}
+          noContact={{ text: `We can’t reach ${first} by message, so please let them know another way.`, label: 'Done', run: async () => ({ ok: true }) }}
+          note="If you close this, nothing is sent. A text option only once texting is approved. Until then, email." />
+      </OpenFirstSheet>}
       {todos.length > 0 && <p className="px-1 text-[13.5px] leading-relaxed" style={{ color: MUTED }}>
         {ownGated && own.release === 'auto'
           ? `If “${ownGated.title}” isn’t signed by ${releaseWords}, the time is released and ${first} is told. Nothing is charged.`

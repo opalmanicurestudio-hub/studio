@@ -177,24 +177,55 @@ export async function POST(req: NextRequest) {
   if (!token || appt.linkRevokedAt) return bad('This client’s visit link is turned off, so a reminder can’t be sent.', 409);
   if (tenant?.clientNotify?.enabled === false) return bad('Messages to clients are switched off in Settings, so a reminder can’t be sent.', 409);
   if (state.left <= 0) return bad('Nothing is left to ask for on this visit.', 409);
+  // Opened first (board MS-01, lib/send-first): { preview: true } is the reminder as it would go, how, and what it must
+  // give (their link, and when it's due). The send passes `text`, as it was left; whether it was changed is worked out
+  // here, and a change is refused, before anything is claimed or sent, where the business keeps changes to managers.
+  const { formsReminderParts, sendFormsReminder } = await import('@/lib/forms-remind');
+  const due = state.dueAt || appt.startTime;   // as the visit's service has it (lib/forms-visit)
+  const recent = (cur: any) => Math.max(ms(cur.formsNudgedAt), ms(cur.formsReminderSentAt)) > Date.now() - GAP_MS;
+  let parts: Awaited<ReturnType<typeof formsReminderParts>> = null;
+  // What opened: the email's words when they have an email, otherwise the text's.
+  const shownOf = (x: NonNullable<typeof parts>) => (x.email.includes('@') ? x.emailText : x.text);
+  if (b.preview === true || typeof b.text === 'string') {
+    if (recent(appt)) return bad('A reminder went out in the last few hours. You can send another later.', 429);
+    parts = await formsReminderParts(db, tenantId, { ...appt, id: apptId }, tenant, state, due);
+    if (!parts) return bad('This client chose not to get messages, so a reminder can’t be sent.', 409);
+    if (b.preview === true) {
+      // (By email when they have one, so the email's own words open; it goes by text too once texting is set up.)
+      const { canText } = await import('@/lib/delay-tick');
+      const byText = await canText(db, tenantId, parts.cl, parts.phone);
+      const channel = parts.email.includes('@') ? 'email' : byText ? 'sms' : null;
+      const text = shownOf(parts);
+      const facts = [...(text.includes(parts.link) ? [{ key: 'formlink', label: 'Their link', value: parts.link }] : []), ...(text.includes(parts.due) ? [{ key: 'due', label: `When it’s due, ${parts.due}`, value: parts.due }] : [])];
+      return NextResponse.json({ ok: true, text, subject: parts.subject, channel, via: [...(parts.email.includes('@') ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(appt.clientName || 'the client'), facts });
+    }
+  }
+  let said: string | null = null; let edited = false;
+  if (typeof b.text === 'string') {
+    const { MAX_TEXT, opensFirst, sameText } = await import('@/lib/send-first');
+    const raw = b.text.replace(/\s+/g, ' ').trim();
+    if (!raw) return bad('Write something to send, or cancel.');
+    edited = !!parts && !sameText(raw, shownOf(parts));
+    if (edited && !opensFirst(tenant, manager)) return bad('Only managers can change a message before sending.', 403);
+    // (Left as it was: each channel goes in its own wording, as always. Changed: the words they left.)
+    said = edited ? String(b.text).replace(/[ \t]+/g, ' ').trim().slice(0, MAX_TEXT) : null;
+  }
   // Claimed before sending, so two taps (or two people) send one reminder; given back if it couldn't be sent.
   let before: any = null;
   const claimed = await db.runTransaction(async (tx: any) => {
     const cur: any = (await tx.get(ref)).data() || {};
-    if (Math.max(ms(cur.formsNudgedAt), ms(cur.formsReminderSentAt)) > Date.now() - GAP_MS) return false;
+    if (recent(cur)) return false;
     before = cur.formsNudgedAt ?? null;
     tx.set(ref, { formsNudgedAt: nowIso }, { merge: true });
     return true;
   });
   if (!claimed) return bad('A reminder went out in the last few hours. You can send another later.', 429);
-  const { sendFormsReminder } = await import('@/lib/forms-remind');
-  const due = state.dueAt || appt.startTime;   // as the visit's service has it (lib/forms-visit)
   let sent = false;
-  try { sent = await sendFormsReminder(db, tenantId, { ...appt, id: apptId }, tenant, state, due); } catch (e) { console.error('[forms/visit] remind', e); }
+  try { sent = await sendFormsReminder(db, tenantId, { ...appt, id: apptId }, tenant, state, due, said); } catch (e) { console.error('[forms/visit] remind', e); }
   if (!sent) {
     await ref.set({ formsNudgedAt: before || FieldValue.delete() }, { merge: true }).catch(() => {});
     return bad('The reminder couldn’t be sent. Check the client’s phone number and email.', 409);
   }
-  await logAuditAdmin(db, tenantId, { action: 'forms.reminded', targetType: 'appointment', targetId: apptId, summary: `${who.name || 'Someone'} sent ${appt.clientName || 'a client'} a reminder to finish their forms`, actor }).catch(() => {});
+  await logAuditAdmin(db, tenantId, { action: 'forms.reminded', targetType: 'appointment', targetId: apptId, summary: `${who.name || 'Someone'} sent ${appt.clientName || 'a client'} a reminder to finish their forms${edited ? ', edited before sending' : ''}`, actor }).catch(() => {});
   return NextResponse.json({ ok: true });
 }

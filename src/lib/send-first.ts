@@ -8,6 +8,8 @@
 //   openFirst   messages sent by hand open first (on by default; off, one tap sends the saved wording)
 //   whoCanEdit  'everyone' on the team, or 'managers' only (everyone else sends the saved wording as it is)
 
+import { isManagerRole } from '@/lib/permissions';
+
 export type SendFirstRules = { openFirst: boolean; whoCanEdit: 'everyone' | 'managers' };
 export const SEND_FIRST_DEFAULTS: SendFirstRules = { openFirst: true, whoCanEdit: 'everyone' };
 /** Seconds a message waits after Send, with Undo, before it goes. */
@@ -20,6 +22,12 @@ export const MAX_TEXT = 1600;
 export function sendFirstOf(tenant: any): SendFirstRules {
   const m = tenant?.messageSending || {};
   return { openFirst: typeof m.openFirst === 'boolean' ? m.openFirst : SEND_FIRST_DEFAULTS.openFirst, whoCanEdit: m.whoCanEdit === 'managers' ? 'managers' : 'everyone' };
+}
+
+/** opensFirst for someone signed in, by the business's own manager test (any role with manager permissions), the owner
+ *  included. */
+export function opensFirstFor(tenant: any, role: string | null | undefined, uid?: string | null): boolean {
+  return opensFirst(tenant || {}, isManagerRole(tenant, String(role || '')) || (!!uid && !!tenant?.userId && tenant.userId === uid));
 }
 
 /** Does a message this person sends by hand open first? isManager is the business's own test (the owner, and any role
@@ -55,5 +63,7 @@ export function whyItMatters(key: string): string {
   if (key === 'staff') return 'This no longer says who’s ready for them.';
   if (key === 'station') return 'This no longer says where to go.';
   if (key === 'time') return 'This no longer says the new time, so they won’t know when to come.';
+  if (key === 'formlink') return 'This no longer has their link, so they can’t open what’s left to finish.';
+  if (key === 'due') return 'This no longer says when it’s due.';
   return 'This no longer has something the message is there to give.';
 }

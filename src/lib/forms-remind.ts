@@ -112,14 +112,16 @@ export function formsDoneText(o: { first: string; service: string; provider: str
 }
 const minutesWords = (m: any) => { const n = Math.max(1, Math.round(Number(m) || 1)); return `about ${n} minute${n === 1 ? '' : 's'}`; };
 
-/** The reminder itself: the text above, and an email with the list ticked off and one button. */
-export async function sendFormsReminder(db: any, tenantId: string, appt: any, tenant: any, state: any, dueIso: string): Promise<boolean> {
+/** The reminder's words and where it goes, worked out once: what opens first when someone sends it by hand (board MS-01)
+ *  and what's sent. `text` is the business's own wording (Settings, Messages, "Forms still to finish") when it wrote
+ *  one, filled the way sending fills it, otherwise ours. Null when it can't go (they chose no messages, or no link). */
+export async function formsReminderParts(db: any, tenantId: string, appt: any, tenant: any, state: any, dueIso: string) {
   const cl: any = appt.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${appt.clientId}`).get()).data() || {}) : {};
   const pref = prefOf(tenant, cl);
-  if (pref === 'none') return false;
+  if (pref === 'none') return null;
   const email = pref === 'sms' ? '' : String(appt.clientEmail || cl.email || '').trim(); const phone = pref === 'email' ? '' : String(appt.clientPhone || cl.phone || '').trim();
   const zone = tenantTimeZone(tenant);
-  const { linkOrigin } = await import('./app-origin'); const base = linkOrigin(tenant, '') || process.env.NEXT_PUBLIC_APP_URL || ''; if (!base) return false;
+  const { linkOrigin } = await import('./app-origin'); const base = linkOrigin(tenant, '') || process.env.NEXT_PUBLIC_APP_URL || ''; if (!base) return null;
   const link = `${base}/check-in/${appt.checkInToken}`;
   const studio = String(tenant?.name || tenant?.businessName || 'Your studio');
   const name = first(appt.clientName || cl.name);
@@ -134,10 +136,31 @@ export async function sendFormsReminder(db: any, tenantId: string, appt: any, te
   const due = dueWords(dueIso, zone); const then = formsThen(forms.length > 0, state.release);
   // Tokens for an owner's own wording: the service as they named it, and "us" when the visit has no provider on it.
   const tokens = { client_first: name || 'there', service: String(appt.serviceName || 'appointment'), staff: provider || 'us', when: visitAt, due, then, link, studio, what: list };
+  const ours = formsReminderText({ first: name || 'there', service, provider, visitAt, list, n, due, then, link });
+  const { resolveMessage, resolveMessagePolicy } = await import('./message-policy');
+  const own = resolveMessage(tenant, 'forms_reminder', tokens, 'sms');
+  const text = own.custom ? own.body.replace(/\s*\n+\s*/g, ' ').trim() : ours;
+  // The email's own words, as it would go: the business's email wording when it wrote one, or ours (the list of what's
+  // left and the button come with it either way).
+  const ownEmail = resolveMessage(tenant, 'forms_reminder', tokens, 'email');
+  const oursEmail = [`Hi ${name || 'there'},`, `Before your ${service}${provider ? ` with ${provider}` : ''} on ${dueWords(appt.startTime, zone, true)}, please complete the following by ${due}.`];
+  const emailText = ownEmail.custom ? ownEmail.body.trim() : oursEmail.join('\n');
+  // (The subject: the business's own when it wrote one, as sending would give it; otherwise ours.)
+  const subject = resolveMessagePolicy(tenant, 'forms_reminder', 'email').subject && ownEmail.subject ? ownEmail.subject : `${lead} before ${new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long' }).format(new Date(appt.startTime))}`;
+  return { cl, email, phone, zone, link, studio, name, service, provider, due, forms, files, n, lead, tokens, ours, text, emailText, oursEmail, subject };
+}
+
+/** The reminder itself: the text above, and an email with the list ticked off and one button. `said`: words someone
+ *  changed for this one client when it opened first (board MS-01), sent as the email's words (the list and button kept)
+ *  and by text, with their link added to a text that lost it. Unchanged, each goes in its own wording, as always. */
+export async function sendFormsReminder(db: any, tenantId: string, appt: any, tenant: any, state: any, dueIso: string, said?: string | null): Promise<boolean> {
+  const p = await formsReminderParts(db, tenantId, appt, tenant, state, dueIso); if (!p) return false;
+  const { email, phone, zone, link, studio, due, forms, files, lead, tokens, ours, oursEmail, subject } = p;
+  const own = String(said || '').trim();
   const { sendNotification } = await import('./notify');
   let ok = false;
-  if (phone) ok = went(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'forms_reminder', tokens,
-    text: formsReminderText({ first: name || 'there', service, provider, visitAt, list, n, due, then, link }),
+  if (phone) ok = went(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'forms_reminder', tokens, ...(own ? { wordingDone: true } : {}),
+    text: own ? ((line) => (line.includes(link) ? line : `${line} ${link}`))(own.replace(/\s*\n+\s*/g, ' ')) : ours,
     recipientType: 'client', recipientId: appt.clientId || null, recipientName: appt.clientName || null, appointmentId: appt.id || null } as any).catch(() => null)) || ok;
   if (email.includes('@')) {
     const { brandedEmailHtml, emailLookOf } = await import('./email-template');
@@ -150,10 +173,10 @@ export async function sendFormsReminder(db: any, tenantId: string, appt: any, te
     ].join('');
     const day = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'long' }).format(new Date(appt.startTime));
     const bodyHtml = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f7;border-radius:16px;padding:6px 16px 8px">${rows}</table>`;
-    ok = went(await sendNotification(db, { tenantId, channel: 'email', to: email, kind: 'forms_reminder', tokens,
-      subject: `${lead} before ${day}`,
+    ok = went(await sendNotification(db, { tenantId, channel: 'email', to: email, kind: 'forms_reminder', tokens, ...(own ? { wordingDone: true } : {}),
+      subject: own ? subject : `${lead} before ${day}`,
       html: brandedEmailHtml({ studioName: studio, brand: emailLookOf(tenant), eyebrow: 'Before your visit', title: `${lead} before`, titleBold: day, preheader: forms.length === 1 && !files.length ? `The ${forms[0].title.toLowerCase()} takes about ${forms[0].minutes} minute${forms[0].minutes === 1 ? '' : 's'}.` : 'It takes a few minutes.',
-        bodyLines: [`Hi ${name || 'there'},`, `Before your ${service}${provider ? ` with ${provider}` : ''} on ${dueWords(appt.startTime, zone, true)}, please complete the following by ${due}.`],
+        bodyLines: own ? own.split(/\n+/).map((l) => l.trim()).filter(Boolean) : oursEmail,
         bodyHtml, cta: { label: 'Finish now', url: link }, smallPrint: `Due ${due}. ${forms.length && state.release === 'auto' ? 'If your forms aren’t done by then, we’ll have to release your appointment time.' : forms.length && state.release === 'ask' ? 'If your forms aren’t done by then, your appointment time may be released.' : 'If it isn’t done by then, we’ll go through it with you when you arrive.'}` }),
       recipientType: 'client', recipientId: appt.clientId || null, recipientName: appt.clientName || null, appointmentId: appt.id || null } as any).catch(() => null)) || ok;
   }
