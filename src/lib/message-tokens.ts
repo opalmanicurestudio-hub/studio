@@ -25,6 +25,8 @@ export type TokenContext = {
   kind?: string | null;
   appointment?: any; clientName?: string | null; recipientName?: string | null;
   recipientType?: string | null; origin?: string | null;
+  /** Where the message goes (an email address or a phone number): details only the client should read go only there. */
+  to?: string | null;
 };
 
 /** The details known from the business and the visit (pure). Only what's known is set: a detail left out stays
@@ -55,5 +57,11 @@ export function tokensFrom(tenant: any, o: TokenContext): Record<string, string>
 export async function messageTokens(db: any, tenantId: string, tenant: any, o: Omit<TokenContext, 'appointment'> & { appointmentId?: string | null }): Promise<Record<string, string>> {
   let appointment: any = null;
   if (o.appointmentId) { try { appointment = (await db.doc(`tenants/${tenantId}/appointments/${o.appointmentId}`).get()).data() || null; } catch { appointment = null; } }
-  return tokensFrom(tenant, { ...o, appointment });
+  const out = tokensFrom(tenant, { ...o, appointment });
+  // A booking confirmation's credit line: what they have to use by the visit (lib/visit-credit), or nothing.
+  if (o.kind === 'booking_confirmation' && appointment) {
+    const { confirmationCreditLine } = await import('@/lib/visit-credit');
+    const to = String(o.to || ''); out.credit_line = await confirmationCreditLine(db, tenantId, appointment.clientId, appointment.startTime, !!appointment.isRenterBooking, to.includes('@') ? { email: to } : { phone: to });
+  }
+  return out;
 }

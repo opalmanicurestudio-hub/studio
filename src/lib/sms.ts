@@ -243,7 +243,7 @@ export async function sendTenantSms(
         }
         if (byText && p.custom && p.body) {
           const { messageTokens } = await import('./message-tokens');
-          const known = await messageTokens(db, tenantId, tenantDoc || {}, { kind: meta.kind, appointmentId: meta.appointmentId || null, recipientName: meta.recipientName || null, recipientType: meta.recipientType || null });
+          const known = await messageTokens(db, tenantId, tenantDoc || {}, { kind: meta.kind, appointmentId: meta.appointmentId || null, recipientName: meta.recipientName || null, recipientType: meta.recipientType || null, to: to || null });
           const filled = fillCustom(meta.kind, { body: p.body }, { ...known, ...(meta.tokens || {}) });
           if (filled.ok && filled.body) body = filled.body; else if (!filled.ok) meta = { ...meta, ownWordingSkipped: filled.missing };
         }

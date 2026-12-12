@@ -53,6 +53,19 @@ const credit = (id: string, amount: number, x: any = {}) => ({ id, amount, amoun
   await db.doc(`${T}/clients/c1`).set({ storeCredits: [...mai.storeCredits, credit('soon', 15, { expiresAt: '2026-12-16T00:00:00Z' })] }, { merge: true });
   const r2: any = await POST(req({ action: 'credit', token: 'tok_mai_123' }));
   check('credit that ends before the visit (Dec 19) isn’t shown as coming off it', r2.body?.otherCents === 3500, r2.body);
+  await db.doc(`${T}/clients/c1`).set({ email: 'mai@example.com' }, { merge: true });
+  await db.doc(`${T}/appointments/a9`).set({ clientId: 'c1', startTime: '2026-12-19T18:00:00Z', status: 'confirmed', checkInToken: 'tok_jo_456', clientEmail: 'jo@example.com' });
+  await db.doc('appointmentCheckIns/tok_jo_456').set({ tenantId: 't1', id: 'a9' });
+  const jo: any = await POST(req({ action: 'credit', token: 'tok_jo_456' }));
+  const joMine: any = await POST(req({ action: 'mine', token: 'tok_jo_456' }));
+  check('a visit filed under Mai but booked with someone else’s email: its link shows none of her credit', jo.body?.serviceCents === 0 && jo.body?.otherCents === 0 && (joMine.body?.creditCents || 0) === 0 && (joMine.body?.lines || []).length === 0, { jo: jo.body, mine: joMine.body?.creditCents });
+  await db.doc(`${T}/clients/c1`).set({ phone: '(555) 123-4567' }, { merge: true });
+  await db.doc(`${T}/appointments/a9`).set({ clientPhone: '555-123-4567' }, { merge: true });
+  const jo2: any = await POST(req({ action: 'credit', token: 'tok_jo_456' }));
+  check('…even when it was filed under her by the household phone: Jo’s email is on it, so none shows', jo2.body?.serviceCents === 0 && jo2.body?.otherCents === 0, jo2.body);
+  await db.doc(`${T}/appointments/a1`).set({ clientEmail: 'MAI@example.com', clientPhone: '+1 555 123 4567' }, { merge: true });
+  const own: any = await POST(req({ action: 'credit', token: 'tok_mai_123' }));
+  check('…while her own link, with her own email, still does', own.body?.serviceCents === 4000);
   const bad: any = await POST(req({ action: 'credit', token: 'tok_made_up_9' }));
   check('a made-up link gets nothing', bad.status === 404 && bad.body?.serviceCents === undefined, bad);
 
@@ -61,7 +74,7 @@ const credit = (id: string, amount: number, x: any = {}) => ({ id, amount, amoun
   check('before the day, on the visit link', /\{creditToken && <VisitCredit token=\{creditToken\} \/>\}/.test(stages) && /creditToken=\{\(appointmentData as any\)\?\.isRenterBooking \? null : token\}/.test(page));
   check('…by kind, with what each comes off, and that it can be kept for later', /'Service credit', 'Comes off your services, up to what they cost'/.test(card) && /'Store credit', 'Comes off anything'/.test(card) && /Want to keep some for later\? Just say so at checkout\./.test(card));
   const rebook = src('components/visit/VisitRebook.tsx'); const rbRoute = src('app/api/visit-rebook/route.ts');
-  check('when they book again from the visit link', /r\.rebook\.credit = \{ serviceCents: cr\.serviceCents, otherCents: cr\.otherCents \}/.test(rbRoute) && /creditWords\(rb\.credit\)/.test(rebook) && /creditOfClient\(db, tenantId, ctx\.clientId, Date\.parse\(String\(r\.rebook\.suggestions\?\.\[0\]\?\.startIso/.test(rbRoute));
+  check('when they book again from the visit link', /r\.rebook\.credit = \{ serviceCents: cr\.serviceCents, otherCents: cr\.otherCents \}/.test(rbRoute) && /\{ email: appt\.clientEmail \|\| null, phone: appt\.clientPhone \|\| null \}/.test(rbRoute) && /creditWords\(rb\.credit\)/.test(rebook) && /creditOfClient\(db, tenantId, ctx\.clientId, Date\.parse\(String\(r\.rebook\.suggestions\?\.\[0\]\?\.startIso/.test(rbRoute));
   check('never on the open booking page', !/visit-credit|VisitCredit|creditWords/.test(src('app/(booking)/book/[tenantId]/page.tsx')));
   const shown = card.split('return (')[1] || '';
   check('the card’s words follow the house style', !/uppercase|font-black|\bmin\b| · |—/.test(shown) && !/'/.test(shown.replace(/className="[^"]*"|style=\{[^}]*\}|'[^']*'/g, '')));

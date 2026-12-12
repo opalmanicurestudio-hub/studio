@@ -242,7 +242,7 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
     let known: Record<string, string> = {};
     try {
       const { messageTokens } = await import('./message-tokens');
-      known = await messageTokens(db, tenantId, tenantDoc || {}, { kind: String(kind), appointmentId: input.appointmentId || null, clientName: input.clientName || null, recipientName: input.recipientName || null, recipientType: input.recipientType || (input.clientId ? 'client' : null) });
+      known = await messageTokens(db, tenantId, tenantDoc || {}, { kind: String(kind), appointmentId: input.appointmentId || null, clientName: input.clientName || null, recipientName: input.recipientName || null, recipientType: input.recipientType || (input.clientId ? 'client' : null), to: input.to || null });
     } catch { /* what the caller passed still fills it */ }
     const tokens: Record<string, any> = { ...known, ...((input as any).tokens || {}) };
     // {{address}} is resolved here, never by the caller, so one setting

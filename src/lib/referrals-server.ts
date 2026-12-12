@@ -152,15 +152,17 @@ export async function welcomeFor(db: any, t: string, slug: string, now = Date.no
 export async function termsFor(db: any, t: string) { const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant); return { ok: true, on: S.on, business: biz(tenant), lines: termsLines(S, biz(tenant)) }; }
 
 /** The visit-link card: their link, their credit and their friends (first names only). */
-export async function mine(db: any, t: string, clientId: string, now = Date.now()) {
+export async function mine(db: any, t: string, clientId: string, now = Date.now(), to?: { email?: string | null; phone?: string | null }) {
   const tenant = await tenantOf(db, t); const S = referralSettingsOf(tenant);
+  // (Asked by a visit's link: their credit only when the visit's own email or phone is the client record's.)
+  const { visitIsTheirs } = await import('@/lib/visit-credit'); const ownCredit = (c: any) => visitIsTheirs(c, to);
   if (!S.on) { const c0: any = (await db.doc(`${T(t)}/clients/${clientId}`).get()).data() || {};
-    const credits0 = (Array.isArray(c0.storeCredits) ? c0.storeCredits : []).filter((x: any) => (x.status || 'available') === 'available' && !x.usedAt && !(x.expiresAt && ms(x.expiresAt) < now));
+    const credits0 = (ownCredit(c0) && Array.isArray(c0.storeCredits) ? c0.storeCredits : []).filter((x: any) => (x.status || 'available') === 'available' && !x.usedAt && !(x.expiresAt && ms(x.expiresAt) < now));
     return { ok: true, on: false, business: biz(tenant), creditCents: Math.round(credits0.reduce((n: number, x: any) => n + (Number(x.amount) || 0), 0) * 100),
       lines: credits0.map((x: any) => ({ cents: Math.round((Number(x.amount) || 0) * 100), why: String(x.reason || 'Store credit'), referral: false, endsAt: x.expiresAt || null })), wallet: await walletExtras(db, t, clientId, c0, now), friends: [] }; }
   const slug = await linkFor(db, t, clientId); const base = await origin(tenant);
   const c: any = (await db.doc(`${T(t)}/clients/${clientId}`).get()).data() || {};
-  const credits = (Array.isArray(c.storeCredits) ? c.storeCredits : []).filter((x: any) => (x.status || 'available') === 'available' && !x.usedAt && !(x.expiresAt && ms(x.expiresAt) < now));
+  const credits = (ownCredit(c) && Array.isArray(c.storeCredits) ? c.storeCredits : []).filter((x: any) => (x.status || 'available') === 'available' && !x.usedAt && !(x.expiresAt && ms(x.expiresAt) < now));
   const refs = rows(await db.collection(`${T(t)}/referrals`).where('referrerId', '==', clientId).get()).sort((a: any, b: any) => ms(b.createdAt) - ms(a.createdAt));
   const friends = refs.filter((r: any) => r.status !== 'unmatched').slice(0, 12).map((r: any) => ({ first: r.friendFirst || 'A friend', status: r.status,
     step: r.status === 'rewarded' ? 4 : r.status === 'booked' || r.status === 'held' ? (r.visitId ? 3 : 2) : r.status === 'invited' ? 1 : 0,

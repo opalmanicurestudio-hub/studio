@@ -407,9 +407,10 @@ export async function handleConnectWebhook(req: NextRequest) {
               const visitUrl = ap.checkInToken ? `${linkOrigin(biz, req.nextUrl.origin)}/check-in/${ap.checkInToken}` : '';
               const counts = svcDoc.depositAppliesToBalance !== false;
               if (!lateAfterRelease && ap.clientEmail) {
+                const creditLine = await (await import('@/lib/visit-credit')).confirmationCreditLine(db, tenant.id, ap.clientId || null, ap.startTime || null, !!ap.isRenterBooking, { email: String(ap.clientEmail) });
                 await sendNotification(db, { tenantId: tenant.id, channel: 'email', to: String(ap.clientEmail), kind: 'booking_confirmation',
                   subject: `Your appointment is confirmed: ${svcLabel}${when ? `, ${when}` : ''}`,
-                  html: brandedEmailHtml({ studioName, title: 'Your appointment is confirmed', bodyLines: [`Hi ${first},`, `Thank you. We have received your $${(cents / 100).toFixed(2)} deposit, and your ${svcLabel}${when ? ` on ${when}` : ''} is confirmed.`, counts ? 'Your deposit will be applied toward your total at your visit. If you have any questions, please reply to this email.' : 'Your deposit holds your appointment. If you have any questions, please reply to this email.', 'Kind regards,', studioName],
+                  html: brandedEmailHtml({ studioName, title: 'Your appointment is confirmed', bodyLines: [`Hi ${first},`, `Thank you. We have received your $${(cents / 100).toFixed(2)} deposit, and your ${svcLabel}${when ? ` on ${when}` : ''} is confirmed.`, counts ? 'Your deposit will be applied toward your total at your visit. If you have any questions, please reply to this email.' : 'Your deposit holds your appointment. If you have any questions, please reply to this email.', ...(creditLine ? [creditLine] : []), 'Kind regards,', studioName],
                     cta: visitUrl ? { label: 'View my appointment', url: visitUrl } : undefined }),
                   recipientType: 'client', recipientId: ap.clientId || null, recipientName: ap.clientName || null, appointmentId: payApptId } as any);
               }

@@ -81,10 +81,12 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     id: 'booking_confirmation', group: 'Booking', label: 'Booking confirmed',
     when: 'A booking is confirmed online or by staff.',
     channels: ['email', 'sms'], canDisable: true,
-    tokens: ['{{client_first}}', '{{service}}', '{{staff}}', '{{when}}', '{{studio}}', '{{link}}', '{{code}}'],
+    // ({{credit_line}} is their credit, "You have $40.00 of service credit. At checkout it comes off what’s left to pay by
+    // itself.", or nothing when they have none: lib/visit-credit.)
+    tokens: ['{{client_first}}', '{{service}}', '{{staff}}', '{{when}}', '{{studio}}', '{{link}}', '{{code}}', '{{credit_line}}'],
     requiredTokens: ['{{when}}'],
     defaultSubject: 'Your {{service}} on {{when}} is confirmed',
-    defaultBody: 'Hi {{client_first}},\n\nThank you for booking with us. Your {{service}} with {{staff}} is confirmed for {{when}}, and we\'re looking forward to seeing you.\n\nYour confirmation code is {{code}}. You can manage your appointment or check in here: {{link}}',
+    defaultBody: 'Hi {{client_first}},\n\nThank you for booking with us. Your {{service}} with {{staff}} is confirmed for {{when}}, and we\'re looking forward to seeing you.\n\n{{credit_line}}\n\nYour confirmation code is {{code}}. You can manage your appointment or check in here: {{link}}',
     timing: 'immediate',
   },
   {

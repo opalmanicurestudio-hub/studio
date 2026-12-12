@@ -88,6 +88,8 @@ export async function POST(req: NextRequest) {
     let smsSent = false;
 
     if (email) {
+      // Their credit (lib/visit-credit), only the email's owner reads it.
+      const creditLine = await (await import('@/lib/visit-credit')).confirmationCreditLine(db, tenantId, apt.clientId || null, apt.startTime || null, !!apt.isRenterBooking, { email });
       const html = brandedEmailHtml({
         studioName,
         title: 'Your appointment is confirmed',
@@ -95,6 +97,7 @@ export async function POST(req: NextRequest) {
           `Hi ${firstName},`,
           `Thank you for booking with us. Your appointment is confirmed: ${serviceName}${staffName ? ` with ${staffName}` : ''} on ${whenStr}.`,
           code ? 'Please show the code below when you arrive to check in.' : '',
+          creditLine,
           `Kind regards, ${studioName}`,
         ].filter(Boolean),
         bigCode: code || undefined,

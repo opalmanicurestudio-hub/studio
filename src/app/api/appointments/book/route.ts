@@ -1364,6 +1364,8 @@ export async function POST(req: NextRequest) {
           // A request or a held time shows what and when only: a video link, a call-in number or the address of the
           // client's own home goes out once the visit is confirmed (the studio's address follows its own setting).
           const detailsFor = (confirmed: boolean) => ({ big: at.big, lines: [whatLine(svcLabel, staffName, minutes), confirmed ? (where || addressFor(true)) : addressFor(false)].filter(Boolean) as string[] });
+          // Their credit, in the confirmation only (only the email's owner reads it): lib/visit-credit.
+          const creditLine = !isRequest && !isHold ? await (await import('@/lib/visit-credit')).confirmationCreditLine(db, tenantId, r.clientId || null, r.placedStartIso, !!renterSvc, { email }) : '';
           const html = isRequest
             ? brandedEmailHtml({
               studioName,
@@ -1413,7 +1415,7 @@ export async function POST(req: NextRequest) {
               title: 'See you',
               titleBold: seeYouDay(local, new Date(Date.now() + tzOffset * 60000)),
               preheader: `${at.big}: ${whatLine(svcLabel, staffName)}`,
-              bodyLines: [`Hi ${firstName}, thanks for booking with us. You’re all set.`],
+              bodyLines: [`Hi ${firstName}, thanks for booking with us. You’re all set.`, ...(creditLine ? [creditLine] : [])],
               details: detailsFor(true),
               amounts: depCents > 0 && trust && body.depositPaid === true ? [{ label: r.plan?.fullPayment ? 'Paid in full' : 'Deposit paid', value: money$(depCents), strong: !!r.plan?.fullPayment }] : null,
               ...(r.shortCode && studioVisit ? { bigCode: String(r.shortCode).toUpperCase(), codeLabel: 'Your check-in code', codeNote: 'Show it when you arrive to check in.' } : {}),

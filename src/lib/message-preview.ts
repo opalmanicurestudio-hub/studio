@@ -23,6 +23,7 @@ const WORDS: Record<string, string> = {
   open_maintenance: 'open repairs', overdue_maintenance: 'overdue repairs', note: 'note', hold_until: 'held until', fee: 'fee', due: 'due date',
   case_ref: 'case number', reference: 'reference', paid_at: 'paid on', count: 'count',
   late: 'how late', old_time: 'booked time', new_time: 'new time', with_staff: 'with provider', choice_line: 'reschedule offer',
+  credit_line: 'their credit',
 };
 const nameOf = (token: string) => token.replace(/[{}\s]/g, '').toLowerCase();
 /** "{{when}}" → "[day and time]". */
@@ -111,6 +112,7 @@ export function sampleTokens(who: Example, studio: string, now = Date.now()): Re
     paid_at: 'November 27', count: '3',
     late: '15 minutes', old_time: '5:00 PM', new_time: '5:15 PM', with_staff: 'with Dani',
     choice_line: 'If the new time does not work for you, you are welcome to reschedule or cancel at no charge using your visit link.',
+    credit_line: who === 'regular' ? 'You have $40.00 of service credit. At checkout it comes off what’s left to pay by itself.' : '',
   };
 }
 
