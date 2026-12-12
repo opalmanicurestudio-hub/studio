@@ -85,6 +85,7 @@ import { pageAccent } from '@/lib/studio-page';
 import { turnWords, rulesOf } from '@/lib/turns';
 import { atWorkToday, awayOf, callReplyOf, holdEndOf, holdRulesOf, isOpenWalkIn, isWorkingWalkIn, lineOrder, NEED_MINUTE_MIN, nextOrder, offerOf, passedOn, skipNotesOf } from '@/lib/walkin-line';
 import { WalkInMoments, type MomentItem } from '@/components/pos/desk/WalkInMoments';
+import { sameGuestOf } from '@/lib/walkin-party';
 import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
 import { TurnsRail, RAIL_W } from './TurnsRail';
 import { HeldToday, heldWords } from './HeldToday';
@@ -494,7 +495,10 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       aboutItem,
       // Called with no answer (held): they keep their place at the front of the line until they're back.
       g.held && { label: 'They’re here', hint: 'Their provider can start', onSelect: () => setWalkIn(g, { status: 'arrived', arrivedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }) },
-      awayNow(g) && { label: 'They’re back', hint: 'Ends their hold, so they can be given to someone', onSelect: () => { const t = new Date().toISOString(); setWalkIn(g, { steppedOutAt: null, awayUntil: null, backAt: t, updatedAt: t }); } },
+      awayNow(g) && { label: 'They’re back', hint: 'Ends their hold, so they can be given to someone', onSelect: () => { const t = new Date().toISOString(); const back = { steppedOutAt: null, awayUntil: null, lineUntil: null, backAt: t, updatedAt: t };
+        // (Their second service at the same time comes back with them, as their own "I'm back" does: lib/walkin-party.)
+        const id = String(g.walkIn?.id || ''); const lead = sameGuestOf(g.walkIn) || id;
+        for (const x of active) { const w = x.walkIn; if (!w || !awayNow(x)) continue; if (String(w.id) === lead || sameGuestOf(w) === lead) setWalkIn(x, back); } } },
       g.held && { label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: () => { const t = new Date().toISOString(); setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, updatedAt: t }); } },
       ph && { label: 'Text', onSelect: () => { window.location.href = `sms:${ph}`; } },
       { label: 'Skip for now', hint: 'Leaves the queue; they can be returned later', onSelect: () => setWalkIn(g, { status: 'skipped' }) },
@@ -652,8 +656,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Their place in the one line, and the line under a walk-in's name: service, party, and who they asked for (WK-03).
   const lineSpot = (g: Guest) => walkQueue.findIndex((x) => x.key === g.key) + 1;
   const walkLine = (g: Guest) => { const w = g.walkIn || {}; const asked = w.requestedStaffId || w.preferredStaffId || null;
-    const party = w.groupId ? walkQueue.filter((x) => x.walkIn?.groupId === w.groupId).length : 1;
-    return [g.service, party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone'].filter(Boolean).join(', '); };
+    // (A second service at the same time is the same guest, not one more in the party: lib/walkin-party.)
+    const party = w.groupId ? walkQueue.filter((x) => x.walkIn?.groupId === w.groupId && !sameGuestOf(x.walkIn)).length : 1;
+    return [g.service, sameGuestOf(w) ? 'their second service, at the same time' : party > 1 ? `party of ${party}` : '', g.staffName ? `with ${first(g.staffName)}` : asked ? `asked for ${first(staffName(asked)) || 'someone'}` : 'anyone'].filter(Boolean).join(', '); };
   const row = (g: Guest, i: number) => { const tm = timerFor(g); const on = sel === g.key; const sug = suggested.get(g.key); const w = g.walkIn || {};
     const code = w.shortCode || w.ticketCode || null; const queued = g.kind === 'walkin' && g.stage === 'waiting';
     return (

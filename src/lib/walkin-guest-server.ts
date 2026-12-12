@@ -18,6 +18,7 @@ import { roomsOf, todayStations } from '@/lib/turns-server';
 import { publicStation, stationFor } from '@/lib/where-to-go';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
+import { sameGuestOf } from '@/lib/walkin-party';
 import {
   askedPassedOf, atWorkToday, awayOf, BEHIND_MIN, callKeyOf, callReplyOf, canSwitchOf, holdingForOf, isOpenWalkIn, isStaleWalkIn, isWorkingWalkIn, lineOrder,
   holdEndOf, holdRulesOf, holdSentence, MORE_TIME_MIN, msOf, NEED_MINUTE_MIN, offerOf, passedOn, STEP_OUT_MIN, waitsOf,
@@ -75,7 +76,7 @@ const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
     first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
 const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
   canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
-  holdLine: '', canMore: false, holdEnd: null });
+  holdLine: '', canMore: false, holdEnd: null, part: null, alsoPart: null });
 
 /** What their link shows, read fresh: the one line in the server's order, who's at work, and their station. */
 export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(), o: { base?: string } = {}) {
@@ -104,7 +105,13 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
   const providers = staff.filter((s: any) => s.isActive !== false && s.acceptingWalkIns !== false && atWork.has(String(s.id)));
   const i = queue.findIndex((r: any) => String(r.id) === g.walkInId);
   const waitMin = state === 'waiting' && i >= 0 ? waitsOf(queue, working, providers, rows).get(g.walkInId) ?? null : null;   // (the wall's number for them)
-  const party = me.groupId ? Math.max(1, queue.filter((r: any) => String(r.groupId || '') === String(me.groupId)).length) : 1;
+  // (A second service at the same time is the same guest, not one more in the party: lib/walkin-party.)
+  const party = me.groupId ? Math.max(1, queue.filter((r: any) => String(r.groupId || '') === String(me.groupId) && !sameGuestOf(r)).length) : 1;
+  // Their second service at the same time (WK-04): its own place, on this one link. Called before their first part, the
+  // call shows here, for that part.
+  const twin: any = rows.find((r: any) => sameGuestOf(r) === g.walkInId && isOpenWalkIn(r.status)) || null;
+  const subj: any = state === 'waiting' && twin && ['called', 'held'].includes(guestStateOf(twin)) ? twin : me;
+  const sState = guestStateOf(subj);
 
   const person = (id: string) => { const s: any = staff.find((m: any) => String(m.id) === id); return s ? { first: firstOf(s.name) || 'Your provider', photo: photoOf(s) } : null; };
   const askedId = holdingFor(me);
@@ -114,18 +121,21 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
   // The person they asked for couldn't: they choose, wait for them or whoever's free first.
   const askedOnce = askedPassedOf(me);
   const askedPassed = state === 'waiting' && askedOnce ? person(askedOnce) : null;
-  const withId = finding ? '' : !askedId || state !== 'waiting' ? String(me.staffId || me.assignedStaffId || '') : '';
-  const station = withId ? await rowStation(db, tenantId, tenant, me, nowMs, staff) : null;
-  const reply = state === 'called' || state === 'held' ? callReplyOf(me) : null;
+  const withId = subj !== me ? String(subj.staffId || subj.assignedStaffId || '') : finding ? '' : !askedId || state !== 'waiting' ? String(me.staffId || me.assignedStaffId || '') : '';
+  const station = withId ? await rowStation(db, tenantId, tenant, subj, nowMs, staff) : null;
+  const reply = sState === 'called' || sState === 'held' ? callReplyOf(subj) : null;
   const away = awayOf(me, nowMs); const rules = holdRulesOf(tenant);
   // The heartbeat rides on their link too (lib/walkin-moments-server), on the floor already read here.
   { const { sweepMoments } = await import('@/lib/walkin-moments-server'); await sweepMoments(db, tenantId, tenant, { base: o.base, floor: { staff, rows, atWork }, nowMs }).catch(() => null); }
   return {
-    ...base, place: i >= 0 ? i + 1 : null, ahead: Math.max(0, i), waitMin, party,
-    with: withId ? person(withId) : null, asked: askedId && state === 'waiting' ? person(askedId) : null, station,
-    here: String(me.status) === 'arrived',
+    ...base, state: sState, place: i >= 0 ? i + 1 : null, ahead: Math.max(0, i), waitMin, party,
+    with: withId ? person(withId) : null, asked: askedId && state === 'waiting' && subj === me ? person(askedId) : null, station,
+    here: String(subj.status) === 'arrived',
     reply: reply ? { kind: reply.kind, until: new Date(reply.until).toISOString() } : null,
-    canNeedMinute: state === 'called' && String(me.status) !== 'arrived' && reply?.kind !== 'need_minute',
+    canNeedMinute: sState === 'called' && String(subj.status) !== 'arrived' && reply?.kind !== 'need_minute',
+    // (Which part is called, when it's their second service; and that second service while they wait.)
+    part: subj !== me ? String(subj.serviceName || '').slice(0, 80) || null : null,
+    alsoPart: twin && subj === me ? String(twin.serviceName || '').slice(0, 80) || null : null,
     away: away ? { until: new Date(away.until).toISOString(), extended: away.extended, over: away.over } : null,
     canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && canSwitchOf(me),
     finding, askedPassed,
@@ -136,6 +146,36 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
   };
 }
 
+/** Their second service at the same time (lib/walkin-party sameGuestOf): the places that belong to this guest. */
+async function twinsOf(db: any, g: GuestWalkIn): Promise<any[]> {
+  const snap = await db.collection(`tenants/${g.tenantId}/walkIns`).where('sameGuestAs', '==', g.walkInId).get().catch(() => ({ docs: [] }));
+  return snap.docs.map((d: any) => ({ id: d.id, ...(d.data() || {}) })).filter((r: any) => isOpenWalkIn(r.status));
+}
+
+/** What they just did, done to their second place too: the same hold (out, more time, back), or off the line. */
+async function mirrorTwins(db: any, g: GuestWalkIn, op: GuestOp, nowMs: number) {
+  const twins = await twinsOf(db, g); if (!twins.length) return;
+  const iso = new Date(nowMs).toISOString(); const lead: any = (await g.ref.get()).data() || {};
+  const HOLD = ['steppedOutAt', 'awayUntil', 'awayExtended', 'backAt', 'holdRemindedAt', 'nextAwayToldAt', 'holdEndedAt', 'lineUntil', 'lineEndedAt'];
+  for (const t of twins) {
+    const ref = db.doc(`tenants/${g.tenantId}/walkIns/${t.id}`); const vRef = db.doc(`tenants/${g.tenantId}/appointments/apt-walkin-${t.id}`);
+    await db.runTransaction(async (tx: any) => {
+      const cur: any = (await tx.get(ref)).data(); const visit: any = op === 'leave' ? (await tx.get(vRef)).data() : null;
+      if (!cur || sameGuestOf(cur) !== g.walkInId || !isOpenWalkIn(cur.status)) return;
+      if (op === 'leave') {
+        tx.set(ref, { status: 'cancelled', cancelledAt: iso, leftAt: iso, leftBy: 'guest', updatedAt: iso }, { merge: true });
+        const closed = { status: 'cancelled', cancelledAt: iso, cancellationReason: 'left_line', updatedAt: iso };
+        if (visit) tx.set(vRef, closed, { merge: true });
+        const token = String(cur.checkInToken || '');
+        if (token) { tx.set(db.doc(`appointmentCheckIns/${token}`), closed, { merge: true }); tx.set(db.doc(`tenants/${g.tenantId}/appointmentCheckIns/${token}`), closed, { merge: true }); }
+        return;
+      }
+      if (String(cur.status || 'waiting') !== 'waiting') return;   // (a part already called keeps its call)
+      tx.set(ref, { ...Object.fromEntries(HOLD.map((k) => [k, lead[k] ?? null])), updatedAt: iso }, { merge: true });
+    });
+  }
+}
+
 export const GUEST_OPS = ['on_my_way', 'need_minute', 'step_out', 'more_time', 'back', 'anyone', 'wait_for', 'keep', 'leave'] as const;
 export type GuestOp = typeof GUEST_OPS[number];
 type Act = { ok: true } | { ok: false; error: string; status: number };
@@ -144,16 +184,23 @@ const no = (error: string, status = 409): Act => ({ ok: false, error, status });
 /** One answer from their link, checked against the row as it is now. */
 export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs = Date.now(), o: { base?: string } = {}): Promise<Act> {
   const iso = new Date(nowMs).toISOString(); const rules = holdRulesOf(g.tenant);   // (the business's hold rules, Settings, Check-in kiosk)
+  // "I'm on my way" answers whichever part of their visit was called: their second service, when it's the one called.
+  let ref = g.ref;
+  if (op === 'on_my_way' || op === 'need_minute') {
+    const lead: any = (await g.ref.get()).data() || {};
+    if (!['called', 'held'].includes(guestStateOf(lead))) { const t = (await twinsOf(db, g)).find((x: any) => ['called', 'held'].includes(guestStateOf(x))); if (t) ref = db.doc(`tenants/${g.tenantId}/walkIns/${t.id}`); }
+  }
   const r = await db.runTransaction(async (tx: any): Promise<Act> => {
-    const cur: any = (await tx.get(g.ref)).data();
-    if (!cur || String(cur.checkInToken || '') !== String(g.row.checkInToken || '')) return no('This link isn’t valid.', 404);
+    const got: any = (await tx.get(ref)).data();
+    const cur: any = ref === g.ref ? (got && String(got.checkInToken || '') === String(g.row.checkInToken || '') ? got : null) : (got && sameGuestOf(got) === g.walkInId ? got : null);
+    if (!cur) return no('This link isn’t valid.', 404);
     const state = guestStateOf(cur); const away = awayOf(cur, nowMs); const reply = callReplyOf(cur);
     const stamp = { updatedAt: iso };
     if (op === 'on_my_way' || op === 'need_minute') {
       if (state !== 'called' && state !== 'held') return no('It isn’t your turn yet. We’ll let you know.');
       if (String(cur.status) === 'arrived') return no('The team already knows you’re here.');
       if (op === 'need_minute' && (state !== 'called' || reply?.kind === 'need_minute')) return no(`You’ve already asked for ${NEED_MINUTE_MIN} more minutes. Please come up when you can.`);
-      tx.set(g.ref, { callReply: op, callReplyAt: iso, callReplyFor: callKeyOf(cur), ...stamp }, { merge: true });
+      tx.set(ref, { callReply: op, callReplyAt: iso, callReplyFor: callKeyOf(cur), ...stamp }, { merge: true });
       return { ok: true };
     }
     if (op === 'step_out') {
@@ -213,6 +260,8 @@ export async function guestLineAct(db: any, g: GuestWalkIn, op: GuestOp, nowMs =
     if (token) { tx.set(db.doc(`appointmentCheckIns/${token}`), closed, { merge: true }); tx.set(db.doc(`tenants/${g.tenantId}/appointmentCheckIns/${token}`), closed, { merge: true }); }
     return { ok: true };
   });
+  // Their second service at the same time goes with them: out, back, more time, or leaving the line.
+  if (r.ok && (op === 'step_out' || op === 'more_time' || op === 'back' || op === 'leave')) await mirrorTwins(db, g, op, nowMs).catch(() => null);
   // The messages that follow (Settings, Messages, Walk-ins): "your place is held" and "you're off the line".
   if (r.ok && (op === 'step_out' || op === 'leave')) {
     const M = await import('@/lib/walkin-moments-server'); const row: any = { ...((await g.ref.get()).data() || {}), id: g.walkInId };

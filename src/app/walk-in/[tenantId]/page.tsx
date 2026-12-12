@@ -76,6 +76,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { pageAccent } from '@/lib/studio-page';
+import { addOnsFor, isAddOn, seatMinutes, seatPrice } from '@/lib/walkin-party';
 
 type Step =
   | 'students'
@@ -124,7 +125,7 @@ type WaitState = 'idle' | 'joining' | 'joined' | 'failed';
 // standing up, and one line split on "does this look like an address" gets the
 // same two fields onto the row. Both are optional — a first name is enough to
 // print them a ticket and put them on the board.
-type PartyGuest = { name: string; contact: string; serviceId?: string };   // serviceId: their own service (empty = the same as the person checking in)
+type PartyGuest = { name: string; contact: string; serviceId?: string; addOnIds?: string[]; preferredStaffId?: string };   // serviceId: their own service (empty = the same as the person checking in); their own add-ons and who they'd like (empty = anyone)
 
 type Floor = {
   enabled: boolean;
@@ -161,6 +162,22 @@ const fmtPrice = (p: any) => {
 };
 
 const firstNameOf = (v: any) => String(v || '').trim().split(/\s+/)[0] || '';
+
+/** A guest's add-ons to choose from (lib/walkin-party addOnsFor), each with its price and time, tapped on or off. */
+function AddOnChips({ list, picked, onFlip, label }: { list: any[]; picked: string[]; onFlip: (id: string) => void; label: string }) {
+  if (!list.length) return null;
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {list.map((a: any) => { const on = picked.includes(String(a.id)); const extra = [fmtPrice(a.price) ? `+${fmtPrice(a.price)}` : '', Number(a.duration) > 0 ? `+${Number(a.duration)} minutes` : ''].filter(Boolean).join(', ');
+        return (
+          <button key={a.id} type="button" aria-pressed={on} onClick={() => onFlip(String(a.id))}
+            className={cn('min-h-[52px] rounded-2xl border-2 px-4 py-2 text-left text-base font-medium transition-all active:scale-95', on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-700')}>
+            <span className="block">{a.name}</span>{extra && <span className={cn('block text-sm', on ? 'text-white/80' : 'text-slate-500')}>{extra}</span>}
+          </button>
+        ); })}
+    </div>
+  );
+}
 
 const digitsOf = (v: any) => String(v || '').replace(/\D/g, '');
 
@@ -283,6 +300,11 @@ export default function WalkInKioskPage() {
   // exactly groupSize - 1 long by chooseGroupSize below, so the names screen
   // never renders a row the stepper does not account for.
   const [guests, setGuests] = useState<PartyGuest[]>([]);
+  // What they're having beyond the service (lib/walkin-party): their add-ons, and a second service at the same time,
+  // which a second person does side by side (WK-02, WK-04).
+  const [addOnCatalog, setAddOnCatalog] = useState<any[]>([]);
+  const [addOnIds, setAddOnIds] = useState<string[]>([]);
+  const [also, setAlso] = useState<{ serviceId: string; addOnIds: string[] }>({ serviceId: '', addOnIds: [] });
 
   // Requirements
   const [forms, setForms] = useState<any[]>([]);
@@ -343,10 +365,9 @@ export default function WalkInKioskPage() {
         ]);
         if (cancelled) return;
         if (biz) setTenant(biz);
-        setServices(
-          svSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))
-            .filter((s: any) => s.isActive !== false && s.type !== 'addon' && s.walkInEnabled !== false),
-        );
+        const all = svSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
+        setServices(all.filter((s: any) => s.isActive !== false && !isAddOn(s) && s.walkInEnabled !== false));
+        setAddOnCatalog(all.filter((s: any) => isAddOn(s)));
       } catch { /* the closed/welcome screen still renders; joining surfaces errors */ }
       finally { if (!cancelled) setLoading(false); }
     })();
@@ -516,7 +537,7 @@ export default function WalkInKioskPage() {
     setStep('welcome');
     setPhone(''); setName(''); setEmail(''); setLookup(null); setEventChoices([]); setCodeMode(false); setBookingCode(''); setCodeErr(''); setScanning(false); setScanToken('');
     setService(null); setOptions(null); setChosen(null);
-    setPreferredStaffId(''); setWaitForPreferred(false); setGroupSize(1); setGuests([]);
+    setPreferredStaffId(''); setWaitForPreferred(false); setGroupSize(1); setGuests([]); setAddOnIds([]); setAlso({ serviceId: '', addOnIds: [] });
     setForms([]); setAnswers({}); setAccepted({}); setGuardians({});
     setSignature(''); setConsentError(''); setPatchInfo(null);
     setResult(null); setFailMessage('');
@@ -817,8 +838,11 @@ export default function WalkInKioskPage() {
     });
   };
 
-  const setGuestField = (i: number, field: keyof PartyGuest, v: string) =>
-    setGuests(prev => prev.map((g, gi) => (gi === i ? { ...g, [field]: v } : g)));
+  // (A different service clears their add-ons and who they'd like: both were for the other service, and the people offered
+  // are the ones who do the lead's service.)
+  const setGuestField = (i: number, field: keyof PartyGuest, v: any) =>
+    setGuests(prev => prev.map((g, gi) => (gi === i ? { ...g, [field]: v, ...(field === 'serviceId' ? { addOnIds: [], preferredStaffId: '' } : {}) } : g)));
+  const flip = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
   // Everything between "that's us" and a chair. Shared by the details screen and
   // the names screen so the two paths cannot drift apart.
@@ -894,8 +918,10 @@ export default function WalkInKioskPage() {
         const contact = g.contact.trim();
         return {
           name: g.name.trim(),
-          // Their own service, when it differs — the server seats them unassigned and flags the desk to match a provider.
+          // Their own service when it differs, their own add-ons, and who they'd like (else whoever's free first).
           ...(g.serviceId && g.serviceId !== service?.id ? { serviceId: g.serviceId } : {}),
+          ...(g.addOnIds?.length ? { addOnIds: g.addOnIds } : {}),
+          ...(g.preferredStaffId ? { preferredStaffId: g.preferredStaffId, waitForPreferred: true } : {}),
           ...(looksLikeEmail(contact)
             ? { email: contact }
             : contact
@@ -921,7 +947,9 @@ export default function WalkInKioskPage() {
         // blank row is a slot they tapped past on the stepper rather than a
         // person, so it is dropped here — the party size above still tells the
         // board how many walked in.
-        ...(partyGuests.length ? { guests: partyGuests } : {}),
+        // A second service at the same time is a second place for them (lib/walkin-party), sent as its own guest.
+        ...(partyGuests.length || also.serviceId ? { guests: [...partyGuests, ...(also.serviceId ? [{ sameGuest: true, serviceId: also.serviceId, ...(also.addOnIds.length ? { addOnIds: also.addOnIds } : {}) }] : [])] } : {}),
+        ...(addOnIds.length ? { addOnIds } : {}),
         preferredStaffId,
         waitForPreferred,
         acknowledgePatchTest,
@@ -1010,12 +1038,14 @@ export default function WalkInKioskPage() {
   const printOne = useCallback((g: any, index: number, total: number): boolean => {
     if (!g?.checkInToken && !g?.shortCode) return false;
     const t: any = tenant || {};
-    const svcName = g.serviceName || service?.name || '';
+    const svcName = g.serviceWords || g.serviceName || service?.name || '';
     // Only the lead's price is known on this screen. A guest on a different
     // service would otherwise print somebody else's number, so the price is left
     // off unless the two services match.
-    const sameService = String(svcName) === String(service?.name || '');
-    const dollars = sameService ? Number(service?.price) : NaN;
+    // (The lead's service and add-ons are known here, so their ticket carries the total: lib/walkin-party seatPrice.)
+    const theirs = addOnCatalog.filter((a: any) => (g.addOnIds || []).includes(String(a.id)));
+    const sameService = !g.sameGuest && String(g.serviceName || '') === String(service?.name || '');
+    const dollars = g.isLead ? seatPrice(service, theirs) : sameService && !theirs.length ? Number(service?.price) : NaN;
     const partyOfN = Number(result?.groupSize) || groupSize || total;
     return printAppointmentTicket(
       {
@@ -1037,6 +1067,8 @@ export default function WalkInKioskPage() {
           // to a human instead.
           : g.needsFrontDesk
             ? 'Please check in at the front desk'
+            : g.waitingFor && !g.isLead
+            ? `Waiting for ${g.waitingFor}, ${softWait(g.estWaitMin)}`
             : (g.isLead && result?.waitingForRequested)
             ? `Waiting for ${firstNameOf(g.staffName) || 'your provider'} · ${softWait(g.estWaitMin)}`
             : '',
@@ -1062,7 +1094,7 @@ export default function WalkInKioskPage() {
             : null,
       },
     );
-  }, [result, tenant, service, groupSize, contactFor]);
+  }, [result, tenant, service, groupSize, contactFor, addOnCatalog]);
 
   const handlePrintOne = (g: any, index: number) => {
     let opened = false;
@@ -1736,6 +1768,29 @@ export default function WalkInKioskPage() {
                   )}
                 </div>
               </div>
+              {addOnsFor(service, addOnCatalog).length > 0 && (
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-slate-500 px-1">Add to your {String(service.name || 'service').toLowerCase()}</label>
+                  <AddOnChips label="Add-ons" list={addOnsFor(service, addOnCatalog)} picked={addOnIds} onFlip={(id) => setAddOnIds((l) => flip(l, id))} />
+                  {addOnIds.length > 0 && (() => { const picked = addOnCatalog.filter((a: any) => addOnIds.includes(String(a.id))); const price = seatPrice(service, picked);
+                    return <p className="px-1 text-sm text-slate-500">All together, about {seatMinutes(service, picked)} minutes{price > 0 ? `, ${fmtPrice(price)}` : ''}.</p>; })()}
+                </div>
+              )}
+              {services.length > 1 && (
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-slate-500 px-1">Another service at the same time?</label>
+                  <select value={also.serviceId} onChange={(e) => setAlso({ serviceId: e.target.value, addOnIds: [] })} aria-label="Another service at the same time"
+                    className="w-full h-14 min-h-[44px] px-4 rounded-2xl border-2 border-slate-200 bg-white text-base font-medium focus:border-rose-300 focus:outline-none">
+                    <option value="">No, just this</option>
+                    {services.filter((sv: any) => sv.id !== service.id).map((sv: any) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
+                  </select>
+                  {also.serviceId && (() => { const sv = services.find((x: any) => x.id === also.serviceId);
+                    return <>
+                      <p className="px-1 text-sm text-slate-500">A second person does it side by side, so each part has its own place in line. The team sees both are yours.</p>
+                      <AddOnChips label="Add-ons for your second service" list={addOnsFor(sv, addOnCatalog)} picked={also.addOnIds} onFlip={(id) => setAlso((a) => ({ ...a, addOnIds: flip(a.addOnIds, id) }))} />
+                    </>; })()}
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-slate-500 px-1">How many in your party?</label>
                 <div className="grid grid-cols-6 gap-1.5">
@@ -1802,7 +1857,7 @@ export default function WalkInKioskPage() {
               </div>
               <h2 className="text-2xl font-semibold tracking-tight">Who’s with you?</h2>
               <p className="text-sm text-slate-400">
-                Party of {groupSize} — you plus {groupSize - 1}. We’ll spread you across whoever is free.
+                Party of {groupSize}: you plus {groupSize - 1}. Each person picks their own service, add-ons and who they’d like, or whoever’s free first.
               </p>
             </div>
 
@@ -1836,6 +1891,15 @@ export default function WalkInKioskPage() {
                     <option value="">{service?.name ? `Same as you — ${service.name}` : 'Same as you'}</option>
                     {services.filter((sv: any) => sv.id !== service?.id).map((sv: any) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
                   </select>
+                  {(() => { const gs = services.find((sv: any) => sv.id === (g.serviceId || service?.id)) || service;
+                    return <AddOnChips label={`Guest ${i + 2}’s add-ons`} list={addOnsFor(gs, addOnCatalog)} picked={g.addOnIds || []} onFlip={(id) => setGuestField(i, 'addOnIds', flip(g.addOnIds || [], id))} />; })()}
+                  {providerList.length > 0 && (!g.serviceId || g.serviceId === service?.id) && (
+                    <select value={g.preferredStaffId || ''} onChange={e => setGuestField(i, 'preferredStaffId', e.target.value)} aria-label={`Who guest ${i + 2} would like`}
+                      className="w-full h-14 min-h-[44px] px-4 rounded-2xl border-2 border-slate-200 bg-white text-base font-medium focus:border-rose-300 focus:outline-none">
+                      <option value="">Anyone who’s free first</option>
+                      {providerList.map((p) => <option key={p.id} value={p.id}>{p.readyNow ? `${p.firstName}, free now` : `${p.firstName}, about ${Math.max(5, Number(p.estWaitMin) || 0)} minutes`}</option>)}
+                    </select>
+                  )}
                 </div>
               ))}
             </div>
@@ -2136,7 +2200,7 @@ export default function WalkInKioskPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-semibold text-slate-800 truncate">
-                          {firstNameOf(g.name) || `Guest ${i + 1}`}
+                          {firstNameOf(g.name) || `Guest ${i + 1}`}{g.sameGuest ? ', second service' : ''}
                         </p>
                         {printedKeys.includes(ticketKey(g, i)) && (
                           <span className="text-[11px] font-semibold text-emerald-600 shrink-0">
@@ -2144,12 +2208,15 @@ export default function WalkInKioskPage() {
                           </span>
                         )}
                       </div>
+                      {g.serviceWords && <p className="text-xs text-slate-600 truncate">{g.serviceWords}</p>}
                       <p className="text-xs text-slate-500 truncate">
                         {g.assigned
                           ? `${firstNameOf(g.staffName) || 'A provider'} is ready now`
                           : g.needsFrontDesk
                             ? 'The desk will match them with a provider'
-                            : `#${Number(g.position) || i + 1} in line · ${softWait(g.estWaitMin)}`}
+                            : g.waitingFor
+                              ? `Number ${Number(g.position) || i + 1}, waiting for ${g.waitingFor}, ${softWait(g.estWaitMin)}`
+                              : `#${Number(g.position) || i + 1} in line · ${softWait(g.estWaitMin)}`}
                       </p>
                       {g.shortCode && (
                         <p className="text-xs font-mono tracking-[0.18em] text-slate-400 mt-0.5">

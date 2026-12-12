@@ -36,6 +36,8 @@ export type LineView = {
   behind: { late: number; waitMin: number | null } | null;
   /** The business's hold rules, as one sentence; whether they can still ask for more time; where a hold that ran out left them. */
   holdLine: string; canMore: boolean; holdEnd: { keepUntil: string | null } | null;
+  /** Their second service at the same time: the part that's called, when it's that one; and that part while they wait. */
+  part: string | null; alsoPart: string | null;
 };
 type Op = 'on_my_way' | 'need_minute' | 'step_out' | 'more_time' | 'back' | 'anyone' | 'wait_for' | 'keep' | 'leave';
 
@@ -121,6 +123,7 @@ function WhoCard({ v, onAnyone, onWait, busy }: { v: LineView; onAnyone?: () => 
         {v.canAnyone && onAnyone && <VisitButton quiet onClick={onAnyone} disabled={busy}>See whoever’s free first</VisitButton>}
       </> : <p className="text-[15px]">You’ll be with whoever’s free first.</p>}
       {(v.service || v.party > 1) && <p className="text-[14px]" style={{ color: 'var(--muted)' }}>{[v.service, v.party > 1 ? `with your party of ${v.party}` : ''].filter(Boolean).join(', ')}</p>}
+      {v.alsoPart && <p className="text-[14px]" style={{ color: 'var(--muted)' }}>And your {v.alsoPart.charAt(0).toLowerCase()}{v.alsoPart.slice(1)} at the same time, in its own place in line.</p>}
     </VisitCard>
   );
 }
@@ -168,7 +171,8 @@ export function WalkInLine({ brand, view: v, act, finish }: { brand: VisitBrand;
       <VisitCard>
         <div className="flex items-center gap-3">
           <Face p={v.with} size={60} />
-          <p className="min-w-0 flex-1 text-[19px] font-semibold leading-snug">{v.with ? `${v.with.first} is ready for you` : 'We’re ready for you'}</p>
+          <p className="min-w-0 flex-1 text-[19px] font-semibold leading-snug">{v.with ? `${v.with.first} is ready for you` : 'We’re ready for you'}
+            {v.part && <span className="block text-[14.5px] font-normal" style={{ color: 'var(--muted)' }}>For your {v.part.charAt(0).toLowerCase()}{v.part.slice(1)}</span>}</p>
         </div>
         {v.station ? <>
           <StationBlock s={v.station} />

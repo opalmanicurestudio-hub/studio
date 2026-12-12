@@ -64,7 +64,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /const isOpenRow = isOpenWalkIn;/.test(walkR) && /const isWorking = isWorkingWalkIn;/.test(walkR)
     && /const queue = lineOrder\(rows\.filter\(\(r: any\) => isOpenRow\(r\.status\)\)\);/.test(walkR)
     && /const ranks = turns \? ranksOf\(turns\.standing, turns\.working\) : null;\n  const on = turns \? new Set\(turns\.working\) : null;\n  return providers\.filter\(\(p: any\) => !busyIds\.has\(String\(p\.id\)\) && \(!on \|\| on\.has\(String\(p\.id\)\)\)\)\.sort\(nextOrder\(\{ ranks, rows \}\)\);/.test(walkR)
-    && (walkR.match(/rotate\(providers, rows, busyIds, await todayTurns\(db, tenantId, tenant\)\)/g) || []).length === 2
+    && (walkR.match(/rotate\(providers, rows, busyIds, await todayTurns\(db, tenantId, tenant\)\)/g) || []).length === 1 && /const free = rotate\(providers, rows, busyIds, turnsToday\);/.test(walkR)
     && /const l = await turnLine\(db, tenantId, tenant, ymdIn\(new Date\(\), zoneOf\(tenant\)\)\); return l \? \{ standing: l\.standing, working: l\.working \} : null;/.test(walkR)
     && /working: t\.working\.map\(\(w\) => w\.id\), next:/.test(src('src/lib/turns-server.ts'))
     && !/OPEN_STATUSES|WORKING_STATUSES|turnKey|byTurns/.test(walkR));

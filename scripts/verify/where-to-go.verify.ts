@@ -112,7 +112,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('a party: each called guest on their own, to their own provider and station; still waiting, the party shows once with how many',
     /const called = boardQueue\.filter\(\(q: any\) => q\.notified\)\.map\(\(q: any\) => \(\{ \.\.\.toWall\(q\), party: 1 \}\)\);/.test(lp)
     && /const partyKey = \(q: any\) => \(q\.groupId \? `\$\{q\.groupId\}:\$\{q\.held \? 'held' : 'waiting'\}` : ''\);/.test(lp)
-    && /waiting\.push\(\{ \.\.\.toWall\(q\), party: g \? waitingRows\.filter\(\(x: any\) => partyKey\(x\) === g\)\.length : 1 \}\);/.test(lp)
+    && /waiting\.push\(\{ \.\.\.toWall\(q\), party: g \? Math\.max\(1, waitingRows\.filter\(\(x: any\) => partyKey\(x\) === g && !x\.twin\)\.length\) : 1 \}\);/.test(lp)
     && /key: String\(r\.id\|\|idx\), station: r\.station\|\|null, staffId: staffId2, groupId: g, held: String\(r\.status\)==='held',/.test(lp)
     && /notified: isNotified2 \|\| String\(r\.status\)==='arrived' \|\| String\(r\.checkInStatus\|\|''\)==='arrived',/.test(lp));
   check('waits inside a line read naturally', WS.waitShort(0) === 'any moment' && WS.waitShort(3) === 'a few minutes' && WS.waitShort(12) === '10 minutes' && /\{waitShort\(w\.waitMin\)\}/.test(ws));

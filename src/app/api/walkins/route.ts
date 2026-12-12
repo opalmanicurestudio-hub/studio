@@ -107,6 +107,7 @@ import { roomsOf, todayStations, turnLine } from '@/lib/turns-server';
 import { tenantTimeZone as zoneOf } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
 import { linkOrigin } from '@/lib/app-origin';
+import { cleanAddOns, isAddOn, MAX_ADD_ONS, seatMinutes, seatWords } from '@/lib/walkin-party';
 import { fillCustom, MESSAGE_KIND_BY_ID } from '@/lib/message-policy';
 
 export const dynamic = 'force-dynamic';
@@ -282,18 +283,21 @@ function queuedMessage(o: {
 function readyMessage(o: {
   studioName: string; guestName: string; providerName: string; link: string; see?: string;
   station?: { name: string; findIt?: string } | null;
+  /** Their second service at the same time, when this call is for that part ("pedicure"). */
+  part?: string;
 }): GuestMessage {
   const who = firstName(o.guestName) || 'there';
   const studio = o.studioName || 'the studio';
   const by = firstName(o.providerName);
+  const forWhat = o.part ? `your ${o.part.charAt(0).toLowerCase()}${o.part.slice(1)}` : 'you';
   // With a station (lib/where-to-go, the same one the wall and their link show), where to go and how to find it.
   const place = str(o.station?.name, 60).trim();
   const find = str(o.station?.findIt, 120).trim();
   const readyLine = (place ? [
-    by ? `${by} is ready for you at ${place}.` : `We’re ready for you at ${place}.`,
+    by ? `${by} is ready for ${forWhat} at ${place}.` : `We’re ready for ${forWhat} at ${place}.`,
     ...(find ? [`${find.charAt(0).toUpperCase()}${find.slice(1)}${/[.!?]$/.test(find) ? '' : '.'}`] : []),
   ] : [
-    by ? `${by} is ready for you.` : 'We’re ready for you.',
+    by ? `${by} is ready for ${forWhat}.` : `We’re ready for ${forWhat}.`,
     !o.see || o.see === 'the front desk' ? 'Please come to the front desk at your earliest convenience.' : 'Please come in at your earliest convenience.',
   ]).join(' ');
   // By email, their answers are buttons on their link (lib/walkin-guest-server): on my way, or a few more minutes.
@@ -393,7 +397,8 @@ async function dispatchCallForwards(
   const pending = rows.filter(
     (r: any) => String(r?.status || '') === 'notified'
       && !r?.guestNotifiedAt
-      && (str(r?.phone, 40) || str(r?.email, 160))
+      // (A second service at the same time has no contact of its own: its guest's place carries it.)
+      && (str(r?.phone, 40) || str(r?.email, 160) || str(r?.sameGuestAs, 200))
       // A guest called forward hours ago should not be texted because a board
       // came back online. Only rows flipped recently are still news.
       && Date.now() - toMs(r?.notifiedAt || r?.updatedAt || r?.checkInTime) < 60 * 60 * 1000,
@@ -426,7 +431,9 @@ async function dispatchCallForwards(
     } catch { claimed = false; }
     if (!claimed) continue;
 
-    const token = str(row?.checkInToken, 40);
+    // (Their second service at the same time is told on its guest's contact, with the link they already have.)
+    const via: any = !str(row?.phone, 40) && !str(row?.email, 160) ? await sameGuestContact(db, tenantId, row) : row;
+    const token = str(via?.checkInToken, 40);
     const r = await messageGuest(db, tenantId, {
       kind: 'ready',
       msg: readyMessage({
@@ -436,9 +443,10 @@ async function dispatchCallForwards(
         link: base && token ? `${base}/check-in/${token}` : '',
         see,
         station: await rowStation(db, tenantId, tenant, row).catch(() => null),
+        part: via !== row ? str(row?.serviceName, 60) : '',
       }),
-      phone: str(row?.phone, 40),
-      email: str(row?.email, 160),
+      phone: str(via?.phone, 40),
+      email: str(via?.email, 160),
       clientId: str(row?.clientId, 120),
       clientName: str(row?.customerName || row?.clientName, 80),
       walkInId: id,
@@ -601,6 +609,21 @@ function providerWait(providerId: string, rows: any[], nowMs: number, fallbackMi
   const mins = load + remaining;
   if (mins <= 0) return 0;
   return Math.max(5, Math.round(mins / 5) * 5);
+}
+
+/** Who to tell for a second service at the same time: its guest's own place (their contact and their link). */
+async function sameGuestContact(db: any, tenantId: string, row: any): Promise<any> {
+  const lead = str(row?.sameGuestAs, 200); if (!lead || !/^[A-Za-z0-9_-]+$/.test(lead)) return row;
+  const d: any = (await db.doc(`tenants/${tenantId}/walkIns/${lead}`).get().catch(() => null))?.data?.();
+  return d ? { ...d, id: lead } : row;
+}
+
+/** A guest's add-ons for a service (lib/walkin-party cleanAddOns): read by id, kept to the ones that go with it. */
+async function addOnsAt(db: any, tenantId: string, service: any, ids: unknown): Promise<any[]> {
+  const want = (Array.isArray(ids) ? ids : []).map((x) => str(x, 120)).filter((x) => /^[A-Za-z0-9_-]{1,120}$/.test(x)).slice(0, MAX_ADD_ONS);
+  if (!want.length) return [];
+  const docs = await Promise.all(want.map((id) => db.doc(`tenants/${tenantId}/services/${id}`).get().catch(() => null)));
+  return cleanAddOns(want, service, docs.filter((d: any) => d?.exists).map((d: any) => ({ id: d.id, ...((d.data() as any) || {}) })));
 }
 
 /** Shared by every handler so the number the guest is quoted before they commit
@@ -958,6 +981,8 @@ export async function GET(req: NextRequest) {
               staffId: r.staffId || null, assignedStaffId: r.assignedStaffId || null, staffName: firstName(r.staffName) || null, serviceId: r.serviceId || null, serviceIds: Array.isArray(r.serviceIds) ? r.serviceIds : [],
               serviceName: str(r.serviceName, 60), groupId: r.groupId || null, groupIndex: Number.isFinite(Number(r.groupIndex)) ? Number(r.groupIndex) : null, checkInTime: r.checkInTime || null, serviceStartTime: r.serviceStartTime || null, checkInStatus: r.checkInStatus || null,
               notifiedAt: r.notifiedAt || null, isRequested: r.isRequested === true, estimatedDuration: r.estimatedDuration || null,
+              // (Where a hold moved them, so the wall's line order matches the desk's; and a second service, the same guest.)
+              lineAt: r.lineAt || null, sameGuestAs: r.sameGuestAs || null,
               station: (r.staffId || r.assignedStaffId) ? whereFor(String(r.staffId || r.assignedStaffId), r) : null }; }),
             staff: (staff || []).map((m: any) => ({ id: m.id, name: str(m.name, 80), avatarUrl: m.avatarUrl || m.photoUrl || null, status: m.status || null, isActive: m.isActive, active: m.active, acceptingWalkIns: m.acceptingWalkIns, station: whereFor(String(m.id)), atWork: atWork.has(String(m.id)), onBreak: m.onBreak === true })),
             services: ((await db.collection(`tenants/${tenantId}/services`).get().catch(() => ({ docs: [] as any[] }))).docs as any[]).map((d: any) => ({ id: d.id, name: str((d.data() || {}).name, 80), duration: (d.data() || {}).duration || null })),
@@ -1779,16 +1804,19 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
   if (service.isActive === false || service.walkInEnabled === false) {
     return NextResponse.json({ ok: false, error: 'That service is not available for walk-ins.' }, { status: 409 });
   }
-  const svcMins = Number(service.duration) > 0 ? Number(service.duration) : 30;
+  let svcMins = Number(service.duration) > 0 ? Number(service.duration) : 30;
   // When the service is offered (lib/service-window): a walk-in starts now, so now has to be inside its window.
   const notNow = await walkInWindow(service, tenant, svcMins);
   if (notNow) return NextResponse.json({ ok: false, error: notNow }, { status: 409 });
+  // Their add-ons (lib/walkin-party): the ones that go with the service, as booking offers them, with their time.
+  const leadAddOns = await addOnsAt(db, tenantId, service, body?.addOnIds);
+  svcMins = seatMinutes(service, leadAddOns);
 
   // `staff` is destructured here (it was not before) because the zero-provider
   // branch below has to tell "the studio has nobody for walk-ins" apart from
   // "a skills or roster gate excluded everybody", and only the raw roster can
   // answer that.
-  const { staff, rows, stale, providers, queue, working, nowMs } = await readFloor(db, tenantId, service);
+  const { staff, rows, stale, providers, queue, working, nowMs, atWork } = await readFloor(db, tenantId, service);
   const nowIso = new Date(nowMs).toISOString();
 
   // Housekeeping before anything else so a chair abandoned this morning is
@@ -1947,12 +1975,27 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
   const party: {
     name: string; phone: string; email: string;
     service: any; svcMins: number; ownService: boolean; reqs: any;
+    addOns: any[]; preferredStaffId: string; waitForPreferred: boolean; sameGuest: boolean;
   }[] = [];
 
   for (const g of rawGuests) {
     if (party.length >= MAX_GROUP - 1) break;
-    const gName = str(g?.name, 80).trim();
+    // Two services at the same time for the person holding the tablet (WK-04): a second place in line for them, with
+    // its own service and provider. One at most, and never mistaken for someone already in the party.
+    const sameGuest = g?.sameGuest === true && !party.some((x) => x.sameGuest);
+    const gName = sameGuest ? name : str(g?.name, 80).trim();
     if (!gName) continue;
+    if (sameGuest) {
+      const sSvcId = str(g?.serviceId, 120);
+      const sSnap = sSvcId && sSvcId !== service.id ? await db.doc(`tenants/${tenantId}/services/${sSvcId}`).get().catch(() => null) : null;
+      const sData: any = sSnap?.exists ? { id: sSnap.id, ...((sSnap.data() as any) || {}) } : null;
+      if (!sData || sData.isActive === false || sData.walkInEnabled === false || isAddOn(sData)) continue;
+      const sAddOns = await addOnsAt(db, tenantId, sData, g?.addOnIds);
+      party.push({ name, phone: '', email: '', service: sData, svcMins: seatMinutes(sData, sAddOns), ownService: true,
+        reqs: await readRequirements(db, tenantId, sData, existing?.id || '', existing?.data || null), addOns: sAddOns,
+        preferredStaffId: str(g?.preferredStaffId, 120), waitForPreferred: g?.waitForPreferred === true, sameGuest: true });
+      continue;
+    }
     const gPhone = str(g?.phone, 40).trim();
     const gEmailRaw = str(g?.email, 160).trim();
     const gEmail = isEmail(gEmailRaw) ? gEmailRaw : '';
@@ -2005,18 +2048,25 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
     const gExisting = await findClient(db, tenantId, gPhone, gEmail);
     const gReqs = await readRequirements(db, tenantId, gService, gExisting?.id || '', gExisting?.data || null);
 
+    const gAddOns = await addOnsAt(db, tenantId, gService, g?.addOnIds);
     party.push({
       name: gName,
       phone: gPhone,
       email: gEmail,
       service: gService,
-      svcMins: Number(gService.duration) > 0 ? Number(gService.duration) : 30,
+      svcMins: seatMinutes(gService, gAddOns),
       ownService,
       reqs: gReqs,
+      // Their own add-ons and their own choice of provider (or anyone), as the person holding the tablet has.
+      addOns: gAddOns,
+      preferredStaffId: str(g?.preferredStaffId, 120),
+      waitForPreferred: g?.waitForPreferred === true,
+      sameGuest: false,
     });
   }
 
-  const partySize = 1 + party.length;
+  // (A second service at the same time is the same person, so it doesn't make the party bigger.)
+  const partySize = 1 + party.filter((g) => !g.sameGuest).length;
   // What every row records. The stepper number wins when it is LARGER than the
   // names we were given — "party of 4" with two names typed in still says 4 on
   // the board, because the other two are standing right there — and it is never
@@ -2028,7 +2078,8 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
 
   // ── Who takes them ───────────────────────────────────────────────────────
   const busyIds = busySet(rows, nowMs);
-  const free = rotate(providers, rows, busyIds, await todayTurns(db, tenantId, tenant));
+  const turnsToday = await todayTurns(db, tenantId, tenant);
+  const free = rotate(providers, rows, busyIds, turnsToday);
 
   // A requested provider who has since gone off shift, switched their own
   // accepting toggle off, or turned out not to be certified for this service
@@ -2125,6 +2176,7 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
     position: number; estWaitMin: number;
     token: string; shortCode: string; ref: any;
     signedForms: any[]; patchTestWarning: boolean; reqs: any; consentPending: boolean;
+    addOns: any[]; requested: any | null; sameGuest: boolean;
   };
 
   const seats: Seat[] = [{
@@ -2136,6 +2188,7 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
     position, estWaitMin,
     token, shortCode, ref: walkInRef,
     signedForms, patchTestWarning, reqs, consentPending: false,
+    addOns: leadAddOns, requested: requested || null, sameGuest: false,
   }];
 
   // The wait quoted to the people behind the lead has to include the party
@@ -2154,10 +2207,23 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
   else pseudoAhead.push({ estimatedDuration: svcMins });
 
   party.forEach((g, i) => {
-    const seatHolder = (g.ownService || needsFrontDesk) ? null : (pool.shift() || null);
-    if (seatHolder) takenStaff.add(String(seatHolder.id));
+    // Who takes this guest (WK-02): their own choice of provider when they made one, else the next free person in the
+    // rotation, from the people who can do THEIR service (lib/walkin-line eligibility) when it differs from the lead's.
+    // Only a service nobody here can do goes to the front desk to match.
+    const gQualified = g.ownService ? eligibleProviders(staff, atWork, g.service) : providers;
+    const gFree = (g.ownService ? rotate(gQualified, rows, busyIds, turnsToday) : pool).filter((p: any) => !takenStaff.has(String(p.id)));
+    const gNeedsDesk = needsFrontDesk || (g.ownService && !gQualified.length);
+    const want = g.preferredStaffId ? gQualified.find((p: any) => String(p.id) === g.preferredStaffId) || null : null;
+    let seatHolder: any = null; let gRequested = false; let gWaiting = false;
+    if (!gNeedsDesk) {
+      if (want && !busyIds.has(String(want.id)) && !takenStaff.has(String(want.id))) { seatHolder = want; gRequested = true; }
+      else if (want && g.waitForPreferred) { gRequested = true; gWaiting = true; }
+      else seatHolder = gFree[0] || null;
+    }
+    if (seatHolder) { takenStaff.add(String(seatHolder.id)); const at = pool.findIndex((p: any) => String(p.id) === String(seatHolder.id)); if (at >= 0) pool.splice(at, 1); }
     const seatWait = seatHolder
       ? 0
+      : gWaiting && want ? providerWait(String(want.id), rows, nowMs, g.svcMins)   // (waiting for the person they asked for: that person's wait)
       : estimateWait([...queue, ...pseudoAhead], working.length + pseudoWorking, waitDivisor, g.svcMins);
     if (seatHolder) pseudoWorking += 1;
     else pseudoAhead.push({ estimatedDuration: g.svcMins });
@@ -2165,12 +2231,12 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
       index: i + 2, isLead: false,
       name: g.name, phone: g.phone, email: g.email,
       service: g.service, svcMins: g.svcMins,
-      holder: seatHolder, assigned: !!seatHolder,
-      isRequested: false, waitingForRequested: false,
-      // They asked for a service the floor was never checked against, so no
-      // rotation can honour it. Running out of free techs is NOT this — that
-      // guest simply waits, exactly as an unassigned lead does.
-      needsFrontDesk: needsFrontDesk || g.ownService,
+      holder: seatHolder || (gWaiting ? want : null), assigned: !!seatHolder,
+      isRequested: gRequested, waitingForRequested: gWaiting,
+      // Only a service nobody on the floor can do needs the desk to match. Running out of free people is NOT this:
+      // that guest simply waits, exactly as an unassigned lead does.
+      needsFrontDesk: gNeedsDesk,
+      addOns: g.addOns, requested: want, sameGuest: g.sameGuest,
       position: queue.length + 1 + (i + 1),
       estWaitMin: seatWait,
       token: nanoid(16),
@@ -2211,10 +2277,14 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
     const ids: string[] = [];
     for (let si = 0; si < seats.length; si++) {
       const seat = seats[si];
-      let foundId = found[si].id;
-      const foundName = found[si].name;
+      // (Their second service at the same time is the same person: the lead's record, never a new one.)
+      const twin = seat.sameGuest && !!ids[0];
+      let foundId = twin ? ids[0] : found[si].id;
+      const foundName = twin ? '' : found[si].name;
 
-      if (!foundId) {
+      if (twin) {
+        // Nothing to create or update: the lead's record was just written above.
+      } else if (!foundId) {
         const cRef = db.collection(`tenants/${tenantId}/clients`).doc();
         foundId = cRef.id;
         // `clients` is one of the few collections with `allow create: if true`,
@@ -2310,9 +2380,13 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
       email: seat.email || null,
 
       serviceId: seat.service.id,
-      serviceIds: [seat.service.id],
+      // The service and its add-ons (lib/walkin-party): every screen that times or names a walk-in reads serviceIds.
+      serviceIds: [seat.service.id, ...seat.addOns.map((a: any) => String(a.id))],
+      addOnIds: seat.addOns.map((a: any) => String(a.id)),
       serviceName: str(seat.service.name, 80),
       estimatedDuration: seat.svcMins,
+      // Their second service at the same time (WK-04): this place belongs to the guest in that row.
+      sameGuestAs: seat.sameGuest ? walkInRef.id : null,
       groupSize,
 
       // v3 — the party. The POS terminal's walk-in panel already READS
@@ -2331,8 +2405,8 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
       // v2 — a requested provider is recorded separately from the assigned
       // one, because the two mean different things to the rotation.
       isRequested: seat.isRequested,
-      requestedStaffId: (seat.isLead && requested) ? String(requested.id) : null,
-      requestedStaffName: (seat.isLead && requested) ? str(requested.name, 80) : null,
+      requestedStaffId: seat.isRequested && seat.requested ? String(seat.requested.id) : null,
+      requestedStaffName: seat.isRequested && seat.requested ? str(seat.requested.name, 80) : null,
       waitingForRequested: seat.waitingForRequested,
 
       signedForms: seat.signedForms,
@@ -2421,6 +2495,9 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
 
         serviceId: seat.service.id,
         serviceIds: [seat.service.id],
+        // Their add-ons ride on the visit as a booking's do, so checkout prices them (lib/walkin-party).
+        addOnIds: seat.addOns.map((a: any) => String(a.id)),
+        ...(seat.sameGuest ? { sameGuestAs: walkInRef.id } : {}),
         // serviceName is written here on purpose. /pos's own mirror omits it,
         // which is why an unresolvable service showed up at the till as a
         // blank line instead of a name you could read.
@@ -2813,6 +2890,11 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
       patchTestWarning: s.patchTestWarning,
       estWaitMin: s.estWaitMin,
       serviceName: str(s.service.name, 80),
+      // (Their add-ons in words, who they asked for and whether they're waiting for them, and a second service at once.)
+      serviceWords: seatWords(s.service, s.addOns),
+      addOnIds: s.addOns.map((a: any) => String(a.id)),
+      waitingFor: s.waitingForRequested && s.holder ? firstName(s.holder.name) : '',
+      sameGuest: s.sameGuest,
       durationMin: s.svcMins,
       checkInToken: s.token,
       shortCode: s.shortCode,
@@ -2824,7 +2906,7 @@ async function handleJoin(db: any, tenantId: string, tenant: any, body: any, bas
     // them in.
     guestsSkipped: Math.max(0, (Array.isArray(body?.guests)
       ? body.guests.filter((g: any) => str(g?.name, 80).trim()).length
-      : 0) - party.length),
+      : 0) - party.filter((g) => !g.sameGuest).length),
   });
 }
 
@@ -2960,8 +3042,10 @@ async function handleNotify(db: any, tenantId: string, tenant: any, body: any, b
     return NextResponse.json({ ok: false, error: 'That guest is no longer in the queue.' }, { status: 409 });
   }
 
-  const phone = str(row.phone || row.clientPhone, 40);
-  const email = str(row.email || row.clientEmail, 160);
+  // (Their second service at the same time is told on its guest's contact, with the link they already have.)
+  const via: any = !str(row.phone || row.clientPhone, 40) && !str(row.email || row.clientEmail, 160) && row.sameGuestAs ? await sameGuestContact(db, tenantId, row) : row;
+  const phone = str(via.phone || via.clientPhone, 40);
+  const email = str(via.email || via.clientEmail, 160);
   if (!phone && !email) {
     // Nothing to send to. Say so plainly rather than reporting a send that
     // never had a destination — the front desk needs to walk over and tell them.
@@ -3001,7 +3085,7 @@ async function handleNotify(db: any, tenantId: string, tenant: any, body: any, b
     });
   }
 
-  const token = str(row.checkInToken, 40);
+  const token = str(via.checkInToken || row.checkInToken, 40);
   const r = await messageGuest(db, tenantId, {
     kind: 'ready',
     msg: readyMessage({
@@ -3011,6 +3095,7 @@ async function handleNotify(db: any, tenantId: string, tenant: any, body: any, b
       link: base && token ? `${base}/check-in/${token}` : '',
       see: await seeWho(db, tenantId, tenant),
       station: await import('@/lib/walkin-guest-server').then((W) => W.rowStation(db, tenantId, tenant, row)).catch(() => null),
+      part: via !== row ? str(row.serviceName, 60) : '',
     }),
     phone,
     email,

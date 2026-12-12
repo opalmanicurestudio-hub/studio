@@ -218,7 +218,8 @@ const src = (f: string) => readFileSync(f, 'utf8');
     && bookR.indexOf('const dayTurns') < bookR.indexOf('db.runTransaction(') && /const tn = byTurns\(input\.turns, String\(a\.staff\.id\), String\(b\.staff\.id\)\);/.test(src('src/lib/availability.ts'))
     && /staffId: 'any', turns: provider \? null : await pickTurns\(db, tenantId, t, date\)/.test(pub) && /Date\.now\(\) - c\.at < 20000/.test(pub));
   check('walk-ins: the kiosk and the desk’s line hand guests to whoever’s next by turns (the one rule, lib/walkin-line)', /const ranks = turns \? ranksOf\(turns\.standing, turns\.working\) : null;/.test(walkR) && /\.sort\(nextOrder\(\{ ranks, rows \}\)\);/.test(walkR)
-    && (walkR.match(/rotate\(providers, rows, busyIds, await todayTurns\(db, tenantId, tenant\)\)/g) || []).length === 2);
+    && (walkR.match(/rotate\(providers, rows, busyIds, await todayTurns\(db, tenantId, tenant\)\)/g) || []).length === 1
+    && /const turnsToday = await todayTurns\(db, tenantId, tenant\);\n  const free = rotate\(providers, rows, busyIds, turnsToday\);/.test(walkR) && /rotate\(gQualified, rows, busyIds, turnsToday\)/.test(walkR));
   const eng2 = src('src/components/pos/usePosEngine.tsx');
   check('the desk: assign-next, its suggestions and the team list go by turns while they’re on; the staff board’s line too',
     /nextOrder\(\{ ranks: turnStanding, rows: walkIns \}\)/.test(eng2) && (eng2.match(/\.sort\(byNext\)\[0\]/g) || []).length === 2 && /noteTurnGiven\(staffId\);/.test(eng2)

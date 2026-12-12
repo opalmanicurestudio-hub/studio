@@ -234,7 +234,7 @@ export default function LobbyBoardPage() {
         const staffId2 = String(r.staffId||r.assignedStaffId||'');
         const provider2 = staffById.get(staffId2);
         rows.push({
-          key: String(r.id||idx), station: r.station||null, staffId: staffId2, groupId: g, held: String(r.status)==='held',
+          key: String(r.id||idx), station: r.station||null, staffId: staffId2, groupId: g, held: String(r.status)==='held', twin: !!r?.sameGuestAs,
           position: null, // no position number for group members
           firstName: firstNameOf(r.customerName||r.clientName)||'Guest',
           groupMemberOf: lead,
@@ -260,7 +260,7 @@ export default function LobbyBoardPage() {
       const waitedMin = Math.max(0, Math.round((nowMs2-safeMs(r.checkInTime))/60000));
       const waitingNow = !isNotified && String(r.status) !== 'arrived' && String(r.checkInStatus||'') !== 'arrived' && String(r.status) !== 'held';
       rows.push({
-        key: String(r.id||idx), station: r.station||null, staffId, groupId: g,
+        key: String(r.id||idx), station: r.station||null, staffId, groupId: g, twin: !!r?.sameGuestAs,
         nextRank: waitingNow ? ++upNext : 0,
         // Their place in the one line, each guest counted, called guests included: the number the kiosk quoted them and
         // the desk shows (lib/walkin-line), the same the server's board uses.
@@ -306,7 +306,8 @@ export default function LobbyBoardPage() {
     const partyKey = (q: any) => (q.groupId ? `${q.groupId}:${q.held ? 'held' : 'waiting'}` : '');
     for (const q of waitingRows) { const g = partyKey(q);
       if (g && seen.has(g)) continue; if (g) seen.add(g);
-      waiting.push({ ...toWall(q), party: g ? waitingRows.filter((x: any) => partyKey(x) === g).length : 1 }); }
+      // (A second service at the same time is the same guest, so it isn't one more in their party.)
+      waiting.push({ ...toWall(q), party: g ? Math.max(1, waitingRows.filter((x: any) => partyKey(x) === g && !x.twin).length) : 1 }); }
     return { called, waiting };
   }, [boardQueue]);
   const wallTeam = useMemo((): WallPerson[] => floor.filter((f: any) => f.accepting).map((f: any) => ({ id: f.id, name: f.firstName || 'Team', photo: f.avatarUrl || null, station: f.station || null,
