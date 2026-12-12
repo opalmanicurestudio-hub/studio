@@ -383,7 +383,10 @@ export async function revokeReleasedFor(db: any, tenantId: string, o: { visitIds
         let taken = 0; let used = 0; const at = iso(Date.now());
         const next = list.map((x: any) => { if (!lineage(x, it.creditId)) return x;
           if ((!x.status || x.status === 'available') && !x.usedAt) { taken += Math.round((Number(x.amount) || 0) * 100); return { ...x, status: 'voided', voidedAt: at, voidedBy: o.ref, voidedWhy: o.why === 'refund' ? 'refund' : 'void' }; }
-          if (x.status === 'used') used += Math.round((Number(x.amount) || 0) * 100); return x; });
+          // (Turned into a refund to their card, or on its way there: given, like credit used.)
+          if (x.status === 'used') used += Math.round((Number(x.amount) || 0) * 100);
+          else if (x.status === 'refunded' || x.status === 'refunding') used += Math.round(Number(x.status === 'refunded' ? x.refundedCents : x.refundingCents) || (Number(x.amount) || 0) * 100);
+          return x; });
         if (cs.exists && taken) tx.set(cRef, { storeCredits: next, totalStoreCredit: Math.max(0, r2((Number(c.totalStoreCredit) || 0) - taken / 100)) }, { merge: true });
         // What was used still counts against the time's share; the rest can be earned again.
         if (rs.exists) { const rec: any = rs.data() || {}; const fills = { ...(rec.fills || {}) }; const credits = { ...(rec.credits || {}) };

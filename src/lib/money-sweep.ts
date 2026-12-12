@@ -20,6 +20,7 @@ import { settleLostRenterIncidentals } from '@/lib/renter-incidentals';
 import { settleLostStationBookings } from '@/lib/station-booking';
 import { settleStuckRenterRefunds } from '@/lib/renter-refund';
 import { settleStuckSecurityDepositRefunds } from '@/lib/rent-deposit';
+import { settleStuckCreditRefunds } from '@/lib/credit-refund';
 import { catchUpReleasedRefunds, tellLoweredCredits } from '@/lib/released-credit-server';
 import { catchUpShopCreditMoves } from '@/lib/shop-credit-move';
 
@@ -40,6 +41,7 @@ const PARTS: [string, Part][] = [
   ['rentRefunds', settleStuckRentRefunds as Part],      // rent paid online that wasn't owed, on its way back (lib/rent-online-pay)
   ['renterRefunds', settleStuckRenterRefunds as Part],  // a renter's card payment refunded from their account (lib/renter-refund)
   ['securityDepositRefunds', settleStuckSecurityDepositRefunds as Part], // a renter's security deposit returned to their card (lib/rent-deposit)
+  ['creditRefunds', settleStuckCreditRefunds as Part],  // a service credit for rebooked time turned into a refund to the card (lib/credit-refund)
   ['groupGifts', settleCancellingGroups as Part],       // a cancelled group gift's shares, on their way back (lib/gift-groups)
   ['bulkGiftRefunds', settleStuckBulkRefunds as Part],  // a company's second payment for gift cards, on its way back (lib/gift-bulk)
   ['releasedRefunds', catchUpReleasedRefunds as Part],  // a refund recorded in the last hours, for service credit for rebooked time (lib/released-credit-server)

@@ -27,6 +27,7 @@ import { useTenant } from '@/context/TenantContext';
 import { doc, arrayUnion, increment } from 'firebase/firestore';
 import { updateDocumentNonBlocking } from '@/firebase';
 import { nanoid } from 'nanoid';
+import { payPost } from '@/components/pay/pay-client';
 import type { Client } from '@/lib/data';
 
 interface Props {
@@ -39,6 +40,8 @@ const STATUS_CONFIG = {
   used:      { label: 'Used',      icon: CheckCircle2, color: 'bg-slate-400 text-white' },
   expired:   { label: 'Expired',   icon: XCircle,      color: 'bg-red-400 text-white'   },
   voided:    { label: 'Taken back', icon: XCircle,     color: 'bg-slate-400 text-white' },
+  refunded:  { label: 'Refunded',   icon: CheckCircle2, color: 'bg-slate-400 text-white' },
+  refunding: { label: 'Refunding',  icon: Clock,       color: 'bg-slate-400 text-white' },
 } as const;
 // Why a credit was taken back, in plain words (lib/released-credit-server sets voidedWhy).
 const takenBackWords = (c: any) => c?.voidedWhy === 'refund' ? 'the payment it came from was refunded' : c?.voidedWhy === 'void' ? 'the sale it came from was voided' : String(c?.voidReason || '').replace(/\.$/, '').slice(0, 160);
@@ -46,6 +49,9 @@ const takenBackWords = (c: any) => c?.voidedWhy === 'refund' ? 'the payment it c
 export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) => {
   const { credits, availableCredits, totalAvailable } = useStoreCredit(client);
   const { toast }    = useToast();
+  // Turning a service credit for rebooked time into a refund to their card (api/credits/refund-to-card): which one is
+  // open, its reason, and whether it's being sent.
+  const [cashing, setCashing] = useState<string | null>(null); const [cashWhy, setCashWhy] = useState(''); const [cashBusy, setCashBusy] = useState(false);
   const { firestore } = useFirebase();
   const { selectedTenant } = useTenant();
   const tenantId = selectedTenant?.id;
@@ -97,6 +103,15 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const refundToCard = async (credit: any) => {
+    if (!tenantId || !client.id || !cashWhy.trim()) return;
+    setCashBusy(true);
+    const r: any = await payPost('/api/credits/refund-to-card', { tenantId, clientId: client.id, creditId: credit.id, reason: cashWhy.trim() }).catch(() => null);
+    setCashBusy(false);
+    if (r?.ok) { toast({ title: `$${((Number(r.cents) || 0) / 100).toFixed(2)} is going back to their card`, description: 'The credit is off their account. Card refunds usually show in 5 to 10 business days.' }); setCashing(null); setCashWhy(''); }
+    else toast({ variant: 'destructive', title: 'Not refunded', description: String(r?.error || 'That didn’t go through. Try again in a moment: it won’t refund twice.') });
   };
 
   const safeDate = (val: any) => {
@@ -203,7 +218,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
           .map(credit => {
             const now = new Date();
             const isExpired = credit.expiresAt && new Date(credit.expiresAt) < now;
-            const status = (credit as any).status === 'voided' ? 'voided' : credit.usedAt ? 'used' : isExpired ? 'expired' : 'available';
+            const st0 = String((credit as any).status || ''); const status = st0 === 'voided' || st0 === 'refunded' || st0 === 'refunding' ? st0 : credit.usedAt ? 'used' : isExpired ? 'expired' : 'available';
             const cfg    = STATUS_CONFIG[status as keyof typeof STATUS_CONFIG] || STATUS_CONFIG.available;
             const Icon   = cfg.icon;
             const expiringSoon = !credit.usedAt && !isExpired && isCreditExpiringSoon(credit.expiresAt ?? null, 14);
@@ -218,6 +233,7 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
                   status === 'used'                        ? 'bg-muted/20 border-muted/30 opacity-60' : '',
                   status === 'expired'                     ? 'bg-red-50/30 border-red-100 opacity-40' : '',
                   status === 'voided'                      ? 'bg-muted/20 border-muted/30 opacity-70' : '',
+                  status === 'refunded' || status === 'refunding' ? 'bg-muted/20 border-muted/30 opacity-70' : '',
                 )}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -243,6 +259,18 @@ export const StoreCreditHistory: React.FC<Props> = ({ client, isOwnerOrAdmin }) 
                   </div>
                 </div>
                 {status === 'used' && String((credit as any).usedOnCheckout || '').startsWith('order_') && <p className="text-[12px] text-muted-foreground">Used on an online shop order.</p>}
+                {status === 'refunded' && <p className="text-[12px] text-muted-foreground">Refunded to their card{(credit as any).refundedAt ? ` on ${format(safeDate((credit as any).refundedAt), 'MMM d')}` : ''}{(credit as any).refundReason ? `: ${String((credit as any).refundReason)}` : ''}.</p>}
+                {status === 'refunding' && <p className="text-[12px] text-muted-foreground">Going back to their card. If the card’s bank is slow to answer, the app finishes it on its own.</p>}
+                {status === 'available' && isOwnerOrAdmin && (credit as any).source === 'released_time' && (cashing === credit.id ? (
+                  <div className="space-y-2 pt-1">
+                    <Input value={cashWhy} onChange={(e) => setCashWhy(e.target.value.slice(0, 300))} placeholder="Reason, for your records" aria-label="Reason for the refund" className="h-11" />
+                    <div className="flex gap-2">
+                      <Button type="button" className="h-11 shadow-none" disabled={cashBusy || !cashWhy.trim()} onClick={() => refundToCard(credit)}>{cashBusy ? 'Sending…' : `Refund $${credit.amount.toFixed(2)} to their card`}</Button>
+                      <Button type="button" variant="ghost" className="h-11 shadow-none" disabled={cashBusy} onClick={() => { setCashing(null); setCashWhy(''); }}>Cancel</Button>
+                    </div>
+                    <p className="text-[12px] text-muted-foreground">It goes back to the card they paid for that time with, and the credit comes off their account.</p>
+                  </div>
+                ) : <button type="button" className="inline-flex min-h-11 items-center text-[13px] underline underline-offset-2 text-muted-foreground" onClick={() => { setCashing(credit.id); setCashWhy(''); }}>Refund it to their card instead</button>)}
                 {status === 'voided' && <p className="text-[12px] text-muted-foreground">Taken back{(credit as any).voidedAt ? ` on ${format(safeDate((credit as any).voidedAt), 'MMM d')}` : ''}{takenBackWords(credit) ? `: ${takenBackWords(credit)}` : ''}. It wasn’t used, so nothing is owed.</p>}
 
                 {status === 'available' && credit.expiresAt && (
