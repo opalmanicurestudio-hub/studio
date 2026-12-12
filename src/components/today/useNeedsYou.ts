@@ -15,6 +15,7 @@ import { useToday } from '@/hooks/use-transactions';
 import { useToast } from '@/hooks/use-toast';
 import { payPost } from '@/components/pay/pay-client';
 import { isManagerRole, can } from '@/lib/permissions';
+import { opensFirst } from '@/lib/send-first';
 import { PLAYBOOKS } from '@/lib/opportunities';
 import { repairItems } from '@/lib/maintenance-routing';
 import { dayOffItems, dayOffSendItems } from '@/lib/today-timeoff';
@@ -232,7 +233,8 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     providerFirst: (id?: string) => { const n = (staff || []).find((m: any) => m.id === id)?.name; return n ? String(n).split(' ')[0] : null; },
     choiceFromMin: delaySettings(selectedTenant).choiceFromMin, credit: Number((selectedTenant as any)?.bookingPolicies?.providerDelayCredit) || 0, timeZone: tenantTimeZone(selectedTenant),
     tenant: selectedTenant, canKeep: can(selectedTenant, { role, isOwner: isOwnerHere }, 'settings.manage'),   // (the server checks again)
-  }), [staff, selectedTenant, role, isOwnerHere]);
+    canEdit: opensFirst(selectedTenant, isManager),
+  }), [staff, selectedTenant, role, isOwnerHere, isManager]);
 
   // The grace time a late client has before it's a decision (Booking policies), and who rents (their visits are theirs).
   const grace = useMemo(() => Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0, [selectedTenant]);

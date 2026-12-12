@@ -54,5 +54,6 @@ export function whyItMatters(key: string): string {
   if (key === 'link') return 'This no longer has their link, so they can’t see their place or answer “I’m on my way”.';
   if (key === 'staff') return 'This no longer says who’s ready for them.';
   if (key === 'station') return 'This no longer says where to go.';
+  if (key === 'time') return 'This no longer says the new time, so they won’t know when to come.';
   return 'This no longer has something the message is there to give.';
 }

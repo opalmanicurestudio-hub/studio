@@ -5,10 +5,14 @@
 // { ..., keep: true } also keeps them as the business's Running behind wording for next time, with this visit's details
 // turned back into details (lib/message-preview toWording). Keeping needs a role that runs the settings, and wording
 // that still says the new time.
+// Opened first (board MS-01, lib/send-first): { ..., preview: true } returns the message as it would go, how, and the
+// fact it's there to give, for the desk to open before sending. Whether the words were changed is worked out here, never
+// taken from the browser; a change is refused when the business keeps changes to managers and this isn't one.
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
-import { tellClientDelay } from '@/lib/delay-tick';
+import { tellClientDelay, delayPreview, delayWordsFor } from '@/lib/delay-tick';
+import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { logAuditAdmin } from '@/lib/audit';
 import { delaySettings, delayTokens } from '@/lib/delay';
 import { tenantTimeZone } from '@/lib/tenant-time';
@@ -35,9 +39,14 @@ export async function POST(req: NextRequest) {
   const tenant: any = ((await db.doc(T).get()).data() as any) || {};
   const prov: any = ap.staffId ? (((await db.doc(`${T}/staff/${ap.staffId}`).get()).data() as any) || {}) : {};
   const provFirst = prov?.name ? String(prov.name).split(' ')[0] : null;
-  // Their own words, written just now: sent as written (a person wrote them, so nothing is filled in).
-  const text = typeof b.text === 'string' ? b.text.replace(/\s+/g, ' ').trim().slice(0, 640) : '';
-  if (typeof b.text === 'string' && !text) return NextResponse.json({ ok: false, error: 'Write something to send, or cancel.' }, { status: 400 });
+  if (b.preview === true) return NextResponse.json({ ok: true, ...(await delayPreview(db, tenantId, tenant, { ...ap, id: appointmentId }, expected, provFirst)) });
+  // Their own words, written just now: sent as written (a person wrote them, so nothing is filled in). Words left as
+  // they were are the saved wording, sent as usual.
+  const raw = typeof b.text === 'string' ? b.text.replace(/\s+/g, ' ').trim() : '';
+  if (typeof b.text === 'string' && !raw) return NextResponse.json({ ok: false, error: 'Write something to send, or cancel.' }, { status: 400 });
+  const edited = !!raw && !sameText(raw, delayWordsFor(tenant, ap, expected, provFirst));
+  if (edited && !opensFirst(tenant, auth.actor?.isManager === true)) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
+  const text = edited ? raw.slice(0, MAX_TEXT) : '';
   const r = await tellClientDelay(db, tenantId, tenant, { ...ap, id: appointmentId }, expected, provFirst, by, req.nextUrl.origin, text || null);
   await ref.set({ delayToConfirm: false, delayTold: { min: Math.round((expected - start) / 60000), at, via: r.via, by: by.name, ...(text ? { ownWords: true } : {}) } }, { merge: true });
   // …and kept for next time, when they asked and may.

@@ -1014,7 +1014,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
         {lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
         {needsOn && <WalkInMoments items={momentItems} now={now.getTime()} onCallAgain={callAgain} onTakeNext={takeNext} onLeft={markLeft} onOpen={(k) => setSel(k)} />}
-        {needsOn && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} />}
+        {needsOn && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} tenant={tenant} mayEdit={mayEdit} accent={accent} />}
         {lineOn && <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
           onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />}

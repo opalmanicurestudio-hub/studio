@@ -8,6 +8,7 @@
 // undo before it happens; or one that shows exactly what it will send and asks first.
 import * as React from 'react';
 import Link from 'next/link';
+import { missingFacts, whyItMatters } from '@/lib/send-first';
 import { claimLine, snoozeChoices, backAt, type Claim, type Snooze, type DoneEntry } from '@/lib/today-marks';
 import { STREAM_LABEL, shown, streamCounts, isMotion, type DayRow, type Motion, type Stream, type TodayItem, type TodayAction, type TodayOp, type Lanes, type LaneBlock, type Tone, type VisitPanel as Panel, type QuickAction, type QuickKey } from '@/lib/today-items';
 
@@ -233,6 +234,8 @@ function ConfirmAction({ a, run, onOpen }: { a: Extract<TodayAction, { kind: 'co
   const [from, setFrom] = React.useState(''); const nowText = a.edit?.text || '';
   React.useEffect(() => { if (phase === 'edit' && draft === from && nowText !== from) { setDraft(nowText); setFrom(nowText); } }, [nowText]); // eslint-disable-line react-hooks/exhaustive-deps
   const moved = phase === 'edit' && draft !== from && nowText !== from;
+  // (An edit that drops what the message is there to give, the new time, says so; it can still be sent: lib/send-first.)
+  const dropped = phase === 'edit' && a.edit?.facts ? missingFacts(draft, a.edit.facts)[0] || null : null;
   const alive = React.useRef(true); React.useEffect(() => () => { alive.current = false; }, []);
   const says = React.useRef<HTMLParagraphElement>(null); const btn0 = React.useRef<HTMLButtonElement>(null); const box = React.useRef<HTMLTextAreaElement>(null); const back = React.useRef(false);
   React.useEffect(() => { onOpen?.(phase === 'ask' || phase === 'edit' || phase === 'busy'); if (phase === 'ask' && !err) says.current?.focus(); if (phase === 'edit') box.current?.focus(); if (phase === 'idle' && back.current) { back.current = false; btn0.current?.focus(); } }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -252,6 +255,7 @@ function ConfirmAction({ a, run, onOpen }: { a: Extract<TodayAction, { kind: 'co
       {a.edit!.keep ? (
         <label className="mt-1 flex min-h-[44px] cursor-pointer items-center gap-2.5 text-[14px]" style={{ color: ink }}>
           <input type="checkbox" checked={keep} disabled={phase === 'busy'} onChange={(e) => setKeep(e.target.checked)} className="h-5 w-5 shrink-0 accent-[#16171a]" />{a.edit!.keep}</label>) : null}
+      {dropped && !err ? <p role="status" className="m-0 mt-1 text-[14px] font-semibold" style={{ color: amber }}>{whyItMatters(dropped.key)}</p> : null}
       {err || moved ? <p id={`edit-${a.label.replace(/\W+/g, '-')}`} role={err ? 'alert' : 'status'} className="m-0 mt-1 text-[14px] font-semibold" style={{ color: amber }}>{err || `This changed while you were writing. It now reads: “${nowText}”`}</p> : null}
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" disabled={phase === 'busy'} onClick={send} className={`${btn} text-white disabled:opacity-60`} style={{ background: ink }}>{phase === 'busy' ? 'Sending…' : a.yes}</button>

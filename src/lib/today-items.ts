@@ -30,7 +30,7 @@ export type TodayAction =
   | { kind: 'undo'; label: string; pending: string; done: string; op: TodayOp }
   /** `says` is exactly what will be sent; `yes` is the button that sends it. `edit`: its words can be changed before they
    *  go (design board N, part three), and with `keep`, also kept as the wording from now on. */
-  | { kind: 'confirm'; label: string; says: string; yes: string; done: string; op: TodayOp; edit?: { label: string; text: string; keep?: string } };
+  | { kind: 'confirm'; label: string; says: string; yes: string; done: string; op: TodayOp; edit?: { label: string; text: string; keep?: string; /** What the words are there to give (lib/send-first): an edit that drops one says so, never blocked. */ facts?: Fact[] } };
 export type TodayItem = { id: string; stream: Stream; title: string; sub?: string; soon?: boolean; forStaffId?: string | null; action: TodayAction; at?: number;
   /** A card for the team, not one person: anyone can take it (I'll take it, lib/today-marks). */ share?: boolean;
   /** A second button that clears the item (Done, or Don’t tell): it happens once the six seconds to undo have passed. */
@@ -38,7 +38,8 @@ export type TodayItem = { id: string; stream: Stream; title: string; sub?: strin
 
 import { stageOf, flagsOf, type Stage } from '@/lib/visit';
 import { needsConfirm } from '@/lib/confirm-ask';
-import { delayMessage } from '@/lib/delay';
+import { delayMessage, delayTokens } from '@/lib/delay';
+import type { Fact } from '@/lib/send-first';
 
 const ms = (v: any): number => { if (!v) return 0; if (v instanceof Date) return v.getTime(); if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(n) ? n : 0; };
 const $ = (n: number) => `${n < -0.004 ? '−' : ''}$${(Math.round(Math.abs(n) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -247,20 +248,22 @@ export function laterLine(lowStock: { name?: string }[]): string | null {
  *  client is told: "Tell Mia" shows the exact message first (lib/delay delayMessage, the one the server sends), and
  *  "Don’t tell" clears it after six seconds to undo. */
 export type DelayWords = { providerFirst: (staffId?: string) => string | null; choiceFromMin: number; credit?: number; timeZone?: string;
-  /** The business (its Running behind wording, Settings, Messages), and whether this person may keep new wording. */ tenant?: any; canKeep?: boolean };
+  /** The business (its Running behind wording, Settings, Messages), and whether this person may keep new wording. */ tenant?: any; canKeep?: boolean;
+  /** Whether this person may change the words before sending (lib/send-first opensFirst); the server checks again. */ canEdit?: boolean };
 export function delayItems(visits: DayVisit[], now: number, o: DelayWords): TodayItem[] {
   return visits.filter((v) => v.delayToConfirm === true && stageOf(v) === 'booked' && ms(v.expectedStartAt) > ms(v.startTime) + MIN && ms(v.expectedStartAt) > now - 15 * MIN)
     .sort((a, b) => ms(a.startTime) - ms(b.startTime)).map((v) => {
       const start = ms(v.startTime); const exp = ms(v.expectedStartAt); const late = Math.max(1, Math.round((exp - start) / MIN));
       // Named exactly as the server names them when it sends (api/appointments/delay-tell), so the words shown are the words sent.
       const first = String(v.clientName || '').split(' ')[0]; const call = first || 'the client'; const prov = o.providerFirst(v.staffId);
-      const message = delayMessage({ first: first || 'there', provider: prov, startMs: start, expectedMs: exp, timeZone: o.timeZone, choiceFromMin: o.choiceFromMin, credit: o.credit, tenant: o.tenant });
+      const facts = { first: first || 'there', provider: prov, startMs: start, expectedMs: exp, timeZone: o.timeZone, choiceFromMin: o.choiceFromMin, credit: o.credit };
+      const message = delayMessage({ ...facts, tenant: o.tenant }); const newTime = delayTokens(facts).new_time;
       return { id: `delay_${v.id}`, stream: 'bookings' as Stream, soon: true, share: true, forStaffId: v.staffId || null, at: start,
         title: `${String(v.clientName || 'A client').trim()}’s ${timeOf(start)} visit will start about ${plural(late, 'minute')} late`,
         sub: `${prov ? `${prov} is running behind. ` : ''}Not told yet.`,
         action: { kind: 'confirm' as const, label: `Tell ${call}`, yes: 'Send it', done: `Sent to ${call}`, op: { type: 'delay-tell' as const, visitId: v.id, expectedStartAt: new Date(exp).toISOString() },
-          says: `Text ${call} this message? If there’s no phone number on file, it goes by email instead, and a text ends with the link to the visit. “${message}”`,
-          edit: { label: `The text to ${call}`, text: message, ...(o.canKeep ? { keep: 'Also use this wording for late starts from now on' } : {}) } },
+          says: `Send ${call} this message? It goes by email with the link to their visit, or by text once texting is set up. “${message}”`,
+          ...(o.canEdit !== false ? { edit: { label: `The message to ${call}`, text: message, ...(o.canKeep ? { keep: 'Also use this wording for late starts from now on' } : {}), ...(message.includes(newTime) ? { facts: [{ key: 'time', label: `The new time, ${newTime}`, value: newTime }] } : {}) } } : {}) },
         dismiss: { label: 'Don’t tell', pending: `Not telling ${call}`, op: { type: 'delay-skip' as const, visitId: v.id } } };
     });
 }
