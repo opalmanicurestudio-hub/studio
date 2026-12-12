@@ -34,6 +34,9 @@ import { RequestDecisionPanel } from '@/components/appointments/RequestDecisionP
 import { HeldBooking } from '@/components/planner/HeldBooking';
 import { isManagerRole } from '@/lib/permissions';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
+import { opensFirstFor } from '@/lib/send-first';
+import { OpenFirst } from '@/components/messages/OpenFirst';
+import { OpenFirstSheet } from '@/components/messages/OpenFirstSheet';
 import { isAwaitingApproval } from '@/lib/booking-approval';
 import { PrivateImg, resolvePrivateUrl, openPrivateFile } from '@/components/shared/private-file';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
@@ -1708,6 +1711,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const [acknowledgmentText, setAcknowledgmentText] = useState(() => prepNoteFor(nicheOf(selectedTenant)));   // to start from, for the kind of business (lib/niche)
   const [reqLink, setReqLink] = useState<string | null>(null);
   const [reqSending, setReqSending] = useState(false);
+  // (Where messages open first, what's still needed opens to change before it goes: board MS-01.)
+  const [reqFirst, setReqFirst] = useState<{ items: string[] } | null>(null);
   const [reqCopied, setReqCopied] = useState(false);
   const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false);
   // On a phone the visit is its own page (asPage): every action is a full row on a second screen, More, not a pop-up menu.
@@ -2211,6 +2216,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const suggestNextLabel = useMemo(() => { const w = Number((service as any)?.returnMinWeeks) || Number((service as any)?.rebookWeeks) || 0; const t0 = Date.parse(String(appointment?.startTime || '')); if (!w || !t0) return null;
     return new Date(t0 + w * 7 * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }, [service, appointment?.startTime]);
 
+  // Sent by the server, which builds the link from this visit and says what actually went out.
+  const sendRequestLink = (body: any) => fetch('/api/notifications/send-completion-link', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tenantId, appointmentId: appointment?.id, ...body }) }).then((x) => x.json()).catch(() => ({ ok: false, reason: 'No connection. The link is saved; copy it below to send it yourself.' }));
   const handleSendRequirements = async (preset?: { currentPhoto?: boolean; inspo?: boolean }) => {
     if (!firestore || !tenantId || !appointment?.id || !service) return;
     if (!client?.email && !client?.phone) { toast({ variant: 'destructive', title: 'Phone or email needed', description: 'Add a phone number or email to this client first.' }); return; }
@@ -2322,8 +2330,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       setReqLink(link);
       // Sent by the server, which builds the link from this visit and says what actually went out.
       const items = [...(requiredFormIds.length ? ['forms'] : []), ...(preset?.currentPhoto ? ['photo_current'] : []), ...(requestPhotos || preset?.inspo ? ['inspo'] : []), ...(requestPhotoId ? ['photo_id'] : []), ...(customFileLabel.trim() ? ['file'] : []), ...(depositCents > 0 ? ['deposit'] : []), ...(!hasUsableCard ? ['card'] : []), ...(requestEmergencyContact ? ['emergency'] : [])];
-      const out = await fetch('/api/notifications/send-completion-link', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenantId, appointmentId: appointment.id, items, reason: 'requirements' }) }).then((x) => x.json()).catch(() => ({ ok: false, reason: 'No connection. The link is saved; copy it below to send it yourself.' }));
+      if (opensFirstFor(selectedTenant, role, currentUser?.uid)) { setReqFirst({ items }); return; }
+      const out = await sendRequestLink({ items, reason: 'requirements' });
       if (out.ok) toast({ title: 'Sent', description: `${out.smsSent ? 'Texted' : 'Emailed'} to ${client.name || 'the client'}.` });
       else toast({ variant: 'destructive', title: 'Not sent', description: `${out.reason || 'It could not be sent.'} The link is ready below to copy.` });
     } catch (e: any) {
@@ -3659,6 +3667,13 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       <SendToClient open={sendOpen} onClose={() => setSendOpen(false)} appointment={appointment} service={service} client={client} tenant={selectedTenant} forms={consentForms || []}
         onSendRequests={async (items) => { await handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); setSendOpen(false); }}
         onSendKind={sendKind} onRunningLate={runningLate} />
+      {reqFirst && <OpenFirstSheet title="Their message" onClose={() => setReqFirst(null)}>
+        <OpenFirst load={() => sendRequestLink({ items: reqFirst.items, reason: 'requirements', preview: true })} savedName={reqFirst.items.length ? 'What’s still needed' : 'Their visit link'}
+          onDone={(t) => { setReqFirst(null); if (t) toast({ title: 'Sent', description: t }); }}
+          send={async (text) => { const out = await sendRequestLink({ items: reqFirst.items, reason: 'requirements', text }); return out.ok ? { ok: true, said: `${out.smsSent && out.emailSent ? 'Texted and emailed' : out.smsSent ? 'Texted' : 'Emailed'} to ${client?.name || 'the client'}.` } : { ok: false, error: String(out.reason || 'That didn’t send. Please try again.') }; }}
+          noContact={{ text: 'We can’t reach them by message. The link is ready below to copy and send yourself.', label: 'Done', run: async () => ({ ok: true }) }}
+          note="If you close this, nothing is sent; the link is ready below to copy. A text option only once texting is approved. Until then, email." />
+      </OpenFirstSheet>}
       {lateFirst && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateFirst} onClose={() => setLateFirst(null)} onSent={(r) => lateToast(r, lateFirst.minutes)} />}
       {addOnOpen && firestore && tenantId && <MidServiceAddOnSheet apt={appointment} service={service} allServices={allServices || []} allStaff={staff || []} allShifts={[]} tenantId={tenantId} firestore={firestore} currentStaffId={appointment.staffId} onClose={() => setAddOnOpen(false)} />}
       <MidServiceHandoffDialog

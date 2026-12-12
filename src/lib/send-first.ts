@@ -65,5 +65,6 @@ export function whyItMatters(key: string): string {
   if (key === 'time') return 'This no longer says the new time, so they won’t know when to come.';
   if (key === 'formlink') return 'This no longer has their link, so they can’t open what’s left to finish.';
   if (key === 'due') return 'This no longer says when it’s due.';
+  if (key === 'asks') return 'This no longer says what’s needed from them.';
   return 'This no longer has something the message is there to give.';
 }

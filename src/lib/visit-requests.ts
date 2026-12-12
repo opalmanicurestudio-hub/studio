@@ -5,6 +5,7 @@
 import { readinessOf } from './visit-readiness';
 import { formsStillNeeded, formRulesOf } from './forms';
 import { visitWhen } from './tenant-time';
+import { resolveMessage, resolveMessagePolicy } from './message-policy';
 
 export type RequestItem = 'forms' | 'photo_current' | 'inspo' | 'card' | 'deposit' | 'balance' | 'questions' | 'confirm' | 'photo_id' | 'emergency' | 'file';
 
@@ -24,8 +25,24 @@ export const ITEM_WORDS: Record<RequestItem, { ask: string; label: string }> = {
 
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : xs.length === 2 ? `${xs[0]} and ${xs[1]}` : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
-/** The message that goes with the link: short for a text, a few lines for email. Professional, yet human. */
+/** The message that goes with the link: short for a text, a few lines for email. Professional, yet human. In the
+ *  business's own words when it wrote them (Settings, Messages: "What’s still needed", "Their visit link", "Canceled,
+ *  with a fee to settle"), each channel in its own; otherwise ours. `kind` is the message it is. */
 export function requestMessage(o: { firstName: string; studioName: string; startTime?: string; tenant?: any; items: RequestItem[]; reason: 'requirements' | 'booking' | 'fee'; link: string }) {
+  const ours = ourRequestMessage(o);
+  const asks = o.items.map((i) => ITEM_WORDS[i]?.ask).filter(Boolean) as string[];
+  const when = visitWhen(o.startTime, o.tenant);
+  const kind = o.reason === 'fee' ? 'cancel_fee_link' : asks.length ? 'visit_request' : 'visit_link';
+  // (A detail the wording uses but this message doesn't have, like the day of a visit with no time on it, sends ours.)
+  const tokens: Record<string, string> = { client_first: o.firstName, studio: o.studioName, link: o.link, ...(when ? { when } : {}), ...(asks.length ? { asks: list(asks) } : {}) };
+  const t = resolveMessage(o.tenant || {}, kind, tokens, 'sms'); const e = resolveMessage(o.tenant || {}, kind, tokens, 'email');
+  const ownSubject = !!resolveMessagePolicy(o.tenant || {}, kind, 'email').subject;
+  return { ...ours, kind, tokens,
+    text: t.custom ? t.body.replace(/\s*\n+\s*/g, ' ').trim() : ours.text,
+    lines: e.custom ? e.body.split(/\n+/).map((l) => l.trim()).filter(Boolean) : ours.lines,
+    title: (e.custom || ownSubject) && e.subject ? e.subject : ours.title };
+}
+function ourRequestMessage(o: { firstName: string; studioName: string; startTime?: string; tenant?: any; items: RequestItem[]; reason: 'requirements' | 'booking' | 'fee'; link: string }) {
   // On the business's own clock (its time zone; lib/tenant-time), not a fixed offset that's an hour out half the year.
   const when = visitWhen(o.startTime, o.tenant);
   const asks = o.items.map((i) => ITEM_WORDS[i]?.ask).filter(Boolean) as string[];
