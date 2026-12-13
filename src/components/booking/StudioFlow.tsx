@@ -19,11 +19,12 @@ import { createPortal } from 'react-dom';
 import { Controller, FormProvider } from 'react-hook-form';
 import PhoneField from 'react-phone-number-input/react-hook-form-input';
 import { addDays, addMonths, differenceInCalendarDays, endOfMonth, format, isBefore, isSameDay, isSameMonth, startOfDay, startOfMonth } from 'date-fns';
-import { Calendar, Check, ChevronLeft, ChevronRight, Clock, MapPin, MessageSquare, Users, X } from 'lucide-react';
+import { Calendar, Check, ChevronLeft, ChevronRight, MapPin, MessageSquare, Users, X } from 'lucide-react';
 import { holdParam } from '@/lib/agent-hold-param';
 import { ConfirmNumberCard } from '@/components/visit/VerifyCard';
 import { PartyBuilder, partyHasMore } from '@/components/booking/PartyBuilder';
-import { bookingPolicyLines, freeChangeLine } from '@/lib/policy-copy';
+import { bookingPolicyLines, freeChangeLine, policyLineIcon } from '@/lib/policy-copy';
+import { PubIcon, PubWhy } from '@/components/teach/Teach';
 import { PhotoMarkup } from './PhotoMarkup';
 import { BookingQuestions } from './BookingQuestions';
 import { FormRunner, formMinutes, hasSignature, wordingOnly } from './FormRunner';
@@ -276,9 +277,9 @@ export function StudioFlow({ c }: { c: any }) {
   const access = c.activeDaySchedule?.accessTier;
   const timeStep = (
     <div className="space-y-5">
-      {c.rescheduleOf && <div className="cf-note" role="status"><Calendar className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><p><b style={{ color: 'var(--ink)', fontWeight: 600 }}>Moving your {c.rescheduleOf.serviceName || 'appointment'}.</b>{c.rescheduleOf.startTime ? ` It’s now ${format(new Date(c.rescheduleOf.startTime), 'EEEE, MMMM d')} at ${format(new Date(c.rescheduleOf.startTime), 'h:mm a')}, and that time stays yours until the new one is booked.` : ''}</p></div>}
-      {c.holdNote && <div className="cf-note" role="status"><Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><p>{c.holdNote}</p></div>}
-      {c.clientExtra > 0 && <div className="cf-note"><Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><p>Your visits usually take about {c.clientExtra} minutes longer, so these times leave enough room for you.</p></div>}
+      {c.rescheduleOf && <div className="cf-note items-center" role="status"><PubIcon name="calendar" tone="accent" size={30} /><p><b style={{ color: 'var(--ink)', fontWeight: 600 }}>Moving your {c.rescheduleOf.serviceName || 'appointment'}.</b>{c.rescheduleOf.startTime ? ` It’s now ${format(new Date(c.rescheduleOf.startTime), 'EEEE, MMMM d')} at ${format(new Date(c.rescheduleOf.startTime), 'h:mm a')}, and that time stays yours until the new one is booked.` : ''}</p></div>}
+      {c.holdNote && <div className="cf-note items-center" role="status"><PubIcon name="clock" tone="accent" size={30} /><p>{c.holdNote}</p></div>}
+      {c.clientExtra > 0 && <div className="cf-note items-center"><PubIcon name="clock" tone="accent" size={30} /><p>Your visits usually take about {c.clientExtra} minutes longer, so these times leave enough room for you.</p></div>}
       {c.lockedStaffId ? lockedStaff && <div className="flex items-center gap-3"><Avatar m={lockedStaff} size={36} /><p className="text-[15px]">With <b style={{ fontWeight: 600 }}>{lockedStaff.name}</b></p></div>
         : (c.qualifiedStaff || []).length > 1 && <section aria-label="Who">
           <div className="cf-scroll -mx-4 flex gap-2 px-4 pb-1">{[{ id: 'any', name: 'Anyone' }, ...c.qualifiedStaff].map((m: any) => (
@@ -346,7 +347,7 @@ export function StudioFlow({ c }: { c: any }) {
   const detailsStep = (
     <FormProvider {...c.methods}>
       <form id="cf-details" noValidate onSubmit={(e) => { e.preventDefault(); void c.handleNextStep(); }} className="space-y-5">
-        {c.holdNote && <div className="cf-note" role="status"><Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><p>{c.holdNote}</p></div>}
+        {c.holdNote && <div className="cf-note items-center" role="status"><PubIcon name="clock" tone="accent" size={30} /><p>{c.holdNote}</p></div>}
         {c.known && <div className="pub-card flex items-center gap-3 p-4">
           <Avatar m={{ name: c.known }} size={38} />
           <div className="min-w-0 flex-1"><p className="text-[15px] font-semibold">Welcome back, {c.known}</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>We filled in what you used last time.</p></div>
@@ -461,10 +462,11 @@ export function StudioFlow({ c }: { c: any }) {
       </div>
       {(c.previewLines || []).length > 0 && <div className="space-y-1 px-1">{c.previewLines.map((l: string) => <p key={l} className="text-[13.5px] leading-snug" style={{ color: 'var(--muted)' }}>{l}</p>)}</div>}
       {partyHasMore(c.party) && <p className="cf-note">Your guests and extra services go to {name || 'the business'} with this as one request. They confirm everything together, and nothing is charged until they do.</p>}
-      {rule && <div className="cf-note"><Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><p>{rule}</p></div>}
+      {rule && <div className="cf-note items-center"><PubIcon name="calendar" tone="accent" size={30} /><p>{rule}</p></div>}
+      {deposit > 0 && deposit < (Number(c.price) || 0) && <PubWhy title="Why a deposit" icon="receipt">It holds your time just for you, so it isn’t offered to anyone else.</PubWhy>}
       {policyLines.length > 0 && <details className="cf-more px-1">
         <summary className="text-[13.5px]" style={{ color: 'var(--muted)' }}>By {isRequest ? 'sending this' : 'booking'}, you agree to {name ? `${name}’s` : 'these'} policies{(c.party?.guests || []).length > 0 ? ' for everyone in your group' : ''}. <span className="cf-link inline">Read them</span></summary>
-        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{policyLines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+        <ul className="mt-2 space-y-2.5 text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{policyLines.map((l, i) => <li key={i} className="flex items-start gap-2.5"><PubIcon name={policyLineIcon(l)} tone="soft" size={26} /><span className="min-w-0 pt-1">{l}</span></li>)}</ul>
       </details>}
       {c.extraOffer && <div className="pub-card space-y-3 p-4" role="alertdialog" aria-label="A little more time">
         <p className="text-[15px] leading-relaxed">{c.extraOffer.text}</p>

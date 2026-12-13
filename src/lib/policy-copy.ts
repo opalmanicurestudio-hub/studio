@@ -167,6 +167,24 @@ export function latePolicyParagraph(tenant: any, opts: { fees?: boolean } = {}):
   return out.join(' ').replace(/\$(\d+)\.00\b/g, '$$$1');
 }
 
+/** The icon that names a policy line's idea (docs/teaching-moments.md), for the policies a client agrees to. The kind
+ *  of line decides it first (never the business's own words inside it), then our fixed sentences, then any fee. */
+export function policyLineIcon(line: string): 'calendar' | 'calendar-x' | 'scissors' | 'gift' | 'clock' | 'receipt' | 'shield' | 'info' {
+  const l = String(line || '');
+  if (/^Late arrival policy:/i.test(l)) return 'clock';
+  if (/^Missed appointment policy:/i.test(l)) return 'calendar-x';
+  if (/^Service downgrade policy:/i.test(l)) return 'scissors';
+  if (/^Rebooked time:/i.test(l)) return 'gift';
+  if (/^Deposit policy:/i.test(l)) return 'receipt';
+  if (/^(Cancellation policy:|Rescheduling policy:)/i.test(l)) return 'calendar';
+  if (/^You[’']re welcome to change/i.test(l)) return 'calendar';
+  if (/^If you[’']re running late/i.test(l)) return 'clock';
+  if (/courtesy waiver|grace allowance/i.test(l)) return 'gift';
+  if (/make it right/i.test(l)) return 'shield';
+  if (/fee|charged|charge/i.test(l)) return 'receipt';
+  return 'info';
+}
+
 /** "Before you book" on the booking page: the few rules a new client most needs, short, from the same settings and
  *  written policies as every message — and only the ones the business has actually set (an untouched default is never
  *  presented as their rule). The full wording is bookingPolicyLines. */
