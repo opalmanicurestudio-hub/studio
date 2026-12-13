@@ -17,6 +17,7 @@ import { DisruptionCard } from '@/components/booking/DisruptionCard';
 import { VisitShell, VisitRows, VisitButton, VisitGettingHere, VisitChange, type VisitBrand } from '@/components/booking/VisitShell';
 import { PubRule, PubWhy, PubPill } from '@/components/teach/Teach';
 import { GraceDial, LateTimeline } from '@/components/booking/LateVisuals';
+import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 
 const safeDate = (v: any): Date => { try { const d = v?.toDate ? v.toDate() : new Date(v); return isNaN(d.getTime()) ? new Date() : d; } catch { return new Date(); } };
 const LATE_CHOICES = [5, 10, 15, 20, 30, 45];
@@ -30,13 +31,6 @@ const soonWords = (m: number | null) => {
     const h = Math.round(m / 30) / 2; return h === 1 ? 'in an hour' : `in ${h} hours`;
 };
 
-/** What their full visit would run into, said plainly: never anything about anyone else's time. */
-const lateWhyWords = (why: string | null | undefined, who: string): string =>
-    why === 'policy' ? 'Past our grace time, our policy is to find you a new time'
-    : why === 'booked_end' ? 'Your visit needs to end at its booked time'
-    : why === 'blocked' ? `It would run past the time ${who || 'your provider'} has today`
-    : why === 'end_of_day' ? `It would run past the end of ${who ? `${who}’s` : 'the'} day`
-    : `It would run into ${who ? `${who}’s` : 'your provider’s'} next appointment`;
 /** When the full visit isn't offered: the headline and the reason. By policy it's simply a new time. */
 const wontFit = (why: string | null | undefined, who: string) => why === 'policy'
     ? { title: 'We’ll find you a new time', why: 'That way, the clients after you aren’t kept waiting' } : { title: 'Your full visit won’t fit today', why: lateWhyWords(why, who) };
@@ -61,8 +55,8 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     /** The studio's number, for phone appointments where the client calls. */
     callNumber?: string | null;
     /** Running late past the grace time — the options we sent them. */
-    lateChoices?: { status?: string; choice?: string | null; options?: string[]; dropNames?: string[]; why?: string; toStaffName?: string | null; etaAt?: string } | null;
-    onLateChoice?: (choice: 'condense' | 'switch' | 'reschedule') => Promise<any>;
+    lateChoices?: LateChoicesView | null;
+    onLateChoice?: (choice: 'full' | 'condense' | 'switch' | 'reschedule') => Promise<any>;
     first: string; serviceName?: string; startTime?: string; endTime?: string; provider?: { name?: string; avatarUrl?: string } | null; address?: string | null; graceMinutes: number;
     onArrived: () => Promise<any>; onMyWay: () => Promise<any>; onLate: (mins: number, note: string) => Promise<any>;
     onReschedule?: () => void; onCancel?: () => void; portalHref?: string | null; onNotifications?: () => void;
@@ -113,12 +107,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const askedToMove = reply?.kind === 'move' || disruption?.status === 'pending';
     const isStudio = !place || place.kind === 'studio';
     const who = provider?.name ? String(provider.name).split(' ')[0] : '';
-    const [lcBusy, setLcBusy] = useState<string | null>(null); const [lcMsg, setLcMsg] = useState<string | null>(null); const [lcDone, setLcDone] = useState<null | 'condense' | 'switch' | 'reschedule'>(null);
     const lcOpen = lateChoices?.status === 'sent' && !lateChoices.choice;
-    const pickLate = async (c: 'condense' | 'switch' | 'reschedule') => { if (!onLateChoice) return; setLcBusy(c); const d = await onLateChoice(c); setLcBusy(null);
-        if (!d?.ok) { setLcDone(null); setLcMsg(d?.error || 'That didn’t go through. Please try again.'); return; }
-        setLcDone(c);
-        setLcMsg(c === 'condense' ? 'Thanks. We’ll adjust your service so you finish on time.' : c === 'switch' ? (d.accepted ? `Done. ${String(lateChoices?.toStaffName || 'Our team').split(' ')[0]} will see you.` : d.error || 'That time has just gone. We’ll be in touch.') : 'Choose a new time below.'); };
     const [pdBusy, setPdBusy] = useState<string | null>(null); const [pdMsg, setPdMsg] = useState<string | null>(null); const [pdConfirmCancel, setPdConfirmCancel] = useState(false);
     const pdOpen = !!providerDelay && !providerDelay.reply;
     const [poBusy, setPoBusy] = useState<string | null>(null); const [poMsg, setPoMsg] = useState<string | null>(null);
@@ -160,27 +149,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
             title={status === 'running_late' ? <>On your <b>way</b></> : time ? <>See you at <b>{time}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {ampm}</span></> : <>See you <b>today</b></>}
             subtitle={[serviceName, who ? `with ${who}` : '', soonWords(minutesAway ?? null)].filter(Boolean).join(' · ')}>
             {notice}
-            {lateChoices && (lcOpen || lcMsg) && onLateChoice && <section id="late-options" className="pub-card space-y-4 p-5" style={accentCard} aria-live="polite">
-                <p className="pub-accent-text text-[13px] font-semibold">Your options for today</p>
-                {lcMsg ? <PubRule icon={lcDone === 'condense' ? 'scissors' : lcDone === 'switch' ? 'person' : lcDone ? 'calendar' : 'info'} tone={lcDone ? 'good' : 'warn'} motion={!!lcDone}>{lcMsg}</PubRule> : <>
-                    <PubPill icon="hourglass">{lateChoices.why === 'policy' ? 'Past our grace time' : 'Your full visit no longer fits'}</PubPill>
-                    {canDraw && lateChoices.etaAt && lateChoices.why !== 'policy' && <LateTimeline startMs={startMs} endMs={endMs} etaMs={safeDate(lateChoices.etaAt).getTime()} fits={false} time={clock} />}
-                    <p className="text-[15px]">{lateChoices.why === 'policy' ? 'Past our grace time, our policy is to find you a new time.' : (lateChoices.options || []).every((o) => o === 'reschedule') ? `${lateWhyWords(lateChoices.why, who)}, so a new time gives you your full visit:` : `${lateWhyWords(lateChoices.why, who)}, so here’s what still works today:`}</p>
-                    {(lateChoices.options || []).includes('condense') && <div className="space-y-3 rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }}>
-                        <PubRule icon="scissors" tone="accent" title="An adjusted service today">{lateChoices.dropNames?.length ? `Without ${lateChoices.dropNames.join(' and ')}, so you finish in time.` : 'A little less today, so you finish in time.'}</PubRule>
-                        <VisitButton disabled={!!lcBusy} onClick={() => pickLate('condense')}>{lcBusy === 'condense' ? 'Saving…' : 'Adjusted service today'}</VisitButton></div>}
-                    {(lateChoices.options || []).includes('switch') && <div className="space-y-3 rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }}>
-                        <PubRule icon="person" tone="accent" title={`See ${String(lateChoices.toStaffName || 'another of our team').split(' ')[0]}${lateChoices.etaAt ? ` at ${format(at(lateChoices.etaAt), 'h:mm a')}` : ''}`}>Your whole visit, with another of our team.</PubRule>
-                        <VisitButton quiet disabled={!!lcBusy} onClick={() => pickLate('switch')}>{lcBusy === 'switch' ? 'Saving…' : `See ${String(lateChoices.toStaffName || 'another of our team').split(' ')[0]}`}</VisitButton></div>}
-                    {onReschedule && <div className="space-y-3 rounded-2xl p-4" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }}>
-                        <PubRule icon="calendar" tone="accent" title="A new time">Your whole visit, another day.</PubRule>
-                        <VisitButton quiet disabled={!!lcBusy} onClick={async () => { await pickLate('reschedule'); onReschedule(); }}>Choose a new time</VisitButton></div>}
-                    {lateChoices.why === 'policy' ? <PubWhy title="Why a new time" icon="calendar">Past our grace time, we find you a new time, so the clients after you aren’t kept waiting.</PubWhy>
-                        : lateChoices.why === 'booked_end' ? <PubWhy title="Why it needs to end on time" icon="clock">Your visit was booked until {canDraw ? format(at(endMs), 'h:mm a') : 'a set time'}. Ending then keeps the rest of the day on time for everyone.</PubWhy>
-                        : (lateChoices.options || []).includes('condense') ? <PubWhy title="Why an adjusted service" icon="scissors">Removing part of your visit lets you finish in the time we have today, so you can still be seen.</PubWhy>
-                        : <PubWhy title="Why a new time" icon="calendar">Your full visit needs more time than we have today, so a new time gives you all of it.</PubWhy>}
-                </>}
-            </section>}
+            <LateOptionsCard lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={who} startTime={startTime} endTime={endTime} zone={brand.zone} />
             {onDisruptionCancel && <DisruptionCard disruption={disruption} hasDeposit={!!hasDeposit} onReschedule={onReschedule} onCancel={onDisruptionCancel} />}
             {providerOffer && (poOpen || poMsg) && <section className="pub-card space-y-3 p-5" style={accentCard} aria-live="polite">
                 <p className="pub-accent-text text-[13px] font-semibold">Another option for today</p>
@@ -253,8 +222,8 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                 {actErr && <p className="text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
             </section>}
             {answer && !reply?.message && <section className="pub-card space-y-4 p-5" aria-live="polite">
-                {answer.kind === 'stands' ? <PubRule icon={answer.stands === 'switch' ? 'person' : 'scissors'} tone="accent" title="Your earlier choice stands">
-                    {answer.stands === 'switch' ? `Seeing ${String(lateChoices?.toStaffName || 'another of our team').split(' ')[0]} instead, as you chose.` : 'Your adjusted service today, as you chose.'} If anything needs to change, {who || 'we'} will let you know.</PubRule>
+                {answer.kind === 'stands' ? <PubRule icon={answer.stands === 'switch' ? 'person' : answer.stands === 'full' ? 'clock' : 'scissors'} tone="accent" title="Your earlier choice stands">
+                    {answer.stands === 'switch' ? `Seeing ${String(lateChoices?.toStaffName || 'another of our team').split(' ')[0]} instead, as you chose.` : answer.stands === 'full' ? `Your full visit, as ${who || 'we'} offered.` : 'Your adjusted service today, as you chose.'} If anything needs to change, {who || 'we'} will let you know.</PubRule>
                 : answer.kind === 'grace' ? <>
                     {answer.graceSet ? <PubRule icon="clock" tone="good" motion title="You’re within our grace time">Nothing changes: your full visit, no fee.{answer.etaAt ? ` See you at about ${format(at(answer.etaAt), 'h:mm a')}, ${first}.` : ''}</PubRule>
                         : <PubRule icon="clock" tone="good" motion title="Thanks for letting us know">We can usually hold your time for up to {answer.grace} minutes.{answer.etaAt ? ` See you at about ${format(at(answer.etaAt), 'h:mm a')}, ${first}.` : ''}</PubRule>}

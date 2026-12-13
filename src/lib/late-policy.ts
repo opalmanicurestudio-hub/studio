@@ -8,6 +8,8 @@
 //   shortened  — what an adjusted service costs: the late service adjustment (a partial cancellation, so the cancellation
 //                fee applies to what's removed), the late fee, both, no fee, or the desk decides
 //   moved      — what a new time costs: a late cancellation, a late reschedule, no fee, or the desk decides
+//   employeeBreaks — whether a provider who isn't the owner may give up a break or blocked time to fit a late client in
+//                (their own choice, never anyone else's: lib/quick-send-server). Yes unless the owner says no.
 // Nothing is set until the business sets it: unset, past the grace time behaves exactly as before ('fit'), and fees are
 // left to the desk. `since` is when the business first set any of it: a fee only ever applies to bookings made after
 // that, because that's the policy the client agreed to when booking. Pure: the server, the desk and the settings page
@@ -16,7 +18,7 @@
 export type PastGrace = 'fit' | 'adjusted' | 'reschedule';
 export type LateShortened = 'desk' | 'adjustment' | 'fee' | 'both' | 'none';
 export type LateMoved = 'desk' | 'late_cancellation' | 'late_reschedule' | 'none';
-export interface LateRules { pastGrace: PastGrace; shortened: LateShortened; moved: LateMoved; since: string | null; set: boolean }
+export interface LateRules { pastGrace: PastGrace; shortened: LateShortened; moved: LateMoved; since: string | null; set: boolean; employeeBreaks: boolean }
 
 const PAST: PastGrace[] = ['fit', 'adjusted', 'reschedule'];
 const SHORT: LateShortened[] = ['desk', 'adjustment', 'fee', 'both', 'none'];
@@ -27,7 +29,7 @@ export function lateRulesOf(tenant: any): LateRules {
   const pastGrace = PAST.includes(r.pastGrace) ? r.pastGrace : 'fit';
   const shortened = SHORT.includes(r.shortened) ? r.shortened : 'desk';
   const moved = MOVED.includes(r.moved) ? r.moved : 'desk';
-  return { pastGrace, shortened, moved, since: typeof r.since === 'string' ? r.since : null, set: PAST.includes(r.pastGrace) || SHORT.includes(r.shortened) || MOVED.includes(r.moved) };
+  return { pastGrace, shortened, moved, since: typeof r.since === 'string' ? r.since : null, employeeBreaks: r.employeeBreaks !== false, set: PAST.includes(r.pastGrace) || SHORT.includes(r.shortened) || MOVED.includes(r.moved) };
 }
 
 /** Whether an adjusted service's and a new time's fees are applied from the policy yet. Until they are, those two

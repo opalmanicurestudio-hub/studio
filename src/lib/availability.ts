@@ -713,7 +713,7 @@ function paddingFor(apt: any, servicesById: Record<string, any>): { before: numb
  * count now — if it is on someone's calendar with a start and an end, they are
  * not available. `blockingEventTypes` can narrow this per call.
  */
-const DEFAULT_BLOCKING_EVENT_TYPES = [
+export const DEFAULT_BLOCKING_EVENT_TYPES = [
   'blocked',
   'personal',
   'business',
@@ -731,7 +731,7 @@ const DEFAULT_BLOCKING_EVENT_TYPES = [
   'administrative',
 ];
 
-function isBlockingEvent(evt: any, allowed: string[]): boolean {
+export function isBlockingEvent(evt: any, allowed: string[]): boolean {
   const status = String(evt?.status || '').toLowerCase();
   if (status === 'cancelled' || status === 'canceled' || status === 'deleted') return false;
   /* A BLOCK WAITING ON APPROVAL DOES NOT BLOCK.

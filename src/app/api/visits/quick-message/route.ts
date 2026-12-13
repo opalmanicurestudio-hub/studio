@@ -7,7 +7,7 @@
 //   { preview: true }                → the message as it would go, what the client can get and how they like to hear
 //   { text, channels? }              → sent as it was left, by text, email or both as chosen
 //   {}                               → the saved wording, the way they like to hear
-// POST { tenantId, appointmentId, kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'custom', preview?, text?, channels? }
+// POST { tenantId, appointmentId, kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'full_visit' | 'custom', preview?, text?, channels? }
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';

@@ -76,6 +76,16 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   check('…and the link shows it that way', /kind: d\?\.choiceStands \? 'stands'/.test(read('src/components/booking/DayOfView.tsx')) && /title="Your earlier choice stands"/.test(read('src/components/booking/DayOfView.tsx')));
   check('whether the grace time is the business’s own setting goes with the answer (an untouched default is never stated as their rule)', r3.graceSet === true && (await (async () => { await setUp('dflt', {}, at(16)); await db.doc('tenants/dflt').set({ lateArrivalGracePeriod: null }, { merge: true }); return (await late('dflt', 5)).graceSet === false; })()));
   check('room for all of it: their full visit still fits, with the late fee to mention', r.ok && r.fits === true && r.lateFee === 10 && !r.why, r);
+  const roomy = (await db.doc('tenants/roomy/appointments/a1').get()).data();
+  check('…and it now ends when it really will, so that time isn’t offered online (the booked end kept for their link)', roomy.endTime === at(14, 55) && roomy.bookedEndTime === at(14, 30), { end: roomy.endTime, booked: roomy.bookedEndTime });
+  check('…on their link too', (await db.doc('appointmentCheckIns/tok-roomy').get()).data()?.endTime === at(14, 55));
+  await db.doc('tenants/roomy/appointments/a1').set({ clientStatusAt: null }, { merge: true });
+  await late('roomy', 10);
+  const back = (await db.doc('tenants/roomy/appointments/a1').get()).data();
+  check('a new answer puts it back to its booked end first (here, now inside the grace time)', back.endTime === at(14, 30) && back.bookedEndTime === null && (await db.doc('appointmentCheckIns/tok-roomy').get()).data()?.endTime === at(14, 30), { end: back.endTime, booked: back.bookedEndTime });
+  await db.doc('tenants/roomy/appointments/a1').set({ clientStatusAt: null }, { merge: true });
+  await late('roomy', 20);
+  check('…and moves it again only as far as the new answer needs', (await db.doc('tenants/roomy/appointments/a1').get()).data().endTime === at(14, 50));
   await setUp('unset', {}, at(15));
   r = await late('unset', 25);
   check('no policy set and choices left to the desk: nothing is promised either way (as before)', r.ok && r.withinGrace === false && r.fits === undefined, r);
@@ -97,18 +107,18 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   check('motion waits for nothing with reduced motion on', /const reduce = typeof window !== 'undefined' && !!window\.matchMedia\?\.\('\(prefers-reduced-motion: reduce\)'\)\.matches/.test(src) && (src.match(/wait\(\d+\)/g) || []).length >= 4);
 
   console.log('The visit link');
-  const day = read('src/components/booking/DayOfView.tsx');
+  const day = read('src/components/booking/DayOfView.tsx'); const card = read('src/components/booking/LateOptionsCard.tsx');
   check('how late: the dial and the chips, with the grace time said as they tap', /<GraceDial grace=\{graceMinutes\} minutes=\{mins\} \/>/.test(day) && /`Within our \$\{graceMinutes\}-minute grace time`/.test(day) && /aria-label=\{m === 45 \? '45 minutes or more' : `\$\{m\} minutes`\}/.test(day) && /grid grid-cols-3 gap-1\.5 min-\[360px\]:grid-cols-6/.test(day));
   check('no “min” left on the chips', !/`\$\{m\} min`|'45\+ min'/.test(day));
   check('inside the grace time: nothing changes, and why there is a grace time', /title="You’re within our grace time">Nothing changes: your full visit, no fee\./.test(day) && /<PubWhy title="Why we have a grace time" icon="clock">/.test(day));
   check('past it and it fits: their visit on the line, the late fee that may apply, and why', /title="Your full visit still fits"/.test(day) && /late fee may apply/.test(day) && /<PubWhy title="Why there’s a late fee" icon="receipt">Your time was held for you, and it went unused while we waited\. The fee covers that time\.<\/PubWhy>/.test(day));
   check('past it with their options: pointed to them; with the desk deciding: nothing changes until they agree', /lcOpen \? 'Your options are ready at the top of this page\.' : 'Your options will show at the top of this page in a moment\.'/.test(day) && /\{lcOpen && <VisitButton onClick=\{[\s\S]*?\}>See my options/.test(day) && /will let you know what happens next, and nothing changes until you agree\./.test(day));
   check('every answer: their provider already knows, so there’s no need to call', /can already see you’re on your way, so there’s no need to call\./.test(day));
-  check('their options: each with its icon, and the reason why', /icon="scissors" tone="accent" title="An adjusted service today"/.test(day) && /icon="person" tone="accent"/.test(day) && /icon="calendar" tone="accent" title="A new time"/.test(day) && /<PubWhy title="Why an adjusted service" icon="scissors">/.test(day) && /<PubWhy title="Why a new time" icon="calendar">/.test(day));
-  check('what it would run into, said plainly and never about anyone else', /It would run into \$\{who \? `\$\{who\}’s` : 'your provider’s'\} next appointment/.test(day) && !/next client’s name|Booked by/.test(day));
+  check('their options: each with its icon, and the reason why', /icon="scissors" tone="accent" title="An adjusted service today"/.test(card) && /icon="person" tone="accent"/.test(card) && /icon="calendar" tone="accent" title="A new time"/.test(card) && /<PubWhy title="Why an adjusted service" icon="scissors">/.test(card) && /<PubWhy title="Why a new time" icon="calendar">/.test(card));
+  check('what it would run into, said plainly and never about anyone else', /It would run into \$\{who \? `\$\{who\}’s` : 'your provider’s'\} next appointment/.test(card) && !/next client’s name|Booked by/.test(card));
   const teach = read('src/components/teach/Teach.tsx');
   check('client pages use the same pieces in the business’s own colors and mood', /export function PubIcon/.test(teach) && /export function PubWhy/.test(teach) && /export function PubRule/.test(teach) && /export function PubPill/.test(teach) && /good: \{ bg: 'var\(--good-soft\)', fg: 'var\(--good\)' \}/.test(teach));
-  check('the visit page passes the visit’s end, so the line can be drawn', /endTime=\{\(appointmentData as any\)\?\.endTime \|\| undefined\}/.test(read('src/app/check-in/[token]/page.tsx')));
+  check('the visit page passes the visit’s booked end, so the line shows what was reserved', /endTime=\{\(appointmentData as any\)\?\.bookedEndTime \|\| \(appointmentData as any\)\?\.endTime \|\| undefined\}/.test(read('src/app/check-in/[token]/page.tsx')));
 
   console.log(failures ? `\n${failures} failed` : '\nAll passed');
   process.exit(failures ? 1 : 0);

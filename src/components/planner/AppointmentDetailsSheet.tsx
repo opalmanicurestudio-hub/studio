@@ -2635,7 +2635,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           // Where are you? / Ready for you / a message they write (lib/quick-message): by what's happening with the visit now.
           const contact = !!(client?.email || client?.phone || appointment?.clientEmail || appointment?.clientPhone); const tz = tenantTimeZone(selectedTenant);
           const graceMinutes = Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0;
-          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz, { graceMinutes }) && (!['where_are_you', 'at_risk', 'wait_outside'].includes(k) || !!appointment?.checkInToken)
+          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz, { graceMinutes }) && (!['where_are_you', 'at_risk', 'wait_outside', 'full_visit'].includes(k) || !!appointment?.checkInToken)
             && (k !== 'wait_outside' || seatsOf(selectedTenant) != null);   // (asking to wait outside comes with the waiting area's seats, Settings, Guest comforts)
           // A payment link after the visit (lib/visit-pay-link): paid and waiting to be saved, open (send it again or call it
           // off), or one to send from checkout for a visit waiting to be paid, where the client can be reached by message.
@@ -2651,6 +2651,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             ...(live && appointment?.staffId && mayLate ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setQuickLate((v) => !v) }] : []),
             ...(mayQuick('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => setQuickMsg('where_are_you') }] : []),
             ...(mayQuick('at_risk') ? [{ key: 'risk', label: 'Their visit is at risk', icon: Hourglass, kind: 'time' as const, onClick: () => setQuickMsg('at_risk') }] : []),
+            // Their full visit runs only into the provider's own time (cleanup, a break, the end of their day): only that
+            // provider can choose to make room (lib/quick-send-server).
+            ...(ownVisit && mayQuick('full_visit') ? [{ key: 'full', label: 'Fit them in anyway', icon: HeartHandshake, kind: 'time' as const, onClick: () => setQuickMsg('full_visit') }] : []),
             ...(live && mayManage ? [{ key: 'move', label: 'Move to another time', icon: CalendarClock, kind: 'time' as const, onClick: () => (asPage ? setMoveOpen(true) : setIsRescheduleOpen(true)) }] : []),
             // Come earlier (api/visits/come-earlier): an earlier time today with their own provider, held until they say yes.
             ...(live && mayManage && mayTiming && contact && earlierRoom(appointment, selectedTenant, Date.now(), tz) ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => setEarlyOpen(true) }] : []),

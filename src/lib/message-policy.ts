@@ -457,6 +457,17 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    id: 'full_visit', group: 'Booking', label: 'We can fit your full visit',
+    when: 'A client is running late past your grace time, and their full visit would run into their provider’s own cleanup, break or end of day. Their provider chooses to fit them in anyway and sends it from the visit. The client taps to keep their full visit.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'It goes only when their provider sends it.',
+    tokens: ['{{client_first}}', '{{staff}}', '{{studio}}', '{{link}}'],
+    requiredTokens: ['{{link}}'],
+    defaultSubject: '{{staff}} can fit your full visit',
+    defaultBody: 'Hi {{client_first}}, good news: {{staff}} can fit your full visit today after all. If you’d like to keep it, please tap here: {{link}}',
+    timing: 'immediate',
+  },
+  {
     id: 'text_way', group: 'Booking', label: 'They’re on their way',
     when: 'A client texts that they’re on their way to today’s visit. It’s noted on their visit, as if they tapped “I’m on my way” on their link, their provider is told, and this goes back.',
     channels: ['sms'], canDisable: true,

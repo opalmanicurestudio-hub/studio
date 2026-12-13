@@ -588,6 +588,15 @@ export default function CheckInPage() {
         );
     }
 
+    // Their running-late choice, from their visit link (before they arrive, or as they check in).
+    const lateChoiceCall = async (choice: 'full' | 'condense' | 'switch' | 'reschedule') => {
+        const call = async (payload: any) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, apptId: appointmentData?.id, k: token, ...payload }) }); return await r.json(); } catch { return { ok: false }; } };
+        const d = await call({ action: 'late_choice', choice });
+        if (d?.ok && d.next === 'accept_offer') { const acc = await call({ action: 'provider_offer_reply', choice: 'accept' }); return { ...d, accepted: !!acc?.ok, error: acc?.ok ? undefined : acc?.error }; }
+        return d;
+    };
+    const lateOpenNow = (appointmentData as any)?.lateChoices?.status === 'sent' && !(appointmentData as any)?.lateChoices?.choice;
+
     // IMMERSIVE TRANSITION CHECK
     const isArrivedOrServicing = appointmentData?.checkInStatus === 'arrived' || appointmentData?.status === 'servicing';
 
@@ -600,7 +609,7 @@ export default function CheckInPage() {
     // The waiting experience (refreshments, explore services, help button) is a
     // business choice — OFF unless turned on in Settings, so guests are never
     // pointed to a concierge who isn't there. Off → a calm "you're checked in".
-    if (isArrivedOrServicing && (tenant as any)?.guestExperienceEnabled !== true) {
+    if (isArrivedOrServicing && ((tenant as any)?.guestExperienceEnabled !== true || (lateOpenNow && appointmentData?.status !== 'servicing'))) {
         return withFooter(
             <CheckedInView brand={brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null)}
                 first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null}
@@ -615,6 +624,10 @@ export default function CheckInPage() {
                 wifi={wifi}
                 timeline={(tenant as any)?.visitTimelineForClients !== false ? { items: (appointmentData as any)?.timelinePublic, showTimes: (appointmentData as any)?.timelineShowTimes !== false } : null}
                 onMessage={() => setShowMessages(true)}
+                lateChoices={(appointmentData as any)?.lateChoices || null}
+                onLateChoice={lateChoiceCall}
+                onReschedule={() => setShowRescheduleFlow(true)}
+                endTime={(appointmentData as any)?.bookedEndTime || (appointmentData as any)?.endTime || null}
             />
         );
     }
@@ -712,16 +725,11 @@ export default function CheckInPage() {
             shape={(appointmentData as any)?.shape || null}
             callNumber={(tenant as any)?.phone || (tenant as any)?.twilioPhoneNumber || null}
             lateChoices={(appointmentData as any)?.lateChoices || null}
-            onLateChoice={async (choice) => {
-                const call = async (payload: any) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, apptId: appointmentData?.id, k: token, ...payload }) }); return await r.json(); } catch { return { ok: false }; } };
-                const d = await call({ action: 'late_choice', choice });
-                if (d?.ok && d.next === 'accept_offer') { const acc = await call({ action: 'provider_offer_reply', choice: 'accept' }); return { ...d, accepted: !!acc?.ok, error: acc?.ok ? undefined : acc?.error }; }
-                return d;
-            }}
+            onLateChoice={lateChoiceCall}
             first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || 'there'}
             serviceName={service?.name || appointmentData?.serviceName || undefined}
             startTime={appointmentData?.startTime as any}
-            endTime={(appointmentData as any)?.endTime || undefined}
+            endTime={(appointmentData as any)?.bookedEndTime || (appointmentData as any)?.endTime || undefined}
             provider={assignedStaff ? { name: assignedStaff.name, avatarUrl: (assignedStaff as any).avatarUrl } : null}
             address={address}
             graceMinutes={Number(resolvePolicy(tenant).late.graceMinutes.value) || 0}

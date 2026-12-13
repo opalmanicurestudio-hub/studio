@@ -32,9 +32,9 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('here, with the deposit unpaid', by('v2')?.title === 'Mia Chen is here, and the deposit isn’t paid');
   check('no one else could take them', by('v3')?.title === 'No one else could take Lou Park');
   check('past the time they gave', by('v5')?.title === 'Ama Boateng said they’d be here by 5:05 PM');
-  check('choices sent and not picked', by('v6')?.title === 'Tess Gray hasn’t picked from the choices sent');
+  check('choices sent and not picked yet isn’t a card: they choose as they check in, so nobody chases them', !by('v6'));
   check('a provider running behind isn’t a card (the client was told and picks on their page)', !by('v4'));
-  check('a renter’s visit stays theirs, and a visit on time isn’t a card', !by('v7') && !by('v8') && items.length === 5);
+  check('a renter’s visit stays theirs, and a visit on time isn’t a card', !by('v7') && !by('v8') && items.length === 4);
   check('Decide opens that case on the Front desk; a shared card for the provider, needed soon', (by('v1')?.action as any)?.href === '/pos?case=v1' && (by('v1')?.action as any)?.label === 'Decide' && by('v1')?.share === true && by('v1')?.soon === true && by('v1')?.forStaffId === 'jo');
   check('a card’s id names why, so a mark on an old reason doesn’t hide a new one', by('v1')?.id === 'ops_v1_past_grace' && by('v2')?.id === 'ops_v2_here_unpaid');
   const words = items.map((i) => `${i.title} ${i.sub}`).join(' ');

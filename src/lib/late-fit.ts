@@ -5,28 +5,30 @@
 // which one it runs into, so the client and the desk can be told plainly why. Hours that were never set aren't
 // invented: with no hours on record, only the day's bookings and blocks count (the day runs to midnight), never the
 // engine's usual fallback hours.
-import { buildDayContext } from '@/lib/availability';
+import { buildDayContext, isBlockingEvent, DEFAULT_BLOCKING_EVENT_TYPES } from '@/lib/availability';
 import { loadBookingData, engineFrame } from '@/lib/booking-data';
 import { tenantTimeZone, dayKey } from '@/lib/tenant-time';
 
-export type FitWhy = '' | 'next_client' | 'cleanup' | 'blocked' | 'end_of_day' | 'booked_end';
+export type FitWhy = '' | 'next_client' | 'cleanup' | 'held' | 'blocked' | 'end_of_day' | 'booked_end';
 export interface FitAnswer { fits: boolean; why: FitWhy }
 export type Span = { start: number; end: number };
 
 /** The verdict, pure. A visit of `minutes` from `begin` (ms), then `padAfter` minutes of cleanup, against everything
  *  that occupies the provider that day (`busy`, the engine's spans, bookings included), their other bookings alone
- *  (`clients`, each with its own setup and cleanup, to say which it was), and the end of their day (`close`, null when
- *  no hours are set). The service itself must end by closing time, as booking requires; `by` is a time it must end by
- *  (an adjusted service that still ends at the booked time). */
-export function fitVerdict(o: { begin: number; minutes: number; padAfter: number; busy: Span[]; clients: Span[]; close: number | null; by?: number | null }): FitAnswer {
+ *  (`clients`, each with its own setup and cleanup), time held for someone else (`held`: a waitlist offer, an earlier
+ *  time held for a client, a team meeting), and the end of their day (`close`, null when no hours are set). Anyone
+ *  else's time is named before the provider's own (the cleanup, a break, the end of their day), so only a visit that runs
+ *  into nothing but the provider's own time is ever theirs to make room for. `by` is a time it must end by. */
+export function fitVerdict(o: { begin: number; minutes: number; padAfter: number; busy: Span[]; clients: Span[]; held?: Span[]; close: number | null; by?: number | null }): FitAnswer {
   const end = o.begin + Math.max(0, o.minutes) * 60000, clean = end + Math.max(0, o.padAfter) * 60000;
-  const hit = (a: Span, s: number, e: number) => a.start < e && a.end > s;
+  const hit = (a: Span, s: number, e: number) => a.start < e && a.end > s; const held = o.held || [];
   if (o.by && end > o.by) return { fits: false, why: 'booked_end' };
-  if (o.close !== null && end > o.close) return { fits: false, why: 'end_of_day' };
-  if (!o.busy.some((b) => hit(b, o.begin, clean)) && !o.clients.some((c) => hit(c, o.begin, clean))) return { fits: true, why: '' };
   if (o.clients.some((c) => hit(c, o.begin, end))) return { fits: false, why: 'next_client' };
+  if (held.some((h) => hit(h, o.begin, clean))) return { fits: false, why: 'held' };
   if (o.clients.some((c) => hit(c, o.begin, clean))) return { fits: false, why: 'cleanup' };
-  return { fits: false, why: 'blocked' };
+  if (o.close !== null && end > o.close) return { fits: false, why: 'end_of_day' };
+  if (o.busy.some((b) => hit(b, o.begin, clean))) return { fits: false, why: 'blocked' };
+  return { fits: true, why: '' };
 }
 
 export interface LateFit {
@@ -52,7 +54,9 @@ export async function lateFit(db: any, tenantId: string, apptId: string, appt: a
   const staff = raw(data.st); const profiles = raw(data.sp); const shifts = raw(data.sh);
   const date = dayKey(new Date(beginMs), tz);
   const others = raw(data.ap).filter((a: any) => a.id !== apptId);
-  const f = engineFrame({ appointments: others, events: raw(data.ce), staffBlocks: raw(data.sb), tickets: raw(data.tk) }, tz, date);
+  // (A hold this visit placed for itself, such as more time it needed, is its own time, not anyone else's.)
+  const blocks = raw(data.sb).filter((b: any) => String(b?.appointmentId || '') !== String(apptId)), events = raw(data.ce);
+  const f = engineFrame({ appointments: others, events, staffBlocks: blocks, tickets: raw(data.tk) }, tz, date);
   let ctx: ReturnType<typeof buildDayContext> = null;
   try {
     // Hours never set fall back to the whole day here, so they can never make up a closing time.
@@ -69,11 +73,24 @@ export async function lateFit(db: any, tenantId: string, apptId: string, appt: a
       const s = Date.parse(a.startTime), e = Date.parse(a.endTime || '') || s + num(byId[a.serviceId]?.duration, 60) * 60000;
       return { start: s - num(a.padBefore, num(byId[a.serviceId]?.padBefore, 0)) * 60000, end: e + num(a.padAfter, num(byId[a.serviceId]?.padAfter, 0)) * 60000 };
     });
+  // Time held for someone else: a hold for a client (a waitlist offer, an earlier time, a callout), and a team meeting
+  // or studio event, never the provider's own to give up. (Their own blocked and personal time is theirs.)
+  const blocking = DEFAULT_BLOCKING_EVENT_TYPES.map((x: any) => String(x).toLowerCase().replace(/[\s-]/g, '_'));
+  const heldOf = (staffId: string): Span[] => [
+    ...blocks.filter((b: any) => b?.staffId === staffId && !['released', 'cancelled', 'done', 'completed'].includes(String(b?.status || '').toLowerCase())
+      && !(b?.until && Date.parse(String(b.until)) <= Date.now()) && sameDay(b?.startTime)
+      && (!!b?.until || /_hold$/.test(String(b?.reason || '')) || /^(wl|tidy|co|prep)_/.test(String(b?.id || ''))))
+      .map((b: any) => { const s0 = Date.parse(b.startTime); return { start: s0, end: Date.parse(b.endTime || '') || s0 + num(b.duration, 0) * 60000 }; }),
+    ...events.filter((e: any) => { if (!isBlockingEvent(e, blocking) || !sameDay(e?.startTime)) return false;   // (only what booking itself counts as taken)
+      const ids = Array.isArray(e?.staffIds) ? e.staffIds : null; const mine = ids ? (ids.length === 0 || ids.includes('all') || ids.includes(staffId)) : (!e?.staffId || e.staffId === 'all' || e.staffId === staffId);
+      return mine && (String(e?.type || '').toLowerCase() === 'business' || (ids ? ids.length !== 1 : !e?.staffId || e.staffId === 'all')); })
+      .map((e: any) => ({ start: Date.parse(e.startTime), end: Date.parse(e.endTime || '') || Date.parse(e.startTime) })),
+  ].filter((x) => Number.isFinite(x.start) && x.end > x.start);
   return {
     known: (staffId) => !!ctx!.byId[staffId],
     check: (staffId, minutes, by) => {
       const day = ctx!.byId[staffId]; if (!day) return { fits: false, why: 'blocked' };
-      return fitVerdict({ begin: beginMs, minutes, padAfter, busy: day.busy.map((w) => ({ start: back(w.start), end: back(w.end) })), clients: clientsOf(staffId),
+      return fitVerdict({ begin: beginMs, minutes, padAfter, busy: day.busy.map((w) => ({ start: back(w.start), end: back(w.end) })), clients: clientsOf(staffId), held: heldOf(staffId),
         close: back(day.close), by: by ?? null });
     },
   };

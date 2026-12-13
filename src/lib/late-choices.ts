@@ -79,6 +79,18 @@ export async function planLateChoices(db: any, tenantId: string, apptId: string,
   return { needed: true, etaAt, options, why: full.why, policy, ...(dropIds.length ? { dropAddOnIds: dropIds, dropNames: addOns.filter((x) => dropIds.includes(x.id)).map((x) => x.name) } : {}), ...(toStaffId ? { toStaffId, toStaffName } : {}) };
 }
 
+/** A late client's full visit, kept: it ends later than booked, so the time it now runs into isn't offered to anyone
+ *  else. The booked end is kept (bookedEndTime) so their visit link still shows what was reserved, and a new "how late"
+ *  is counted from it. {} when nothing moves. */
+export function lateEndFields(a: any, etaIso: string | null | undefined): { endTime?: string; bookedEndTime?: string } {
+  const start = Date.parse(String(a?.startTime || '')); const booked = Date.parse(String(a?.bookedEndTime || a?.endTime || '')); const eta = Date.parse(String(etaIso || ''));
+  if (![start, booked, eta].every(Number.isFinite) || booked <= start) return {};
+  const end = Math.max(booked, Math.max(eta, start) + (booked - start));
+  const iso = new Date(end).toISOString(); const bookedIso = new Date(booked).toISOString();
+  if (iso === String(a?.endTime || '') && (a?.bookedEndTime || end === booked)) return {};
+  return end === booked ? { endTime: bookedIso } : { endTime: iso, bookedEndTime: bookedIso };
+}
+
 /** The client's message listing their choices. */
 export function lateChoicesText(o: { first: string; lateMin: number; graceMin: number; plan: LateChoicesPlan; providerFirst?: string | null; when?: string | null; link?: string | null }): string {
   const parts: string[] = [];
@@ -87,7 +99,7 @@ export function lateChoicesText(o: { first: string; lateMin: number; graceMin: n
   parts.push('a new appointment time');
   // What the full visit would run into, said plainly (never the detail of anyone's break or another client).
   const p = o.providerFirst; const w = o.plan.why;
-  const where = w === 'blocked' ? ` in ${p ? `${p}’s` : 'our'} schedule today` : w === 'end_of_day' ? (p ? ` before the end of ${p}’s day` : ' before we close') : w === 'booked_end' ? ' within its booked time' : p ? ` before ${p}’s next appointment` : '';
+  const where = w === 'blocked' || w === 'held' ? ` in ${p ? `${p}’s` : 'our'} schedule today` : w === 'end_of_day' ? (p ? ` before the end of ${p}’s day` : ' before we close') : w === 'booked_end' ? ' within its booked time' : p ? ` before ${p}’s next appointment` : '';
   const reason = w === 'policy' ? `We can allow up to ${o.graceMin} minutes for a late arrival. After that, our policy is to find you a new time, so the clients after you aren’t kept waiting.`
     : `We can allow up to ${o.graceMin} minutes for a late arrival, so unfortunately your full appointment won't fit${where}.`;
   return `Hi ${o.first}, thank you for letting us know you're running about ${o.lateMin} minutes late. ${reason} ${parts.length > 1 ? `Please let us know which you'd prefer: ${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}. What happens next: ${o.link ? `choose one here, and we'll take care of the rest: ${o.link}` : `reply to this message with your choice, and we'll take care of the rest.`}`

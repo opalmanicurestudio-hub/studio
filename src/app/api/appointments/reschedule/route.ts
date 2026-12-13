@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
   if (!service) return NextResponse.json({ ok: false, error: 'This appointment’s service no longer exists — edit it instead.' }, { status: 400 });
   const staffId = String(b.staffId || appt.staffId || '');
   const who = staff.find((m: any) => m.id === staffId); const first = String(who?.name || 'This provider').split(' ')[0];
-  const duration = Math.max(5, Math.round((Date.parse(appt.endTime) - Date.parse(appt.startTime)) / 60000) || Number(service.duration) || 60);
+  const duration = Math.max(5, Math.round((Date.parse(appt.bookedEndTime || appt.endTime) - Date.parse(appt.startTime)) / 60000) || Number(service.duration) || 60);
 
   // Everyone else's busy time, in the business's local frame (this appointment excluded).
   const frame = engineFrame({ appointments: raw(data.ap).filter((a: any) => a.id !== appointmentId), events: raw(data.ce), staffBlocks: raw(data.sb), tickets: raw(data.tk) }, tz, date);

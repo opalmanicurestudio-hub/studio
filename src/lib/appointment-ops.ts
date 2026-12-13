@@ -42,6 +42,9 @@ export function opsStatus(a: any, now: Date = new Date(), opts: { graceMinutes?:
   const arrived = ci === 'arrived' || st === 'waiting' || st === 'checked_in';
   if (arrived && a?.studioAskedToMove) return v('decision_needed', 'Arrived after reschedule offer', 'They’re here — decide with today’s schedule and your policy, and they’ll be updated.', 'alert', true);
   if (arrived && unpaid) return v('arrived_payment_required', 'Arrived — payment required', 'Collect the deposit or record an exception before starting.', 'warn', true);
+  // Running late, their options still open as they arrive: they choose as they check in (on their visit link, or asked at
+  // the desk), so nobody stops a service to chase an answer.
+  if (arrived && a?.lateChoices?.status === 'sent' && !a.lateChoices.choice) return v('checked_in', 'Checked in, choosing their option', 'Their choices are on their visit link, or ask them here.', 'warn');
   if (arrived) return v('checked_in', 'Checked in', null, 'ok');
   if (a?.disruption?.status === 'pending') return v('disruption', a.disruption.kind === 'callout' ? 'Callout — waiting for their choice' : 'Closure — waiting for their choice', a.disruption.reasonLabel ? `Told: ${a.disruption.reasonLabel}. They choose a new time or cancel (no fee).` : null, 'warn');
   const po = a?.providerOffer;
@@ -54,13 +57,15 @@ export function opsStatus(a: any, now: Date = new Date(), opts: { graceMinutes?:
   const lc = a?.lateChoices;
   if (lc && !lc.choice && ci === 'running_late') {
     if (lc.status === 'prepared') return v('decision_needed', 'Options ready to send', 'They’re past the grace time — send them their choices, or decide yourself.', 'alert', true);
+    // (Past the time they said they'd be here, it's the arrival time that needs someone, choices or not.)
+    if (lc.status === 'sent' && eta && now.getTime() > eta.getTime() + 5 * 60000) return v('eta_overdue', `ETA overdue (was ${hm(eta)})`, 'Their stated arrival time has passed. Reassess.', 'alert', true);
     if (lc.status === 'sent') return Date.parse(lc.replyBy || '') < now.getTime()
-      ? v('decision_needed', 'No reply to their options', 'They haven’t chosen — decide what happens.', 'alert', true)
+      ? v('running_late', 'Options sent, no choice yet', 'They’ll choose when they check in.', 'warn')
       : v('running_late', 'Options sent — waiting for their choice', null, 'warn');
   }
   if (ci === 'running_late') {
     const grace = Number(opts.graceMinutes) || 0;
-    if (eta && now.getTime() > eta.getTime() + 5 * 60000) return v('eta_overdue', `ETA overdue (was ${hm(eta)})`, 'Their stated arrival time has passed — reassess.', 'alert', true);
+    if (eta && now.getTime() > eta.getTime() + 5 * 60000) return v('eta_overdue', `ETA overdue (was ${hm(eta)})`, 'Their stated arrival time has passed. Reassess.', 'alert', true);
     const decided = !!a?.lateReply?.kind;
     const past = grace > 0 && Number(a?.lateTimeMinutes) > grace;
     return v('running_late', eta ? `Running late · ~${hm(eta)}` : 'Running late', decided ? `Decided: ${a.lateReply.kind}` : past ? `Past your ${grace}-minute grace — decide what happens.` : null, 'warn', !decided && past);

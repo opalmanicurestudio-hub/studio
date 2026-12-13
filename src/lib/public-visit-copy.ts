@@ -17,7 +17,7 @@ export const PUBLIC_VISIT_FIELDS = [
   // what and with whom
   'serviceId', 'serviceIds', 'serviceName', 'staffId', 'staffName',
   // when
-  'startTime', 'endTime', 'duration', 'durationMinutes', 'estimatedDuration',
+  'startTime', 'endTime', 'bookedEndTime', 'duration', 'durationMinutes', 'estimatedDuration',
   // where it is up to (status, stage, the public timeline)
   'status', 'checkInStatus', 'checkInStatusTimestamp', 'checkedInAt', 'stage', 'stageLabel', 'label', 'flags',
   'paymentStatus', 'timelinePublic', 'timelineShowTimes', 'visitUpdatedAt', 'updatedAt', 'createdAt',

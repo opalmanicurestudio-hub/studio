@@ -337,6 +337,16 @@ export async function POST(req: NextRequest) {
       const answered = { lateChoices: { ...lc, choice, answeredAt: nowIso } };
       const put = async (f: any) => { await ref.set(f, { merge: true }); if (a.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${a.checkInToken}`).set(publicVisitCopy(f), { merge: true }).catch(() => {}), db.doc(`tenants/${tenantId}/appointmentCheckIns/${a.checkInToken}`).set(publicVisitCopy(f), { merge: true }).catch(() => {})]); };
       const tellTeam = async (message: string) => { const n = db.collection(`tenants/${tenantId}/notifications`).doc(); await n.set({ id: n.id, userId: a.staffId || null, read: false, createdAt: nowIso, type: 'late_choice', link: 'pos', appointmentId: apptId, message }).catch(() => {}); };
+      // Their full visit, offered by their provider giving up their own time (lib/quick-send-server): nothing on the
+      // booking changes; their provider is told quietly.
+      if (choice === 'full') {
+        const prov = String(a.staffName || '').split(' ')[0] || 'Your provider';
+        const { lateEndFields } = await import('@/lib/late-choices');
+        await put({ ...answered, ...lateEndFields(a, lc.etaAt || a.etaAt), lateReply: { kind: 'keep', message: `Thank you. ${prov} will see you for your full visit.`, at: nowIso, by: who, clientAgreed: true } });
+        await tellTeam(`${who} is running late and has chosen to keep their full visit, as you offered.`);
+        await logAuditAdmin(db, tenantId, { action: 'late.client_chose', targetType: 'appointment', targetId: apptId, summary: `${who} kept their full visit, offered by their provider, after running late`, actor: { type: 'user', name: who, role: 'client', via: 'visit-link' } } as any).catch(() => {});
+        return NextResponse.json({ ok: true, choice });
+      }
       if (choice === 'condense') {
         const drop: string[] = Array.isArray(lc.dropAddOnIds) ? lc.dropAddOnIds : [];
         const names = (lc.dropNames || []).join(' and ') || 'the add-ons';
@@ -455,7 +465,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, choice });
       }
       if (choice !== 'accept') return NextResponse.json({ ok: false, error: 'Please accept or decline.' }, { status: 400 });
-      const durMs = Math.max(15 * 60000, (Date.parse(a.endTime || a.startTime) - Date.parse(a.startTime)) || 60 * 60000);
+      const durMs = Math.max(15 * 60000, (Date.parse(a.bookedEndTime || a.endTime || a.startTime) - Date.parse(a.startTime)) || 60 * 60000);
       const s0 = Date.parse(po.startAt);
       const { providerFree } = await import('@/lib/provider-availability');
       if (!(await providerFree(db, `tenants/${tenantId}`, po.toStaffId, s0, s0 + durMs, apptId))) {
@@ -564,7 +574,7 @@ export async function POST(req: NextRequest) {
 
       // Asked to move because the visit needs more time (before the visit): the new time takes the agreed change with it.
       const prepMove = a.disruption?.kind === 'prep' && a.disruption?.status === 'pending' && a.prep?.quote && !a.prep.quote.safety ? a.prep.quote : null;
-      const durMs = prepMove ? Math.max(15, Number(prepMove.newMinutes) || 60) * 60000 : Math.max(15 * 60000, new Date(a.endTime || a.startTime).getTime() - startMs || 60 * 60000);
+      const durMs = prepMove ? Math.max(15, Number(prepMove.newMinutes) || 60) * 60000 : Math.max(15 * 60000, new Date(a.bookedEndTime || a.endTime || a.startTime).getTime() - startMs || 60 * 60000);
       const newEnd = new Date(newStart.getTime() + durMs);
       // Conflict check against the SAME staff member's calendar, honoring pads.
       const dayStart = new Date(newStart.getTime() - 86400000).toISOString();
@@ -609,7 +619,7 @@ export async function POST(req: NextRequest) {
           ...(feeIfMovedNow > 0 && !usingGrace ? { rescheduleFeeApplied: feeIfMovedNow, rescheduleFeePaid: !!feeIntent, ...(feeIntent ? { rescheduleFeeIntentId: feeIntent } : {}) } : {}),
           ...(usingGrace ? { rescheduleGraceUsed: true } : {}),
           // A new time is a fresh start: no longer late, no longer asked to move.
-          studioAskedToMove: false, lateReply: null, providerDelay: null, providerLateMinutes: 0, checkInStatus: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lateChoices: null,
+          studioAskedToMove: false, lateReply: null, providerDelay: null, providerLateMinutes: 0, checkInStatus: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lateChoices: null, lateFit: null, bookedEndTime: null,
           startTime: newStart.toISOString(), endTime: newEnd.toISOString(),
           rescheduledAt: new Date().toISOString(), rescheduledBy: 'client_self_serve',
           ...(prepMove ? { ...bookingFieldsFor(a, prepMove, newStart.getTime()), endTime: newEnd.toISOString(), prep: { ...(a.prep || {}), status: 'moved', approvedAt: new Date().toISOString(), approvedBy: 'Client picked a new time' } } : {}),

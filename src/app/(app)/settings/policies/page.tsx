@@ -166,7 +166,7 @@ export default function BookingPoliciesPage() {
       // (The running-late policy likewise counts for bookings made from when it's first set: lib/late-policy.)
       // A fee newly chosen for an adjusted service or a new time starts it again, so a booking only ever counts the fees
       // that were in the policy when it was made.
-      : field.startsWith('bookingPolicies.lateRules.') && (!lateRulesOf(t).since || (/\.(shortened|moved)$/.test(field) && !['desk', 'none'].includes(String(value)) && value !== (lateRulesOf(t) as any)[field.split('.').pop() || ''])) ? { 'bookingPolicies.lateRules.since': new Date().toISOString() } : {};
+      : field.startsWith('bookingPolicies.lateRules.') && field !== 'bookingPolicies.lateRules.employeeBreaks' && (!lateRulesOf(t).since || (/\.(shortened|moved)$/.test(field) && !['desk', 'none'].includes(String(value)) && value !== (lateRulesOf(t) as any)[field.split('.').pop() || ''])) ? { 'bookingPolicies.lateRules.since': new Date().toISOString() } : {};
     try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { [field]: value, ...keepBoothFee, ...since }); toast({ title: `${label} saved` }); }
     catch (e: any) { toast({ variant: 'destructive', title: `Couldn’t save ${label.toLowerCase()}`, description: e?.message }); }
     finally { setBusy(null); }
@@ -298,6 +298,9 @@ export default function BookingPoliciesPage() {
             </Row>}
             <Row label="When they move to a new time" icon="calendar" soon={!LATE_FEES_LIVE} note="Their reserved time can’t be filled at this point.">
               <Choice field="bookingPolicies.lateRules.moved" value={lr.moved} label="When they move to a new time" options={MOVED_LABELS} />
+            </Row>
+            <Row label="Making room for a late client" icon="shield" note="A provider can choose to fit a late client in through their own cleanup, break or end of day, with Fit them in anyway on the visit. Only that provider can, never anyone else for them. The client taps to keep their full visit.">
+              <Choice field="bookingPolicies.lateRules.employeeBreaks" value={lr.employeeBreaks} label="Making room for a late client" options={[[true, 'Employees may give up a break too'], [false, 'Only the owner may give up a break']]} />
             </Row>
             {lateWords && <Row label="How it reads to clients" note={t.lateArrivalPolicy ? 'Your own late arrival words, under What do they receive, show instead while they’re written.' : 'On your booking page and in the policies clients agree to when they book, so it counts for bookings made after you first set it.'}>
               <WhyNote key={lateWords} title="Running late" icon="clock" className="teach-fade w-full">{lateWords}</WhyNote>

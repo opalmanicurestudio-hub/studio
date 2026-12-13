@@ -111,8 +111,7 @@ import {
   ChevronLeft, ChevronDown, ChevronUp, RefreshCw,
   User, Lock, AlertTriangle, Workflow, MapPin, ShieldAlert, Phone,
   PlusCircle, Car, Users, MessageSquare, CreditCard,
-  Send, Mic, Square, Paperclip, ImagePlus, ArrowLeft, FileText, Landmark, Wallet,
-} from 'lucide-react';
+  Send, Mic, Square, Paperclip, ImagePlus, ArrowLeft, FileText, Landmark, Wallet, HeartHandshake } from 'lucide-react';
 import { auditEntry } from '@/lib/audit';
 import {
   format, parseISO, startOfWeek, endOfWeek, addWeeks,
@@ -702,6 +701,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
               ...(onQuick && quickKinds.includes('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => { onClose(); onQuick('where_are_you'); } }] : []),
               ...(onEarlier ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => { onClose(); onEarlier(); } }] : []),
               ...(onQuick && quickKinds.includes('at_risk') ? [{ key: 'risk', label: 'Their visit is at risk', icon: Hourglass, kind: 'time' as const, onClick: () => { onClose(); onQuick('at_risk'); } }] : []),
+              ...(onQuick && quickKinds.includes('full_visit') ? [{ key: 'full', label: 'Fit them in anyway', icon: HeartHandshake, kind: 'time' as const, onClick: () => { onClose(); onQuick('full_visit'); } }] : []),
               ...(onQuick && quickKinds.includes('wait_outside') ? [{ key: 'outside', label: 'Ask them to wait outside', icon: DoorOpen, kind: 'talk' as const, onClick: () => { onClose(); onQuick('wait_outside'); } }] : []),
               ...(onQuick && quickKinds.includes('ready_for_you') ? [{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk' as const, onClick: () => { onClose(); onQuick('ready_for_you'); } }] : []),
               ...(st === 'servicing' ? [{ key: 'addon', label: 'Add something', icon: PlusCircle, kind: 'money' as const, onClick: () => setShowAddOn(true) }] : []),
@@ -4942,8 +4942,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
             && format(biz(safeDate(drawerApt.startTime)), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd') && safeDate(drawerApt.startTime).getTime() >= Date.now() - 4 * 3600000}
           onRunningLate={(m: number) => { void runLate(String(drawerApt?.staffId || ''), m); }}
           quickKinds={!isRenter && drawerApt && !String(drawerApt.id || '').startsWith('apt-walkin-')
-            ? (['where_are_you', 'at_risk', 'wait_outside', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
-              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null, { graceMinutes: Number(resolvePolicy(portalTenant).late.graceMinutes.value) || 0 }) && (!['where_are_you', 'at_risk', 'wait_outside'].includes(k) || !!drawerApt.checkInToken)
+            ? (['where_are_you', 'at_risk', 'wait_outside', 'full_visit', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
+              && (k !== 'full_visit' || drawerApt.staffId === staffMember?.id)   // (their own time: only their provider makes room)
+              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null, { graceMinutes: Number(resolvePolicy(portalTenant).late.graceMinutes.value) || 0 }) && (!['where_are_you', 'at_risk', 'wait_outside', 'full_visit'].includes(k) || !!drawerApt.checkInToken)
               && (k !== 'wait_outside' || seatsOf(portalTenant) != null)) : []}
           onQuick={(k: QuickMessageKind) => { const a = drawerApt; if (a) setQuickAsk({ kind: k, apt: a }); }}
           onEarlier={earlierOk(drawerApt) ? () => { const a = drawerApt; if (a) setEarlyApt(a); } : undefined}

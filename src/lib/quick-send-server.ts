@@ -15,6 +15,9 @@
 // waiting in line, here and not stepped out, and anyone (one client with two visits today too) only once. Sent, it's on
 // the visit (and a walk-in's place in line, and a booked client's visit link) so they aren't counted as inside and their
 // page says so.
+// "We can fit your full visit" is a provider giving up their own cleanup, break or end of day for a late client: only that
+// provider sends it (never on its own, never for someone else), and where the owner keeps breaks protected, only the owner
+// can give one up. Sent, their full visit is the first choice on their visit link until they tap it.
 import { linkOrigin } from '@/lib/app-origin';
 import { sendNotification } from '@/lib/notify';
 import { brandedEmailHtml } from '@/lib/email-template';
@@ -26,11 +29,12 @@ import { chosenVia } from '@/lib/reach';
 import { dayKey, tenantTimeZone } from '@/lib/tenant-time';
 import { replyToArrival } from '@/lib/arrival-nudge-server';
 import { resolvePolicy } from '@/lib/booking-policies';
+import { lateRulesOf } from '@/lib/late-policy';
 import { awayOf } from '@/lib/walkin-line';
 import { isWalkInVisit } from '@/lib/waiting-area';
 import { QUICK_MESSAGE_NAMES, QUICK_GAP_MS, expectedStart, quickBlocked, quickMessageParts, type QuickMessageKind } from '@/lib/quick-message';
 
-export type QuickActor = { uid?: string | null; name?: string | null; isManager?: boolean; isTenantOwner?: boolean };
+export type QuickActor = { uid?: string | null; name?: string | null; isManager?: boolean; isTenantOwner?: boolean; role?: string | null };
 export type QuickSendIn = {
   tenantId: string; id: string; kind: QuickMessageKind; actor: QuickActor;
   /** The address links in it point to when the business has none of its own (lib/app-origin). */
@@ -56,7 +60,23 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
   const tz = tenantTimeZone(t);
   const graceMinutes = Number(resolvePolicy(t).late.graceMinutes.value) || 0;   // (the booking policy's grace time, for "Your visit is at risk")
   const blocked = quickBlocked(kind, a, Date.now(), tz, { graceMinutes }); if (blocked) return bad(blocked, 409);
-  if (x.auto && (kind === 'custom' || a.quickSent?.[kind]?.at)) return bad('Already sent.', 409);
+  if (x.auto && (kind === 'custom' || kind === 'full_visit' || a.quickSent?.[kind]?.at)) return bad('Already sent.', 409);
+  // We can fit your full visit: the provider's own time, so only that provider gives it up, by their own choice. Where the
+  // business keeps breaks protected, someone who isn't the owner can't give up a break or blocked time.
+  let fullWhy = String(a.lateChoices?.why || a.lateFit?.why || '');
+  if (kind === 'full_visit') {
+    if (!actor.uid || String(actor.uid) !== String(a.staffId || '')) return bad('Only their provider can give up their own time for this.', 403);
+    // Worked out again now, against the day as it is (someone may have taken the gap since they said how late).
+    const { planLateChoices } = await import('@/lib/late-choices');
+    const plan = await planLateChoices(db, tenantId, id, a, false, t).catch(() => null);
+    if (!plan) return bad('Their visit couldn’t be checked just now. Please try again.', 409);
+    if (!plan.needed) return bad('Their full visit fits now, so there’s nothing to give up.', 409);
+    fullWhy = String(plan.why || '');
+    const still = quickBlocked('full_visit', { ...a, lateChoices: a.lateChoices ? { ...a.lateChoices, why: fullWhy } : null, lateFit: { why: fullWhy } }, Date.now(), tz, { graceMinutes });
+    if (still) return bad(still, 409);
+    const owner = actor.isTenantOwner === true || String((actor as any).role || '').toLowerCase() === 'owner';
+    if (fullWhy === 'blocked' && !lateRulesOf(t).employeeBreaks && !owner) return bad('Your business keeps breaks and blocked time protected, so they can’t be given up for a late client.', 403);
+  }
   // A walk-in asked to wait outside: their place in line says whether they're still waiting inside.
   const walkInId = kind === 'wait_outside' && isWalkInVisit(a) ? String(a.walkInId || (id.startsWith('apt-walkin-') ? id.slice('apt-walkin-'.length) : '')) : '';
   const rowRef = walkInId && /^[A-Za-z0-9_-]{1,200}$/.test(walkInId) ? db.doc(`${T}/walkIns/${walkInId}`) : null;
@@ -87,13 +107,13 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
   const staffName = firstOf(a.staffName || ((await db.doc(`${T}/staff/${a.staffId}`).get().catch(() => null))?.data?.() || {}).name) || 'Your provider';
   const time = new Date(a.startTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
   const link = a.checkInToken ? `${linkOrigin(t, x.origin || null)}/check-in/${a.checkInToken}` : '';
-  if ((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside') && !link) return bad('This visit has no client link yet.', 409);
+  if ((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside' || kind === 'full_visit') && !link) return bad('This visit has no client link yet.', 409);
   const until = new Date((expectedStart(a) || Date.parse(String(a.startTime))) + graceMinutes * 60000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
   const msg = kind === 'custom' ? null : quickMessageParts(kind, { tenant: t, first, studio, staff: staffName, time, link, until });
   const shown = msg ? (email ? msg.lines.join('\n') : msg.text) : '';
   const facts = (words: string) => !msg ? [] : kind === 'at_risk'
     ? [...(words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : []), ...(words.includes(until) ? [{ key: 'until', label: `Held until ${until}`, value: until }] : [])]
-    : kind === 'where_are_you' || kind === 'wait_outside'
+    : kind === 'where_are_you' || kind === 'wait_outside' || kind === 'full_visit'
     ? (words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : [])
     : (words.includes(staffName) ? [{ key: 'staff', label: 'Who’s ready', value: staffName }] : []);
 
@@ -138,7 +158,7 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
   // instead. A message someone wrote waits for the quiet hours to end, and counts as on its way, so no email doubles it.)
   if (use.text && phone && smsConfigured()) { const r: any = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut, ...(kind === 'custom' ? {} : { noHold: true }) }); smsSent = !!r?.ok; smsHeld = !smsSent && r?.held === true; }
   if (email && (use.email || (use.text && !smsSent && !smsHeld))) {
-    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside') && link ? { cta: { label: 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
+    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside' || kind === 'full_visit') && link ? { cta: { label: kind === 'full_visit' ? 'Keep my full visit' : 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
     const r = await sendNotification(db, { ...common, channel: 'email', to: email, subject, html }); emailSent = !!r?.ok;
   }
   if (!smsSent && !emailSent && !smsHeld) {
@@ -161,6 +181,15 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
     await copies({ waitOutside: { at: out.at } });
   }
   if (kind === 'ready_for_you' && a.waitOutside?.at) await copies({ waitOutside: null });
+  // Their full visit offered: it's the first choice on their visit link (with any others still there), until they tap it.
+  if (kind === 'full_visit') {
+    const at = new Date(now).toISOString(); const lc = a.lateChoices || null;
+    const offer = { at, by: actor.name || null, byId: actor.uid || null, gives: fullWhy || null };
+    const next = lc ? { ...lc, status: 'sent', choice: null, options: ['full', ...((lc.options || []) as string[]).filter((o) => o !== 'full')], fullOffer: offer, ...(lc.status !== 'sent' ? { sentAt: at } : {}) }
+      : { needed: true, status: 'sent', at, sentAt: at, choice: null, options: ['full', 'reschedule'], why: fullWhy || null, etaAt: a.etaAt || null, fullOffer: offer };
+    await ref.set({ lateChoices: next }, { merge: true }).catch(() => {});
+    await copies({ lateChoices: next });
+  }
   // "Ready for you" is their provider's answer to the arrival nudge (lib/arrival-nudge): the desk and the guest's page say
   // they're coming now. Only their provider or a manager answers for a visit; for anyone else it's just the message.
   if (kind === 'ready_for_you') await replyToArrival(db, tenantId, id, 'now', { uid: String(actor.uid || ''), name: String(actor.name || ''), isManager: !!(actor.isManager || actor.isTenantOwner) }).catch(() => null);

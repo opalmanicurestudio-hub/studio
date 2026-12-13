@@ -17,7 +17,7 @@ import { soft, rolled, type TodayItem } from '@/lib/today-items';
 const ms = (v: any): number => { if (!v) return 0; if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = Date.parse(String(v)); return Number.isFinite(n) ? n : 0; };
 const timeOf = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-export type CaseReason = 'here_after_offer' | 'here_unpaid' | 'no_one_could' | 'said_no' | 'offer_ran_out' | 'provider_late' | 'choices_ready' | 'no_choice' | 'eta_passed' | 'past_grace' | 'other';
+export type CaseReason = 'here_after_offer' | 'here_unpaid' | 'no_one_could' | 'said_no' | 'offer_ran_out' | 'provider_late' | 'choices_ready' | 'eta_passed' | 'past_grace' | 'other';
 
 /** Why a visit needs a decision, in the order opsStatus checks it; null when it doesn't. */
 export function reasonOf(a: any, ops: OpsView): CaseReason | null {
@@ -35,7 +35,6 @@ export function reasonOf(a: any, ops: OpsView): CaseReason | null {
     if (po === 'declined') return 'said_no';
     if (po === 'expired') return 'offer_ran_out';
     if (lc === 'prepared') return 'choices_ready';
-    if (lc === 'sent') return 'no_choice';
   }
   return 'other';
 }
@@ -57,7 +56,6 @@ export function attentionItems(visits: any[], now: number, o: { graceMinutes?: n
       said_no: [`${name} said no to another provider`, `Their ${visit}. Decide what happens next, and they’re told.`],
       offer_ran_out: [`The offer to move ${name} to another provider ran out`, `Their ${visit}. Decide what happens next, and they’re told.`],
       choices_ready: [`${name}’s choices are ready to send`, `Their ${visit}. They’re past the grace time. Send their choices, or decide yourself.`],
-      no_choice: [`${name} hasn’t picked from the choices sent`, `Their ${visit}. Decide what happens, and they’re told.`],
       eta_passed: [eta ? `${name} said they’d be here by ${timeOf(eta)}` : `${name} is later than they said`, `Their ${visit}. That time has passed. Decide what happens.`],
       past_grace: [`${name} is past your ${grace}-minute grace time`, `Their ${visit}, running late. Decide what happens.`],
       other: [`${name}’s visit needs a decision`, `Their ${visit}. Decide what happens.`],

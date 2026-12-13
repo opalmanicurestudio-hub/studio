@@ -33,10 +33,11 @@ const ALLOWED_FIELDS = [
   'lateNote',                         // optional note with "running late" — kept on the appointment only
 ];
 
-/** A running-late choice that has taken effect: an adjusted service, or another provider they've been moved to. (A new
+/** A running-late choice that has taken effect: an adjusted service, their full visit (offered by their provider), or
+ *  another provider they've been moved to. (A new
  *  time that was booked moved the visit and cleared its choices; one they tapped but never booked, or a provider who
  *  turned out not to be free, hasn't happened.) */
-const choiceTook = (a: any): boolean => { const c = String(a?.lateChoices?.choice || ''); return c === 'condense' || (c === 'switch' && a?.providerOffer?.status === 'accepted'); };
+const choiceTook = (a: any): boolean => { const c = String(a?.lateChoices?.choice || ''); return c === 'condense' || c === 'full' || (c === 'switch' && a?.providerOffer?.status === 'accepted'); };
 
 export async function POST(req: NextRequest) {
   try {
@@ -137,6 +138,8 @@ export async function POST(req: NextRequest) {
       // A new "how late": choices they haven't answered (or a choice that never took effect) are worked out again for the
       // new arrival time. A choice that took effect stands, and the desk takes it from there.
       if (appt?.lateChoices && !choiceTook(appt)) clean.lateChoices = null;
+      // A visit that was running to a later end for an earlier answer goes back to its booked end (worked out again below).
+      if (appt?.bookedEndTime && !choiceTook(appt)) { clean.endTime = appt.bookedEndTime; clean.bookedEndTime = null; }
       if (appt?.startTime) clean.etaAt = new Date(Date.parse(appt.startTime) + (Number(clean.lateTimeMinutes) || 0) * 60000).toISOString(); }
 
     // Scoped write (the target state) + legacy mirror (compatibility).
@@ -194,12 +197,21 @@ export async function POST(req: NextRequest) {
       const grace = Number(P.late.graceMinutes.value) || 0;
       const nowIso = new Date().toISOString();
       const etaAt = st === 'running_late' && appt.startTime ? new Date(Date.parse(appt.startTime) + mins * 60000).toISOString() : null;
+      // Their full visit still fits: it now ends when it really will (counted from the booked end), on the visit and its
+      // link, so that time isn't offered to anyone else.
+      const runsLater = async () => {
+        const { lateEndFields } = await import('@/lib/late-choices');
+        const f = lateEndFields(appt.bookedEndTime && !choiceTook(appt) ? { ...appt, endTime: appt.bookedEndTime, bookedEndTime: null } : appt, etaAt);
+        if (!f.endTime) return;
+        await aRef.set(f, { merge: true }).catch(() => {});
+        await Promise.all([db.doc(`appointmentCheckIns/${token}`), db.doc(`tenants/${tenantId}/appointmentCheckIns/${token}`)].map((r: any) => r.set(f, { merge: true }).catch(() => {})));
+      };
       // The fields the PLANNER and the DESK already show (checkInStatus / lateTimeMinutes):
       // what the client tells us from their link now appears everywhere, straight away.
       const done = ['completed', 'cancelled', 'no_show', 'servicing'].includes(String(appt.status || ''));
       if (!done) await aRef.set({
         checkInStatus: st, clientCheckInStatus: st, clientStatusAt: nowIso, checkInStatusTimestamp: nowIso,
-        ...(st === 'running_late' ? { lateTimeMinutes: mins, clientLateMinutes: mins, clientEtaAt: etaAt, etaAt, clientLateNote: clean.lateNote || null, lateReply: null, ...(appt.lateChoices && !choiceTook(appt) ? { lateChoices: null } : {}) } : {}),
+        ...(st === 'running_late' ? { lateTimeMinutes: mins, clientLateMinutes: mins, clientEtaAt: etaAt, etaAt, clientLateNote: clean.lateNote || null, lateReply: null, lateFit: null, ...(appt.lateChoices && !choiceTook(appt) ? { lateChoices: null } : {}), ...(appt.bookedEndTime && !choiceTook(appt) ? { endTime: appt.bookedEndTime, bookedEndTime: null } : {}) } : {}),
         ...(st === 'arrived' ? { clientTrip: null, ...arrivalFields(appt, 'client link', nowIso) } : {}),
       }, { merge: true });
       else if (st === 'arrived') await aRef.set({ clientTrip: null }, { merge: true });
@@ -233,6 +245,8 @@ export async function POST(req: NextRequest) {
           // show them the answer, and why, straight away.
           if (lo.ok && lo.data?.already) reply = { ...reply, choicesSent: true, fits: false };   // their choices are already with them
           else if (lo.ok && lo.data?.needed === false) reply = { ...reply, fits: true };
+          // Their full visit still fits: it ends later than booked, so that time isn't offered to anyone else.
+          if (reply.fits === true) await runsLater();
           else if (lo.ok && lo.data?.needed) reply = { ...reply, fits: false, why: lo.data.why || null };
         } else {
           // No choices are sent (the desk decides), but where the business has set its running-late policy, they're
@@ -242,6 +256,9 @@ export async function POST(req: NextRequest) {
             const { planLateChoices } = await import('@/lib/late-choices');
             const plan = await planLateChoices(db, tenantId, String(body.appointmentId), { ...appt, lateTimeMinutes: mins, etaAt }, false, t).catch(() => null);
             if (plan) reply = { ...reply, fits: !plan.needed, ...(plan.needed ? { why: plan.why || null } : {}) };
+            // Kept on the visit (for the team), so their provider can choose to give up their own time for them.
+            if (plan) await aRef.set({ lateFit: { fits: !plan.needed, why: plan.needed ? plan.why || null : null, at: nowIso } }, { merge: true }).catch(() => {});
+            if (plan && !plan.needed) await runsLater();
           }
         }
       }

@@ -18,7 +18,7 @@ export async function clientOpenTimes(db: any, tenantId: string, appointmentId: 
   const services = [...raw(data.sv), ...raw(data.rsv).map((x: any) => ({ ...x, staffIds: x.staffId ? [x.staffId] : x.staffIds }))];
   const service = services.find((s: any) => s.id === appt.serviceId);
   if (!service || !appt.staffId) return { ok: false, days: [], error: 'We can’t list times for this appointment online.' };
-  const duration = Math.max(5, Math.round((Date.parse(appt.endTime) - Date.parse(appt.startTime)) / 60000) || Number(service.duration) || 60);
+  const duration = Math.max(5, Math.round((Date.parse(appt.bookedEndTime || appt.endTime) - Date.parse(appt.startTime)) / 60000) || Number(service.duration) || 60);
   const others = raw(data.ap).filter((a: any) => a.id !== appointmentId);
   const base: any = {
     serviceId: service.id, staffId: appt.staffId, services: services.map((s: any) => (s.id === service.id ? { ...s, duration } : s)), staff, scheduleProfiles: raw(data.sp), tenant: { id: tenantId, ...t },

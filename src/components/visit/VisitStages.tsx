@@ -5,6 +5,7 @@
 // and not-found pages. The day itself is DayOfView. Everything sits in VisitShell: the booking page's own header, color
 // and mood (Soft, Crisp or Night).
 import { guestWaitLine } from '@/lib/arrival-nudge';
+import { LateOptionsCard, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 import * as React from 'react';
 import { format, isSameDay, addDays, differenceInCalendarDays, parseISO } from 'date-fns';
 import { Calendar, MessageSquare, Wifi, Phone, Heart } from 'lucide-react';
@@ -143,7 +144,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     className="v-pill pub-press" style={{ minHeight: 44 }}>{done ? 'Copied' : 'Copy'}</button>;
 }
 
-export function CheckedInView({ brand, first, inService, who, startTime, serviceName, businessName, phone, wifi, timeline, onMessage, reply, outsideAt }: {
+export function CheckedInView({ brand, first, inService, who, startTime, serviceName, businessName, phone, wifi, timeline, onMessage, reply, outsideAt, lateChoices, onLateChoice, onReschedule, endTime }: {
   brand: VisitBrand; first?: string | null; inService: boolean; who?: string | null; startTime?: string | null; serviceName?: string | null; businessName?: string | null; phone?: string | null;
   /** What their provider said when told they're here (lib/arrival-nudge). */
   reply?: { kind?: string; at?: string | null } | null;
@@ -152,6 +153,8 @@ export function CheckedInView({ brand, first, inService, who, startTime, service
   wifi?: { network?: string | null; password?: string | null } | null;
   timeline?: { items?: { at: string; text: string }[] | null; showTimes?: boolean } | null;
   onMessage?: () => void;
+  /** Running late with their options still open: they choose as they check in (lib/late-choices), before they're seen. */
+  lateChoices?: LateChoicesView | null; onLateChoice?: (c: 'full' | 'condense' | 'switch' | 'reschedule') => Promise<any>; onReschedule?: () => void; endTime?: string | null;
 }) {
   const real = startTime ? safeDate(startTime) : null; const at = real ? wallDate(real, brand.zone) : null;
   const m = real ? Math.round((real.getTime() - Date.now()) / 60000) : 0;
@@ -162,6 +165,7 @@ export function CheckedInView({ brand, first, inService, who, startTime, service
     <VisitShell brand={brand} chip={inService ? 'In progress' : 'Checked in'} kicker={<span className="mb-2 inline-block"><VisitCheck /></span>}
       title={inService ? <>You’re <b>all set</b></> : <>You’re <b>checked in</b></>}
       subtitle={inService ? `Enjoy your appointment${first ? `, ${first}` : ''}.` : guestWaitLine(name || '', when, reply, Date.now(), { outsideAt })}>
+      {!inService && <LateOptionsCard arrived lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={name || ''} startTime={startTime} endTime={endTime} zone={brand.zone} />}
       <VisitRows label="Today" rows={[
         { key: 'v', text: <><span className="block font-semibold">{serviceName || 'Your appointment'}</span>{(name || businessName) && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{name ? `with ${name}` : businessName}</span>}</>, right: at ? format(at, 'h:mm a') : undefined },
       ]} />
