@@ -5,6 +5,9 @@
 // One person, many hats: a renter who is also a client (same phone / email / linked record) shows ONCE.
 import * as React from 'react';
 import { getAuth } from 'firebase/auth';
+import { opensFirstFor } from '@/lib/send-first';
+import { OpenFirst } from '@/components/messages/OpenFirst';
+import { OpenFirstSheet } from '@/components/messages/OpenFirstSheet';
 
 const money = (c: number) => `$${(Math.max(0, Number(c) || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso?: string | null) => { if (!iso) return ''; try { return new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T12:00:00Z` : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? { timeZone: 'UTC' } : {}) }); } catch { return ''; } };
@@ -68,6 +71,7 @@ export function TakePayment({ e, onDone, preselect }: { e: any; onDone: () => vo
   const decide = async (eventId: string) => { setBusy(true); const r = await post('/api/cancellations/review', { tenantId, eventId, action: 'balance' }); setBusy(false); if (!r.ok) setErr(r.error); else await reload(); };
   // NOT HERE? Charge the card on file (by the business's rule) or text them a link to pay.
   const [away, setAway] = React.useState<string | null>(null); const [pin, setPin] = React.useState(''); const [needPin, setNeedPin] = React.useState(false);
+  const [linkFirst, setLinkFirst] = React.useState<any | null>(null); const linkCents = React.useRef<number | undefined>(undefined);
   const chosenFees = () => (acc?.fees || []).filter((f: any) => pick[`fee:${f.feeId}`]?.on);
   const chargeCard = async (approvalToken?: string) => {
     const fees = chosenFees(); if (!fees.length) { setAway('Tick the fees to charge first.'); return; }
@@ -84,7 +88,9 @@ export function TakePayment({ e, onDone, preselect }: { e: any; onDone: () => vo
     const a: any = await approveWithPin(tenantId, pin, { kind: 'card_charge', amount: cents / 100, ref: fees[0]?.clientId || null }).catch(() => ({ ok: false }));
     setBusy(false); if (!a?.ok || !a.token) { setAway(a?.error || 'That PIN didn’t work.'); return; } await chargeCard(a.token);
   };
-  const sendLink = async (body: any) => { setBusy(true); setAway(null); const r = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...body }); setBusy(false); setAway(r.ok ? `Payment link sent to ${r.sentTo}.` : r.error || 'It didn’t send.'); };
+  // (Where messages open first, their payment link message opens to change before it goes: board MS-01.)
+  const sendLink = async (body: any) => { if (opensFirstFor(e.selectedTenant, e.role, e.currentUser?.uid)) { setAway(null); setLinkFirst(body); return; }
+    setBusy(true); setAway(null); const r = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...body }); setBusy(false); setAway(r.ok ? `Payment link sent to ${r.sentTo}.` : r.error || 'It didn’t send.'); };
   const open = async (p: Person) => {
     setWho(p); setAcc(null); setErr(null);
     const r = await post('/api/desk/accounts', { tenantId, action: 'person', clientIds: p.clientIds, renterIds: p.renterIds, planIds: p.planIds });
@@ -190,12 +196,18 @@ export function TakePayment({ e, onDone, preselect }: { e: any; onDone: () => vo
               {acc.fees.length > 0 && card && rule.mode !== 'off' && <button type="button" disabled={busy || !fees.length} onClick={() => void chargeCard()} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>
                 Charge {money(feeCents)} to {card.brand} {card.last4 ? `••${card.last4}` : 'on file'}{!acc.isManager && (rule.mode === 'manager' || feeCents > rule.limitCents) ? ' (manager approves)' : ''}</button>}
               {acc.fees.length > 0 && !card && <p className="text-[13px]" style={muted}>No card on file — send a link instead.</p>}
-              {acc.fees.length > 0 && <button type="button" disabled={busy || !fees.length} onClick={() => void sendLink({ kind: 'fees', clientId: fees[0]?.clientId, feeIds: fees.map((f: any) => f.feeId) })} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>Text a link to pay {money(feeCents)} in fees</button>}
-              {acc.rent.map((x: any) => <button key={`rl${x.renterId}`} type="button" disabled={busy} onClick={() => void sendLink({ kind: 'rent', renterId: x.renterId, cents: x.owedNowCents })} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>Text a link to pay rent{x.owedNowCents > 0 ? ` (${money(x.owedNowCents)})` : ''}</button>)}
-              {acc.tuition.map((x: any) => <button key={`tl${x.planId}`} type="button" disabled={busy} onClick={() => void sendLink({ kind: 'tuition', planId: x.planId, cents: x.nextCents })} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>Text a link to pay tuition</button>)}
+              {acc.fees.length > 0 && <button type="button" disabled={busy || !fees.length} onClick={() => void sendLink({ kind: 'fees', clientId: fees[0]?.clientId, feeIds: fees.map((f: any) => f.feeId) })} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>Send a link to pay {money(feeCents)} in fees</button>}
+              {acc.rent.map((x: any) => <button key={`rl${x.renterId}`} type="button" disabled={busy} onClick={() => void sendLink({ kind: 'rent', renterId: x.renterId, cents: x.owedNowCents })} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>Send a link to pay rent{x.owedNowCents > 0 ? ` (${money(x.owedNowCents)})` : ''}</button>)}
+              {acc.tuition.map((x: any) => <button key={`tl${x.planId}`} type="button" disabled={busy} onClick={() => void sendLink({ kind: 'tuition', planId: x.planId, cents: x.nextCents })} className="h-11 w-full rounded-full text-[14px] font-semibold disabled:opacity-40" style={soft}>Send a link to pay tuition</button>)}
               {needPin && <div className="flex gap-2"><input type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(ev) => setPin(ev.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="Manager PIN" aria-label="Manager PIN" className="h-11 min-w-0 flex-1 rounded-xl border px-3 text-[16px]" style={{ borderColor: 'var(--line)' }} />
                 <button type="button" disabled={busy || pin.length < 4} onClick={() => void approveAndCharge()} className="h-11 rounded-full px-5 text-[14px] font-semibold disabled:opacity-40" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Approve</button></div>}
               {away && <p className="text-[13px] font-semibold" role="status">{away}</p>}
+              {linkFirst && <OpenFirstSheet title="Their message" onClose={() => setLinkFirst(null)}>
+                <OpenFirst load={async () => { const d = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...linkFirst, preview: true }); linkCents.current = Number.isFinite(d?.cents) ? d.cents : undefined; return d; }} savedName="Payment link" onDone={(t) => { setLinkFirst(null); if (t) setAway(t); }}
+                  send={async (text) => { const r = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...linkFirst, text, ...(linkCents.current !== undefined ? { cents: linkCents.current } : {}) }); if (r.ok) void reload(); return r.ok ? { ok: true, said: `Payment link sent to ${r.sentTo}.` } : { ok: false, error: String(r.error || 'It didn’t send.') }; }}
+                  noContact={{ text: 'We can’t reach them by message, so please let them know another way.', label: 'Done', run: async () => ({ ok: true }) }}
+                  note="Their payment link is made when it goes, where “[their payment link]” is. If you close this, nothing is sent. A text option only once texting is approved. Until then, email." />
+              </OpenFirstSheet>}
             </div></details>); })()}
         {(acc.rent.length > 0 || acc.tuition.length > 0 || acc.fees.length > 0 || acc.deposits.length > 0) && (
           <button type="button" disabled={busy || total <= 0 || acc.tuition.some((x: any) => pick[`tuition:${x.planId}`]?.on && pick[`tuition:${x.planId}`].cents > x.balanceCents)} onClick={() => void addToBill()}

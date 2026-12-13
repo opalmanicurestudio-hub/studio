@@ -344,7 +344,7 @@ export async function feePayLink(db: any, stripe: any, tenantId: string, tenant:
     return still.length;
   });
   if (!marked) { await stripe.checkout.sessions.expire(session.id, {}, { stripeAccount: tenant.stripeAccountId }).catch(() => null); return { ok: false, error: 'Those fees are already paid.' }; }
-  return { ok: true, url: session.url as string, cents: Math.round(fees.reduce((n: number, f: any) => n + num(f.feeAmount), 0) * 100), client: c };
+  return { ok: true, url: session.url as string, sessionId: String(session.id), cents: Math.round(fees.reduce((n: number, f: any) => n + num(f.feeAmount), 0) * 100), client: c };
 }
 
 /** The business's rule for charging a saved card when the client isn't here (Settings → Fees & credit). */
