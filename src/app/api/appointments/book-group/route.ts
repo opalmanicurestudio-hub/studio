@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { internalOrigin } from '@/lib/message-policy';
 import { groupPolicy } from '@/lib/group-policy';
+import { shapeFromDb, othersCanTake } from '@/lib/business-shape';
 import { organizerDeposit } from '@/lib/group-deposit';
 export const dynamic = 'force-dynamic';
 const s = (v: any, n = 200) => String(v ?? '').trim().slice(0, n);
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
   const db = getAdminDb(); const T = `tenants/${tenantId}`; const tenant: any = (await db.doc(T).get()).data();
   if (!tenant) return NextResponse.json({ ok: false, error: 'Unknown business.' }, { status: 404 });
   { const closed = closedReply(tenant); if (closed) return closed; }
-  const pol = groupPolicy(tenant);
+  const pol = groupPolicy(tenant, othersCanTake(await shapeFromDb(db, tenantId, tenant)));
   if (!pol.enabled) return NextResponse.json({ ok: false, error: 'Group bookings aren’t taken online here. Please send us a message and we’ll set it up for you.' }, { status: 400 });
   const guests = parts.filter((p) => p.guest).length;
   if (guests > pol.maxGuests) return NextResponse.json({ ok: false, error: `Up to ${pol.maxGuests} guest${pol.maxGuests === 1 ? '' : 's'} can be booked online. For a bigger group, please send us a message and we’ll set it up for you.` }, { status: 400 });

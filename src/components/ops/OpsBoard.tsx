@@ -15,6 +15,7 @@ import { getAuth } from 'firebase/auth';
 import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { opsStatus, fitCheck, opsCan, opsLevelOf, paymentOutstanding, serviceOverrun, overrunImpact, type OpsView } from '@/lib/appointment-ops';
 import { OverrunPanel } from '@/components/ops/OverrunPanel';
+import { shapeOf, offerCanReach } from '@/lib/business-shape';
 import { ProviderLateFirst, lateOpensFirst, type LateAsk } from '@/components/ops/ProviderLateFirst';
 import { disruptionTotals } from '@/lib/disruptions';
 import { moduleEnabled } from '@/lib/modules';
@@ -93,7 +94,7 @@ function CaseCard({ a, ops, tenant, tenantId, staffById, next, role, uid, freeOt
         </div>}
         {callout && Array.isArray(a.coverVolunteers) && a.coverVolunteers.length > 0 && <p className="text-xs"><b>Offered to cover:</b> {a.coverVolunteers.map((v: any) => String(v.name || '').split(' ')[0]).join(', ')}{can('switch') ? ' — send them the offer below' : ''}</p>}
         {callout && uid && uid !== a.staffId && !(a.coverVolunteers || []).some((v: any) => v.staffId === uid) && opsLevelOf(tenant) !== 'view' && <button type="button" disabled={!!busy} onClick={async () => { setBusy('vol'); const r = await staffPost('/api/appointments/disruption', { tenantId, action: 'cover_volunteer', kind: 'callout', disruptionId: a.disruption.id, appointmentId: a.id }); setBusy(null); setMsg(r?.ok ? 'Thanks — a manager will send them the offer.' : r?.error || 'That didn’t send.'); }} className="rounded-full border px-4 py-2 text-sm font-semibold disabled:opacity-60">I can cover this</button>}
-        {(late || callout) && can('switch') && !['pending', 'asking_provider'].includes(String(a.providerOffer?.status || '')) && <div className="space-y-1"><p className="text-xs text-muted-foreground">Another provider — who could take them:</p>
+        {(late || callout) && can('switch') && offerCanReach(shapeOf(tenant, [...staffById.values()]), tenant, [...staffById.values()]) && !['pending', 'asking_provider'].includes(String(a.providerOffer?.status || '')) && <div className="space-y-1"><p className="text-xs text-muted-foreground">Another provider — who could take them:</p>
           <ProviderShortlist tenantId={tenantId} appointmentId={a.id} startAt={String(a.etaAt || a.startTime)} clientFirst={first} onDone={(m) => setMsg(m)} limit={3} /></div>}
       </div>}
       {unpaid && ['arrived_payment_required', 'payment_required'].includes(ops.status) && <div className="space-y-2">
@@ -160,7 +161,7 @@ function ReportCallout({ tenantId, staff, role, uid, tenant }: { tenantId: strin
   const who = pick || (mine.length === 1 ? mine[0].id : '');
   const range = () => { const s = new Date(); const e = new Date(); if (span === 'tomorrow') { s.setDate(s.getDate() + 1); s.setHours(0, 0, 0, 0); e.setDate(e.getDate() + 1); } if (span === 'days') e.setDate(e.getDate() + days - 1); e.setHours(23, 59, 59, 999); return { from: s.toISOString(), to: e.toISOString() }; };
   const run = async (action: 'preview' | 'notify') => { setBusy(true); setMsg(null); const r = await staffPost('/api/appointments/disruption', { tenantId, action, kind: 'callout', staffId: who, reason, ...range() }); setBusy(false);
-    if (!r?.ok) { setMsg(r?.error || 'That didn’t work.'); return; } if (action === 'preview') setPrev(r); else { setPrev(null); setMsg(`Recorded. ${r.told} client${r.told === 1 ? '' : 's'} told and asked to choose${r.rentersTold ? `; ${r.rentersTold} renter${r.rentersTold === 1 ? '' : 's'} told about their bookings` : ''}. Offer another provider from each case below if someone’s free.`); } };
+    if (!r?.ok) { setMsg(r?.error || 'That didn’t work.'); return; } if (action === 'preview') setPrev(r); else { setPrev(null); setMsg(`Recorded. ${r.told} client${r.told === 1 ? '' : 's'} told and asked to choose${r.rentersTold ? `; ${r.rentersTold} renter${r.rentersTold === 1 ? '' : 's'} told about their bookings` : ''}.${offerCanReach(shapeOf(tenant, staff), tenant, staff) ? ' Offer another provider from each case below if someone’s free.' : ''}`); } };
   const money = (c: number) => `$${(c / 100).toFixed(2)}`;
   if (!open) return <button type="button" onClick={() => setOpen(true)} className="w-full rounded-3xl border bg-card p-4 text-left text-sm"><b>Provider callout</b> — someone can’t work (illness, transport, family…)</button>;
   return (

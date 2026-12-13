@@ -247,7 +247,7 @@ export function useReschedule(props: Props) {
       {day && <section className="space-y-3" aria-live="polite" aria-label="Times">
         <div className="flex items-baseline justify-between gap-2"><p className="text-[14px] font-semibold">{format(parseISO(day), 'EEEE, MMMM d')}{who ? <span className="font-normal text-muted-foreground">, with {who.split(' ')[0]}</span> : null}</p>
           {dayTimes && dayTimes.length > 0 && <span className="shrink-0 text-[12.5px] text-muted-foreground">{dayTimes.length} time{dayTimes.length === 1 ? '' : 's'} fit</span>}</div>
-        {!dayTimes ? <p className="text-sm text-muted-foreground">Checking…</p> : dayTimes.length === 0 ? <p className="rounded-xl bg-muted/30 p-3 text-sm">No open times that day. Try another day or another provider.</p>
+        {!dayTimes ? <p className="text-sm text-muted-foreground">Checking…</p> : dayTimes.length === 0 ? <p className="rounded-xl bg-muted/30 p-3 text-sm">No open times that day. {providers.length > 1 ? 'Try another day or another provider.' : 'Try another day.'}</p>
           : groups.filter(([, l]) => l.length).map(([label, list]) => (
             <div key={label} className="space-y-1.5"><p className="text-xs text-muted-foreground">{label}</p>
               <div className="grid grid-cols-3 gap-2">{list.map((t) => { const on = time === t && !custom; return (

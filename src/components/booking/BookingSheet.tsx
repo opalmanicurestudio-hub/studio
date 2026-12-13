@@ -6,6 +6,7 @@
 
 import { emptyParty, partyHasMore, type Party } from '@/components/booking/PartyBuilder';
 import { groupPolicy } from '@/lib/group-policy';
+import { shapeOf, othersCanTake } from '@/lib/business-shape';
 import { placeOptionsOf } from '@/lib/service-place';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { readOffered, offeredToday } from '@/lib/service-window';
@@ -200,7 +201,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   const [addOnIds, setAddOnIds] = useState<string[]>([]);
   // Guests and more services (online groups) — sent as one request when anything's added.
   const [party, setParty] = useState<Party>(emptyParty);
-  const groupPol = useMemo(() => groupPolicy(tenant), [tenant]);
+  const groupPol = useMemo(() => groupPolicy(tenant, othersCanTake(shapeOf(tenant, staff?.length ? staff : null))), [tenant, staff]);
   // A seasonal add-on is offered while its season can still be booked (lib/service-window). On a day it isn't offered
   // the engine refuses the day and says why, so the client sees the reason instead of an empty day.
   const addOns = useMemo(() => {

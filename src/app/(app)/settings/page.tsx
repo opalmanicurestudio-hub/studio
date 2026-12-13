@@ -51,6 +51,7 @@ import { doc, writeBatch, deleteField, getDocs, query, collection, where } from 
 import { type Tenant, type ScheduleProfile, type DayHours, type Service, type PricingTier, type Staff, type RecoveryPreset, nanoid } from '@/lib/data';
 import { useTenant } from '@/context/TenantContext';
 import { useInventory } from '@/context/InventoryContext';
+import { shapeOf, othersCanTake } from '@/lib/business-shape';
 import { SettingsHome } from '@/components/settings/SettingsHome';
 import { useSettingsBack } from '@/components/settings/settings-place';
 import Link from 'next/link';
@@ -289,7 +290,8 @@ function SettingsPageImpl() {
   const { toast }      = useToast();
   const { firestore }  = useFirebase();
   const { selectedTenant, isLoading: isTenantContextLoading, role } = useTenant() as any;
-  const { scheduleProfiles, services, inventory, isLoading: isInventoryLoading } = useInventory();
+  const { scheduleProfiles, services, inventory, staff, isLoading: isInventoryLoading } = useInventory();
+  const othersTake = othersCanTake(shapeOf(selectedTenant, staff || null));   // a second service at once needs someone else
   const searchParams   = useSearchParams();
   const tabParam       = searchParams.get('tab');
 
@@ -685,7 +687,7 @@ function SettingsPageImpl() {
                     {g.enabled === true && <>
                       <Row label="Most guests online" help="Bigger groups are asked to call."><select value={g.maxGuests ?? 4} onChange={(e) => set({ maxGuests: Number(e.target.value) })} className={cfInput} style={sel} aria-label="Most guests online">{[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => <option key={n} value={n}>{n} guest{n === 1 ? '' : 's'}</option>)}</select></Row>
                       <Row label="Who pays the deposits" help="“Each guest” only applies to guests who give their own email or phone; anyone who doesn’t is covered by the person booking."><select value={g.deposits === 'each' ? 'each' : 'organizer'} onChange={(e) => set({ deposits: e.target.value })} className={cfInput} style={sel} aria-label="Who pays the deposits"><option value="organizer">The person booking pays for everyone</option><option value="each">Each guest pays their own</option></select></Row>
-                      <Row label="A second service at the same time" help="With another provider, side by side (for example a manicure and pedicure together)."><Toggle checked={g.sideBySide !== false} onChange={(v) => set({ sideBySide: v })} label="A second service at the same time" /></Row>
+                      {othersTake && <Row label="A second service at the same time" help="With another provider, side by side (for example a manicure and pedicure together)."><Toggle checked={g.sideBySide !== false} onChange={(v) => set({ sideBySide: v })} label="A second service at the same time" /></Row>}
                       <Row label="A second service straight after"><Toggle checked={g.after !== false} onChange={(v) => set({ after: v })} label="A second service straight after" /></Row>
                     </>}
                   </>); })()}

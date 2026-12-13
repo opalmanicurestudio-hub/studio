@@ -2,7 +2,8 @@
 // When they're past the grace time and the full visit no longer fits before the
 // provider's next booking, work out what still could:
 //   condense   — an adjusted service: drop add-ons (last first), only as many as needed
-//   switch     — another qualified provider who's free for the full visit from their ETA
+//   switch     — another qualified provider who's free for the full visit from their ETA (never where one person
+//                sees everyone: pass others=false, from lib/business-shape othersCanTake)
 //   reschedule — always
 // Nothing here changes the booking. The client chooses (or staff decide).
 import { providerFree } from '@/lib/provider-availability';
@@ -18,7 +19,7 @@ export interface LateChoicesPlan {
   toStaffId?: string; toStaffName?: string | null;
 }
 
-export async function planLateChoices(db: any, tenantId: string, apptId: string, a: any): Promise<LateChoicesPlan> {
+export async function planLateChoices(db: any, tenantId: string, apptId: string, a: any, others = true): Promise<LateChoicesPlan> {
   const T = `tenants/${tenantId}`;
   const start = Date.parse(a.startTime);
   const eta = Date.parse(a.etaAt || '') || (start + (Number(a.lateTimeMinutes) || 0) * 60000);
@@ -44,7 +45,7 @@ export async function planLateChoices(db: any, tenantId: string, apptId: string,
   if (dropIds.length && begin + remaining * 60000 <= limit) options.push('condense'); else dropIds = [];
   // Another provider, free for the FULL visit from their arrival.
   let toStaffId: string | undefined; let toStaffName: string | null = null;
-  const staff = (await db.collection(`${T}/staff`).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }))
+  const staff = !others ? [] : (await db.collection(`${T}/staff`).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }))
     .filter((m: any) => m.id !== a.staffId && m.isActive !== false && !m.renterId && !m.isStudent && (!main?.staffIds?.length || main.staffIds.includes(m.id)));
   for (const m of staff.slice(0, 12)) if (await providerFree(db, T, m.id, begin, begin + total * 60000, apptId)) { toStaffId = m.id; toStaffName = m.name || null; break; }
   if (toStaffId) options.push('switch');

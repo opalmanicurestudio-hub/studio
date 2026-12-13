@@ -142,7 +142,7 @@ import { MyNumbers } from '@/components/staff-portal/MyNumbers';
 import { BringClients } from '@/components/staff-portal/BringClients';
 import { TurnsFeedCard } from '@/components/staff-portal/TurnsFeedCard';
 import { isSoloTeam } from '@/lib/solo';
-import { shapeOf } from '@/lib/business-shape';
+import { shapeOf, othersCanTake, offerCanReach } from '@/lib/business-shape';
 import { BottomNav, Segments, navOf, type NavKey } from '@/components/staff-portal/PortalChrome';
 import { brandAccent, brandLogo } from '@/lib/brand-accent';
 import { can, isManagerRole } from '@/lib/permissions';
@@ -556,8 +556,11 @@ function TabSkeleton() {
 // then writes to Firestore and notifies the assigned technician.
 // The mid-service add-on sheet lives in components/visit/AddOnSheet (shared with the planner's visit).
 // ─── APPOINTMENT ACTION DRAWER ────────────────────────────────────────────────
-function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true }: {
+function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true }: {
   onOpenTicket?: (id: string) => void; viewerIsRenter?: boolean;
+  /** The desk's Running late can offer someone else (lib/business-shape offerCanReach); never another provider when one
+   *  person sees everyone. */
+  othersTake?: boolean;
   apt: any; service: any; allServices: any[]; allStaff: any[]; allShifts: any[]; currentStaffId: string;
   tenantId: string; firestore: any;
   /** The business has a front desk (lib/business-shape); with none, reports go to the owner or a manager. */
@@ -635,7 +638,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
             </div>
           )}
 
-          <ClientStatusCard apt={apt} tenantId={tenantId} />
+          <ClientStatusCard apt={apt} tenantId={tenantId} othersTake={othersTake} />
           {apt.fixBrief && (
             <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-sky-950">
               <p className="text-[12px] font-semibold text-sky-700">Making it right · {apt.fixBrief.number}</p>
@@ -2095,7 +2098,7 @@ const WALKIN_ACTIVE: string[] = [...WALKIN_OPEN, ...WALKIN_WORKING];
 
 function WalkInLeaderboard({
   allWalkIns, allStaff, allShifts, services,
-  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork, tenant, mayEdit,
+  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork, tenant, mayEdit, othersTake,
 }: any) {
   // Turns (lib/turns): while the business has them on, the line goes by the day's turns, as the desk and kiosk do.
   const standing = useTurnStanding(tenantId, turnsOn === true);
@@ -2593,10 +2596,10 @@ function WalkInLeaderboard({
                                 {processing === w.id ? <Loader className="w-3 h-3 animate-spin" /> : <><Play className="w-2.5 h-2.5" />Accept</>}
                               </button>
                             )}
-                            <button onClick={() => passWalkIn(w)} disabled={!!processing}
+                            {othersTake !== false && <button onClick={() => passWalkIn(w)} disabled={!!processing}
                               className="h-7 px-3 rounded-xl border border-[#ececee] text-[#6d7075] font-semibold text-[11px] active:scale-95 disabled:opacity-50">
                               {turnsOn ? 'Can’t take' : 'Pass'}
-                            </button>
+                            </button>}
                             <button onClick={() => setActionSheet({ walkIn: w, type: 'cancel' })}
                               className="h-7 px-2 rounded-xl text-destructive/60 font-semibold text-[6px] active:scale-95">
                               Cancel
@@ -4529,7 +4532,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <button onClick={() => setViewingWalkIns(false)} className="text-[14px] font-semibold text-[#6d7075]">‹ Today</button>
               <h2 className="text-[22px] font-extrabold">Walk-ins</h2>
               {floorPicker}
-              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} tenant={portalTenant} mayEdit={isMgr} />
+              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} tenant={portalTenant} mayEdit={isMgr} othersTake={othersCanTake(shape)} />
             </div>
           )}
           {activeTab==='today' && !viewingWalkIns && (
@@ -4629,6 +4632,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   turnsOn={turnsOn}
                   tenant={portalTenant}
                   mayEdit={isMgr}
+                  othersTake={othersCanTake(shape)}
                 />}
                 {turnsOn && !isRenter && <TurnsFeedCard tenantId={tenantId} />}
                 {todayView !== 'now' && <p className="px-1 pt-1 text-[13px] font-bold tracking-wide text-[#6d7075]">{todayView === 'floor' ? 'The floor today' : 'Rest of today'}</p>}
@@ -4893,6 +4897,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
       {drawerApt && (
         <AppointmentDrawer
           desk={shape.desk}
+          othersTake={offerCanReach(shape, portalTenant, allStaff?.length ? allStaff : null)}
           viewerIsRenter={isRenter}
           apt={drawerApt}
           service={drawerSvc}

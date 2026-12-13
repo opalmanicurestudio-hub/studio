@@ -17,6 +17,7 @@ import { providerFree } from '@/lib/provider-availability';
 export const dynamic = 'force-dynamic';
 import { suggestProviders, offerSettingsOf, mustAsk } from '@/lib/provider-suggest';
 import { pageAccent } from '@/lib/studio-page';
+import { shapeFromDb, othersCanTake } from '@/lib/business-shape';
 
 // Actions (staff unless noted):
 //   suggest        — the ranked shortlist (lib/provider-suggest): eligible first, then fair turn, with reasons
@@ -108,7 +109,9 @@ async function advance(db: any, tenantId: string, tenant: any, ap: any, appointm
   const note = why === 'declined' ? `${who} declined` : `${who} didn’t answer in time`;
   await logAuditAdmin(db, tenantId, { action: 'appointment.provider_ask_' + why, targetType: 'appointment', targetId: appointmentId, summary: `${note} — offer for ${ap.clientName || 'the client'}`, actor: { type: 'system', name: 'Provider offers' } } as any).catch(() => {});
   if (s.onNoAnswer === 'next') {
-    const next = (await suggestProviders(db, tenantId, ap, appointmentId, startMs, declined))[0];
+    // Working alone (lib/business-shape), the next one asked is only ever a renter, as by hand.
+    const others = othersCanTake(await shapeFromDb(db, tenantId, tenant));
+    const next = (await suggestProviders(db, tenantId, ap, appointmentId, startMs, declined)).filter((x) => others || x.isRenter)[0];
     if (next) return { next: next.name, ...(await makeOffer(db, tenantId, tenant, ap, appointmentId, next.staffId, startMs, 'Provider offers (next suggestion)', origin, declined)) };
   }
   const closed = { ...po, status: 'provider_declined', declinedBy: declined, closedAt: iso(), note };
@@ -178,12 +181,18 @@ export async function POST(req: NextRequest) {
   }
   const startMs = Date.parse(String(b.startAt || ap.etaAt || ap.startTime));
   if (!Number.isFinite(startMs)) return NextResponse.json({ ok: false, error: 'Pick a start time.' }, { status: 400 });
-  if (action === 'suggest') return NextResponse.json({ ok: true, settings: { employees: s.employees, answerMinutes: s.answerMinutes }, suggestions: await suggestProviders(db, tenantId, ap, appointmentId, startMs, ap.providerOffer?.declinedBy || []) });
+  // One person sees every client (lib/business-shape): nobody else on the business's side to suggest or offer. A renter
+  // who's opted in can still be asked, where the business offers to renters.
+  const others = othersCanTake(await shapeFromDb(db, tenantId, tenant));
+  if (action === 'suggest') { const list = !others && !s.renters ? [] : await suggestProviders(db, tenantId, ap, appointmentId, startMs, ap.providerOffer?.declinedBy || []);
+    return NextResponse.json({ ok: true, settings: { employees: s.employees, answerMinutes: s.answerMinutes }, suggestions: others ? list : list.filter((x) => x.isRenter) }); }
 
   // offer
   if (!allowed) return NextResponse.json({ ok: false, error: 'Provider changes are a manager’s call.' }, { status: 403 });
   const toStaffId = String(b.toStaffId || '');
   if (!toStaffId || toStaffId === ap.staffId) return NextResponse.json({ ok: false, error: toStaffId ? 'That’s already their provider.' : 'Choose who to offer.' }, { status: 400 });
+  if (!others) { const m: any = ((await db.doc(`${T}/staff/${toStaffId}`).get()).data() as any) || null;
+    if (!s.renters || !(m?.isRenter || m?.renterId || m?.role === 'renter')) return NextResponse.json({ ok: false, error: 'Another provider isn’t offered here: one person sees every client.' }, { status: 400 }); }
   const durMs = Math.max(15 * 60000, (Date.parse(ap.endTime || ap.startTime) - Date.parse(ap.startTime)) || 60 * 60000);
   if (!(await providerFree(db, T, toStaffId, startMs, startMs + durMs, appointmentId))) return NextResponse.json({ ok: false, error: 'They aren’t free then.' }, { status: 409 });
   const r = await makeOffer(db, tenantId, tenant, ap, appointmentId, toStaffId, startMs, auth.actor.name, origin, ap.providerOffer?.declinedBy || [], b.tell !== false);

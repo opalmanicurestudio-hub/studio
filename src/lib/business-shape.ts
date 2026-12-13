@@ -25,10 +25,14 @@ export type BusinessShape = {
   guessed: { solo: boolean; desk: boolean; health: boolean };
   /** How many people are on the team, when it was known. */
   providers: number | null;
+  /** How many of them see clients themselves (never the front desk, nor anyone kept off bookings), when it was known. */
+  seeing?: number | null;
 };
 
 const first = (n: any) => String(n || '').trim().split(/\s+/)[0] || '';
 const active = onTeam;   // works here, clocked in or not (lib/team-member)
+/** Sees clients themselves: not the front desk or an owner who only runs things, and not kept off bookings. */
+const seesClients = (m: any) => !['front_desk', 'owner_only'].includes(String(m?.role || '')) && m?.showInBooking !== false && m?.bookable !== false;
 
 /** How the business works. Pass the team when it's at hand (it's what the answers are worked out from); without it,
  *  or with nobody on it (not loaded, or not readable), what was chosen at signup is used. */
@@ -46,9 +50,23 @@ export function shapeOf(tenant: any, staff?: any[] | null): BusinessShape {
   const owner = team ? team.find((m: any) => m.role === 'owner') : null;
   // The one person who sees clients; or, when "just me" was chosen with others still listed, the owner.
   const person = solo ? first((providers === 1 ? people[0]?.name : '') || owner?.name || tenant?.ownerName || (team ? people[0]?.name : '') || '') : '';
-  return { solo, desk, health: pv.healthMode, person, alone: providers === 1, providers,
+  const seeing = team ? people.filter(seesClients).length : null;
+  return { solo, desk, health: pv.healthMode, person, alone: providers === 1, providers, seeing,
     guessed: { solo: typeof s.solo !== 'boolean', desk: typeof s.desk !== 'boolean', health: typeof tenant?.privacy?.healthMode !== 'boolean' } };
 }
+
+/** Could someone else take a client: more than one person who sees clients (a front desk doesn't count), and the
+ *  business doesn't work as one person. Where it
+ *  doesn't, "another provider" is never offered (a running-late choice, who could take them, handing a visit off). */
+export const othersCanTake = (shape: BusinessShape): boolean => !shape.solo && shape.providers !== 1 && (shape.seeing == null || shape.seeing > 1);
+
+/** Renters working here, who keep their own clients (never counted as the business's providers). */
+export const rentersOnTeam = (staff?: any[] | null): boolean =>
+  (staff || []).some((m: any) => m && onTeam(m) && (m.role === 'renter' || m.isRenter === true || !!m.renterId));
+/** Could a client be offered to someone else from the desk: another provider, or, where the business offers to
+ *  renters (Settings, Offering another provider), a renter who's opted in (checked when the shortlist is made). */
+export const offerCanReach = (shape: BusinessShape, tenant: any, staff?: any[] | null): boolean =>
+  othersCanTake(shape) || (tenant?.bookingPolicies?.providerOffers?.renters !== false && rentersOnTeam(staff));
 
 // The team read on the server, kept a minute (a client's visit link is opened again and again; the business's own
 // choices are read fresh each time, from the tenant passed in).
@@ -59,7 +77,7 @@ export async function shapeFromDb(db: any, tenantId: string, tenant: any): Promi
   if (hit && Date.now() - hit.at < 60_000) return shapeOf(tenant, hit.staff);
   try {
     const snap = await db.collection(`tenants/${tenantId}/staff`).get();
-    const staff = snap.docs.map((d: any) => { const x = d.data() || {}; return { id: d.id, name: x.name, role: x.role, isRenter: x.isRenter, isActive: x.isActive, active: x.active, status: x.status, archived: x.archived }; });
+    const staff = snap.docs.map((d: any) => { const x = d.data() || {}; return { id: d.id, name: x.name, role: x.role, isRenter: x.isRenter, renterId: x.renterId, showInBooking: x.showInBooking, bookable: x.bookable, isActive: x.isActive, active: x.active, status: x.status, archived: x.archived }; });
     if (teams.size > 500) teams.clear();
     teams.set(tenantId, { at: Date.now(), staff });
     return shapeOf(tenant, staff);

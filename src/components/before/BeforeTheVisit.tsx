@@ -11,6 +11,7 @@ import { useTenant } from '@/context/TenantContext';
 import { payPost } from '@/components/pay/pay-client';
 import { accuracyOf } from '@/lib/prep-accuracy';
 import { isSoloTeam } from '@/lib/solo';
+import { shapeOf, othersCanTake } from '@/lib/business-shape';
 
 const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', SOFT = 'hsl(var(--secondary))', GREEN = '#1f7a4d', AMBER = '#b45309', RED = '#b42318', BLUE = '#3d5a99', PURPLE = '#7a4b8c';
 const money = (n: number) => `$${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
@@ -32,6 +33,7 @@ export function useBeforeTheVisit(on = true) {
   const { data, isLoading } = useCollection<any>(q);
   const sq = useMemoFirebase(() => (on && firestore && tenantId ? collection(firestore as Firestore, `tenants/${tenantId}/staff`) : null), [on, firestore, tenantId]);
   const { data: team } = useCollection<any>(sq); const solo = !!team && isSoloTeam(team);   // one person is provider and desk: one queue
+  const others = !solo && othersCanTake(shapeOf(selectedTenant, team || null));   // someone else could take the visit
   const tz = selectedTenant?.timezone || 'America/New_York';
   return React.useMemo(() => {
     // A renter's visit runs on the renter's own Before the visit, never the business's desk (lib/prep-ctx renterVisit).
@@ -44,17 +46,17 @@ export function useBeforeTheVisit(on = true) {
     const moving = rows.filter((a) => statusOf(a) === 'asked_move');
     const settled = rows.filter((a) => ['approved', 'kept', 'moved', 'cancelled'].includes(statusOf(a)) || (['answered', 'agreed'].includes(statusOf(a)) && !a.prep?.quote?.changed));
     const waiting = rows.filter((a) => statusOf(a) === 'waiting');
-    return { tenantId, firestore, isLoading, rows, need, provider, moving, settled, waiting, solo, tz };
-  }, [data, team, solo, tenantId, firestore, isLoading, tz]);
+    return { tenantId, firestore, isLoading, rows, need, provider, moving, settled, waiting, solo, others, tz };
+  }, [data, team, solo, others, tenantId, firestore, isLoading, tz]);
 }
 
 /** Coming up: what needs a decision first, then the rest. */
 export function BeforeTheVisitList({ d }: { d: ReturnType<typeof useBeforeTheVisit> }) {
-  const { tenantId, firestore, isLoading, rows, need, provider, moving, settled, waiting, solo, tz } = d;
+  const { tenantId, firestore, isLoading, rows, need, provider, moving, settled, waiting, solo, others, tz } = d;
   const when = (iso: string) => { const t = new Date(iso); return `${t.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: tz })} at ${t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })}`; };
   const group = (title: string, list: any[], sub?: string, actions = false) => list.length > 0 && <section className="space-y-2">
     <div className="flex flex-wrap items-baseline justify-between gap-x-3"><h2 className="text-[17px] font-semibold">{title}, {list.length}</h2>{sub && <p className="text-[13px]" style={{ color: MUTED }}>{sub}</p>}</div>
-    <div className="overflow-hidden rounded-[18px] border bg-card" style={{ borderColor: LINE }}>{list.map((a, i) => <Row key={a.id} a={a} first={i === 0} when={when} tenantId={tenantId} actions={actions} solo={solo} />)}</div></section>;
+    <div className="overflow-hidden rounded-[18px] border bg-card" style={{ borderColor: LINE }}>{list.map((a, i) => <Row key={a.id} a={a} first={i === 0} when={when} tenantId={tenantId} actions={actions} solo={solo} others={others} />)}</div></section>;
   return (
     <div className="space-y-6" style={{ color: INK }}>
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-[26px] font-light tracking-[-0.02em]">{need.length ? `${need.length} ${need.length === 1 ? 'visit needs' : 'visits need'} a decision` : 'Nothing needs you in the next 8 days'}</h2>
@@ -71,7 +73,7 @@ export function BeforeTheVisitList({ d }: { d: ReturnType<typeof useBeforeTheVis
     </div>);
 }
 
-function Row({ a, first, when, tenantId, actions, solo }: { a: any; first: boolean; when: (iso: string) => string; tenantId: string; actions: boolean; solo: boolean }) {
+function Row({ a, first, when, tenantId, actions, solo, others }: { a: any; first: boolean; when: (iso: string) => string; tenantId: string; actions: boolean; solo: boolean; others: boolean }) {
   const [busy, setBusy] = React.useState(''); const [msg, setMsg] = React.useState(''); const [confirm, setConfirm] = React.useState(false);
   const p = a.prep || {}; const q = p.quote; const st = p.status || 'waiting'; const look = STATE[st] || { label: 'Sent', bg: SOFT, fg: MUTED };
   const go = async (action: string) => { setBusy(action); setMsg(''); const r = await payPost('/api/prep-decide', { tenantId, appointmentId: a.id, action }); setBusy(''); setMsg(r.ok ? (action === 'cancel' && r.offered ? `Canceled, and offered to ${r.offered} on the waitlist.` : 'Done. The client has been told.') : r.error || 'That didn’t work.'); setConfirm(false); };
@@ -95,7 +97,7 @@ function Row({ a, first, when, tenantId, actions, solo }: { a: any; first: boole
         {actions && ['needs_desk', 'question', 'safety', 'answered', 'agreed'].includes(st) && <div className="flex flex-wrap gap-1.5">
           {q?.changed && p.fits && st !== 'safety' && chip('Approve', 'approve', true)}
           {st !== 'safety' && q?.changed && chip('Ask them to pick a new time', 'move', !p.fits)}
-          {!solo && st !== 'safety' && q?.changed && !p.fits && <OtherProvider a={a} tenantId={tenantId} onDone={(m) => setMsg(m)} />}
+          {others && st !== 'safety' && q?.changed && !p.fits && <OtherProvider a={a} tenantId={tenantId} onDone={(m) => setMsg(m)} />}
           {chip('Keep as booked', 'keep')}
           {!confirm ? <button type="button" disabled={!!busy} onClick={() => setConfirm(true)} className="h-11 rounded-full px-4 text-[13.5px]" style={{ background: SOFT, color: RED }}>Cancel, no fee</button>
             : <button type="button" disabled={!!busy} onClick={() => go('cancel')} className="h-11 rounded-full px-4 text-[13.5px] font-semibold text-white" style={{ background: RED }}>{busy === 'cancel' ? 'Canceling…' : 'Yes, cancel it'}</button>}

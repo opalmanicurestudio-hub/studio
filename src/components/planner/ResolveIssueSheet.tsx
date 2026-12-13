@@ -121,14 +121,14 @@ export function ResolveIssueSheet({
         </div>
 
         <DialogFooter className="flex-col gap-2 sm:flex-col sm:gap-2">
-          <Button
+          {coverage.length > 0 && <Button
             disabled={!!busy || !picked}
             className="h-11 w-full rounded-full font-semibold text-[13.5px]"
             onClick={() => picked && onResolve('reassigned', { newStaffId: picked.id, newStaffName: picked.name, note })}
           >
             {busy ? <Loader className="h-4 w-4 animate-spin" aria-hidden="true" />
               : <><ArrowRightLeft className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Move to {picked ? picked.name : 'someone else'}</>}
-          </Button>
+          </Button>}
 
           <Button
             variant="outline"

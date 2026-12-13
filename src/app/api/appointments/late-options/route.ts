@@ -13,6 +13,7 @@ import { linkOrigin } from '@/lib/app-origin';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { planLateChoices, lateChoicesText, lateChoicesWaitOf } from '@/lib/late-choices';
+import { shapeFromDb, othersCanTake } from '@/lib/business-shape';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
   const byServer = !auth?.ok && await staffOrServer(req, tenantId);
   if (!byServer && !(auth?.ok && opsCan(auth.actor.role, opsLevelOf(tenant), a.staffId === auth.actor.uid, 'move'))) return NextResponse.json({ ok: false, error: 'You can’t send options for this booking.' }, { status: 403 });
   if (a.lateChoices?.status === 'sent' && action === 'send') return NextResponse.json({ ok: true, already: true });
-  const plan = await planLateChoices(db, tenantId, appointmentId, a);
+  const plan = await planLateChoices(db, tenantId, appointmentId, a, othersCanTake(await shapeFromDb(db, tenantId, tenant)));
   if (!plan.needed) return NextResponse.json({ ok: true, needed: false });
   const nowIso = new Date().toISOString();
   const lc = { ...plan, status: action === 'send' ? 'sent' : 'prepared', at: nowIso, ...(action === 'send' ? { sentAt: nowIso, replyBy: new Date(Date.now() + lateChoicesWaitOf(tenant) * 60000).toISOString() } : {}), choice: null };

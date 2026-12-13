@@ -13,6 +13,7 @@
 
 import { hourlyRate } from '@/lib/product-cost';
 import { ProviderShortlist } from '@/components/ops/ProviderShortlist';
+import { shapeOf, offerCanReach } from '@/lib/business-shape';
 import { getAuth } from 'firebase/auth';
 import { lateReplyText, type LateOption } from '@/lib/late-reply';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
@@ -179,7 +180,7 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
                 <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={agreed} onChange={(ev) => setAgreed(ev.target.checked)} /> {first} agreed to the shorter service</label>
                 <Btn onClick={() => decide('condense')} disabled={!canDo('condense') || !dropFits || busy}>Drop and keep the time</Btn></>}
             </div>}
-            {canDo('switch') && <div className="space-y-1.5"><p className="text-[14px] font-semibold">Another provider — who could take them</p>
+            {canDo('switch') && offerCanReach(shapeOf(e.selectedTenant, e.staff || null), e.selectedTenant, e.staff || null) && <div className="space-y-1.5"><p className="text-[14px] font-semibold">Another provider — who could take them</p>
               <ProviderShortlist tenantId={e.tenantId} appointmentId={appt.id} startAt={model.arrive.toISOString()} clientFirst={first} tell={tellClient}
                 onDirectSwitch={(st) => decide('switch', st)} onDone={(m) => setSent(m)} /></div>}
             <div className="flex flex-wrap gap-2 pt-1"><Btn quiet onClick={askToMove} disabled={busy || !canDo('move')}>Ask them to pick a new time</Btn><Btn quiet onClick={() => { onClose(); if (onReschedule) onReschedule(appt); else { e.setSelectedAppointment(appt); e.setIsDetailsOpen(true); } }}>Move it myself…</Btn><Btn quiet onClick={() => { onClose(); e.handleCancelAction(appt.id, false); }}>Not today (cancel)…</Btn><Btn quiet onClick={() => decide('note')} disabled={busy}>Just note the ETA</Btn></div>

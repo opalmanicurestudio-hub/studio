@@ -13,7 +13,7 @@ import { PrepSummary } from '@/components/staff-portal/PrepSummary';
 import { VisitMoments } from '@/components/opportunities/VisitMoments';
 import { DayChange } from '@/components/staff-portal/DayChange';
 import { isSoloTeam } from '@/lib/solo';
-import { shapeOf } from '@/lib/business-shape';
+import { shapeOf, othersCanTake, offerCanReach } from '@/lib/business-shape';
 import { nicheOf, prepNoteFor } from '@/lib/niche';
 import { shrink } from '@/components/making-it-right/VoiceNote';
 
@@ -1597,7 +1597,7 @@ function OnlineLinkCard({ appointment, tenantId, service }: { appointment: any; 
   );
 }
 
-function LateBanner({ appointment, tenantId, onCancel, onDone }: { appointment: any; tenantId?: string; onCancel?: (id: string, walkIn: boolean) => void; onDone?: () => void }) {
+function LateBanner({ appointment, tenantId, onCancel, onDone, othersTake = true }: { appointment: any; tenantId?: string; onCancel?: (id: string, walkIn: boolean) => void; onDone?: () => void; othersTake?: boolean }) {
   const [tell, setTell] = React.useState(true); const [busy, setBusy] = React.useState<string | null>(null); const [msg, setMsg] = React.useState<string | null>(null);
   const done = ['completed', 'cancelled', 'no_show', 'servicing'].includes(String(appointment?.status || ''));
   if (!appointment || done || appointment.checkInStatus !== 'running_late') return null;
@@ -1626,7 +1626,7 @@ function LateBanner({ appointment, tenantId, onCancel, onDone }: { appointment: 
         <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" variant="outline" disabled={!!busy} onClick={() => send('move')}>{busy === 'move' ? 'Saving…' : 'Ask them to pick a new time'}</Button>
         {onCancel && <Button className="min-h-11 rounded-full px-5 font-semibold" size="sm" variant="outline" disabled={!!busy} onClick={() => onCancel(appointment.id, !!appointment.isWalkIn)}>Not today (cancel)…</Button>}
       </div>
-      <p className="text-xs">An adjusted service, another provider or a late fee: use <b>Running late</b> at the front desk.</p>
+      <p className="text-xs">{othersTake ? 'An adjusted service, another provider or a late fee' : 'An adjusted service or a late fee'}: use <b>Running late</b> at the front desk.</p>
       {msg && <p className="text-sm font-semibold">{msg}</p>}
     </section>
   );
@@ -1654,6 +1654,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const { role, roleId, selectedTenant, can } = useTenant() as any;
   const { user: currentUser } = useUser();
   const tenantId = selectedTenant?.id;
+  const othersTake = othersCanTake(shapeOf(selectedTenant, staff || null));   // lib/business-shape: never "someone else" for one person
+  const lateOthers = offerCanReach(shapeOf(selectedTenant, staff || null), selectedTenant, staff || null);   // what the desk's Running late can offer
   // THE VISIT — one screen in five tabs (the sheet and the visit ticket, merged). Opens on Now; resets per visit.
   useNow(open && initialAppointment?.status === 'servicing' ? 1000 : 60000);   // the header's live timer
   const [visitTab, setVisitTab] = useState<'now' | 'client' | 'service' | 'money' | 'history'>('now');
@@ -2585,7 +2587,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <span aria-hidden className="inline-flex items-center gap-[3px]">{[8, 14, 20, 12, 6].map((h, i) => <i key={i} style={{ display: 'block', width: 3, height: h, borderRadius: 2, background: '#7fd1a5' }} />)}</span>
             Ask {klairSettings(selectedTenant).name} about {String(client?.name || appointment?.clientName || 'this visit').split(' ')[0]}
           </button>)}
-        <LateBanner appointment={appointment} tenantId={tenantId} onCancel={onCancel ? (id: string, w: boolean) => { onOpenChange(false); onCancel(id, w); } : undefined} />
+        <LateBanner appointment={appointment} tenantId={tenantId} othersTake={lateOthers} onCancel={onCancel ? (id: string, w: boolean) => { onOpenChange(false); onCancel(id, w); } : undefined} />
         {tenantId && appointment?.clientId && !['cancelled', 'no_show'].includes(String(appointment?.status || '')) && <VisitCue tenantId={tenantId} clientId={appointment.clientId} />}
         {tenantId && <OnlineLinkCard appointment={appointment} tenantId={tenantId} service={(allServices || []).find((x: any) => x.id === appointment?.serviceId)} />}
         {tenantId && appointment?.id && !['cancelled', 'no_show', 'completed', 'checked_out', 'paid'].includes(String(appointment?.status || '')) && <div className="space-y-2">
@@ -2612,7 +2614,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         <div hidden={visitTab !== 'now'} className="space-y-5">
         {appointment.status === 'servicing' && <div className="space-y-2">
           <ChairCard appointment={appointment} service={service} allServices={allServices || []} client={client} onAddOn={() => setAddOnOpen(true)} />
-          <button type="button" onClick={() => setIsHandoffOpen(true)} className="inline-flex min-h-11 items-center text-[13.5px] font-semibold underline underline-offset-4">Hand off to someone else</button>
+          {othersTake && <button type="button" onClick={() => setIsHandoffOpen(true)} className="inline-flex min-h-11 items-center text-[13.5px] font-semibold underline underline-offset-4">Hand off to someone else</button>}
         </div>}
         {isCancelled
           ? <div className="space-y-3">
@@ -3485,7 +3487,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               <CalendarClock className="mr-2 h-3.5 w-3.5" /> Move to another time
             </DropdownMenuItem>
           )}
-          {appointment.status === 'servicing' && (
+          {appointment.status === 'servicing' && othersTake && (
             <DropdownMenuItem onClick={() => setIsHandoffOpen(true)} className="min-h-11 text-[14px] font-medium">
               <Repeat2 className="mr-2 h-3.5 w-3.5" /> Hand off to someone else
             </DropdownMenuItem>
@@ -3538,7 +3540,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     ...(!isCancelled && !isCompleted ? [{ key: 'move', label: 'Move to another time', sub: 'Only times that fit are shown', onClick: () => { setMoreOpen(false); setMoveOpen(true); } }] : []),
     ...(!isCancelled && onBookNewForClient ? [{ key: 'next', label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }] : []),
     ...(appointment.status === 'servicing' ? [{ key: 'addon', label: 'Add something', sub: `An add-on, with ${firstName}’s yes`, onClick: () => setAddOnOpen(true) },
-      { key: 'handoff', label: 'Hand off to someone else', sub: 'Another provider finishes the visit', onClick: () => setIsHandoffOpen(true) }] : []),
+      // (Working as one person: nobody else to hand it to.)
+      ...(othersTake ? [{ key: 'handoff', label: 'Hand off to someone else', sub: 'Another provider finishes the visit', onClick: () => setIsHandoffOpen(true) }] : [])] : []),
     ...(!isCancelled ? [{ key: 'send', label: `Send ${firstName} something`, sub: 'Forms, a photo request, running late', onClick: () => setSendOpen(true) }] : []),
     ...(client.email ? [{ key: 'email', label: `Email ${firstName}`, sub: 'From your own email', href: `mailto:${client.email}` }] : []),
     ...(client.phone ? [{ key: 'call', label: `Call ${firstName}`, sub: safeFormatPhone(client.phone), href: `tel:${client.phone}` }] : []),

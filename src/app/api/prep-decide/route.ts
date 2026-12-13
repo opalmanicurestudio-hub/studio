@@ -18,6 +18,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
 import { applyPrep, keepPrep, toDesk, askToMove, cancelFree, otherProviders, moveToProvider } from '@/lib/prep-actions';
 import { dayOptions, dayChange } from '@/lib/prep-day';
+import { shapeFromDb, othersCanTake } from '@/lib/business-shape';
 
 export const dynamic = 'force-dynamic';
 const j = (b: any, status = 200) => NextResponse.json(b, { status });
@@ -44,6 +45,8 @@ export async function POST(req: NextRequest) {
   if (['approve', 'keep', 'desk'].includes(action) && !(mine || desk)) return j({ ok: false, error: 'Only the provider or the desk can decide this.' }, 403);
   if (action === 'desk_link') { if (!desk) return j({ ok: false, error: 'The front desk does this one.' }, 403); const { prepPath, prepDeskKey } = await import('@/lib/prep-check-server'); return j({ ok: true, path: `${prepPath(tenantId, id)}&d=${prepDeskKey(tenantId, id)}` }); }
   if (action === 'providers' || action === 'move_provider') { if (!desk) return j({ ok: false, error: 'The front desk does this one.' }, 403);
+    const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};   // one person sees every client: nobody else to move it to
+    if (!othersCanTake(await shapeFromDb(db, tenantId, tenant))) return action === 'providers' ? j({ ok: true, providers: [] }) : j({ ok: false, error: 'Another provider isn’t offered here: one person sees every client.' }, 409);
     const r: any = action === 'providers' ? await otherProviders(db, tenantId, id) : await moveToProvider(db, tenantId, id, String(b.staffId || ''), by); return j(r, r.ok ? 200 : 409); }
   // A renter is their own desk: they move or cancel their own visits (never the studio's).
   const ownRenterVisit = mine && rv.renter;
