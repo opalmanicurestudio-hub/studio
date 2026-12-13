@@ -4,7 +4,8 @@
 // may call about it. Linked from the booking page when nothing fits; ?service=&provider= prefill. /api/waitlist.
 import * as React from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitLabel, VisitChoice, VisitCheckRow, VisitSaid, brandFromLook, useLook } from '@/components/booking/VisitShell';
+import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitLabel, VisitChoice, VisitCheckRow, VisitSaid, VisitCheck, brandFromLook, useLook } from '@/components/booking/VisitShell';
+import { PubRule } from '@/components/teach/Teach';
 
 const DAYS = [['1', 'Mon'], ['2', 'Tue'], ['3', 'Wed'], ['4', 'Thu'], ['5', 'Fri'], ['6', 'Sat'], ['0', 'Sun']];
 const PARTS: [string, string][] = [['morning', 'Morning'], ['afternoon', 'Afternoon'], ['evening', 'Evening']];
@@ -23,15 +24,16 @@ export default function JoinWaitlist() {
     setBusy(false); if (r.ok) setDone(true); else setErr(r.error || 'Something went wrong. Please try again.'); };
   if (!ready) return <div className="min-h-dvh" aria-busy="true" />;
   if (!info) return <VisitShell brand={brand} title="Waitlist"><VisitMuted>Loading…</VisitMuted></VisitShell>;
-  if (done) return <VisitShell brand={brand} title={<>You are on our <b>waitlist</b></>} subtitle="We will text you as soon as a suitable time becomes available.">
-    <VisitCard><p className="text-[15px] leading-relaxed">When a time that matches your preferences becomes available, we will text you a link. Simply confirm using the link and it will be booked for you.</p><VisitMuted>If the time does not suit you, choose “No thanks” and you will keep your place.</VisitMuted></VisitCard>
+  if (done) return <VisitShell brand={brand} kicker={<VisitCheck />} title={<>You are on our <b>waitlist</b></>} subtitle="We will text you as soon as a suitable time becomes available.">
+    <VisitCard><PubRule icon="bell" tone="accent">When a time that matches your preferences becomes available, we will text you a link. Simply confirm using the link and it will be booked for you.</PubRule>
+      <PubRule icon="shield" tone="accent">If the time does not suit you, choose “No thanks” and you will keep your place.</PubRule></VisitCard>
     {brand.bookHref && <VisitButton href={brand.bookHref} quiet>See open times</VisitButton>}</VisitShell>;
   const svc = (info.services || []).find((s: any) => s.id === f.serviceId);
   return (
     <VisitShell brand={brand} title={<>No suitable time? <b>We will find you one</b></>} subtitle="Let us know when you are available, and we will text you when a time opens.">
       <VisitCard>
         <VisitLabel>What for</VisitLabel>
-        <select value={f.serviceId} onChange={(e) => setF({ ...f, serviceId: e.target.value })} aria-label="Service" className={input}><option value="">Choose a service</option>{(info.services || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}{s.minutes ? ` · ${s.minutes} min` : ''}{s.price ? ` · $${s.price}` : ''}</option>)}</select>
+        <select value={f.serviceId} onChange={(e) => setF({ ...f, serviceId: e.target.value })} aria-label="Service" className={input}><option value="">Choose a service</option>{(info.services || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}{s.minutes ? ` · ${s.minutes} minutes` : ''}{s.price ? ` · $${s.price}` : ''}</option>)}</select>
         {(info.providers || []).length > 1 && <><VisitLabel>With</VisitLabel>
           <div className="flex flex-wrap gap-2">{[{ id: 'any', name: 'Any provider' }, ...info.providers].map((p: any) => <button key={p.id} type="button" onClick={() => setF({ ...f, staffId: p.id })} aria-pressed={f.staffId === p.id} className="v-pill pub-press">{p.name}</button>)}</div></>}
         <VisitLabel>How many of you?</VisitLabel>

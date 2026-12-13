@@ -7,7 +7,8 @@
 // one that fits is theirs alone. Never names another client. In the business's look. /api/waitlist/offer.
 import * as React from 'react';
 import { useParams } from 'next/navigation';
-import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitSaid, brandFromLook, useLook } from '@/components/booking/VisitShell';
+import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitSaid, VisitCheck, brandFromLook, useLook } from '@/components/booking/VisitShell';
+import { PubRule, PubWhy } from '@/components/teach/Teach';
 
 const mid = (w: string) => String(w || '').replace(/^Today/, 'today');   // "today at 6" mid-sentence
 // "Gel manicure" → "gel manicure" mid-sentence; a name written with other capitals ("BIAB Fill", "Gel Manicure") stays as written.
@@ -59,14 +60,14 @@ export default function WaitlistOffer() {
   if (!v.ok) return <VisitShell brand={brand} title="This link has expired"><VisitCard><VisitMuted>{v.error}</VisitMuted></VisitCard>{brand.bookHref && <VisitButton href={brand.bookHref} quiet>See open times</VisitButton>}</VisitShell>;
 
   if (v.party) return <PartyOffer v={v} post={post} brand={brand} />;
-  const payLine = (payBy?: string | null) => { const m = minsLeft(payBy); return m === null ? null : <VisitMuted>Please pay the deposit within {m} minute{m === 1 ? '' : 's'} to keep this time. After that, it will be offered to the next person on the waitlist.</VisitMuted>; };
+  const payLine = (payBy?: string | null) => { const m = minsLeft(payBy); return m === null ? null : <PubRule icon="receipt" tone="warn" title={`Please pay the deposit within ${m} minute${m === 1 ? '' : 's'} to keep this time`}>After that, it will be offered to the next person on the waitlist.</PubRule>; };
   // Booked another time that fit
-  if (alt?.ok) return <VisitShell brand={brand} title={<>Your appointment is <b>booked</b></>} subtitle={`${alt.when} with ${alt.staffName}`}>
+  if (alt?.ok) return <VisitShell brand={brand} kicker={<VisitCheck />} title={<>Your appointment is <b>booked</b></>} subtitle={`${alt.when} with ${alt.staffName}`}>
     <VisitCard tone="ok"><p className="text-[18px] font-semibold">{alts?.service || v.service}</p><VisitMuted>{alt.sooner ? 'Your appointment has been moved to this earlier time. Everything else stays the same.' : 'You will receive a text to confirm your appointment.'}</VisitMuted>{alt.payUrl && payLine(alt.payBy)}</VisitCard>
     {alt.payUrl && <VisitButton href={alt.payUrl}>Pay the deposit to confirm</VisitButton>}</VisitShell>;
   // It's theirs
   if (res?.ok || v.state === 'yours') { const payUrl = res?.payUrl || v.payUrl; const payBy = res?.payBy || v.payBy;
-    return <VisitShell brand={brand} title={<>Your appointment is <b>booked</b></>} subtitle={`${v.when} with ${v.staffName}`}>
+    return <VisitShell brand={brand} kicker={<VisitCheck />} title={<>Your appointment is <b>booked</b></>} subtitle={`${v.when} with ${v.staffName}`}>
       <VisitCard tone="ok"><p className="text-[18px] font-semibold">{v.service}</p><VisitMuted>{res?.sooner || v.sooner ? 'Your appointment has been moved to this earlier time. Everything else stays the same.' : 'You will receive a text to confirm your appointment.'}</VisitMuted>{payUrl && payLine(payBy)}</VisitCard>
       {payUrl && <VisitButton href={payUrl}>Pay the deposit to confirm</VisitButton>}</VisitShell>; }
   // Someone else got there first — never a dead end
@@ -87,16 +88,15 @@ export default function WaitlistOffer() {
         </VisitCard>}
         {alts && !times.length && <VisitCard><VisitMuted>No other times match what you asked for right now. We’ll keep looking for you.</VisitMuted></VisitCard>}
         {canBackup && <VisitCard>
-          <p className="text-[16px] font-semibold">Would you like to be the backup for this time?</p>
-          <VisitMuted>If {mid(v.when)} becomes available again, it will be offered to you first.</VisitMuted>
+          <PubRule icon="bell" tone="accent" title="Would you like to be the backup for this time?">If {mid(v.when)} becomes available again, it will be offered to you first.</PubRule>
           <VisitButton quiet onClick={async () => { setBusy('backup'); const r = await post('backup'); setBusy(''); if (r.ok) setBackedUp(true); else setErr(r.error || 'That didn’t go through. Please try again.'); }} disabled={!!busy}>{busy === 'backup' ? 'One moment…' : 'Yes, add me as the backup'}</VisitButton>
           {!times.length && <VisitSaid text={err} />}</VisitCard>}
-        {(backedUp || v.backup) && <VisitCard tone="ok"><p className="text-[15px] font-semibold">You’re the backup for {mid(v.when)}</p><VisitMuted>If it becomes available again, we’ll text you and it will be offered to you first.</VisitMuted></VisitCard>}
-        {!v.sooner && !held && <VisitMuted>The next time that suits you will also be offered to you alone, before anyone else.</VisitMuted>}
-        {held && <VisitMuted>You’re still on our waitlist, and we’ll text you when the next time that suits you opens up.</VisitMuted>}
+        {(backedUp || v.backup) && <VisitCard tone="ok"><PubRule icon="bell" tone="good" motion title={`You’re the backup for ${mid(v.when)}`}>If it becomes available again, we’ll text you and it will be offered to you first.</PubRule></VisitCard>}
+        {!v.sooner && !held && <PubRule icon="bell" tone="accent">We’ll text you about the next time that suits you.</PubRule>}
+        {held && <PubRule icon="bell" tone="accent">You’re still on our waitlist, and we’ll text you when the next time that suits you opens up.</PubRule>}
       </VisitShell>); }
-  if (v.state === 'gone') return <VisitShell brand={brand} title="This time has passed"><VisitCard><VisitMuted>You’re still on our waitlist for the next time that suits you.</VisitMuted></VisitCard></VisitShell>;
-  if (v.state === 'passed' || res?.passed) return <VisitShell brand={brand} title="Thank you for letting us know" subtitle="You keep your place on our waitlist."><VisitCard><VisitMuted>We’ll text you about the next time that suits you.</VisitMuted></VisitCard></VisitShell>;
+  if (v.state === 'gone') return <VisitShell brand={brand} title="This time has passed"><VisitCard><PubRule icon="shield" tone="accent">You’re still on our waitlist for the next time that suits you.</PubRule></VisitCard></VisitShell>;
+  if (v.state === 'passed' || res?.passed) return <VisitShell brand={brand} title="Thank you for letting us know" subtitle="You keep your place on our waitlist."><VisitCard><PubRule icon="shield" tone="good" motion>We’ll text you about the next time that suits you.</PubRule></VisitCard></VisitShell>;
   const held = v.mode === 'one' && !!v.holdUntil && Date.parse(v.holdUntil) > Date.now();
   return (
     <VisitShell brand={brand} title={v.sooner ? <>An <b>earlier time</b> opened up</> : <>A time <b>opened up</b></>}
@@ -104,13 +104,15 @@ export default function WaitlistOffer() {
       {held && <HoldRing from={v.heldFrom} until={v.holdUntil} onEnd={holdEnded} />}
       <VisitCard>
         <p className="text-[22px] font-semibold leading-tight">{v.when}</p>
-        <VisitMuted>{v.service} with {v.staffName} · {v.minutes} min{v.price ? ` · ${v.price}` : ''}</VisitMuted>
-        {v.sooner && <VisitMuted>Your appointment moves to this time. If you’d rather not move, your current appointment stays exactly as it is.</VisitMuted>}
+        <VisitMuted>{v.service} with {v.staffName} · {v.minutes} minutes{v.price ? ` · ${v.price}` : ''}</VisitMuted>
+        {v.sooner && <PubRule icon="calendar" tone="accent">Your appointment moves to this time. If you’d rather not move, your current appointment stays exactly as it is.</PubRule>}
       </VisitCard>
       {res && !res.ok && <VisitSaid text={res.error || 'That didn’t go through. Please try again.'} />}
       <VisitButton onClick={async () => { setBusy('take'); const r = await post('take'); setBusy(''); setRes(r); if (!r.ok && r.taken) post('view').then((n) => n?.ok && setV(n)); }} disabled={!!busy}>{busy === 'take' ? 'Booking…' : v.sooner ? 'Move my appointment to this time' : 'Take it'}</VisitButton>
       <VisitButton quiet onClick={async () => { setBusy('pass'); const r = await post('pass'); setBusy(''); setRes(r.ok ? { passed: true } : r); }} disabled={!!busy}>{v.sooner ? 'No thanks, keep my current time' : 'No thanks, keep me on the list'}</VisitButton>
-      {held && <p className="text-center text-[13px]" style={{ color: 'var(--muted)' }}>If the time runs out, it goes to the next person waiting.</p>}
+      {held ? <PubWhy title="Why it’s held for you" icon="clock">We’ve offered it to you first, so it’s yours alone for now. If the time runs out, it goes to the next person waiting.</PubWhy>
+        : v.mode === 'one' ? <PubWhy title="Why it’s open to anyone now" icon="clock">Your hold has ended, so it now goes to whoever takes it first.</PubWhy>
+        : <PubWhy title="Why it’s first come" icon="clock">A time that opens at short notice goes to whoever can take it first, so it isn’t left empty.</PubWhy>}
     </VisitShell>);
 }
 
@@ -119,18 +121,18 @@ function PartyOffer({ v, post, brand }: { v: any; post: (a: string, x?: any) => 
   const [busy, setBusy] = React.useState(''); const [res, setRes] = React.useState<any>(null);
   const list = <div className="flex flex-col gap-1.5">{v.times.map((x: any, i: number) => <p key={i} className="text-[15px]"><b className="font-semibold">{x.when}</b> <span style={{ color: 'var(--muted)' }}>with {x.staffName}{i === 0 ? ' · you' : ''}</span></p>)}</div>;
   if (res?.ok || v.state === 'yours') { const payUrl = res?.payUrl || v.payUrl; const m = minsLeft(res?.payBy || v.payBy);
-    return <VisitShell brand={brand} title={<>Your party is <b>booked</b></>} subtitle={`${v.size} people · ${v.service}`}>
-      <VisitCard tone="ok">{list}<VisitMuted>Everyone is booked. You will receive a text to confirm.</VisitMuted>{payUrl && m !== null && <VisitMuted>Please pay the party’s deposit within {m} minute{m === 1 ? '' : 's'} to keep these times.</VisitMuted>}</VisitCard>
+    return <VisitShell brand={brand} kicker={<VisitCheck />} title={<>Your party is <b>booked</b></>} subtitle={`${v.size} people · ${v.service}`}>
+      <VisitCard tone="ok">{list}<VisitMuted>Everyone is booked. You will receive a text to confirm.</VisitMuted>{payUrl && m !== null && <PubRule icon="receipt" tone="warn">Please pay the party’s deposit within {m} minute{m === 1 ? '' : 's'} to keep these times.</PubRule>}</VisitCard>
       {payUrl && <VisitButton href={payUrl}>Pay the party’s deposit</VisitButton>}</VisitShell>; }
-  if (v.state === 'passed' || res?.passed) return <VisitShell brand={brand} title="Thank you for letting us know" subtitle="Your party keeps its place on our waitlist."><VisitCard><VisitMuted>We’ll text you when times open for all of you again.</VisitMuted></VisitCard></VisitShell>;
-  if (v.state === 'gone') return <VisitShell brand={brand} title="The hold on these times has ended"><VisitCard><VisitMuted>Your party is still on our waitlist, and we’ll text you when times open for all of you again.</VisitMuted></VisitCard>{brand.bookHref && <VisitButton href={brand.bookHref} quiet>See open times</VisitButton>}</VisitShell>;
+  if (v.state === 'passed' || res?.passed) return <VisitShell brand={brand} title="Thank you for letting us know" subtitle="Your party keeps its place on our waitlist."><VisitCard><PubRule icon="shield" tone="good" motion>We’ll text you when times open for all of you again.</PubRule></VisitCard></VisitShell>;
+  if (v.state === 'gone') return <VisitShell brand={brand} title="The hold on these times has ended"><VisitCard><PubRule icon="shield" tone="accent">Your party is still on our waitlist, and we’ll text you when times open for all of you again.</PubRule></VisitCard>{brand.bookHref && <VisitButton href={brand.bookHref} quiet>See open times</VisitButton>}</VisitShell>;
   const left = minsLeft(v.holdUntil);
   return (
     <VisitShell brand={brand} title={<>Times opened up for <b>all {v.size} of you</b></>} subtitle={left !== null ? `Held for your party for ${left} more minute${left === 1 ? '' : 's'}.` : undefined}>
-      <VisitCard><p className="text-[17px] font-semibold">{v.service} · {v.minutes} min{v.price ? ` · ${v.price} each` : ''}</p>{list}</VisitCard>
+      <VisitCard><p className="text-[17px] font-semibold">{v.service} · {v.minutes} minutes{v.price ? ` · ${v.price} each` : ''}</p>{list}</VisitCard>
       <VisitCard><p className="text-[15px] font-semibold">Who is coming with you?</p><VisitMuted>Optional. Names help us greet everyone.</VisitMuted>
         {names.map((n, i) => <input key={i} value={n} onChange={(e) => setNames(names.map((x, j) => (j === i ? e.target.value : x)))} placeholder={`Guest ${i + 1}`} aria-label={`Guest ${i + 1} name`} className="v-field h-12" />)}
-        <VisitMuted>If a deposit is needed, you pay it for the whole party when you confirm.</VisitMuted></VisitCard>
+        <PubRule icon="receipt" tone="soft">If a deposit is needed, you pay it for the whole party when you confirm.</PubRule></VisitCard>
       {res && !res.ok && <VisitSaid text={res.error || 'That didn’t go through. Please try again.'} />}
       <VisitButton onClick={async () => { setBusy('take'); const r = await post('take', { guests: names }); setBusy(''); setRes(r); }} disabled={!!busy}>{busy === 'take' ? 'Booking everyone…' : `Book all ${v.size}`}</VisitButton>
       <VisitButton quiet onClick={async () => { setBusy('pass'); const r = await post('pass'); setBusy(''); setRes(r.ok ? { passed: true } : r); }} disabled={!!busy}>No thanks, keep our place</VisitButton>

@@ -41,10 +41,19 @@ const read = (p: string) => readFileSync(p, 'utf8');
   check('done: the outcome pops in once (motion only for what just changed)', /<PubRule icon="bell" tone="good" motion title="Your reminders follow the new time">/.test(resched) && /tone=\{result\.feeCharged \? 'warn' : 'good'\} motion>/.test(cancel));
   check('finishing a booking: why a deposit, and why we keep the card (never “only”)', /<PubWhy title="Why a deposit" icon="calendar">/.test(gates) && /It keeps your booking secure, and it’s charged for fees under the policy above, such as a late cancellation or a missed visit\./.test(gates));
 
+  console.log('The waitlist');
+  const offer = read('src/app/w/[tenantId]/[token]/page.tsx'); const join = read('src/app/w/[tenantId]/page.tsx'); const keep = read('src/app/w/[tenantId]/keep/[token]/page.tsx');
+  check('a held time: why it’s theirs for now, in words true of every hold; an ended hold or a short-notice time: why it’s first come', /<PubWhy title="Why it’s held for you" icon="clock">We’ve offered it to you first, so it’s yours alone for now\. If the time runs out, it goes to the next person waiting\.<\/PubWhy>/.test(offer)
+    && /v\.mode === 'one' \? <PubWhy title="Why it’s open to anyone now" icon="clock">Your hold has ended, so it now goes to whoever takes it first\.<\/PubWhy>/.test(offer) && /<PubWhy title="Why it’s first come" icon="clock">/.test(offer));
+  check('never a promise of priority the waitlist doesn’t keep', !/offered to you alone/.test(offer) && /<PubRule icon="bell" tone="accent">We’ll text you about the next time that suits you\.<\/PubRule>/.test(offer));
+  check('a deposit to pay in time: the receipt icon; booked: the check; your place kept: the shield', /const payLine = [^\n]*<PubRule icon="receipt" tone="warn"/.test(offer) && (offer.match(/kicker=\{<VisitCheck \/>\}/g) || []).length === 3 && /<PubRule icon="shield" tone="good" motion>We’ll text you about the next time that suits you\.<\/PubRule>/.test(offer));
+  check('joining: we text you a link (bell), No thanks keeps your place (shield); still hoping: why we’re asking', /<PubRule icon="bell" tone="accent">When a time that matches your preferences becomes available/.test(join) && /<PubRule icon="shield" tone="accent">If the time does not suit you, choose “No thanks” and you will keep your place\.<\/PubRule>/.test(join) && /<PubWhy title="Why we’re asking" icon="info">/.test(keep));
+  check('minutes, never “min”, on the waitlist', ![offer, join].some((s) => /\} min\b(?!=)|\d min\b/.test(s)));
+
   console.log('The standard, written down');
   const doc = read('docs/teaching-moments.md');
   check('the shared words: courtesy waivers and fee blocks', /## Words that stay the same/.test(doc) && /courtesy waiver/.test(doc) && /No fee this time/.test(doc));
-  const files = ['src/components/visit/VisitGates.tsx', 'src/components/booking/StudioFlow.tsx', 'src/lib/policy-copy.ts'];
+  const files = ['src/components/visit/VisitGates.tsx', 'src/components/booking/StudioFlow.tsx', 'src/lib/policy-copy.ts', 'src/app/w/[tenantId]/[token]/page.tsx', 'src/app/w/[tenantId]/page.tsx', 'src/app/w/[tenantId]/keep/[token]/page.tsx'];
   const tool = new RegExp([['cl', 'aude'], ['anth', 'ropic']].map((x) => x.join('')).join('|'), 'i');
   check('no tool names, no all-caps labels, no JSX comments', files.every((p) => !tool.test(read(p)) && !/uppercase/.test(read(p)) && !/\{\/\*/.test(read(p))));
 
