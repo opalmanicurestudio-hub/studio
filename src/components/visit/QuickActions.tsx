@@ -6,10 +6,11 @@
 // where one person sees everyone, lib/business-shape othersCanTake). Every message a tile sends opens first, as it does
 // from anywhere else. The visit (AppointmentDetailsSheet) and the staff app's visit drawer use it.
 import * as React from 'react';
+import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
 
 export type QuickKind = 'time' | 'before' | 'money' | 'talk' | 'team' | 'cancel';
-export type QuickTile = { key: string; label: string; icon: LucideIcon; kind: QuickKind; onClick: () => void; busy?: boolean };
+export type QuickTile = { key: string; label: string; icon: LucideIcon; kind: QuickKind; onClick?: () => void; busy?: boolean; /** Another screen to go to, in place of onClick. */ href?: string };
 
 // The badge behind each icon, light and dark.
 const BADGE: Record<QuickKind, string> = {
@@ -32,13 +33,12 @@ export function QuickActions({ tiles, title = 'Quick actions', children }: { til
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
         {tiles.map((t) => {
           const Icon = t.icon;
-          return (
-            <button key={t.key} type="button" onClick={t.onClick} disabled={t.busy} aria-label={`${t.label}, ${QUICK_KIND_WORDS[t.kind].toLowerCase()}`}
-              className="flex min-h-[88px] flex-col items-start justify-between gap-2 rounded-[18px] border border-border bg-card p-3 text-left text-[13.5px] font-semibold leading-snug text-foreground transition-colors hover:bg-secondary/60 active:scale-[0.98] disabled:opacity-50">
-              <span aria-hidden className={`inline-flex h-10 w-10 items-center justify-center rounded-xl ${BADGE[t.kind]}`}><Icon className="h-5 w-5" strokeWidth={2} /></span>
-              <span>{t.label}</span>
-            </button>
-          );
+          const cls = 'flex min-h-[88px] flex-col items-start justify-between gap-2 rounded-[18px] border border-border bg-card p-3 text-left text-[13.5px] font-semibold leading-snug text-foreground transition-colors hover:bg-secondary/60 active:scale-[0.98] disabled:opacity-50';
+          const inner = <><span aria-hidden className={`inline-flex h-10 w-10 items-center justify-center rounded-xl ${BADGE[t.kind]}`}><Icon className="h-5 w-5" strokeWidth={2} /></span><span>{t.label}</span></>;
+          const label = `${t.label}, ${QUICK_KIND_WORDS[t.kind].toLowerCase()}`;
+          return t.href
+            ? <Link key={t.key} href={t.href} aria-label={label} className={cls}>{inner}</Link>
+            : <button key={t.key} type="button" onClick={t.onClick} disabled={t.busy} aria-label={label} className={cls}>{inner}</button>;
         })}
       </div>
       {children}

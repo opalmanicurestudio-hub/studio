@@ -53,6 +53,10 @@ import { deskScript, shopSettings } from '@/lib/gift-designs';
 import { liveOffer, todayIn } from '@/lib/gift-offers';
 import { useClientSearch, useDebounced } from '@/hooks/use-clients';
 import { pageAccent } from '@/lib/studio-page';
+import { OpenFirst } from '@/components/messages/OpenFirst';
+import { OpenFirstSheet } from '@/components/messages/OpenFirstSheet';
+import { opensFirstFor } from '@/lib/send-first';
+import type { Via } from '@/lib/reach';
 
 // The card reader, where the desk has started one (null otherwise).
 const useTerminalSafe = (): any => useTerminalOptional();
@@ -470,13 +474,14 @@ export const CheckoutHub = ({
   offerClientId = null,
   offerServiceIds = [],
   heldShort = [], heldApproval = null, setHeldApproval,
+  payLinkOpen = null, getPayLinkOpen, callOffPayLink, moveOnAfterLink,
  }: any) => {
 
   const [promoCodeInput,        setPromoCodeInput]        = useState('');
   const [isDiscountBrowserOpen, setIsDiscountBrowserOpen] = useState(false);
   const [isPayerDialogOpen,     setIsPayerDialogOpen]     = useState(false);
   const { services, inventory }                           = useInventory();
-  const { selectedTenant }                                = useTenant();
+  const { selectedTenant, can: canMe }                    = useTenant();
   const { toast }                                         = useToast();
   const { firestore }                                     = useFirebase();
 
@@ -1128,6 +1133,47 @@ export const CheckoutHub = ({
     return () => { live = false; clearTimeout(t); }; }, [payVia, payReq?.id, vs.request?.expiresAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const startPayOnIpad = () => { if (payBlockedNow()) return; tipAskedFor.current = ticketKey; sendPayToScreen('screen'); };
   const startPayOnPhone = () => { if (payBlockedNow()) return; tipAskedFor.current = ticketKey; sendPayToScreen('visit'); };
+  // ── A payment link after the visit (lib/visit-pay-link): the client has left, so their total goes to their visit link,
+  //    open for two days, and this screen moves on. The message opens first where the business wants that. ──
+  const mayPayLink = typeof canMe === 'function' ? !!canMe('messages.money') : canDo(selectedTenant, role, 'messages.money');   // by their own role, as the server checks it
+  const laterOn = payOnVisitOn && mayPayLink;
+  const laterOpens = opensFirstFor(selectedTenant, role);
+  const [laterOpen, setLaterOpen] = useState(false);
+  const sendLater = async (text?: string, via?: Via[]): Promise<{ ok: boolean; said?: string; error?: string }> => {
+    if (sending.current || canceling.current) return { ok: false, error: 'One moment: a payment is already on its way.' };
+    if (payBlockedNow()) return { ok: false, error: 'This sale can’t be sent now.' };
+    sending.current = true; setSendingVia('visit');
+    try {
+      const amount = Math.round(safeNumber(amountToCharge) * 100) / 100; const forKey = ticketKey;
+      const pendingId = (prepareNow ? await prepareNow({ paymentMethod: 'card', amountTendered: amount, cardSurcharge }) : null) || getPendingId?.() || null;
+      if (getCreditCut?.()) return { ok: false, error: 'The store credit changed. Check the new total, then send it again.' };
+      if (getTicketPaid?.()) { paidAlready(); return { ok: false, error: 'This sale is already paid.' }; }
+      if (!pendingId) return { ok: false, error: getPayLinkOpen?.()?.error || 'The sale couldn’t be saved first. Check the connection and try again. Nothing was charged.' };
+      const o: any = visitApptId ? await vs.open(visitApptId) : null;
+      if (!o?.ok) return { ok: false, error: o?.error || 'Their visit link couldn’t be reached. Try again, or take the card another way.' };
+      await vs.push(screenTicket, o.screenId);
+      if (ticketKeyRef.current !== forKey) return { ok: false, error: 'The sale changed while it was being sent. Check it and send it again.' };
+      const askTip = csSet.autoTip !== false && !studentsNoTips && profile.tip.ask && safeNumber(tipAmount) === 0;
+      const r: any = await vs.askFull('pay', { amount, clientId: selectedClient?.id || null, pendingId, askTip, tipBase, later: true,
+        providers: tipPeople.length > 1 && (selectedTenant as any)?.tipSharing?.mode !== 'pool' ? tipPeople.map((p) => ({ id: p.id, name: p.name })) : [],
+        ...(typeof text === 'string' ? { text } : {}), ...(via ? { channels: via } : {}) }, o.screenId);
+      if (r?.ok) {
+        const who = firstOf(selectedClient?.name) || 'They';
+        const until = r.until ? new Date(r.until).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        const said = `${r.notified === 'held' ? `It goes to ${who} when your quiet hours end` : `Sent to ${who} by ${r.notified === 'both' ? 'text and email' : r.notified === 'text' ? 'text' : 'email'}`}. ${who} can pay from their visit link${until ? ` until ${until}` : ''}, and you’ll be told when it’s paid.`;
+        moveOnAfterLink?.(); return { ok: true, said };
+      }
+      if (r?.code === 'ticket_paid' && r.paidWith) { setTicketPaid?.({ pendingId, ...r.paidWith, paidPayload: r.paidPayload || null }); paidAlready(); return { ok: false, error: 'This sale is already paid.' }; }
+      return { ok: false, error: r?.error || 'It couldn’t be sent. Nothing was charged.' };
+    } finally { sending.current = false; setSendingVia(null); }
+  };
+  const startLater = () => { if (payBlockedNow()) return; if (laterOpens) { setLaterOpen(true); return; }
+    void sendLater().then((x) => toast(x.ok ? { title: 'Payment link sent', description: x.said } : { variant: 'destructive', title: 'It wasn’t sent', description: x.error })); };
+  // Opened from the visit's "Payment link" tile (?later=1): the card choices, with this one opened once the total is in.
+  const laterAsked = useRef(false);
+  useEffect(() => { if (laterAsked.current || isCartEmpty || !laterOn || !(amountToCharge > 0)) return;
+    try { if (new URLSearchParams(window.location.search).get('later') !== '1') return; } catch { return; }
+    laterAsked.current = true; setPaymentTab('card'); setCardMode('select'); startLater(); }, [isCartEmpty, laterOn, amountToCharge]); // eslint-disable-line react-hooks/exhaustive-deps
   // Whether the sale on the screen still comes to what the paid ticket was charged (if not, something was added or
   // changed since: "Save the paid sale" saves it as it was paid, and keeps what was added as a new sale).
   const surchargeAny = cardSurchargeEnabled && finalTotal > 0 ? Number((finalTotal * cardSurchargeRate).toFixed(2)) : 0;
@@ -1441,6 +1487,19 @@ export const CheckoutHub = ({
               prepare={async () => prepareNow()} takenShares={() => getTicket?.()?.tenders || []} onCancel={() => setSplitActive?.(false)} onFinish={(paid) => onCheckout({ paymentMethod: 'split', amountTendered: paid, recoveryAmount, recoveryReason, recoveryApprovalToken })}
               screen={cs.connected ? { connected: true, name: cs.name, ask: cs.ask, askFull: cs.askFull, response: cs.response } : null} askTip={autoTipOn} tipBaseFor={(amt: number) => (safeNumber(finalTotal) > 0 ? Math.round(tipBase * (amt / safeNumber(finalTotal)) * 100) / 100 : 0)} />
             : <>
+            {payLinkOpen && <div role="status" className="space-y-2.5 rounded-2xl px-4 py-3" style={{ background: 'color-mix(in srgb, var(--warn) 10%, var(--card))' }}>
+              <p className="text-[14px]">{payLinkOpen.error}</p>
+              {callOffPayLink && payLinkOpen.code === 'link_open' && <button type="button" onClick={() => void callOffPayLink(payLinkOpen.appointmentId)} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--card)' }}>Call off the payment link</button>}
+            </div>}
+            {laterOpen && visitApptId && tenantId && <OpenFirstSheet title="Send a payment link" onClose={() => setLaterOpen(false)}>
+              <OpenFirst load={async () => { const auth = await staffAuthHeader();
+                  return fetch('/api/client-screen', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ tenantId, action: 'later_preview', appointmentId: visitApptId, amount: Math.round(safeNumber(amountToCharge) * 100) / 100 }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Their message didn’t load. Please try again.' })); }}
+                savedName="Your total is ready"
+                send={(text: string, via?: Via[]) => sendLater(text, via)}
+                noContact={{ text: `We can’t reach ${firstOf(selectedClient?.name) || 'them'} by message. Take the card another way, or let them know their total yourself.`, label: 'Done', run: async () => ({ ok: true }) }}
+                note="If you close this, nothing is sent and the sale stays here."
+                onDone={(said) => { setLaterOpen(false); if (said) toast({ title: 'Payment link sent', description: said }); }} />
+            </OpenFirstSheet>}
             <div role="tablist" aria-label="Payment method" className="grid grid-cols-3 gap-2">
               {([['card', 'Card', 'card'], ['cash', 'Cash', 'cash'], ['other', 'Other', 'receipt']] as const).map(([k, l, ic]) => { const on = paymentTab === k;
                 return <button key={k} type="button" role="tab" aria-selected={on} onClick={() => { setPaymentTab(k); setCardMode('select'); }}
@@ -1488,6 +1547,8 @@ export const CheckoutHub = ({
                   <span><span className="block text-[15px] font-semibold">Client pays on {cs.name}</span><span className="block text-[13px]" style={muted}>Card on the iPad, or Apple Pay / Google Pay on their phone{csSet.offerSaveCard !== false && selectedClient ? ' · they can save their card' : ''}</span></span><DIcon name="chevron" size={17} /></button>}
                 {payOnVisitOn && <button type="button" onClick={startPayOnPhone} disabled={isCartEmpty || amountToCharge <= 0 || !!sendingVia} aria-busy={sendingVia === 'visit'} className={rowBtn} style={{ background: payOnIpadOn ? 'var(--soft)' : 'color-mix(in srgb, var(--accent) 10%, var(--soft))' }}>
                   <span><span className="block text-[15px] font-semibold">Send to {firstOf(selectedClient?.name) ? `${firstOf(selectedClient?.name)}’s` : 'their'} phone</span><span className="block text-[13px]" style={muted}>{sendingVia === 'visit' ? 'Sending their total…' : sendingVia === 'cancel' ? 'Calling off the open payment…' : `${reachBy === 'text' ? 'We text them their visit link' : reachBy === 'email' ? 'We email them their visit link' : 'It opens on their visit link'}: they add a tip, then pay with Apple Pay, Google Pay or a card${csSet.offerSaveCard !== false ? ' · they can save their card' : ''}`}</span></span><DIcon name="chevron" size={17} /></button>}
+                {laterOn && <button type="button" onClick={startLater} disabled={isCartEmpty || amountToCharge <= 0 || !!sendingVia} className={rowBtn} style={{ background: 'var(--soft)' }}>
+                  <span><span className="block text-[15px] font-semibold">They’ve left: send a payment link</span><span className="block text-[13px]" style={muted}>Their total on their visit link for two days, with a tip if they like. This screen moves on.</span></span><DIcon name="chevron" size={17} /></button>}
                 {hasCardOnFile && <button type="button" onClick={() => { if (!payBlockedNow()) setCardMode('cof_tip'); }} className={rowBtn} style={{ background: 'var(--soft)' }}>
                   <span><span className="block text-[15px] font-semibold">{String(selectedClient?.cardOnFile?.brand || 'Card').replace(/^./, (c: string) => c.toUpperCase())} ending {String(selectedClient?.cardOnFile?.last4 || '••••')}</span><span className="block text-[13px]" style={muted}>Card on file — they choose a tip, then you charge</span></span><DIcon name="chevron" size={17} /></button>}
                 {heldTab && <button type="button" onClick={chargeHeldCard} disabled={heldBusy || isCartEmpty || amountToCharge <= 0 || Math.round(amountToCharge * 100) > heldCents} aria-busy={heldBusy} className={rowBtn} style={{ background: 'color-mix(in srgb, var(--accent) 10%, var(--soft))' }}>

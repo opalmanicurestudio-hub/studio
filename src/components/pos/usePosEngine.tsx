@@ -1269,7 +1269,14 @@ export function usePosEngine() {
   const [otherPaid, setOtherPaid] = useState<any>(null);
   // Every save of the ticket uses the sale as it is right now (never the one from when the client was chosen).
   const buildRef = useRef(buildCheckoutPayload); buildRef.current = buildCheckoutPayload;
+  // A payment link sent after the visit is open for a visit in this sale (lib/visit-pay-link): the server starts nothing
+  // until it's called off, and checkout says so, with a way to call it off.
+  const [payLinkOpen, setPayLinkOpen] = useState<{ appointmentId: string; error: string; code: string } | null>(null);
+  const payLinkRef = useRef<{ appointmentId: string; error: string; code: string } | null>(null);
+  const noteLink = (r: any) => { if (r?.code === 'link_open' || r?.code === 'link_paid') { const v = { appointmentId: String(r.appointmentId || ''), error: String(r.error || ''), code: String(r.code) }; payLinkRef.current = v; setPayLinkOpen(v); return true; }
+    if (r?.pendingId) { payLinkRef.current = null; setPayLinkOpen(null); } return false; };
   const noteTicket = (r: any, quietLeft = false) => {
+    if (noteLink(r)) return;
     if (!r?.pendingId) return;
     pendingIdRef.current = r.pendingId; lastTicketRef.current = r;
     setTicketPaid(r.paid ? { pendingId: r.pendingId, ...r.paid, paidPayload: r.paidPayload || null } : null);
@@ -1323,12 +1330,13 @@ export function usePosEngine() {
     try { const auth = await staffAuthHeader();
       const r = await fetch('/api/checkout/complete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ ...buildRef.current(paymentData), action: 'prepare', pendingId: pendingIdRef.current }) }).then((x) => x.json()).catch(() => null);
       noteTicket(r); mine = noteCredit(r, true);
+      if (r?.code === 'link_open') { pendingIdRef.current = null; toast({ variant: 'destructive', duration: 20000, title: 'A payment link is open for this visit', description: r.error }); return null; }
     } catch { /* the ticket stays as it was */ }
     if (mine || cutJustNow || storeCreditRef.current < before - 0.009) creditCutRef.current = true;
     return pendingIdRef.current;
   }, [tenantId, checkoutClientId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Another client: the last one's "already paid" note goes with them (the next save says if this one's is paid).
-  useEffect(() => { if (ticketPaidRef.current) setTicketPaid(null); setOtherPaid(null); }, [checkoutClientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ticketPaidRef.current) setTicketPaid(null); setOtherPaid(null); setPayLinkOpen(null); payLinkRef.current = null; }, [checkoutClientId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The sale is saved: the finished screen shows it, and the next sale starts fresh (the client screen goes back to your logo).
   const finishSale = (out: any, payload: any) => {
@@ -1344,6 +1352,25 @@ export function usePosEngine() {
         warnings: out.warnings || [], at: new Date().toISOString() , outcomes: Array.isArray(out.outcomes) ? out.outcomes : []}); }
     setSkipGroupDiscount(false); setSkipMomentReward(false); setSkipMemberDiscount(false);   // removals were for that sale only
     setRetailItems([]); setSelectedAppointmentIds(new Set()); setTipAmount(0); setIsCartSheetOpen(false); setRedeemedOffer(null); setLoyaltyReward(null); setAppliedDiscountCodes([]); setAppliedAdjustments(new Set()); setStoreCreditApplied(0); setGiftApplied([]); giftHoldRef.current = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; setStaffDiscount(null); setSkipGroupDiscount(false); setSelectedClientId(null); setSplitActive(false);
+  };
+
+  // A payment link sent after the visit (lib/visit-pay-link): the sale stays as its started ticket, open on their link,
+  // and this screen moves on to the next sale.
+  const moveOnAfterLink = () => {
+    pendingIdRef.current = null; lastCheckoutRef.current = null; lastTicketRef.current = null; setTicketPaid(null); setHeldApproval(null); setPayLinkOpen(null);
+    setRetailItems([]); setSelectedAppointmentIds(new Set()); setTipAmount(0); setIsCartSheetOpen(false); setRedeemedOffer(null); setLoyaltyReward(null); setAppliedDiscountCodes([]); setAppliedAdjustments(new Set()); setStoreCreditApplied(0); setGiftApplied([]); giftHoldRef.current = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; setStaffDiscount(null); setSkipGroupDiscount(false); setSelectedClientId(null); setSplitActive(false);
+    setSkipMomentReward(false); setSkipMemberDiscount(false); payLinkRef.current = null;
+  };
+  /** Call off the payment link open for this visit (its phone's payment, at Stripe): only the server saying it's done counts. */
+  const callOffPayLink = async (appointmentId: string): Promise<boolean> => {
+    const a: any = (readyForCheckoutAppointments || []).find((x: any) => x.appointment?.id === appointmentId)?.appointment || null;
+    const screenId = String(a?.payLink?.screenId || a?.payScreenId || '');
+    if (!screenId || !tenantId) { toast({ variant: 'destructive', title: 'It couldn’t be called off from here', description: 'Open the visit and call it off there.' }); return false; }
+    const auth = await staffAuthHeader();
+    const r: any = await fetch('/api/client-screen', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify({ tenantId, action: 'request', screenId, kind: 'idle' }) }).then((x) => x.json()).catch(() => null);
+    if (r?.paymentClosed === 'paid') { setPayLinkOpen(null); toast({ title: 'They had just paid from their link', description: 'Choose them again to save the paid sale. Nothing will be charged again.' }); return false; }
+    if (!r?.ok) { toast({ variant: 'destructive', title: 'It couldn’t be called off just now', description: r?.error || 'Try again in a moment.' }); return false; }
+    payLinkRef.current = null; setPayLinkOpen(null); toast({ title: 'Payment link called off', description: 'Nothing was charged. Take the payment here.' }); return true;
   };
 
   // One save at a time from this screen (a second tap, or "Save again" while a save is still going, waits for it).
@@ -1367,6 +1394,7 @@ export function usePosEngine() {
         toast({ variant: 'destructive', duration: 20000, title: 'This sale is already paid', description: out.error });
         return false;
       }
+      if (out?.code === 'link_open' || out?.code === 'link_paid') { noteLink(out); toast({ variant: 'destructive', duration: 20000, title: out.code === 'link_paid' ? 'Already paid from their payment link' : 'A payment link is open for this visit', description: out.error }); return false; }
       if (out?.code === 'ticket_split') { if (out.pendingId) pendingIdRef.current = out.pendingId; setSplitActive(true); toast({ variant: 'destructive', duration: 15000, title: 'Part of this bill is already paid', description: out.error }); return false; }
       if (out?.code === 'payment_refunded') { setTicketPaid(null); toast({ variant: 'destructive', duration: 20000, title: 'That card payment was refunded', description: out.error }); return false; }
       // A manager is discarding it, or it was saved already (this payment is kept apart for a manager): nothing was
@@ -1812,7 +1840,7 @@ export function usePosEngine() {
     onAddItem: addProductChecked, onPosScan: handlePosScan, popupLeft, variantChoice, setVariantChoice, packChoice, setPackChoice, getPendingId: () => pendingIdRef.current, prepareNow, splitActive, setSplitActive,
     heldShort, heldApproval: heldApproval && heldCovered(heldApproval.ref, heldShort) ? heldApproval : null, setHeldApproval,
     ticketPaid, setTicketPaid, getTicketPaid: () => ticketPaidRef.current, getCreditCut: () => creditCutRef.current, getTicket: () => lastTicketRef.current, savePaidSale, otherPaid, saveOtherPaidSale,
-    subtotal: subtotalCalc, tax: taxCalc, taxLabel, total: totalCalc, lastSale, clearLastSale: () => setLastSale(null), moments, momentReward, momentDiscountValue, staffDiscount, setStaffDiscount, staffDiscountValue, groupInfo, groupDiscountRaw, groupDiscountValue, skipGroupDiscount, setSkipGroupDiscount, tipAmount, setTipAmount, onCheckout: handleCheckout,
+    subtotal: subtotalCalc, tax: taxCalc, taxLabel, total: totalCalc, lastSale, clearLastSale: () => setLastSale(null), payLinkOpen, getPayLinkOpen: () => payLinkRef.current, callOffPayLink, moveOnAfterLink, moments, momentReward, momentDiscountValue, staffDiscount, setStaffDiscount, staffDiscountValue, groupInfo, groupDiscountRaw, groupDiscountValue, skipGroupDiscount, setSkipGroupDiscount, tipAmount, setTipAmount, onCheckout: handleCheckout,
     appliedDiscountCodes, setAppliedDiscountCodes, discount: discountValue, membershipDiscount: membershipDiscountValue, discountBreakdown,
     skipMomentReward, setSkipMomentReward, skipMemberDiscount, setSkipMemberDiscount,
     walletOffers, offerClientId, offerServiceIds,

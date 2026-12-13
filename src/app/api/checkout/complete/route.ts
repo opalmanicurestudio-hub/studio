@@ -69,6 +69,9 @@ const OPEN = ['prepared', 'paid_waiting', 'failed', 'partial'];
 // A ticket the desk is in the middle of: paid, part paid in a split, or with a card reader payment still going.
 const busy = (p: any) => !!p && (!!ticketPayment(p) || liveShares(p).length > 0 || (p.status === 'prepared' && p.readerOpen === true));
 const usable = (p: any) => !!p && !['completed', 'discarded', 'discarding'].includes(String(p.status || ''));
+// A started ticket sent as a payment link after the visit and not paid yet (lib/visit-pay-link): it's never reused for
+// another sale or put away while its link may be open (read from the ticket itself, so it errs toward open).
+const laterOn = (p: any) => !!p?.payLater && !p.payLater.closedAt && Date.parse(String(p.payLater.until || '')) > Date.now() && !ticketPayment(p);
 const ticketTime = (p: any) => Date.parse(p?.paidAt || p?.updatedAt || p?.preparedAt || '') || 0;
 const isAlreadyExists = (e: any) => e?.code === 6 || e?.code === 'already-exists' || /ALREADY_EXISTS|already exists/i.test(String(e?.message || ''));
 const isChangedMeanwhile = (e: any) => e?.code === 9 || e?.code === 'failed-precondition' || /FAILED_PRECONDITION/i.test(String(e?.message || ''));
@@ -137,6 +140,11 @@ export async function POST(req: NextRequest) {
   //    never comes back, and the desk hears about a paid one it left.
   //  - Saving the ticket again replaces what it was rung up with (never merged with what was there before).
   if (action === 'prepare') {
+    // A payment link open for one of these visits (another sale's, lib/visit-pay-link): this sale waits until it's called
+    // off, so the client can't pay twice. Nothing is started.
+    { const { linkBlocks } = await import('@/lib/visit-pay-link');
+      const blk = await linkBlocks(db, tenantId, Array.isArray(b.appointmentIds) ? b.appointmentIds.map(String) : [], null);
+      if (blk) return NextResponse.json({ ok: false, ...blk }, { status: 409 }); }
     const payload = { ...b }; delete payload.action; delete payload.pendingId; delete payload.deskId; delete payload.fresh;
     const clientId = String(b.clientId || ''); const deskId = safeId(b.deskId).slice(0, 60);
     const coll = db.collection(`${T}/pendingCheckouts`); const at = new Date().toISOString();
@@ -154,7 +162,7 @@ export async function POST(req: NextRequest) {
       const a: any = aRef ? (((await tx.get(aRef)).data() as any) || null) : null;
       let ref: any; let prev: any; let isNew = false;
       if (a && usable(a) && (ticketPayment(a) || (busy(a) && !!deskId && a.deskId === deskId))) { ref = aRef; prev = a; }
-      else if (g && usable(g) && theirs(g)) { ref = gRef; prev = g; }
+      else if (g && usable(g) && theirs(g) && !laterOn(g)) { ref = gRef; prev = g; }
       else { ref = coll.doc(); prev = {}; isNew = true; }
       let left: any = null;
       if (g && gRef && ref.id !== gRef.id) {
@@ -162,7 +170,7 @@ export async function POST(req: NextRequest) {
         if (lp || liveShares(g).length) left = { pendingId: gRef.id, clientName: g.clientName || null, cents: lp ? lp.cents : 0, via: lp ? lp.via : 'split' };
         // The desk moved on before anything was paid on it: put away, so it never shows as a sale not recorded. (A
         // payment for it that lands after this brings it back as paid: lib/reader-sale.)
-        else if (!busy(g) && String(g.status || 'prepared') === 'prepared' && !g.paymentIntentId) tx.set(gRef, { status: 'discarded', discardedAt: at, discardedBy: 'System', discardReason: 'The desk moved on to another sale before anything was paid.', updatedAt: at }, { merge: true });
+        else if (!busy(g) && !laterOn(g) && String(g.status || 'prepared') === 'prepared' && !g.paymentIntentId) tx.set(gRef, { status: 'discarded', discardedAt: at, discardedBy: 'System', discardReason: 'The desk moved on to another sale before anything was paid.', updatedAt: at }, { merge: true });
       }
       // A different sale of theirs that's paid but not saved: the desk is shown it, to save on its own.
       const otherPaid = found.other && found.other.id !== ref.id ? otherPaidOf(found.other) : null;
@@ -381,7 +389,7 @@ export async function POST(req: NextRequest) {
       } }
     const replay = { ...(pc.payload || {}), clientId: pc.clientId || pc.payload?.clientId || '', tenantId, pendingId, deskId: 'table', tillId,
       expectedTotal: Math.round((total + tips) * 100) / 100, payment: { ...(pc.payload?.payment || {}), method: 'split', stripePaymentIntentId: null } };
-    const r = await runCheckout(db, tenantId, replay, auth, req);
+    const r = await saved(db, tenantId, await runCheckout(db, tenantId, replay, auth, req), replay);
     return NextResponse.json(r.body, { status: r.status });
   }
   if (action === 'record' || action === 'discard') {
@@ -514,14 +522,22 @@ export async function POST(req: NextRequest) {
     const replay = { ...(pc.payload || {}), clientId: pc.payload?.clientId || pc.clientId || '', tenantId, pendingId: ref.id, expectedTotal: Math.round((num(pc.expectedTotal) + paidTip) * 100) / 100, ...(paidTip > 0 ? { tip: Math.round((num(pc.payload?.tip) + paidTip) * 100) / 100, ...(tipParts && Object.keys(tipParts).length ? { tipAllocations: tipParts } : {}) } : {}),
       payment: { ...(pc.payload?.payment || {}), stripePaymentIntentId: null, ...(unpaid && paidAs ? { method: paidAs, amountTendered: num(pc.expectedTotal) } : {}), ...(liveShares(pc).length ? { method: 'split' } : {}),
         ...(pc.paymentIntentId ? { stripePaymentIntentId: pc.paymentIntentId, method: methodOfVia(pc.paidVia) } : {}) }, recordedLater: true };
-    const r = await runCheckout(db, tenantId, replay, auth, req);
+    const r = await saved(db, tenantId, await runCheckout(db, tenantId, replay, auth, req), replay);
     // Said to be paid another way, but a card payment for it went through (found as it was settled): it's recorded with
     // that payment, and the manager is told.
     if (r.body?.ok && paidAs && !wasPaid && pc.paymentIntentId) r.body.warnings = [...(r.body.warnings || []), `A ${pc.paidCents ? `$${(num(pc.paidCents) / 100).toFixed(2)} ` : ''}card payment went through for this sale, so it’s recorded with that payment, not as ${paidAs === 'cash' ? 'cash' : 'paid another way'}. If they paid ${paidAs === 'cash' ? 'cash' : 'another way'} too, give that back.`];
     return NextResponse.json(r.body, { status: r.status });
   }
-  const r = await runCheckout(db, tenantId, b, auth, req);
+  const r = await saved(db, tenantId, await runCheckout(db, tenantId, b, auth, req), b);
   return NextResponse.json(r.body, { status: r.status });
+}
+
+/** A sale saved for visits that had a payment link out on another sale (lib/visit-pay-link): the link is called off at
+ *  Stripe, and anything paid on it is kept apart to refund. */
+async function saved(db: any, tenantId: string, r: { body: any; status: number }, sale: any) {
+  if (r.body?.ok) { const { closeLinksAfterSale } = await import('@/lib/visit-pay-link');
+    await closeLinksAfterSale(db, tenantId, Array.isArray(sale?.appointmentIds) ? sale.appointmentIds.map(String) : [], safeId(sale?.pendingId) || null).catch((e: any) => console.error('[checkout] payment link not called off', e)); }
+  return r;
 }
 
 /** One split share's refund (or why it wasn't refunded), written on the ticket in one step, with what's paid so far. */
@@ -545,6 +561,14 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   let ticket0: any = pendingRef ? ((await pendingRef.get()).data() || null) : null;
   const incomingPi = String(b.payment?.stripePaymentIntentId || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 80);
   const methodIn = String(b.payment?.method || 'card');
+  // A payment link open for one of these visits (another sale's, lib/visit-pay-link): nothing is saved or charged until
+  // it's called off, so the client can't pay twice. A card already taken for this sale always goes on (a payment on the
+  // link after it is kept apart for a manager, never lost).
+  if (mode === 'save' && !incomingPi && methodIn !== 'split') {
+    const { linkBlocks } = await import('@/lib/visit-pay-link');
+    const blk = await linkBlocks(db, tenantId, Array.isArray(b.appointmentIds) ? b.appointmentIds.map(String) : [], askedId || null, { paid: true });
+    if (blk) return json({ ok: false, ...blk }, 409);
+  }
   // Never record the same sale twice — by its ticket, or by its card payment (as a sale's payment or one share of a split).
   if (incomingPi) {
     const dup: any = await onAnyReceipt(db, tenantId, incomingPi).catch(() => 'unknown');

@@ -95,7 +95,7 @@ const sale = (extra: any = {}) => ({ tenantId: 't1', clientId: 'c1', deskId: 'de
   check('…a payment starting as the credit comes down waits too, whichever answer lowered it (or one just before the tap)', /const before = storeCreditRef\.current; const cutJustNow = Date\.now\(\) - lastCutAtRef\.current < 1500;/.test(eng) && /if \(mine \|\| cutJustNow \|\| storeCreditRef\.current < before - 0\.009\) creditCutRef\.current = true;/.test(eng));
   check('…and only an answer about the sale as it is now lowers it (the same client, the credit it was asked with)', /String\(cut\.clientId \|\| ''\) !== String\(creditClientRef\.current \|\| ''\) \|\| Math\.abs\(safeNumber\(cut\.asked\) - storeCreditRef\.current\) > 0\.009\) return false;/.test(eng));
   check('cash and other ways stop there', /await prepareNow\(paymentData\);\n        if \(creditCutRef\.current\) return;/.test(eng) && /getCreditCut: \(\) => creditCutRef\.current/.test(eng));
-  check('every card path stops there: card on file, the reader, a held card, the client screen and a new card', (hub.match(/if \(getCreditCut\?\.\(\)\)/g) || []).length === 5);
+  check('every card path stops there: card on file, the reader, a held card, the client screen, a new card and a payment link after the visit', (hub.match(/if \(getCreditCut\?\.\(\)\)/g) || []).length === 6);
 
   console.log(failures ? `\n${failures} failed` : '\nall passed');
   process.exit(failures ? 1 : 0);

@@ -22,7 +22,12 @@ import { rebookStart, rebookDay, rebookBook, rebookWaitlist } from '@/lib/rebook
 import { readerStripe, safeId, ticketBlocks } from '@/lib/reader-sale';
 import { closeOpenPayment, closedAnswer, closeScreenPaymentsFor, paidOnScreen, recordCardShare, stillOpen } from '@/lib/screen-pay';
 import { pageAccent } from '@/lib/studio-page';
-import { sendTotalReady } from '@/lib/visit-pay-notice';
+import { sendPayLink, sendTotalReady } from '@/lib/visit-pay-notice';
+import { markLinkClosed, openPayLink, payingElsewhere, payLinkWords, PAY_LATER_HOURS } from '@/lib/visit-pay-link';
+import { actorMay } from '@/lib/permissions';
+import { reachFor } from '@/lib/reach-server';
+import { chosenVia } from '@/lib/reach';
+import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { accessLockOf, CLOSED_FOR_PAYERS, CLOSED_FOR_TEAM } from '@/lib/tenant-access';
 
 export const dynamic = 'force-dynamic';
@@ -34,6 +39,37 @@ const still = 'Their payment is still going through at the bank, so it can’t b
 // not reached): try again.
 const lockedOrRetry = (e: any) => /unexpected_state/.test(String(e?.code || e?.raw?.code || '')) || /cannot update|status of (succeeded|processing)/i.test(String(e?.message || ''));
 const unreached = 'Card payments couldn’t be reached, so the open payment couldn’t be called off. Try again in a moment; nothing new was charged.';
+const noMoney = 'Your role doesn’t allow sending payment links. Please ask the owner.';
+/** A payment link after the visit (lib/visit-pay-link): who it goes to (only the visit's and the client's own contacts),
+ *  what it says, what it must give (the link, and how much), and how they can get it. */
+async function payLinkFor(db: any, tenantId: string, t: any, a: any, cents: number, origin: string) {
+  const cl: any = a.clientId ? (((await db.doc(`tenants/${tenantId}/clients/${a.clientId}`).get()).data() as any) || {}) : {};
+  let email = String(cl.email || a.clientEmail || '').trim(); if (!email.includes('@')) email = '';
+  const phone = String(cl.phone || a.clientPhone || '').trim();
+  const reach = await reachFor(db, tenantId, t, cl, email, phone, 'one');
+  const url = `${linkOrigin(t, origin)}/check-in/${a.checkInToken}?do=pay`;
+  const name = String(cl.name || a.clientName || '') || null; const first = String(name || '').trim().split(/\s+/)[0] || 'there';
+  const w = payLinkWords(t, { first, cents, url });
+  const shown = email ? w.lines.join('\n') : w.text;
+  const facts = (x: string) => [...(x.includes(url) ? [{ key: 'paylink', label: 'Their payment link', value: url }] : []), ...(cents > 0 && w.tokens.amount && x.includes(w.tokens.amount) ? [{ key: 'amount', label: `How much, ${w.tokens.amount}`, value: w.tokens.amount }] : [])];
+  return { cl, email, phone, reach, url, name, first, w, shown, facts };
+}
+/** How and what a payment link goes as: as chosen when it opened (never more than they can get), in the words it was
+ *  left with (a change refused where only managers may change a message; the link added at the end when it was taken
+ *  out), or the saved wording, the way they like to hear. */
+function payLinkAsLeft(t: any, actor: any, P: Awaited<ReturnType<typeof payLinkFor>>, b: any): { ok: true; use: { text: boolean; email: boolean }; text: string; lines: string[]; edited: boolean } | { ok: false; error: string; status: number } {
+  let use = { email: P.reach.prefer.includes('email') && P.reach.can.email, text: P.reach.prefer.includes('text') && P.reach.can.text };
+  if (b.channels !== undefined) { const c = chosenVia(b.channels, P.reach.can); if (c.error) return { ok: false, error: c.error, status: 400 }; if (c.use) use = c.use; }
+  if (!use.email && !use.text) return { ok: false, error: 'We can’t reach them by message. Take the card another way, or let them know their total yourself.', status: 409 };
+  if (typeof b.text !== 'string') return { ok: true, use, text: P.w.text, lines: P.w.lines, edited: false };
+  const raw = String(b.text).replace(/[ \t]+/g, ' ').trim().slice(0, MAX_TEXT);
+  if (!raw) return { ok: false, error: 'Write something to send, or cancel.', status: 400 };
+  const edited = !sameText(raw, use.email ? P.shown : P.w.text);
+  if (!edited) return { ok: true, use, text: P.w.text, lines: P.w.lines, edited };
+  if (!opensFirst(t, actor.isManager === true || actor.isTenantOwner === true)) return { ok: false, error: 'Only managers can change a message before sending.', status: 403 };
+  const withLink = raw.includes(P.url) ? raw : `${raw} ${P.url}`;
+  return { ok: true, use, text: withLink.replace(/\s*\n+\s*/g, ' '), lines: withLink.split(/\n+/).map((l) => l.trim()).filter(Boolean), edited };
+}
 
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({}));
@@ -278,6 +314,38 @@ export async function POST(req: NextRequest) {
     if (a.payScreenId !== id) await aRef.set({ payScreenId: id }, { merge: true });
     return NextResponse.json({ ok: true, screenId: id, name: first ? `${first}’s phone` : 'their phone' });
   }
+  // ── A payment link after the visit (lib/visit-pay-link): the message as it would go (opened first), or the open link
+  //    sent again. Only by someone whose role may send payment links. ──
+  if (action === 'later_preview' || action === 'later_resend') {
+    if (!actorMay(auth.actor, 'messages.money')) return NextResponse.json({ ok: false, error: noMoney }, { status: 403 });
+    const apptId = safeId(b.appointmentId); const aRef = db.doc(`tenants/${tenantId}/appointments/${apptId}`); const a: any = apptId ? (await aRef.get()).data() : null;
+    if (!a) return NextResponse.json({ ok: false, error: 'That visit couldn’t be found.' }, { status: 404 });
+    if (!a.checkInToken || a.linkRevokedAt) return NextResponse.json({ ok: false, code: 'link_off', error: 'Their visit link isn’t available, so a payment link can’t be sent.' }, { status: 409 });
+    const pt: any = ((await db.doc(`tenants/${tenantId}`).get()).data() as any) || {};
+    const open = await openPayLink(db, tenantId, a);
+    if (action === 'later_resend' && !open) return NextResponse.json({ ok: false, code: 'not_open', error: 'The payment link isn’t open any more. Send a new one from checkout.' }, { status: 409 });
+    const cents = Math.round((open ? open.amount : num(b.amount)) * 100);
+    const P = await payLinkFor(db, tenantId, pt, a, cents, req.nextUrl.origin);
+    if (action === 'later_preview') {
+      return NextResponse.json({ ok: true, name: 'Your total is ready', text: P.shown, subject: P.w.subject, channel: P.email ? 'email' : P.reach.can.text ? 'sms' : null,
+        via: [...(P.email ? ['email'] : []), ...(P.reach.can.text ? ['text'] : [])], to: P.name || 'the client', facts: P.facts(P.shown), can: P.reach.can, prefer: P.reach.prefer,
+        ...(P.reach.textWhy ? { textWhy: P.reach.textWhy } : {}), ...(P.email && P.shown !== P.w.text ? { textAlt: P.w.text, factsAlt: P.facts(P.w.text) } : {}), ...(open ? { open: { until: open.until, amount: open.amount } } : {}) });
+    }
+    const L = payLinkAsLeft(pt, auth.actor, P, b); if (!L.ok) return NextResponse.json({ ok: false, error: L.error }, { status: L.status });
+    // Not twice in a row (a double tap, or two people at once): set aside before anything goes.
+    const at = Date.now(); let soon = false;
+    await db.runTransaction(async (tx: any) => { const cur: any = ((await tx.get(aRef)).data() as any) || {}; const was = Date.parse(String(cur.payLink?.resentAt || ''));
+      if (Number.isFinite(was) && at - was < 2 * 60000) { soon = true; return; } tx.set(aRef, { payLink: { resentAt: new Date(at).toISOString() } }, { merge: true }); });
+    if (soon) return NextResponse.json({ ok: false, error: 'It was sent a moment ago.' }, { status: 409 });
+    const r = await sendPayLink(db, { tenantId, tenant: pt, url: P.url, text: L.text, lines: L.lines, subject: P.w.subject, tokens: P.w.tokens, appointmentId: apptId, clientId: a.clientId || null, name: P.name,
+      phone: P.phone, email: P.email, use: L.use, sentBy: { id: auth.actor.uid || null, name: auth.actor.name || null } });
+    if (!r.smsSent && !r.emailSent && !r.held) { await aRef.set({ payLink: { resentAt: null } }, { merge: true }).catch(() => {});
+      return NextResponse.json({ ok: false, error: 'It couldn’t be sent. The message log has the details.' }, { status: 502 }); }
+    const how = r.held ? (r.emailSent ? 'email now, and text when quiet hours end' : 'text when quiet hours end') : r.smsSent && r.emailSent ? 'text and email' : r.smsSent ? 'text' : 'email';
+    await logAuditAdmin(db, tenantId, { action: 'pay_link.resent', targetType: 'appointment', targetId: apptId, summary: `${auth.actor.name || 'Someone'} sent ${P.name || 'the client'} their payment link again, by ${how}${L.edited ? ', edited before sending' : ''}`,
+      actor: { type: 'user', id: auth.actor.uid || null, name: auth.actor.name || 'Team' } } as any).catch(() => {});
+    return NextResponse.json({ ok: true, said: r.held ? `It’s on its way to ${P.first}: the text goes when your quiet hours end.` : `${r.smsSent && r.emailSent ? 'Texted and emailed' : r.smsSent ? 'Texted' : 'Emailed'} to ${P.first} again.` });
+  }
   const ref = db.doc(`clientScreens/${screenId}`); const s: any = (await ref.get()).data();
   if (!s || s.tenantId !== tenantId) return NextResponse.json({ ok: false, error: 'That screen is not paired with this business.' }, { status: 404 });
   const t: any = ((await db.doc(`tenants/${tenantId}`).get()).data() as any) || {};
@@ -312,6 +380,20 @@ export async function POST(req: NextRequest) {
         if (!va?.checkInToken || va.linkRevokedAt) return NextResponse.json({ ok: false, code: 'link_off', error: 'Their visit link isn’t available, so it can’t be sent there. Take the card another way; nothing was charged.' }, { status: 409 });
         if (va.clientId && String(b.clientId || '') !== String(va.clientId)) return NextResponse.json({ ok: false, code: 'other_client', error: 'This sale is for someone else, so it can’t be sent to this client’s phone.' }, { status: 409 });
       }
+    }
+    // A payment link after the visit (lib/visit-pay-link): the client has left, so it stays open longer and its message is
+    // sent as it was left. Checked before anything on the screen changes.
+    const later = kind === 'pay' && s.kind === 'visit' && b.later === true;
+    let laterSend: { P: Awaited<ReturnType<typeof payLinkFor>>; L: Extract<ReturnType<typeof payLinkAsLeft>, { ok: true }> } | null = null;
+    if (later) {
+      if (!actorMay(auth.actor, 'messages.money')) return NextResponse.json({ ok: false, error: noMoney }, { status: 403 });
+      if (payShare) return NextResponse.json({ ok: false, error: 'A share of a split bill can’t be sent as a payment link.' }, { status: 400 });
+      // Being paid at the desk on another sale (a card or a share under way, or paid): they could pay twice.
+      const elsewhere = await payingElsewhere(db, tenantId, String(s.appointmentId || ''), va?.clientId ? String(va.clientId) : null, payTicket);
+      if (elsewhere) return NextResponse.json({ ok: false, code: 'paying_elsewhere', error: elsewhere }, { status: 409 });
+      const P = await payLinkFor(db, tenantId, t, va, Math.round(num(b.amount) * 100), req.nextUrl.origin);
+      const L = payLinkAsLeft(t, auth.actor, P, b); if (!L.ok) return NextResponse.json({ ok: false, error: L.error }, { status: L.status });
+      laterSend = { P, L };
     }
     if (kind === 'pay') {
       if (!payTicket) return NextResponse.json({ ok: false, code: 'no_ticket', error: 'The sale wasn’t saved before the payment. Try again; nothing was charged.' }, { status: 400 });
@@ -373,13 +455,33 @@ export async function POST(req: NextRequest) {
       // "Tips go to Mia in full" is only said when tips go straight to the provider (not pooled or tipped out).
       q.tipsDirect = String(t.tipSharing?.mode || 'direct') === 'direct';
       // On the client's own phone it's open for a while, then called off (they may never open the link).
-      if (s.kind === 'visit') { q.expiresAt = new Date(Date.now() + VISIT_PAY_MINUTES * 60000).toISOString(); q.payOnScreen = true; q.payOnPhone = false; q.phoneUrl = null; }
+      if (s.kind === 'visit') { q.expiresAt = new Date(Date.now() + (later ? PAY_LATER_HOURS * 60 : VISIT_PAY_MINUTES) * 60000).toISOString(); q.payOnScreen = true; q.payOnPhone = false; q.phoneUrl = null; if (later) q.later = true; }
     }
     if (kind === 'change') { q.due = num(b.due); q.tendered = num(b.tendered); q.change = num(b.change); q.offerKeep = (t?.clientScreen?.offerKeepChange !== false); }
     if (kind === 'thanks') { const rs = rebookSettingsOf(t); q.rebookCtx = rs.on && b.rebook?.clientId && b.rebook?.serviceId ? { clientId: String(b.rebook.clientId), serviceId: String(b.rebook.serviceId), staffId: b.rebook.staffId ? String(b.rebook.staffId) : null, addOnIds: Array.isArray(b.rebook.addOnIds) ? b.rebook.addOnIds.slice(0, 6).map(String) : [], appointmentId: b.rebook.appointmentId ? String(b.rebook.appointmentId) : null } : null; q.rebookFirst = b.rebookFirst === true; q.returnAfter = Math.max(5, Math.min(120, Number(t?.clientScreen?.returnAfter) || 20)); q.receiptId = b.receiptId || null; q.offerReceipt = settings.offerReceipt; q.total = num(b.total); q.clientFirst = String(b.clientFirst || '').slice(0, 40); }
     await ref.update({ phase: kind === 'idle' ? 'idle' : kind, request: kind === 'idle' ? null : q, response: closedResp, brand, ...(kind === 'idle' || kind === 'thanks' ? { ticket: null } : {}), updatedAt: now() });   // replace, never merge
     // A visit's own screen is the client's phone: tell them their total is ready (their visit link opens on it; an open
     // link checks every few seconds while they're in).
+    // A payment link closed here (called off, or replaced) is off the visit too, so it doesn't say it's open.
+    if (s.kind === 'visit' && s.request?.later && s.appointmentId) await markLinkClosed(db, tenantId, String(s.appointmentId), s.request.pendingId ? String(s.request.pendingId) : null);
+    if (laterSend && q.pendingId) {
+      const { P, L } = laterSend; const sentAt = now(); const apptId = String(s.appointmentId || '');
+      const link = { until: q.expiresAt, pendingId: String(q.pendingId), screenId, requestId: q.id, sentAt, by: auth.actor.name || null, byId: auth.actor.uid || null, paidAt: null, closedAt: null, resentAt: null };
+      await db.doc(`tenants/${tenantId}/appointments/${apptId}`).set({ payLink: link }, { merge: true });
+      await db.doc(`tenants/${tenantId}/pendingCheckouts/${safeId(q.pendingId)}`).set({ payLater: { ...link, appointmentId: apptId } }, { merge: true });
+      const r = await sendPayLink(db, { tenantId, tenant: t, url: P.url, text: L.text, lines: L.lines, subject: P.w.subject, tokens: P.w.tokens, appointmentId: apptId, clientId: va?.clientId || null, name: P.name,
+        phone: P.phone, email: P.email, use: L.use, sentBy: { id: auth.actor.uid || null, name: auth.actor.name || null } });
+      if (!r.smsSent && !r.emailSent && !r.held) {
+        // Nothing reached them: called off again, so it can't sit open with nobody knowing.
+        const back: any = (await ref.get()).data(); const c2 = await closeOpenPayment(db, back, 'it couldn’t be sent to them');
+        if (!stillOpen(c2)) await ref.update({ request: null, phase: 'ticket', response: closedAnswer(back?.request || q, c2), updatedAt: now() });
+        await markLinkClosed(db, tenantId, apptId, String(q.pendingId));
+        return NextResponse.json({ ok: false, code: 'not_sent', paymentClosed: c2 === 'paid' ? 'paid' : null, error: c2 === 'paid' ? 'It was paid just as it closed.' : 'It couldn’t be sent to them, so it was called off. Nothing was charged. The message log has the details.' }, { status: 502 });
+      }
+      await logAuditAdmin(db, tenantId, { action: 'pay_link.sent', targetType: 'appointment', targetId: apptId, summary: `${auth.actor.name || 'Someone'} sent ${P.name || 'the client'} a payment link for $${num(q.amount).toFixed(2)}, by ${r.held ? 'text when quiet hours end' : r.smsSent && r.emailSent ? 'text and email' : r.smsSent ? 'text' : 'email'}${L.edited ? ', edited before sending' : ''}`,
+        actor: { type: 'user', id: auth.actor.uid || null, name: auth.actor.name || 'Team' } } as any).catch(() => {});
+      return NextResponse.json({ ok: true, requestId: q.id, later: true, until: q.expiresAt, notified: r.held ? 'held' : r.smsSent && r.emailSent ? 'both' : r.smsSent ? 'text' : 'email', paymentClosed: closed });
+    }
     let notified: string | null = null;
     if (s.kind === 'visit' && kind === 'pay' && b.notify !== false && va?.checkInToken) {
       const a: any = va;

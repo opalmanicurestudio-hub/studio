@@ -348,6 +348,7 @@ function SalesNotRecorded({ tenantId, role }: { tenantId: string; role: string }
         <p><b>{x.p.clientName || 'A client'}</b> · ${(x.cents / 100).toFixed(2)} {viaWords(x.via)}{x.at ? ` · ${new Date(x.at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}</p>
         <p className="text-xs text-muted-foreground">{x.hint === 'saved_without_card' ? `The sale was saved without a card payment (ref ${String(x.id).slice(-8)}), so this may be the payment that paid for it. Keep it if they didn’t pay another way; refund it if they did.`
           : x.hint === 'discarded' ? `The sale was discarded before this payment went through (ref ${String(x.id).slice(-8)}). Refund it to their card, or keep it if it was meant.`
+          : x.hint === 'paid_elsewhere' ? `The visit was also paid on another sale, so this payment from their payment link was kept apart (ref ${String(x.id).slice(-8)}). Refund it to their card, or keep it if it was meant.`
           : `The sale was already paid (ref ${String(x.id).slice(-8)}). Refund this payment to their card, or keep it if it was meant.`}</p>
         {!/^(Refunded|Kept|Already)/.test(msg[k] || '') && <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!!busy} onClick={() => decide(x, 'refund')} className="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50">{busy === `${k}:refund` ? 'Refunding…' : `Refund $${(x.cents / 100).toFixed(2)}`}</button>

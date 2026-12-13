@@ -23,3 +23,21 @@ export async function sendTotalReady(db: any, o: { tenantId: string; business: s
   }
   return null;
 }
+
+/** The same message after the visit (lib/visit-pay-link): the client has left, so it's sent as it was left when it opened
+ *  first (their words, or the saved wording), by text, email or both as chosen, and a text in the business's quiet hours
+ *  waits for the morning (it can). Says how it went: 'held' when the text waits and nothing else went yet. */
+export async function sendPayLink(db: any, o: { tenantId: string; tenant: any; url: string; text: string; lines: string[]; subject: string; tokens: Record<string, string>;
+  appointmentId: string; clientId?: string | null; name?: string | null; phone?: string | null; email?: string | null; use: { text: boolean; email: boolean }; sentBy?: { id: string | null; name: string | null } }): Promise<{ smsSent: boolean; emailSent: boolean; held: boolean }> {
+  const business = String(o.tenant?.name || o.tenant?.businessName || 'us');
+  const base = { tenantId: o.tenantId, kind: 'visit_pay', tokens: o.tokens, wordingDone: true, clientId: o.clientId || null, clientName: o.name || null, appointmentId: o.appointmentId, recipientType: o.clientId ? 'client' : 'other',
+    recipientId: o.clientId || null, recipientName: o.name || null, ...(o.sentBy ? { sentBy: o.sentBy } : {}) } as any;
+  const phone = String(o.phone || '').trim(); const email = String(o.email || '').trim();
+  let smsSent = false, emailSent = false, held = false;
+  if (o.use.text && phone) { const r: any = await sendNotification(db, { ...base, channel: 'sms', to: phone, text: o.text } as any).catch(() => null); smsSent = !!r?.ok; held = !smsSent && r?.held === true; }
+  if (email.includes('@') && (o.use.email || (o.use.text && !smsSent && !held))) {
+    const html = brandedEmailHtml({ studioName: business, title: o.subject, bodyLines: o.lines, cta: { label: 'Pay from your visit link', url: o.url }, footerNote: `Sent by ${business}.` } as any);
+    const r: any = await sendNotification(db, { ...base, channel: 'email', to: email, subject: o.subject, html } as any).catch(() => null); emailSent = !!r?.ok;
+  }
+  return { smsSent, emailSent, held };
+}

@@ -263,10 +263,11 @@ export async function noteReaderState(db: any, tenantId: string, pendingId: stri
 export async function markSalePaid(db: any, tenantId: string, pendingId: string, pi: any, via: string, extra: Record<string, any> = {}): Promise<ReaderSaleMark> {
   const ref = ticketRef(db, tenantId, pendingId);
   const id = String(pi?.id || ''); const c = centsOf(pi); const reader = via === 'card_reader';
-  let fresh = false; let revived = false;
+  let fresh = false; let revived = false; let later: any = null;
   const result = await db.runTransaction(async (tx: any) => {
     const snap = await tx.get(ref); const pc: any = snap.exists ? snap.data() : null;
     if (!pc) return 'no_ticket';
+    later = pc.payLater ? { ...pc, id: snap.id } : null;
     const at = nowIso(); const status = String(pc.status || 'prepared');
     if (pc.paymentIntentId === id) {
       const done = status === 'completed';
@@ -295,6 +296,8 @@ export async function markSalePaid(db: any, tenantId: string, pendingId: string,
     tx.set(ref, { readerExtra: { [id]: { cents: c, at, state: 'open', via, ...(hint ? { hint } : {}) } }, readerExtraOpen: true, updatedAt: at, ...(reader ? { readerPis: { [id]: { state: 'paid_twice', capturedAt: at } } } : {}) }, { merge: true });
     return 'paid_twice';
   });
+  // Paid from a payment link sent after the visit (lib/visit-pay-link): the visit says so, and who sent it is told.
+  if (fresh && result === 'waiting' && later) { const { tellPaidByLink } = await import('@/lib/visit-pay-link'); await tellPaidByLink(db, tenantId, later, c).catch(() => {}); }
   return { result, fresh, ...(revived ? { revived: true } : {}) };
 }
 /** A captured reader payment, on its ticket (see markSalePaid). */
