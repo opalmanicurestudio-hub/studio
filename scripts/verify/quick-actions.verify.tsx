@@ -7,6 +7,9 @@
 //    could take it; a photo before it starts when the client can be reached, and what's still needed only when something
 //    is (so nothing is marked as owed that isn't); cancel only where the screen allows it
 //  - running late asks how far behind first, then goes through the same running-late send (which opens first)
+//  - the staff app's visit drawer has the same tiles: running late (today, the provider or a manager, never a renter),
+//    adding something during the service, getting a manager (never for the owner), the full ticket and marking a no
+//    show, with the big Start and Finish buttons kept
 // Run: npx tsx --tsconfig tsconfig.json scripts/verify/quick-actions.verify.tsx
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -56,6 +59,21 @@ check('moving opens the same move, on a phone or a computer', /asPage \? setMove
 check('running late asks how far behind first, then the same running-late send', /About how far behind\?/.test(bar) && /\[5, 10, 15, 20, 30\]/.test(bar) && /void runningLate\(m\)/.test(bar) && /h-11/.test(bar));
 check('the minutes say minutes', /\{m\} minutes/.test(bar) && !/\bmin\b/.test(bar.replace(/min-h|minutes/g, '')));
 check('a new visit starts with the minutes closed', /setMoveOpen\(false\); setQuickLate\(false\); \}, \[initialAppointment\?\.id\]\)/.test(sheet));
+
+console.log('In the staff app');
+const portal = readFileSync('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx', 'utf8');
+const drawer = portal.slice(portal.indexOf('function AppointmentDrawer('), portal.indexOf('// ─── LIVE TIMER BADGE'));
+const tiles = drawer.slice(drawer.indexOf('<QuickActions tiles={['), drawer.indexOf('</QuickActions>'));
+check('the visit drawer uses the same tiles', tiles.length > 0 && /import \{ QuickActions \} from '@\/components\/visit\/QuickActions'/.test(portal));
+check('running late only when it’s theirs to say today, and only before the visit is over', /lateOk && onRunningLate && !\['completed', 'cancelled', 'no_show', 'ready_for_checkout', 'checked_out', 'paid'\]\.includes\(st\)/.test(tiles)
+  && /lateOk=\{!isRenter && !!drawerApt\?\.staffId && opsCan\(staffMember\?\.role, opsLevelOf\(portalTenant\), drawerApt\.staffId === staffMember\?\.id, 'provider_late'\)/.test(portal)
+  && /format\(biz\(safeDate\(drawerApt\.startTime\)\), 'yyyy-MM-dd'\) === format\(today, 'yyyy-MM-dd'\) && safeDate\(drawerApt\.startTime\)\.getTime\(\) >= Date\.now\(\) - 4 \* 3600000/.test(portal));
+check('…asking how far behind, then the same send, which opens first where the business wants it', /About how far behind\?/.test(tiles) && /onRunningLate\(m\)/.test(tiles)
+  && /if \(lateOpensFirst\(portalTenant, staffMember\?\.role, staffMember\?\.id\)\) \{ setLateAsk\(\{ staffId, minutes \}\); return; \}/.test(portal) && /<ProviderLateFirst tenantId=\{tenantId\} ask=\{lateAsk\}/.test(portal));
+check('adding something during the service, a manager for anyone but the owner', /st === 'servicing' \? \[\{ key: 'addon'/.test(tiles) && /!isOwner && \(st === 'servicing' \|\| st === 'ready_for_checkout'\) \? \[\{ key: 'manager'/.test(tiles));
+check('the full ticket and a no show, as before', /key: 'ticket'/.test(tiles) && /key: 'noshow', label: 'Mark no show'/.test(tiles) && !/Alert Management|Escalate to Manager|Mark No Show|Add On Mid-Service/.test(drawer));
+check('Start and Finish stay big buttons above the tiles', drawer.indexOf('Start Service') < drawer.indexOf('<QuickActions') && drawer.indexOf('Finish Service & Review') < drawer.indexOf('<QuickActions'));
+check('the minutes reset with the drawer (its own state, before any early return)', drawer.indexOf('const [late, setLate]') > 0 && drawer.indexOf('const [late, setLate]') < drawer.indexOf('if (!apt) return null'));
 
 console.log(failures ? `\n${failures} failed` : '\nAll passed');
 process.exit(failures ? 1 : 0);

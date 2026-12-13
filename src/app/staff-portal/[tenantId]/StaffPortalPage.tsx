@@ -152,7 +152,10 @@ import { sameGuestOf } from '@/lib/walkin-party';
 import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
-import { Star, Languages, Forward, ArrowLeftRight } from 'lucide-react';
+import { Star, Languages, Forward, ArrowLeftRight, UserX } from 'lucide-react';
+import { QuickActions } from '@/components/visit/QuickActions';
+import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
+import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
 import { CHAT_LANGUAGES } from '@/lib/chat-languages';
 import { PasskeySetup } from '@/components/staff-portal/Passkey';
 import { PortalCalls, useMyCalls } from '@/components/staff-portal/PortalCalls';
@@ -556,8 +559,11 @@ function TabSkeleton() {
 // then writes to Firestore and notifies the assigned technician.
 // The mid-service add-on sheet lives in components/visit/AddOnSheet (shared with the planner's visit).
 // ─── APPOINTMENT ACTION DRAWER ────────────────────────────────────────────────
-function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true }: {
+function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true, lateOk = false, onRunningLate, isOwner = false }: {
   onOpenTicket?: (id: string) => void; viewerIsRenter?: boolean;
+  /** Quick actions (board QA-01): running late is theirs to say for this visit today (the provider or a manager, as the
+   *  running-late send allows), and how it's sent; the owner has no manager to fetch. */
+  lateOk?: boolean; onRunningLate?: (minutes: number) => void; isOwner?: boolean;
   /** The desk's Running late can offer someone else (lib/business-shape offerCanReach); never another provider when one
    *  person sees everyone. */
   othersTake?: boolean;
@@ -572,6 +578,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
 }) {
   // ── ALL hooks must come before any early return ──
   const [showAddOn, setShowAddOn]   = useState(false);
+  const [late, setLate]             = useState(false);   // the running-late minutes, open under the tiles
 
   const start     = apt ? safeDate(apt.startTime) : new Date();
   const padBefore = service?.padBefore ?? apt?.padBefore ?? 0;
@@ -673,34 +680,27 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
               </button>
             )}
 
-            {st === 'servicing' && (<>
+            {st === 'servicing' && (
               <button onClick={() => { onReview(apt); onClose(); }}
                 className="w-full h-14 rounded-2xl font-semibold text-[13px] tracking-wide flex items-center justify-center gap-3 transition-all active:scale-[0.97] bg-emerald-600 text-white shadow-lg shadow-emerald-500/30">
                 <ShoppingCart className="w-5 h-5" />Finish Service & Review
               </button>
-              <button onClick={() => setShowAddOn(true)}
-                className="w-full h-12 rounded-2xl font-semibold text-[11px] tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.97] border border-primary/20 bg-primary/5 text-primary">
-                <PlusCircle className="w-4 h-4" />Add On Mid-Service
-              </button>
-              <button onClick={() => { onEscalate(apt); onClose(); }}
-                className="w-full h-12 rounded-2xl font-semibold text-[11px] tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.97] bg-destructive/10 border border-destructive/20 text-destructive">
-                <ShieldAlert className="w-4 h-4" />Alert Management
-              </button>
-            </>)}
-
-            {st === 'ready_for_checkout' && (
-              <button onClick={() => { onEscalate(apt); onClose(); }}
-                className="w-full h-14 rounded-2xl font-semibold text-[13px] tracking-wide flex items-center justify-center gap-3 transition-all active:scale-[0.97] bg-amber-500 text-white shadow-lg">
-                <AlertTriangle className="w-5 h-5" />Escalate to Manager
-              </button>
             )}
 
-            {!['completed','cancelled','no_show'].includes(st) && (
-              <button onClick={() => { onAction(apt.id, 'noshow', apt); onClose(); }}
-                className="w-full h-11 rounded-2xl font-semibold text-[11px] tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.97] bg-[#f5f5f7] text-[#6d7075] border border-[#ececee]">
-                <XCircle className="w-4 h-4" />Mark No Show
-              </button>
-            )}
+            <QuickActions tiles={[
+              ...(lateOk && onRunningLate && !['completed', 'cancelled', 'no_show', 'ready_for_checkout', 'checked_out', 'paid'].includes(st) ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setLate((v) => !v) }] : []),
+              ...(st === 'servicing' ? [{ key: 'addon', label: 'Add something', icon: PlusCircle, kind: 'money' as const, onClick: () => setShowAddOn(true) }] : []),
+              ...(!isOwner && (st === 'servicing' || st === 'ready_for_checkout') ? [{ key: 'manager', label: 'Get a manager', icon: ShieldAlert, kind: 'team' as const, onClick: () => { onEscalate(apt); onClose(); } }] : []),
+              ...(onOpenTicket && !String(apt.id || '').startsWith('apt-walkin-') ? [{ key: 'ticket', label: 'Full ticket', icon: FileText, kind: 'team' as const, onClick: () => { onOpenTicket(apt.id); onClose(); } }] : []),
+              ...(!['completed', 'cancelled', 'no_show'].includes(st) ? [{ key: 'noshow', label: 'Mark no show', icon: UserX, kind: 'cancel' as const, onClick: () => { onAction(apt.id, 'noshow', apt); onClose(); } }] : []),
+            ]}>
+              {late && onRunningLate && <div className="space-y-2 rounded-[18px] border border-border p-3">
+                <p className="text-[14px] font-semibold">About how far behind?</p>
+                <div className="flex flex-wrap gap-2">{[5, 10, 15, 20, 30].map((m) => <button key={m} type="button" onClick={() => { setLate(false); onClose(); onRunningLate(m); }}
+                  className="inline-flex h-11 items-center rounded-full bg-secondary px-4 text-[14px] font-semibold">{m} minutes</button>)}</div>
+                <p className="text-[12.5px] text-muted-foreground">The clients whose times move are told, in your words.</p>
+              </div>}
+            </QuickActions>
 
             {!['cancelled','no_show','completed','checked_out','paid'].includes(st) && <PrepSummary apt={apt} tenantId={tenantId} solo={viewerIsRenter || isSoloTeam(allStaff || [])} />}
             {!['cancelled','no_show','completed','checked_out','paid'].includes(st) && <DayChange apt={apt} tenantId={tenantId} solo={viewerIsRenter || isSoloTeam(allStaff || [])} staffName={(allStaff || []).find((m: any) => m.id === apt.staffId)?.name || apt.staffName} />}
@@ -713,8 +713,6 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
               </p>
             )}
 
-            {onOpenTicket && !String(apt.id || '').startsWith('apt-walkin-') && <button onClick={() => { onOpenTicket(apt.id); onClose(); }}
-              className="w-full h-11 rounded-2xl border border-[#ececee] bg-white text-[13px] font-bold text-[#16171a] active:scale-[0.97]">Full ticket</button>}
             <button onClick={onClose}
               className="w-full h-11 rounded-2xl border border-[#ececee] font-semibold text-[11px] text-[#6d7075] hover:bg-[#f5f5f7] transition-all active:scale-[0.97]">
               Dismiss
@@ -3934,6 +3932,15 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   const [drawerSvc, setDrawerSvc]   = useState<any>(null);
   const [reviewApt, setReviewApt]   = useState<any>(null);
   const [reviewSvc, setReviewSvc]   = useState<any>(null);
+  // Running late from a visit's quick actions (board QA-01): opened first where the business wants it, as on the visit.
+  const [lateAsk, setLateAsk] = useState<LateAsk | null>(null);
+  const lateSaid = (r: any, minutes: number) => { const n = Array.isArray(r?.affected) ? r.affected.filter((x: any) => x.told).length : 0;
+    toast(r?.ok ? { title: n ? `Told ${n} client${n === 1 ? '' : 's'} you’re running about ${minutes} minutes behind` : 'Nobody else needed to be told' } : { variant: 'destructive', title: r?.error || 'Couldn’t send that' }); };
+  const runLate = async (staffId: string, minutes: number) => {
+    if (!staffId || !tenantId) return;
+    if (lateOpensFirst(portalTenant, staffMember?.role, staffMember?.id)) { setLateAsk({ staffId, minutes }); return; }
+    lateSaid(await postProviderLate({ tenantId, staffId, minutes }).catch(() => null), minutes);
+  };
   const [isRequestOpen, setIsRequestOpen] = useState(false);
   const [requestType, setRequestType]     = useState<'day_off'|'swap'|'early_release'>('day_off');
   const [requestDate, setRequestDate]     = useState('');
@@ -4892,6 +4899,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
         </div>
       </div>
 
+      {lateAsk && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateAsk} onClose={() => setLateAsk(null)} onSent={(r) => lateSaid(r, lateAsk.minutes)} />}
       <PortalTicket tenantId={tenantId} appointmentId={ticketId} accent={accentColor} onClose={() => setTicketId(null)} />
       {scanOpen && <PortalScan open={scanOpen} onOpenChange={setScanOpen} firestore={firestore} tenantId={tenantId} appointments={[...(allTodayApptsRaw || []), ...(allMyApts || [])]} services={services || []} staff={allStaff || []} onFound={(a: any) => setTicketId(a.id)} />}
       {drawerApt && (
@@ -4899,6 +4907,10 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
           desk={shape.desk}
           othersTake={offerCanReach(shape, portalTenant, allStaff?.length ? allStaff : null)}
           viewerIsRenter={isRenter}
+          isOwner={String(staffMember?.role || '').toLowerCase() === 'owner'}
+          lateOk={!isRenter && !!drawerApt?.staffId && opsCan(staffMember?.role, opsLevelOf(portalTenant), drawerApt.staffId === staffMember?.id, 'provider_late')
+            && format(biz(safeDate(drawerApt.startTime)), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd') && safeDate(drawerApt.startTime).getTime() >= Date.now() - 4 * 3600000}
+          onRunningLate={(m: number) => { void runLate(String(drawerApt?.staffId || ''), m); }}
           apt={drawerApt}
           service={drawerSvc}
           allServices={services || []}
