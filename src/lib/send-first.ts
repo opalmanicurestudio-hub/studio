@@ -67,6 +67,7 @@ export function whyItMatters(key: string): string {
   if (key === 'due') return 'This no longer says when it’s due.';
   if (key === 'asks') return 'This no longer says what’s needed from them.';
   if (key === 'paylink') return 'This no longer says where their payment link goes, so it’s added at the end.';
+  if (key === 'answerlink') return 'This no longer has their link to say yes, so it’s added at the end.';
   if (key === 'amount') return 'This no longer says how much it’s for.';
   if (key === 'when') return 'This no longer says which visit was canceled.';
   if (key === 'outcome') return 'This no longer says what happens with any fee or deposit.';

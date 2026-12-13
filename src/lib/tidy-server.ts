@@ -9,9 +9,16 @@
 //                 yeses hear "no change needed", and the provider is told.
 //   gapDecision — the business's choice for a new gap (Settings → Tidy my day): offer it to the waitlist, tidy first,
 //                 or ask the provider (the default). While the provider decides, the waitlist waits — up to 30 minutes.
-// Asks are server-only (tenants/{t}/tidyAsks). Nothing a client sees names another client.
-import { randomBytes } from 'crypto';
-import { planDay, clearDay, touchOf, planKey, askText, doneText, noChangeText, TIDY_DEFAULTS, type Visit, type Block, type Plan, type Move, type Slot, type TidySettings } from '@/lib/tidy-engine';
+//   earlierFor / askEarlier — COME EARLIER (board QA-01): one client, offered an earlier time today that's open with
+//                 their own provider, from the visit. The same ask underneath: their new time is held, they move only on
+//                 their yes, and the time they leave goes to the waitlist (or their provider simply finishes earlier).
+// Asks are server-only (tenants/{t}/tidyAsks). Nothing a client sees names another client. Every message is the
+// business's own wording when it wrote one (Settings, Messages: "Come in earlier?", "Move to another time?", "Their new
+// time is confirmed", "No change needed after all"); ours otherwise. Follow-ups go the way the ask went: text, email or both.
+import { createHash, randomBytes } from 'crypto';
+import { planDay, clearDay, touchOf, planKey, askText, doneText, noChangeText, cantMove, EARLIER_MIN, TIDY_DEFAULTS, type Visit, type Block, type Plan, type Move, type Slot, type TidySettings } from '@/lib/tidy-engine';
+import { resolveMessage } from '@/lib/message-policy';
+import { begun, hereNow } from '@/lib/quick-message';
 
 const T = (t: string) => `tenants/${t}`;
 const MIN = 60000, H = 3600e3, DAY = 864e5;
@@ -26,16 +33,43 @@ const firstOr = (n: any) => String(n || '').trim().split(/\s+/)[0] || '';   // a
 /** The day and time as a text says it, worked out when it's sent: "today at 1:00 PM", "tomorrow at 1:00 PM". */
 const dayAt = (n: number, tz: string, now: number) => (dayWord(n, tz, now) === 'today' ? `today at ${clock(n, tz)}` : when(n, tz, now));
 
+export type Mail = { to: string; subject: string; lines: string[]; kind: string; tokens: Record<string, string>; apptId?: string | null; clientId?: string | null; name?: string | null };
 export type Deps = {
   send?: (db: any, t: string, to: string, body: string, fb?: any, meta?: any) => Promise<{ ok: boolean }>;
+  /** An email to a client, in words already filled in (the business's own, or ours). */
+  mail?: (db: any, t: string, m: Mail) => Promise<{ ok: boolean }>;
   engine?: (db: any, t: string) => Promise<any>;
   openTimes?: (e: any, o: { date: string; serviceId: string; staffId?: string | null }) => { startIso: string }[];
 };
 async function deps(d: Deps = {}) {
   const send = d.send || (async (...a: any[]) => { const { sendTenantSms } = await import('@/lib/sms'); return (sendTenantSms as any)(...a); });
+  const mail = d.mail || (async (db: any, t: string, m: Mail) => {
+    const [{ sendNotification }, { brandedEmailHtml }] = await Promise.all([import('@/lib/notify'), import('@/lib/email-template')]);
+    const tenant: any = (await db.doc(T(t)).get()).data() || {}; const studio = String(tenant.name || tenant.businessName || 'Your business');
+    const html = brandedEmailHtml({ studioName: studio, title: m.subject, bodyLines: m.lines, footerNote: `Sent by ${studio}.` } as any);
+    return sendNotification(db, { tenantId: t, channel: 'email', to: m.to, subject: m.subject, html, text: m.lines.join('\n'), kind: m.kind, wordingDone: true, appointmentId: m.apptId || null, clientId: m.clientId || null, clientName: m.name || null,
+      recipientType: m.clientId ? 'client' : 'other', recipientId: m.clientId || null, recipientName: m.name || null } as any);
+  });
   const engine = d.engine || (async (db: any, t: string) => { const { engineFor } = await import('@/lib/rebook'); return engineFor(db, t); });
   const openTimes = d.openTimes || (await import('@/lib/rebook')).openTimesOn as any;
-  return { send, engine, openTimes };
+  return { send, mail, engine, openTimes };
+}
+/** The business's own wording for one of these messages, each channel in its own (Settings, Messages); ours otherwise. */
+export function wordsFor(tenant: any, kind: string, tokens: Record<string, string>, ours: string) {
+  const s = resolveMessage(tenant || {}, kind, tokens, 'sms'), e = resolveMessage(tenant || {}, kind, tokens, 'email');
+  return { text: s.custom ? s.body.replace(/\s*\n+\s*/g, ' ').trim() : ours, lines: e.custom ? e.body.split(/\n+/).map((l) => l.trim()).filter(Boolean) : [ours], subject: e.subject };
+}
+/** Who a message names as the provider: their first name, or the business when they have none. */
+const staffWord = (ask: any, tenant: any) => firstOr(ask.staffName) || String(tenant?.name || tenant?.businessName || 'We');
+/** The details for these messages' own wording (Settings, Messages). */
+const tokensOf = (m: any, ask: any, tenant: any, x: Record<string, string>) => ({ client_first: first(m.name), service: String(m.service || '').toLowerCase() || 'appointment', staff: staffWord(ask, tenant), studio: String(tenant?.name || tenant?.businessName || ''), ...x });
+/** A follow-up to someone who was asked, the way the ask went: by text, email or both (an ask from before email was
+ *  offered went by text). A text that doesn't go is followed by an email when they have one. The text follows the
+ *  business's own wording itself (lib/sms); the email's is filled in here. */
+async function tellClient(db: any, t: string, tenant: any, m: any, kind: 'tidy_done' | 'tidy_nochange', ours: string, tokens: Record<string, string>, D: any) {
+  const via: string[] = Array.isArray(m.via) ? m.via : ['text']; let texted = false;
+  if (via.includes('text') && m.phone) { const r = await D.send(db, t, m.phone, ours, undefined, { kind, recipientType: 'client', recipientId: m.clientId || undefined, recipientName: m.name || undefined, appointmentId: m.apptId || undefined, tokens }).catch(() => null); texted = !!r?.ok; }
+  if (m.email && (via.includes('email') || !texted)) { const w = wordsFor(tenant, kind, tokens, ours); await D.mail(db, t, { to: m.email, subject: w.subject, lines: w.lines, kind, tokens, apptId: m.apptId || null, clientId: m.clientId || null, name: m.name || null }).catch(() => null); }
 }
 async function zoneOf(tenant: any) { const { tenantTimeZone } = await import('@/lib/tenant-time'); return tenantTimeZone(tenant); }
 async function dateOf(n: number, tz: string) { const { wallParts } = await import('@/lib/tenant-time'); const p = wallParts(new Date(n), tz); return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; }
@@ -158,7 +192,7 @@ export async function askTidy(db: any, t: string, actor: { staffId: string; name
   { const { budgetLeft } = await import('@/lib/text-budget'); for (const m of moves) if (m.phone && (await budgetLeft(db, t, m.phone, 'tidy_ask', now)) <= 0) return { ok: false, error: `${first(m.name)} has already received texts from us today. Please call them, or choose another plan.` }; }
   if (moves.some((m) => !m.phone || m.noText)) return { ok: false, error: `${first(moves.find((m) => !m.phone || m.noText)!.name)} cannot be texted (there is no mobile number on file, or they have opted out of texts). Please call them, or choose another plan.` };
   const ask: any = { id: ref.id, kind: o.kind === 'clear' ? 'clear' : 'day', staffId: o.staffId, staffName: staff.name || '', date, dayLabel: plan.dayLabel || null, moves, status: 'asking', cur: 0, deadline: null, createdAt: iso(now), askedBy: actor.name, finishLabel: plan.finishLabel || null, oneAtATime: true };
-  await ref.set(ask);
+  if (!(await claimDay(db, t, ask))) return { ok: false, error: 'You are already asking clients about this day. Please wait for their answers, or cancel that request first.' };
   // A gap the waitlist was waiting on: it's being tidied now.
   for (const op of rows(await db.collection(`${T(t)}/openings`).where('status', '==', 'open').get()).filter((x: any) => x.staffId === o.staffId && moves.some((m) => ms(m.to) < ms(x.end) && ms(m.to) + m.dur * MIN > ms(x.start))))
     await db.doc(`${T(t)}/openings/${op.id}`).set({ decided: 'tidy', tidyAskId: ref.id }, { merge: true });
@@ -166,13 +200,96 @@ export async function askTidy(db: any, t: string, actor: { staffId: string; name
   if (!first0.ok) { await stop(db, t, ref.id, 'failed', `${first(moves[0].name)} couldn’t be texted`, now, d); return { ok: false, error: first0.error === 'closed' ? 'This request was closed before it could be sent. Please try again.' : first0.error }; }
   return { ok: true, askId: ref.id, deadline: first0.deadline };
 }
+// ── Come earlier (board QA-01) ───────────────────────────────────────────────────────
+const FIXED_WORDS: Record<string, (n: string) => string> = {
+  'already here': () => 'They’re already here.',
+  'part of a group booking': () => 'This visit is part of a group, so it can’t move on its own.',
+  'a walk-in': () => 'A walk-in isn’t booked for a time.',
+  'said no today': (n) => `${n} said no to an earlier time today.`,
+  'a renter’s client': () => 'This visit is with a renter, so it isn’t offered from here.',
+};
+const minutesWords = (n: number) => (n % 60 === 0 ? `${n / 60} hour${n === 60 ? '' : 's'}` : `${n} minutes`);
+/** The earlier times today one visit not yet here can be offered: open with its own provider for its own service (the
+ *  booking engine's say: shifts, rooms, buffers; a time held for someone else isn't open), at least 15 minutes earlier,
+ *  within the business's Tidy my day rules (how much earlier, and enough notice to get here). Earliest first, at most four. */
+export async function earlierFor(db: any, t: string, apptId: string, now = Date.now(), d: Deps = {}) {
+  const D = await deps(d); const tenant = (await db.doc(T(t)).get()).data() || {}; const tz = await zoneOf(tenant);
+  const snap = await db.doc(`${T(t)}/appointments/${apptId}`).get(); const a: any = snap.exists ? { id: snap.id, ...(snap.data() || {}) } : null;
+  if (!a || DEAD.includes(String(a.status || ''))) return { ok: false as const, error: 'That visit couldn’t be found, or it was canceled.' };
+  const start = ms(a.startTime); const day = await dateOf(now, tz); const name = first(a.clientName);
+  if (!start || (await dateOf(start, tz)) !== day) return { ok: false as const, error: 'This is only for today’s visits.' };
+  if (start <= now) return { ok: false as const, error: 'Their time has already come.' };
+  // (Checked here as on the screen: here in any way, started, or a renter's client whatever contact details they have.)
+  if (hereNow(a) || HERE.includes(String(a.status || ''))) return { ok: false as const, error: 'They’re already here.' };
+  if (begun(a)) return { ok: false as const, error: 'Their visit has already started.' };
+  if (a.isRenterBooking) return { ok: false as const, error: FIXED_WORDS['a renter’s client'](name) };
+  if (a.isWalkIn === true || a.walkInId) return { ok: false as const, error: FIXED_WORDS['a walk-in'](name) };
+  const v = visitOf(a, await saidNo(db, t, day));
+  if (v.fixed && v.fixed !== 'no number to ask') return { ok: false as const, error: (FIXED_WORDS[v.fixed] || (() => 'This visit can’t be moved from here.'))(name) };
+  if (!a.staffId || !a.serviceId) return { ok: false as const, error: 'This visit has no provider or service on it, so open times can’t be checked.' };
+  // One ask at a time on a provider's day (Tidy my day's, or this), so two people are never offered the same time.
+  const live = rows(await db.collection(`${T(t)}/tidyAsks`).where('staffId', '==', a.staffId).get()).find((x: any) => x.status === 'asking' && x.date === day);
+  if (live) return { ok: false as const, error: (live.moves || []).some((x: any) => x.apptId === a.id) ? `${name} has already been asked. Their answer is due by ${clock(ms(live.deadline), tz)}.`
+    : `${firstOr(a.staffName) || 'This provider'} is already waiting on another client’s answer about today. Please try again once it’s answered.` };
+  const S = settingsOf(tenant, a.staffId);
+  const e = await D.engine(db, t);
+  const sub = e?.data?.ap?.docs ? { ...e, data: { ...e.data, ap: { ...e.data.ap, docs: e.data.ap.docs.filter((x: any) => x.id !== a.id) } } } : e;
+  const open = [...new Set<number>((D.openTimes(sub, { date: day, serviceId: a.serviceId, staffId: a.staffId }) || []).map((x: any) => ms(x.startIso)))];
+  const earlier = open.filter((to) => to > now && to <= start - EARLIER_MIN * MIN);
+  const times = earlier.filter((to) => !cantMove({ ...v, fixed: null }, to, now, S)).sort((x, y) => x - y).slice(0, 4);
+  const fromLabel = clock(start, tz);
+  if (!times.length) {
+    const soon = earlier.some((to) => to - now < S.minNoticeMin * MIN);
+    return { ok: false as const, none: true, error: `No earlier time is open for ${name} today.`, why: soon ? `Times less than ${minutesWords(S.minNoticeMin)} away aren’t offered, so there’s time to get here (Settings, Automations).` : null };
+  }
+  return { ok: true as const, tz, day, appt: a, name, fromLabel, times: times.map((at) => ({ at, label: clock(at, tz) })), keen: !!v.keen };
+}
+/** Ask them: the times are worked out again here (never trusted from the browser), their new time is held until they
+ *  answer, and the first message goes as `say` sends it (by text, email or both). Never twice at once for one visit. */
+export async function askEarlier(db: any, t: string, actor: { staffId: string; name: string }, o: { apptId: string; at: number; via: ('text' | 'email')[]; phone: string; email: string; say: Say }, now = Date.now(), d: Deps = {}) {
+  const D = await deps(d); const r = await earlierFor(db, t, o.apptId, now, d); if (!r.ok) return r;
+  if (!r.times.some((x) => x.at === o.at)) return { ok: false as const, error: 'That time is no longer open. Please choose another.' };
+  const tenant = (await db.doc(T(t)).get()).data() || {}; const tz = r.tz; const a = r.appt;
+  const { linkOrigin } = await import('@/lib/app-origin'); if (!linkOrigin(tenant, '')) return { ok: false as const, error: 'Please set your app’s web address first (Settings → Business), so the message can include a link.' };
+  if (o.via.includes('text') && o.phone) { const { budgetLeft } = await import('@/lib/text-budget'); if ((await budgetLeft(db, t, o.phone, 'tidy_ask', now)) <= 0) return { ok: false as const, error: `${r.name} has already received texts from us today. ${o.email ? 'Choose Email instead, or call them.' : 'Please call them.'}` }; }
+  const staff = (await db.doc(`${T(t)}/staff/${a.staffId}`).get()).data() || {};
+  const id = `e_${createHash('sha256').update(`${a.id}|${ms(a.startTime)}`).digest('base64url').slice(0, 22)}`; const ref = db.doc(`${T(t)}/tidyAsks/${id}`);
+  const m = { apptId: a.id, from: iso(ms(a.startTime)), to: iso(o.at), name: a.clientName || '', phone: o.phone, email: o.email, via: o.via, clientId: a.clientId || null, service: String(a.serviceName || ''), serviceId: a.serviceId || null,
+    fromLabel: r.fromLabel, toLabel: clock(o.at, tz), token: `${id}.0.${randomBytes(9).toString('base64url')}`, answer: null, askedAt: null, movedAt: null,
+    dur: Math.round((ms(a.endTime) - ms(a.startTime)) / MIN) || 60, padBefore: Number(a.padBefore) || 0, padAfter: Number(a.padAfter) || 0 };
+  const ask: any = { id, kind: 'earlier', staffId: a.staffId, staffName: staff.name || a.staffName || '', date: r.day, dayLabel: null, moves: [m], status: 'asking', cur: 0, deadline: null, createdAt: iso(now), askedBy: actor.name, askedById: actor.staffId, finishLabel: null, oneAtATime: true };
+  if (!(await claimDay(db, t, ask))) return { ok: false as const, error: (((await ref.get()).data() || {}) as any).status === 'asking' ? `${r.name} has already been asked.` : `${firstOr(ask.staffName) || 'This provider'} is already waiting on another client’s answer about today. Please try again once it’s answered.` };
+  // A gap the waitlist was waiting on: it's being offered to them now.
+  for (const op of rows(await db.collection(`${T(t)}/openings`).where('status', '==', 'open').get()).filter((x: any) => x.staffId === a.staffId && ms(m.to) < ms(x.end) && ms(m.to) + m.dur * MIN > ms(x.start)))
+    await db.doc(`${T(t)}/openings/${op.id}`).set({ decided: 'tidy', tidyAskId: id }, { merge: true });
+  const st = await askStep(db, t, ask, 0, now, D, tenant, o.say);
+  if (!st.ok) { await stop(db, t, id, 'failed', `${r.name} couldn’t be reached`, now, d, { quiet: true }); return { ok: false as const, error: st.error === 'closed' ? 'This request was closed before it could be sent. Please try again.' : st.error || 'It couldn’t be sent.' }; }
+  return { ok: true as const, askId: id, deadline: st.deadline || null, how: st.how || '', name: r.name, toLabel: m.toLabel, fromLabel: r.fromLabel };
+}
+
+/** One ask at a time on a provider's day, claimed in one step with the ask itself, so two people asking at the same moment
+ *  (about two clients, or Come earlier and Tidy my day) can't both start and offer the same time. The claim stands only
+ *  while its ask is still asking, so nothing has to clear it. Server-only (tenants/{t}/private). */
+async function claimDay(db: any, t: string, ask: any): Promise<boolean> {
+  const lock = db.doc(`${T(t)}/private/tidyDay_${ask.staffId}_${ask.date}`); const ref = db.doc(`${T(t)}/tidyAsks/${ask.id}`);
+  return db.runTransaction(async (tx: any) => {
+    const l: any = (await tx.get(lock)).data() || {};
+    const held: any = l.askId ? (await tx.get(db.doc(`${T(t)}/tidyAsks/${l.askId}`))).data() : null;
+    const mine: any = (await tx.get(ref)).data();
+    if (mine?.status === 'asking' || (held?.status === 'asking' && l.askId !== ask.id)) return false;
+    tx.set(lock, { askId: ask.id, at: ask.createdAt }); tx.set(ref, ask); return true;
+  });
+}
 /** Long enough to answer; short enough that whoever moves still has time to get here. */
-const deadlineFor = (kind: string, to: number, now: number) => (kind === 'clear' ? Math.max(now + 2 * H, Math.min(now + 24 * H, to - 12 * H)) : Math.max(now + 10 * MIN, Math.min(now + 30 * MIN, to - 45 * MIN)));
-/** Ask one person: hold her new time until she answers, then text her. */
-async function askStep(db: any, t: string, ask: any, i: number, now: number, D: any, tenant?: any): Promise<{ ok: boolean; deadline?: string; error?: string }> {
+export const deadlineFor = (kind: string, to: number, now: number) => (kind === 'clear' ? Math.max(now + 2 * H, Math.min(now + 24 * H, to - 12 * H)) : Math.max(now + 10 * MIN, Math.min(now + 30 * MIN, to - 45 * MIN)));
+/** The first message of an ask, sent by whoever built it (Come earlier: as it was left, by text, email or both). */
+export type Say = (o: { link: string; by: string }) => Promise<{ ok: boolean; texted?: boolean; how?: string; error?: string }>;
+/** Ask one person: hold her new time until she answers, then text her (or send what `say` sends). */
+async function askStep(db: any, t: string, ask: any, i: number, now: number, D: any, tenant?: any, say?: Say): Promise<{ ok: boolean; deadline?: string; error?: string; how?: string }> {
   tenant = tenant || (await db.doc(T(t)).get()).data() || {}; const tz = await zoneOf(tenant); const m = ask.moves[i];
   const { budgetLeft, spendBudget } = await import('@/lib/text-budget');
-  if ((await budgetLeft(db, t, m.phone, 'tidy_ask', now)) <= 0) return { ok: false, error: `${first(m.name)} has already received texts from us today.` };
+  const byText = (Array.isArray(m.via) ? m.via.includes('text') : true) && !!m.phone;   // (an email alone isn't one of the day's texts)
+  if (byText && (await budgetLeft(db, t, m.phone, 'tidy_ask', now)) <= 0) return { ok: false, error: `${first(m.name)} has already received texts from us today.` };
   const { linkOrigin } = await import('@/lib/app-origin'); const base = linkOrigin(tenant, '');
   const deadline = deadlineFor(ask.kind, ms(m.to), now); const ref = db.doc(`${T(t)}/tidyAsks/${ask.id}`);
   // Only while the ask is still open (a cancel or the overnight check may have closed it a moment ago).
@@ -183,9 +300,17 @@ async function askStep(db: any, t: string, ask: any, i: number, now: number, D: 
     return moves; });
   if (!claimed) return { ok: false, error: 'closed' };
   ask.moves = claimed; ask.cur = i; ask.deadline = iso(deadline);
-  await spendBudget(db, t, m.phone, 'tidy_ask', now).catch(() => {});
+  const link = `${base}/m/${encodeURIComponent(t)}/${m.token}`; const by = dayWord(deadline, tz, now) === 'today' ? clock(deadline, tz) : when(deadline, tz, now);
+  if (say) {
+    const r = await say({ link, by }); if (!r.ok) return { ok: false, error: r.error || 'It couldn’t be sent.' };
+    if (r.texted) await spendBudget(db, t, m.phone, 'tidy_ask', now).catch(() => {});
+    return { ok: true, deadline: iso(deadline), how: r.how };
+  }
+  if (byText) await spendBudget(db, t, m.phone, 'tidy_ask', now).catch(() => {});
   const same = ask.kind !== 'clear' && dayWord(ms(m.to), tz, now) === 'today' && dayWord(ms(m.from), tz, now) === 'today';   // "come at 1:00 PM instead of 4:30 PM" today; the day named otherwise
-  await D.send(db, t, m.phone, askText({ first: first(m.name), provider: firstOr(ask.staffName), to: same ? clock(ms(m.to), tz) : dayAt(ms(m.to), tz, now), from: same ? clock(ms(m.from), tz) : dayAt(ms(m.from), tz, now), service: String(m.service || '').toLowerCase(), link: `${base}/m/${encodeURIComponent(t)}/${m.token}`, sameDay: same, by: dayWord(deadline, tz, now) === 'today' ? clock(deadline, tz) : when(deadline, tz, now) }), undefined, { kind: 'tidy_ask', recipientType: 'client', recipientId: m.clientId || undefined, recipientName: m.name || undefined });
+  const to = same ? clock(ms(m.to), tz) : dayAt(ms(m.to), tz, now), from = same ? clock(ms(m.from), tz) : dayAt(ms(m.from), tz, now);
+  await D.send(db, t, m.phone, askText({ first: first(m.name), provider: firstOr(ask.staffName), to, from, service: String(m.service || '').toLowerCase(), link, sameDay: same, by }), undefined,
+    { kind: same ? 'tidy_ask' : 'tidy_ask_day', recipientType: 'client', recipientId: m.clientId || undefined, recipientName: m.name || undefined, appointmentId: m.apptId || undefined, tokens: tokensOf(m, ask, tenant, { new_time: to, old_time: from, by, link }) });
   return { ok: true, deadline: iso(deadline) };
 }
 
@@ -237,7 +362,7 @@ export async function tidyAnswer(db: any, t: string, token: string, yes: boolean
     if (r.failed) { await stop(db, t, r.ask.id, 'failed', 'the schedule changed while they were answering', now, d); return { ok: true, state: 'nochange' }; }
     const ask = r.ask; const D = await deps(d); const tenant = (await db.doc(T(t)).get()).data() || {}; const tz = await zoneOf(tenant);
     await db.doc(`${T(t)}/staffBlocks/tidy_${ask.id}_${x.i}`).delete().catch(() => {});
-    await D.send(db, t, x.m.phone, doneText({ first: first(x.m.name), to: dayAt(ms(x.m.to), tz, now), service: String(x.m.service || '').toLowerCase(), provider: firstOr(ask.staffName) }), undefined, { kind: 'tidy_done', recipientType: 'client', recipientId: x.m.clientId || undefined }).catch(() => null);
+    { const to = dayAt(ms(x.m.to), tz, now); await tellClient(db, t, tenant, x.m, 'tidy_done', doneText({ first: first(x.m.name), to, service: String(x.m.service || '').toLowerCase(), provider: firstOr(ask.staffName) }), tokensOf(x.m, ask, tenant, { new_time: to }), D); }
     const S = settingsOf(tenant, ask.staffId); const next = x.i + 1;
     if (r.last) { await done(db, t, ask, now, d, true); return { ok: true, state: 'moved' }; }
     const nm = ask.moves[next];
@@ -283,8 +408,8 @@ async function moveThese(db: any, t: string, ask: any, idx: number[], now: numbe
   });
   if (!ok) return false;
   for (const i of idx) await db.doc(`${T(t)}/staffBlocks/tidy_${ask.id}_${i}`).delete().catch(() => {});
-  const tz = await zoneOf((await db.doc(T(t)).get()).data() || {});
-  for (const m of list) await D.send(db, t, m.phone, doneText({ first: first(m.name), to: dayAt(ms(m.to), tz, now), service: String(m.service || '').toLowerCase(), provider: firstOr(ask.staffName) }), undefined, { kind: 'tidy_done', recipientType: 'client', recipientId: m.clientId || undefined }).catch(() => null);
+  const tenant = (await db.doc(T(t)).get()).data() || {}; const tz = await zoneOf(tenant);
+  for (const m of list) { const to = dayAt(ms(m.to), tz, now); await tellClient(db, t, tenant, m, 'tidy_done', doneText({ first: first(m.name), to, service: String(m.service || '').toLowerCase(), provider: firstOr(ask.staffName) }), tokensOf(m, ask, tenant, { new_time: to }), D); }
   return true;
 }
 /** Everyone asked said yes: the gap is closed and the provider hears once. */
@@ -294,12 +419,16 @@ async function done(db: any, t: string, ask: any, now: number, _d: Deps, closed 
   if (!ok) return; await release(db, t, ask);
   for (const op of rows(await db.collection(`${T(t)}/openings`).where('status', '==', 'open').get()).filter((o: any) => o.tidyAskId === ask.id))
     await db.doc(`${T(t)}/openings/${op.id}`).set({ status: 'closed', closedAt: iso(now), closedWhy: 'tidied — clients moved up' }, { merge: true });
+  if (ask.kind === 'earlier') {   // Come earlier: they said yes, and the time they left goes to the waitlist, or the day ends sooner
+    const m = ask.moves[0]; const tz = await zoneOf((await db.doc(T(t)).get()).data() || {});
+    await tellProvider(db, t, ask.staffId, `${first(m.name)} agreed to come in at ${m.toLabel} instead of ${m.fromLabel}.${await leftBehind(db, t, ask, 0, tz, now, true)}`, now); return;
+  }
   await tellProvider(db, t, ask.staffId, ask.kind === 'clear' ? `${ask.dayLabel} is now clear, as every client agreed to move. Would you like to block the day so that no new bookings are made?` : `Your day has been tidied, as every client agreed to move.${ask.finishLabel ? ` You now finish at ${ask.finishLabel}.` : ''}`, now);
 }
 /** It stops here. Whoever already moved keeps the new time (each move stood on its own), so no client is told
  *  "never mind". With nobody moved, the gap goes back to the provider to decide; with some moved, the time the last
  *  of them left becomes an opening for the waitlist, unless it's the end of the day (then she simply finishes earlier). */
-async function stop(db: any, t: string, askId: string, status: string, why: string | ((a: any) => string), now: number, d: Deps, o: { onlyIfLate?: boolean } = {}) {
+async function stop(db: any, t: string, askId: string, status: string, why: string | ((a: any) => string), now: number, d: Deps, o: { onlyIfLate?: boolean; quiet?: boolean } = {}) {
   const D = await deps(d); const ref = db.doc(`${T(t)}/tidyAsks/${askId}`);
   const ask: any = await db.runTransaction(async (tx: any) => { const a: any = { id: askId, ...((await tx.get(ref)).data() || {}) };
     if (a.status !== 'asking' || (o.onlyIfLate && ms(a.deadline) > now)) return null;
@@ -308,29 +437,39 @@ async function stop(db: any, t: string, askId: string, status: string, why: stri
   why = ask.why as string; await release(db, t, ask);
   const moved = (ask.moves || []).filter((m: any) => m.movedAt);
   const tenant = (await db.doc(T(t)).get()).data() || {}; const tz = await zoneOf(tenant);
-  if (!ask.oneAtATime) for (const m of ask.moves.filter((m: any) => m.answer === 'yes' && !m.movedAt)) await D.send(db, t, m.phone, noChangeText({ first: first(m.name), from: dayAt(ms(m.from), tz, now), service: String(m.service || '').toLowerCase(), provider: firstOr(ask.staffName) }), undefined, { kind: 'tidy_nochange', recipientType: 'client', recipientId: m.clientId || undefined }).catch(() => null);
+  if (!ask.oneAtATime) for (const m of ask.moves.filter((m: any) => m.answer === 'yes' && !m.movedAt)) { const from = dayAt(ms(m.from), tz, now); await tellClient(db, t, tenant, m, 'tidy_nochange', noChangeText({ first: first(m.name), from, service: String(m.service || '').toLowerCase(), provider: firstOr(ask.staffName) }), tokensOf(m, ask, tenant, { old_time: from }), D); }
   const mine = rows(await db.collection(`${T(t)}/openings`).where('status', '==', 'open').get()).filter((o: any) => o.tidyAskId === ask.id);
   if (!moved.length) {
     for (const op of mine) await db.doc(`${T(t)}/openings/${op.id}`).set({ decided: null, tidyAskId: null, awaitUntil: iso(now + 15 * MIN) }, { merge: true });
+    if (o.quiet) return true;   // (whoever was asking is told on their own screen)
+    if (ask.kind === 'earlier') { const m = ask.moves[0]; await tellProvider(db, t, ask.staffId, `${first(m.name)} was offered ${m.toLabel} instead of ${m.fromLabel}. Nothing changed, because ${why}${status === 'failed' ? '.' : `, so ${m.toLabel} is open again.`}`, now); return true; }
     await tellProvider(db, t, ask.staffId, `We were not able to tidy ${ask.kind === 'clear' ? ask.dayLabel : 'your day'} because ${why}. No appointments were moved.${ask.kind === 'clear' ? '' : ' Would you like to leave the gap free, or offer it to the waitlist?'}`, now);
     return true;
   }
   for (const op of mine) await db.doc(`${T(t)}/openings/${op.id}`).set({ status: 'closed', closedAt: iso(now), closedWhy: 'tidied — clients moved up' }, { merge: true });
   const names = moved.map((m: any) => first(m.name)); const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   if (ask.kind === 'clear') { await tellProvider(db, t, ask.staffId, `${ask.dayLabel} could not be fully cleared because ${why}. ${list} moved to another day, as they agreed.`, now); return true; }
-  // What's really free now: the part of her old time her new time doesn't cover (she may have moved up less than her length).
-  const li = ask.moves.indexOf(moved[moved.length - 1]); const last = ask.moves[li];
+  const left = await leftBehind(db, t, ask, ask.moves.indexOf(moved[moved.length - 1]), tz, now, false);
+  await tellProvider(db, t, ask.staffId, `Your day is partly tidied: ${list} moved up, as they agreed. We stopped there because ${why}.${left}`, now);
+  return true;
+}
+/** What's really free once someone has moved up: the part of their old time their new time doesn't cover (they may have
+ *  moved up less than their length). With a visit after it, it's offered to the waitlist; at the end of the day, their
+ *  provider simply finishes earlier (said when `finish`). The words that say which, or nothing. */
+async function leftBehind(db: any, t: string, ask: any, li: number, tz: string, now: number, finish: boolean): Promise<string> {
+  const last = ask.moves[li]; if (!last) return '';
   const e = ms(last.from) + last.dur * MIN, s = Math.max(ms(last.from), ms(last.to) + last.dur * MIN);
-  const dayEnd = await dayStart(addDay(await dateOf(ms(last.from), tz), 1), tz);
-  const after = (await staffAppts(db, t, ask.staffId)).some((a: any) => ms(a.startTime) >= e - 10 * MIN && ms(a.startTime) < dayEnd);
-  let left = '';
+  const dayEnd = await dayStart(addDay(await dateOf(ms(last.from), tz), 1), tz); const d0 = await dayStart(await dateOf(ms(last.from), tz), tz);
+  const day = (await staffAppts(db, t, ask.staffId)).filter((a: any) => ms(a.startTime) >= d0 && ms(a.startTime) < dayEnd);
+  const after = day.some((a: any) => ms(a.startTime) >= e - 10 * MIN);
   if (after && e - s >= 15 * MIN && s > now) {
     const { makeOpening } = await import('@/lib/waitlist-server');
     await makeOpening(db, t, { id: `op_tidy_${ask.id}_${li}`, staffId: ask.staffId, staffName: ask.staffName || '', start: iso(s), end: iso(e), serviceId: last.serviceId || null, serviceName: last.service || '', source: 'moveup', sourceAppointmentId: last.apptId, chainDepth: 1 }, now);
-    left = ` ${clock(s, tz)} to ${clock(e, tz)} is now free, and it has been offered to your waitlist.`;
+    return ` ${clock(s, tz)} to ${clock(e, tz)} is now free, and it has been offered to your waitlist.`;
   }
-  await tellProvider(db, t, ask.staffId, `Your day is partly tidied: ${list} moved up, as they agreed. We stopped there because ${why}.${left}`, now);
-  return true;
+  if (!finish || after) return '';
+  const end = Math.max(...day.map((a: any) => ms(a.endTime) || ms(a.startTime) + 60 * MIN));
+  return Number.isFinite(end) && end < e ? ` You now finish at ${clock(end, tz)}.` : '';
 }
 
 /** From the cron: whoever is being asked didn't answer in time. */
@@ -344,7 +483,7 @@ export async function expireTidy(db: any, t: string, now = Date.now(), d: Deps =
 export async function cancelTidy(db: any, t: string, askId: string, staffId: string | null, now = Date.now(), d: Deps = {}) {
   const s = await db.doc(`${T(t)}/tidyAsks/${askId}`).get(); const a: any = s.exists ? { id: s.id, ...s.data() } : null;
   if (!a || (staffId && a.staffId !== staffId)) return { ok: false, error: 'This request is no longer available.' }; if (a.status !== 'asking') return { ok: true };
-  await stop(db, t, a.id, 'cancelled', 'you cancelled the request', now, d); return { ok: true };
+  await stop(db, t, a.id, 'cancelled', 'the request was canceled', now, d); return { ok: true };
 }
 /** After a light day is cleared: block it so nobody books it. */
 export async function blockDay(db: any, t: string, askId: string, staffId: string | null, now = Date.now()) {

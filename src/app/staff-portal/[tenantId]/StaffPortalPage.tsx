@@ -149,13 +149,14 @@ import { can, isManagerRole } from '@/lib/permissions';
 import { SendFirst, postWalkIns } from '@/components/pos/desk/SendFirst';
 import { opensFirst, opensFirstFor, pendingCall } from '@/lib/send-first';
 import { capsFor } from '@/lib/permissions';
-import { quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
+import { earlierRoom, quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
 import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
+import { ComeEarlierFirst } from '@/components/visit/ComeEarlierFirst';
 import { sameGuestOf } from '@/lib/walkin-party';
 import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
-import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing } from 'lucide-react';
+import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing, Rewind } from 'lucide-react';
 import { QuickActions } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
@@ -562,13 +563,15 @@ function TabSkeleton() {
 // then writes to Firestore and notifies the assigned technician.
 // The mid-service add-on sheet lives in components/visit/AddOnSheet (shared with the planner's visit).
 // ─── APPOINTMENT ACTION DRAWER ────────────────────────────────────────────────
-function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true, lateOk = false, onRunningLate, isOwner = false, quickKinds = [], onQuick }: {
+function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true, lateOk = false, onRunningLate, isOwner = false, quickKinds = [], onQuick, onEarlier }: {
   onOpenTicket?: (id: string) => void; viewerIsRenter?: boolean;
   /** Quick actions (board QA-01): running late is theirs to say for this visit today (the provider or a manager, as the
    *  running-late send allows), and how it's sent; the owner has no manager to fetch. */
   lateOk?: boolean; onRunningLate?: (minutes: number) => void; isOwner?: boolean;
   /** The quick messages this visit can use now (lib/quick-message), and how one opens. */
   quickKinds?: QuickMessageKind[]; onQuick?: (kind: QuickMessageKind) => void;
+  /** Come earlier (api/visits/come-earlier), when this person may offer this visit an earlier time today. */
+  onEarlier?: () => void;
   /** The desk's Running late can offer someone else (lib/business-shape offerCanReach); never another provider when one
    *  person sees everyone. */
   othersTake?: boolean;
@@ -695,6 +698,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
             <QuickActions tiles={[
               ...(lateOk && onRunningLate && !['completed', 'cancelled', 'no_show', 'ready_for_checkout', 'checked_out', 'paid'].includes(st) ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setLate((v) => !v) }] : []),
               ...(onQuick && quickKinds.includes('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => { onClose(); onQuick('where_are_you'); } }] : []),
+              ...(onEarlier ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => { onClose(); onEarlier(); } }] : []),
               ...(onQuick && quickKinds.includes('ready_for_you') ? [{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk' as const, onClick: () => { onClose(); onQuick('ready_for_you'); } }] : []),
               ...(st === 'servicing' ? [{ key: 'addon', label: 'Add something', icon: PlusCircle, kind: 'money' as const, onClick: () => setShowAddOn(true) }] : []),
               ...(!isOwner && (st === 'servicing' || st === 'ready_for_checkout') ? [{ key: 'manager', label: 'Get a manager', icon: ShieldAlert, kind: 'team' as const, onClick: () => { onEscalate(apt); onClose(); } }] : []),
@@ -3944,7 +3948,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   // Running late from a visit's quick actions (board QA-01): opened first where the business wants it, as on the visit.
   const [lateAsk, setLateAsk] = useState<LateAsk | null>(null);
   // A quick message from a visit (lib/quick-message): Where are you?, Ready for you, or their own words.
-  const [quickAsk, setQuickAsk] = useState<{ kind: QuickMessageKind; apt: any } | null>(null);
+  const [quickAsk, setQuickAsk] = useState<{ kind: QuickMessageKind; apt: any } | null>(null); const [earlyApt, setEarlyApt] = useState<any>(null);
   const lateSaid = (r: any, minutes: number) => { const n = Array.isArray(r?.affected) ? r.affected.filter((x: any) => x.told).length : 0;
     toast(r?.ok ? { title: n ? `Told ${n} client${n === 1 ? '' : 's'} you’re running about ${minutes} minutes behind` : 'Nobody else needed to be told' } : { variant: 'destructive', title: r?.error || 'Couldn’t send that' }); };
   const runLate = async (staffId: string, minutes: number) => {
@@ -4323,6 +4327,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   // schedules, earnings, or studio requests. Same link, same PIN flow,
   // different world once inside.
   const isRenter = isRenterSignIn(staffMember);
+  // Come earlier (api/visits/come-earlier): who may offer a visit an earlier time today, as the server checks it.
+  const earlierOk = (a: any) => { if (!a || isRenter || String(a.id || '').startsWith('apt-walkin-')) return false; const caps = capsFor(portalTenant, String(staffMember?.role || ''));
+    return caps.includes('messages.timing') && (caps.includes('bookings.manage') || (a.staffId === staffMember?.id && caps.includes('bookings.own'))) && !!(a.clientPhone || a.clientEmail || a.clientId) && earlierRoom(a, portalTenant, Date.now(), bizTz || null); };
   // v78 — HYBRID MODEL: a renter record can be linked to this identity
   // (linkedStaffId), or matched by email/phone. Renter-role users get
   // their renter doc resolved for the Rent tab; STAFF with a linked
@@ -4914,6 +4921,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
       {quickAsk && tenantId && <QuickMessageFirst tenantId={tenantId} appointmentId={String(quickAsk.apt.id)} clientName={String(quickAsk.apt.clientName || '')} kind={quickAsk.kind}
         opens={opensFirstFor(portalTenant, staffMember?.role, staffMember?.id)} onClose={() => setQuickAsk(null)}
         onSaid={(ok, said) => toast(ok ? { title: 'Sent', description: said } : { variant: 'destructive', title: 'Not sent', description: said })} />}
+      {earlyApt && tenantId && <ComeEarlierFirst tenantId={tenantId} appointmentId={String(earlyApt.id)} clientName={String(earlyApt.clientName || '')}
+        opens={opensFirstFor(portalTenant, staffMember?.role, staffMember?.id)} onClose={() => setEarlyApt(null)}
+        onSaid={(ok, said) => toast(ok ? { title: 'Asked', description: said } : { variant: 'destructive', title: 'Not sent', description: said })} />}
       {lateAsk && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateAsk} onClose={() => setLateAsk(null)} onSent={(r) => lateSaid(r, lateAsk.minutes)} />}
       <PortalTicket tenantId={tenantId} appointmentId={ticketId} accent={accentColor} onClose={() => setTicketId(null)} />
       {scanOpen && <PortalScan open={scanOpen} onOpenChange={setScanOpen} firestore={firestore} tenantId={tenantId} appointments={[...(allTodayApptsRaw || []), ...(allMyApts || [])]} services={services || []} staff={allStaff || []} onFound={(a: any) => setTicketId(a.id)} />}
@@ -4930,6 +4940,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
             ? (['where_are_you', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
               && !quickBlocked(k, drawerApt, Date.now(), bizTz || null) && (k !== 'where_are_you' || !!drawerApt.checkInToken)) : []}
           onQuick={(k: QuickMessageKind) => { const a = drawerApt; if (a) setQuickAsk({ kind: k, apt: a }); }}
+          onEarlier={earlierOk(drawerApt) ? () => { const a = drawerApt; if (a) setEarlyApt(a); } : undefined}
           apt={drawerApt}
           service={drawerSvc}
           allServices={services || []}

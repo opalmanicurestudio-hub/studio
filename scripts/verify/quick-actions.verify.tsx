@@ -78,7 +78,7 @@ check('…and “visits tomorrow not confirmed” only for whoever may message c
 check('moving opens the same move, on a phone or a computer', /asPage \? setMoveOpen\(true\) : setIsRescheduleOpen\(true\)/.test(bar));
 check('running late asks how far behind first, then the same running-late send', /About how far behind\?/.test(bar) && /\[5, 10, 15, 20, 30\]/.test(bar) && /void runningLate\(m\)/.test(bar) && /h-11/.test(bar));
 check('the minutes say minutes', /\{m\} minutes/.test(bar) && !/\bmin\b/.test(bar.replace(/min-h|minutes/g, '')));
-check('a new visit starts with the minutes and any quick message closed', /setMoveOpen\(false\); setQuickLate\(false\); setQuickMsg\(null\); \}, \[initialAppointment\?\.id\]\)/.test(sheet));
+check('a new visit starts with the minutes, any quick message and Come earlier closed', /setMoveOpen\(false\); setQuickLate\(false\); setQuickMsg\(null\); setEarlyOpen\(false\); \}, \[initialAppointment\?\.id\]\)/.test(sheet));
 
 console.log('In the staff app');
 const portal = readFileSync('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx', 'utf8');

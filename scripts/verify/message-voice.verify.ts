@@ -42,12 +42,12 @@ import { check, failures } from './fake-db';
   console.log('Tidy my day');
   sms('the ask (today): the provider, both times, the service and price unchanged, what happens if she does nothing, the answer-by time and the link',
     TE.askText({ first: 'Cara', provider: 'Maya', to: '1:00 PM', from: '4:30 PM', service: 'gel fill', link, sameDay: true, by: '11:31 AM' }),
-    ['Maya has an earlier opening today', 'at 1:00 PM instead of 4:30 PM', 'gel fill and its price will stay the same', "there's nothing you need to do", 'by 11:31 AM', link]);
+    ['Maya has an earlier opening today', 'at 1:00 PM instead of 4:30 PM', 'gel fill and its price will stay the same', 'there’s nothing you need to do', 'by 11:31 AM', link]);
   sms('the ask (another day): the service with the provider, from and to with the day, and the link',
     TE.askText({ first: 'Ana', provider: 'Maya', to: 'Wednesday, Oct 21 at 2:00 PM', from: 'Monday, Oct 19 at 10:00 AM', service: 'gel fill', link, sameDay: false, by: 'tomorrow at 8:00 AM' }),
     ['gel fill with Maya from Monday, Oct 19 at 10:00 AM to Wednesday, Oct 21 at 2:00 PM', link]);
   sms('the confirmation: thanks, the service with the provider and the new time', TE.doneText({ first: 'Cara', to: 'today at 1:00 PM', service: 'gel fill', provider: 'Maya' }), ['thank you so much for being flexible', 'gel fill with Maya is now confirmed for today at 1:00 PM']);
-  sms('no change after all: the service with the provider, the time it stays at, and an apology', TE.noChangeText({ first: 'Bea', from: 'today at 2:00 PM', service: 'gel fill', provider: 'Maya' }), ['gel fill with Maya will stay at its original time, today at 2:00 PM', "We're sorry"]);
+  sms('no change after all: the service with the provider, the time it stays at, and an apology', TE.noChangeText({ first: 'Bea', from: 'today at 2:00 PM', service: 'gel fill', provider: 'Maya' }), ['gel fill with Maya will stay at its original time, today at 2:00 PM', 'We’re sorry']);
 
   console.log('Running late');
   const H = 3600e3; const at = Date.parse('2026-10-14T15:00:00-04:00');

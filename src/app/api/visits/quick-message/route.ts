@@ -96,22 +96,24 @@ export async function POST(req: NextRequest) {
   // Who sent it, on the client's conversation (lib/conversation), and who it went to.
   const common = { tenantId, kind: kind === 'custom' ? 'staff_message' : kind, wordingDone: true, appointmentId: id, clientId: a.clientId || null, clientName: a.clientName || null,
     sentBy: { id: actor.uid || null, name: actor.name || null }, recipientType: a.clientId ? 'client' : 'other', recipientId: a.clientId || null, recipientName: a.clientName || null } as any;
-  let smsSent = false, emailSent = false;
-  if (use.text && phone && smsConfigured()) { const r = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut }); smsSent = !!r?.ok; }
-  if (email && (use.email || (use.text && !smsSent))) {
+  let smsSent = false, emailSent = false, smsHeld = false;
+  // (Where are you? and Ready for you are only useful now: in quiet hours they aren't held for the morning; an email goes
+  // instead. A message someone wrote waits for the quiet hours to end, and counts as on its way, so no email doubles it.)
+  if (use.text && phone && smsConfigured()) { const r: any = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut, ...(kind === 'custom' ? {} : { noHold: true }) }); smsSent = !!r?.ok; smsHeld = !smsSent && r?.held === true; }
+  if (email && (use.email || (use.text && !smsSent && !smsHeld))) {
     const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...(kind === 'where_are_you' && link ? { cta: { label: 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
     const r = await sendNotification(db, { ...common, channel: 'email', to: email, subject, html }); emailSent = !!r?.ok;
   }
-  if (!smsSent && !emailSent) {
+  if (!smsSent && !emailSent && !smsHeld) {
     await ref.set({ quickSent: { [kind]: null } }, { merge: true }).catch(() => {});   // nothing went: it can be tried again at once
     return bad(!process.env.RESEND_API_KEY && !smsConfigured() ? 'No text or email service is set up yet.' : 'It couldn’t be sent. The message log has the details.', 502);
   }
-  const how = smsSent && emailSent ? 'text and email' : smsSent ? 'text' : 'email';
+  const how = smsHeld ? (emailSent ? 'email now, and text when quiet hours end' : 'text when quiet hours end') : smsSent && emailSent ? 'text and email' : smsSent ? 'text' : 'email';
   // "Ready for you" is their provider's answer to the arrival nudge (lib/arrival-nudge): the desk and the guest's page say
   // they're coming now. Only their provider or a manager answers for a visit; for anyone else it's just the message.
   if (kind === 'ready_for_you') await replyToArrival(db, tenantId, id, 'now', { uid: String(actor.uid || ''), name: String(actor.name || ''), isManager: !!(actor.isManager || actor.isTenantOwner) }).catch(() => null);
   await logAuditAdmin(db, tenantId, { action: 'visit.quick_message', targetType: 'appointment', targetId: id,
     summary: `${actor.name || 'Someone'} sent ${a.clientName || 'the client'} ${kind === 'custom' ? 'a message they wrote' : `“${name}”`}, by ${how}${edited ? ', edited before sending' : ''}`,
     actor: { type: 'user', id: actor.uid || null, name: actor.name || 'Team' } } as any).catch(() => {});
-  return NextResponse.json({ ok: true, smsSent, emailSent, said: `${smsSent && emailSent ? 'Texted and emailed' : smsSent ? 'Texted' : 'Emailed'} to ${first}.` });
+  return NextResponse.json({ ok: true, smsSent, emailSent, smsHeld, said: smsHeld ? `${emailSent ? `Emailed to ${first}. The text` : `It’s on its way to ${first}: the text`} goes when your quiet hours end.` : `${smsSent && emailSent ? 'Texted and emailed' : smsSent ? 'Texted' : 'Emailed'} to ${first}.` });
 }

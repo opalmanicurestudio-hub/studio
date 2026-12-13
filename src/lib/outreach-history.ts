@@ -10,7 +10,7 @@ const ms = (v: any) => Date.parse(String(v || '')) || 0;
 /** Message kinds that are the business reaching out (not replies, reminders, receipts). Opportunity texts come from the opportunity itself. */
 export const OUTREACH_KINDS: Record<string, string> = {
   loyalty: 'A reward reminder', waitlist_offer: 'A time opened that they were waiting for', waitlist_still: 'Asked whether they still wanted a time',
-  waitlist_autobooked: 'Booked from the waitlist, as they asked', waitlist_opening: 'A time opened that they were waiting for', tidy_ask: 'Asked whether they could move their visit',
+  waitlist_autobooked: 'Booked from the waitlist, as they asked', waitlist_opening: 'A time opened that they were waiting for', tidy_ask: 'Asked whether they could move their visit', tidy_ask_day: 'Asked whether they could move their visit',
   campaign: 'A campaign', birthday: 'A birthday message', rebook: 'A reminder to rebook', rebooking: 'A reminder to rebook', referral_update: 'An update on a referral',
   provider_offer: 'Offered another provider or time', cart_recovery: 'A reminder about their basket',
 };

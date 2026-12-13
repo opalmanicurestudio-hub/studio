@@ -66,7 +66,7 @@ const iso = (n: number) => new Date(n).toISOString();
   const ask: any = await X.askTidy(db, 't1', { staffId: 'maya', name: 'Maya Reyes' }, { staffId: 'maya', date: '2026-10-14', key: p.plans[0].key }, NOW + MIN, deps);
   const caraText = sent.find((x) => /earlier opening today/.test(x.body));
   check('“Ask Cara” → only Cara is texted: “an earlier spot today — could you come at 1 instead of 4:30?”', ask.ok && sent.filter((x) => /earlier opening/.test(x.body)).length === 1 && /instead of 4:30/.test(caraText?.body || '') && caraText.body.includes('https://opal.example/m/t1/'), { ask, caraText });
-  check('…her text says what happens if she does nothing, and the time to answer by', /there's nothing you need to do, and your appointment stays as it is/.test(caraText?.body || '') && /please let us know by \d{1,2}:\d{2}\s?[AP]M here: /.test(caraText?.body || ''), caraText?.body);
+  check('…her text says what happens if she does nothing, and the time to answer by', /there[’']s nothing you need to do, and your appointment stays as it is/.test(caraText?.body || '') && /please let us know by \d{1,2}:\d{2}\s?[AP]M here: /.test(caraText?.body || ''), caraText?.body);
   const hold = (await db.collection(`${T}/staffBlocks`).get()).docs.map((x: any) => x.data()).find((b: any) => b.reason === 'tidy_hold');
   check('1:00 is held while she answers — online booking and the waitlist can’t take it', hold && hold.startTime === iso(NY('2026-10-14T13:00:00')) && hold.duration === 60 && Date.parse(hold.until) === NOW + 31 * MIN, hold);
   check('the waiting gap is now being tidied — the waitlist leaves it alone', (await db.doc(`${T}/openings/op_kay`).get()).data().decided === 'tidy');
@@ -99,7 +99,7 @@ const iso = (n: number) => new Date(n).toISOString();
   const sN = sent.length; const n1: any = await X.tidyAnswer(db2, 't1', mv2[1].token, false, NOW + 2 * MIN, deps);
   const ask2d: any = (await db2.doc(`${T}/tidyAsks/${ask2.askId}`).get()).data();
   check('Cy keeps her time → it stops there: Bea stays moved, and nobody is texted “never mind”', n1.state === 'kept' && (await db2.doc(`${T}/appointments/${mv2[0].apptId}`).get()).data().startTime === mv2[0].to
-    && (await db2.doc(`${T}/appointments/${mv2[1].apptId}`).get()).data().startTime === mv2[1].from && sent.length === sN && !sent.some((x) => /won't need to change your appointment/.test(x.body)) && ask2d.status === 'declined' && !(await holds2()).length, { n1, after: sent.slice(sN) });
+    && (await db2.doc(`${T}/appointments/${mv2[1].apptId}`).get()).data().startTime === mv2[1].from && sent.length === sN && !sent.some((x) => /won[’']t need to change your appointment/.test(x.body)) && ask2d.status === 'declined' && !(await holds2()).length, { n1, after: sent.slice(sN) });
   const left: any = (await db2.collection(`${T}/openings`).get()).docs.map((x: any) => x.data()).find((o: any) => o.sourceAppointmentId === mv2[0].apptId);
   check('…the time Bea left (2:00 to 3:00, before Cy) becomes an opening for the waitlist', !!left && left.status === 'open' && left.start === mv2[0].from && left.source === 'moveup', left);
   check('…and Maya hears once: partly tidied, who moved, why it stopped, and that the time is with the waitlist', (await db2.collection(`${T}/notifications`).get()).docs.map((x: any) => x.data().message).some((m: string) => /partly tidied: bea moved up/.test(m) && /cy would prefer to keep/i.test(m) && /offered to your waitlist/.test(m)));
@@ -198,7 +198,7 @@ const iso = (n: number) => new Date(n).toISOString();
     check('…and the confirmation says tomorrow, not today', sT.some((x) => /is now confirmed for tomorrow at 1:00/.test(x.body)), sT.map((x) => x.body));
     const src = require('fs').readFileSync('src/lib/tidy-server.ts', 'utf8');
     check('a provider with no name on file is left out of every text, never “with there”', !/provider: first\(/.test(src) && /provider: firstOr\(ask\.staffName\)/.test(src)
-      && E.doneText({ first: 'Cara', to: 'today at 1:00 PM', service: 'gel fill', provider: '' }) === "Hi Cara, thank you so much for being flexible. Your gel fill is now confirmed for today at 1:00 PM. We're looking forward to seeing you."
+      && E.doneText({ first: 'Cara', to: 'today at 1:00 PM', service: 'gel fill', provider: '' }) === "Hi Cara, thank you so much for being flexible. Your gel fill is now confirmed for today at 1:00 PM. We’re looking forward to seeing you."
       && /^Hi Cara, we have an earlier opening today\./.test(E.askText({ first: 'Cara', provider: '', to: '1:00 PM', from: '4:30 PM', service: 'gel fill', link: 'x', sameDay: true }))); }
 
   console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed'); process.exit(failures ? 1 : 0);

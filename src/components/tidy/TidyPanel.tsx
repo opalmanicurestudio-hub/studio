@@ -117,7 +117,7 @@ export function TidyPanel({ tenantId, staffId, date, compact = false, onChanged,
       </div>)}
 
       {recent.map((a: any) => <div key={a.id} className={card} style={{ borderColor: a.status === 'done' ? '#bfe0cc' : LINE, background: a.status === 'done' ? '#f6fbf8' : '#fff' }}>
-        {a.status === 'done' ? <><p className="text-[15px] font-bold" style={{ color: GREEN }}>{a.kind === 'clear' ? `${a.dayFreed} is clear` : 'Tidied'}</p>
+        {a.status === 'done' ? <><p className="text-[15px] font-bold" style={{ color: GREEN }}>{a.kind === 'clear' ? `${a.dayFreed} is clear` : a.kind === 'earlier' ? `${a.moves[0]?.name || 'They'} is coming in earlier` : 'Tidied'}</p>
           <p className="text-[13px]">{a.moves.map((m: any) => `${m.name} to ${m.toLabel}`).join(', ')}.{a.finishLabel ? ` ${whose ? `${whose} finishes` : 'You finish'} at ${a.finishLabel}.` : ''}</p>
           {a.kind === 'clear' && !a.blocked && <button type="button" disabled={!!busy} onClick={() => act({ action: 'block_day', askId: a.id }, `${a.dayFreed} is blocked, so nobody can book it.`)} className="h-11 rounded-full border bg-card px-4 text-[13.5px] font-semibold" style={{ borderColor: LINE }}>Block {a.dayFreed} off</button>}</>
           : a.movedCount ? <><p className="text-[15px] font-bold">Partly tidied</p><p className="text-[13px]">{a.moves.filter((m: any) => m.moved).map((m: any) => `${m.name} to ${m.toLabel}`).join(', ')}.</p><p className="text-[13px]" style={{ color: MUTED }}>It stopped there because {a.why || 'not everyone said yes'}.</p></>

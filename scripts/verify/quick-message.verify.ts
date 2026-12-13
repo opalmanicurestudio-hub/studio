@@ -18,6 +18,7 @@ import { readFileSync } from 'fs';
 import { makeDb, check, failures, FV } from './fake-db';
 
 const db: any = makeDb(); const sent: any[] = []; const audits: any[] = [];
+let quietNow = false;   // (the business's quiet hours: a text that can wait is held for the morning, one that can't isn't sent)
 let actor: any = { uid: 'p1', name: 'Linh Tran', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
 const M: any = Module as any; const load = M._load;
 M._load = function (request: string, ...rest: any[]) {
@@ -25,7 +26,7 @@ M._load = function (request: string, ...rest: any[]) {
   if (request === '@/lib/firebase-admin') return { getAdminDb: () => db, getAdminAuth: () => ({}) };
   if (request === 'firebase-admin/firestore') return { getFirestore: () => db, FieldValue: FV };
   if (request === '@/lib/staff-auth') return { verifyStaffActor: async () => ({ ok: true, actor }) };
-  if (request === '@/lib/notify') return { sendNotification: async (_d: any, x: any) => { sent.push(x); return { ok: true }; } };
+  if (request === '@/lib/notify') return { sendNotification: async (_d: any, x: any) => { sent.push(x); return x.channel === 'sms' && quietNow ? (x.noHold ? { ok: false, quiet: true } : { ok: false, held: true }) : { ok: true }; } };
   if (request === '@/lib/audit' || request === './audit') return { logAuditAdmin: async (_d: any, _t: string, e: any) => { audits.push(e); } };
   return load.call(this, request, ...rest);
 };
@@ -110,6 +111,13 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   check('their own words go as written, as a message from the team (not saved wording, so never “changed”)', r.body.ok && sent[0]?.kind === 'staff_message' && sent[0]?.text === 'Hi Mia, parking is around the back today.' && /a message they wrote/.test(audits[0]?.summary), { r: r.body, sent });
   r = await call({ kind: 'custom', text: 'And one more thing.', channels: ['text'] });
   check('…and can be followed by another straight away', r.body.ok);
+  quietNow = true; sent.length = 0;
+  r = await call({ kind: 'custom', text: 'Hi Mia, see you tomorrow.', channels: ['text'] });
+  check('in quiet hours their own words wait for the morning, and count as on their way: no email doubles them', r.body.ok && r.body.smsHeld === true && sent.length === 1 && sent[0].channel === 'sms' && !sent[0].noHold && /the text goes when your quiet hours end\./.test(r.body.said), { r: r.body, sent });
+  await reset({}, { checkInStatus: 'arrived' }); quietNow = true;
+  r = await call({ kind: 'ready_for_you', text: (await call({ kind: 'ready_for_you', preview: true })).body.textAlt || 'x', channels: ['text'] });
+  check('…while “Ready for you” is never held for the morning: with an email on file, the email goes instead', r.body.ok && sent.some((x) => x.channel === 'sms' && x.noHold === true) && sent.some((x) => x.channel === 'email'), { r: r.body, sent: sent.map((x) => [x.channel, x.noHold]) });
+  quietNow = false; await reset({ messageSending: { whoCanEdit: 'managers' } });
 
   console.log('Who, and when not');
   await reset();

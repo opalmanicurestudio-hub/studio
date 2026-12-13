@@ -5,6 +5,7 @@
 // wording. Sent by api/visits/quick-message, by text, email or both.
 import { resolveMessage } from './message-policy';
 import { dayKey } from './tenant-time';
+import { EARLIER_MIN, noticeOf } from './tidy-engine';
 
 export type QuickMessageKind = 'where_are_you' | 'ready_for_you' | 'custom';
 export const QUICK_MESSAGE_KINDS: readonly QuickMessageKind[] = ['where_are_you', 'ready_for_you', 'custom'];
@@ -47,4 +48,16 @@ export function quickMessageParts(kind: 'where_are_you' | 'ready_for_you', o: { 
     : { client_first: o.first, staff: o.staff, studio: o.studio };
   const t = resolveMessage(o.tenant || {}, kind, tokens, 'sms'); const e = resolveMessage(o.tenant || {}, kind, tokens, 'email');
   return { kind, tokens, text: t.body.replace(/\s*\n+\s*/g, ' ').trim(), lines: e.body.split(/\n+/).map((l) => l.trim()).filter(Boolean), subject: e.subject };
+}
+
+/** Could this visit be offered an earlier time today (Come earlier, api/visits/come-earlier)? Today's, booked, not here
+ *  yet or started, on its own (not a walk-in, part of a group or a renter's client), with room before it for a time at
+ *  least 15 minutes earlier and the business's notice away. The server finds the open times. */
+export function earlierRoom(a: any, tenant: any, now: number = Date.now(), timeZone?: string | null): boolean {
+  if (!a || OVER.includes(String(a.status || '')) || ['no_show', 'noshow'].includes(String(a.status || ''))) return false;
+  const start = Date.parse(String(a.startTime || ''));
+  if (!Number.isFinite(start) || dayKey(new Date(start), timeZone) !== dayKey(new Date(now), timeZone)) return false;
+  if (hereNow(a) || begun(a) || a.isWalkIn === true || !!a.walkInId || !!a.partyId || !!a.groupId || !!a.groupBookingId || a.isRenterBooking === true) return false;
+  if (!a.staffId || !a.serviceId) return false;
+  return start - now >= (noticeOf(tenant) + EARLIER_MIN) * 60000;
 }

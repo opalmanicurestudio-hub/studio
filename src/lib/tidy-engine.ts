@@ -16,6 +16,10 @@ export type Visit = { id: string; start: number; end: number; name?: string; cli
 export type Block = { start: number; end: number; kind: 'break' | 'blocked' };
 export type TidySettings = { maxEarlierMin: number; minNoticeMin: number; maxAsks: number; lightMax: number };
 export const TIDY_DEFAULTS: TidySettings = { maxEarlierMin: 240, minNoticeMin: 90, maxAsks: 4, lightMax: 2 };
+/** Come earlier (lib/tidy-server earlierFor): less earlier than this isn't worth asking anyone about. */
+export const EARLIER_MIN = 15;
+/** The business's notice for an earlier time (Settings, Automations), as lib/tidy-server settingsOf reads it. */
+export const noticeOf = (tenant: any) => { const n = Number(tenant?.tidy?.minNoticeMin); return Number.isFinite(n) && n >= 30 && n <= 600 ? n : TIDY_DEFAULTS.minNoticeMin; };
 export type Move = { id: string; from: number; to: number };
 export type Plan = { key: string; moves: Move[]; asks: number; finishFrom: number; finishTo: number; freeAt: 'end' | 'break'; freedMin: number; shiftMin: number; keen: number };
 
@@ -114,10 +118,10 @@ export function clearDay(visits: Visit[], slots: Map<string, Slot[]>): Move[] | 
 // (docs/message-voice.md: professional first, complete, and no reply time promised).
 const visitOf = (service: string, provider?: string) => `${service || 'appointment'}${provider ? ` with ${provider}` : ''}`;
 export const askText = (o: { first: string; provider: string; to: string; from: string; service: string; link: string; sameDay: boolean; by?: string }) => {
-  const reply = `If not, there's nothing you need to do, and your appointment stays as it is. If so, please let us know${o.by ? ` by ${o.by}` : ''} here: ${o.link}`;
+  const reply = `If not, there’s nothing you need to do, and your appointment stays as it is. If so, please let us know${o.by ? ` by ${o.by}` : ''} here: ${o.link}`;
   return o.sameDay
     ? `Hi ${o.first}, ${o.provider || 'we'} ${o.provider ? 'has' : 'have'} an earlier opening today. Would you like to come in at ${o.to} instead of ${o.from}? Your ${o.service || 'appointment'} and its price will stay the same. ${reply}`
     : `Hi ${o.first}, would it suit you to move your ${visitOf(o.service, o.provider)} from ${o.from} to ${o.to}? Everything else will stay the same. ${reply}`;
 };
-export const doneText = (o: { first: string; to: string; service?: string; provider?: string }) => `Hi ${o.first}, thank you so much for being flexible. Your ${visitOf(o.service || '', o.provider)} is now confirmed for ${o.to}. We're looking forward to seeing you.`;
-export const noChangeText = (o: { first: string; from: string; service?: string; provider?: string }) => `Hi ${o.first}, thank you for agreeing to move. As it turns out, we won't need to change your appointment after all, so your ${visitOf(o.service || '', o.provider)} will stay at its original time, ${o.from}. We're sorry for any confusion.`;
+export const doneText = (o: { first: string; to: string; service?: string; provider?: string }) => `Hi ${o.first}, thank you so much for being flexible. Your ${visitOf(o.service || '', o.provider)} is now confirmed for ${o.to}. We’re looking forward to seeing you.`;
+export const noChangeText = (o: { first: string; from: string; service?: string; provider?: string }) => `Hi ${o.first}, thank you for agreeing to move. As it turns out, we won’t need to change your appointment after all, so your ${visitOf(o.service || '', o.provider)} will stay at its original time, ${o.from}. We’re sorry for any confusion.`;

@@ -17,8 +17,9 @@ import { shapeOf, othersCanTake, offerCanReach } from '@/lib/business-shape';
 import { QuickActions, type QuickTile } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { readinessOf } from '@/lib/visit-readiness';
-import { quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
+import { earlierRoom, quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
 import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
+import { ComeEarlierFirst } from '@/components/visit/ComeEarlierFirst';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { nicheOf, prepNoteFor } from '@/lib/niche';
 import { shrink } from '@/components/making-it-right/VoiceNote';
@@ -59,7 +60,7 @@ import {
   Printer, StickyNote, TrendingUp, Gift, ChevronRight, Star, ExternalLink,
   PenLine, ImagePlus, Expand, X, Hash, Info, BadgePercent, ArrowUpRight,
   BarChart2, Repeat2, UserCheck, Clock3, Activity, ChevronLeft, Download,
-  Lock, ListChecks, MessageSquareText, CalendarX, BellRing,
+  Lock, ListChecks, MessageSquareText, CalendarX, BellRing, Rewind,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -1722,12 +1723,12 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   // (Where messages open first, what's still needed opens to change before it goes: board MS-01.)
   const [reqFirst, setReqFirst] = useState<{ items: string[] } | null>(null);
   const [reqCopied, setReqCopied] = useState(false);
-  const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false); const [quickLate, setQuickLate] = useState(false); const [quickMsg, setQuickMsg] = useState<QuickMessageKind | null>(null);
+  const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false); const [quickLate, setQuickLate] = useState(false); const [quickMsg, setQuickMsg] = useState<QuickMessageKind | null>(null); const [earlyOpen, setEarlyOpen] = useState(false);
   // On a phone the visit is its own page (asPage): every action is a full row on a second screen, More, not a pop-up menu.
   const [moreOpen, setMoreOpen] = useState(false);
   // Move on a phone: tap Move, then a time that fits (planner, PL-05). Part of the page, not a pop-up.
   const [moveOpen, setMoveOpen] = useState(false);
-  useEffect(() => { setMoreOpen(false); setMoveOpen(false); setQuickLate(false); setQuickMsg(null); }, [initialAppointment?.id]);
+  useEffect(() => { setMoreOpen(false); setMoveOpen(false); setQuickLate(false); setQuickMsg(null); setEarlyOpen(false); }, [initialAppointment?.id]);
   // The phone's own Back closes More or Move, then the visit, instead of leaving the planner.
   useBackLayers(asPage && open ? (moreOpen || moveOpen ? 2 : 1) : 0, () => { if (moveOpen) setMoveOpen(false); else if (moreOpen) setMoreOpen(false); else onOpenChange(false); });
   // A new visit starts with a clean request composer: never the last client's link or ticks.
@@ -2620,6 +2621,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             ...(live && appointment?.staffId && mayLate ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setQuickLate((v) => !v) }] : []),
             ...(mayQuick('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => setQuickMsg('where_are_you') }] : []),
             ...(live && mayManage ? [{ key: 'move', label: 'Move to another time', icon: CalendarClock, kind: 'time' as const, onClick: () => (asPage ? setMoveOpen(true) : setIsRescheduleOpen(true)) }] : []),
+            // Come earlier (api/visits/come-earlier): an earlier time today with their own provider, held until they say yes.
+            ...(live && mayManage && mayTiming && contact && earlierRoom(appointment, selectedTenant, Date.now(), tz) ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => setEarlyOpen(true) }] : []),
             ...(st === 'servicing' && othersTake ? [{ key: 'handoff', label: 'Hand off to someone else', icon: Users, kind: 'time' as const, onClick: () => setIsHandoffOpen(true) }] : []),
             ...(live && st !== 'servicing' && owed && mayMessage ? [{ key: 'needed', label: 'What’s still needed', icon: ListChecks, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ currentPhoto: missing.includes('photo_current') }); } }] : []),
             ...(live && st !== 'servicing' && reach && mayMessage ? [
@@ -3730,6 +3733,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       {quickMsg && tenantId && <QuickMessageFirst tenantId={tenantId} appointmentId={String(appointment.id)} clientName={String(client?.name || appointment.clientName || '')} kind={quickMsg}
         opens={opensFirstFor(selectedTenant, role, currentUser?.uid)} onClose={() => setQuickMsg(null)}
         onSaid={(ok, said) => toast(ok ? { title: 'Sent', description: said } : { variant: 'destructive', title: 'Not sent', description: said })} />}
+      {earlyOpen && tenantId && <ComeEarlierFirst tenantId={tenantId} appointmentId={String(appointment.id)} clientName={String(client?.name || appointment.clientName || '')}
+        opens={opensFirstFor(selectedTenant, role, currentUser?.uid)} onClose={() => setEarlyOpen(false)}
+        onSaid={(ok, said) => toast(ok ? { title: 'Asked', description: said } : { variant: 'destructive', title: 'Not sent', description: said })} />}
       {lateFirst && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateFirst} onClose={() => setLateFirst(null)} onSent={(r) => lateToast(r, lateFirst.minutes)} />}
       {addOnOpen && firestore && tenantId && <MidServiceAddOnSheet apt={appointment} service={service} allServices={allServices || []} allStaff={staff || []} allShifts={[]} tenantId={tenantId} firestore={firestore} currentStaffId={appointment.staffId} onClose={() => setAddOnOpen(false)} />}
       <MidServiceHandoffDialog
