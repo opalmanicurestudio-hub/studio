@@ -6,6 +6,8 @@
 //    to the provider or a manager (as the send allows); a hand-off only during the service and only where someone else
 //    could take it; a photo before it starts when the client can be reached, and what's still needed only when something
 //    is (so nothing is marked as owed that isn't); cancel only where the screen allows it
+//  - by role: moving and canceling someone else's visit is for whoever may manage any booking, and the messages for
+//    whoever may message clients (lib/permissions), so an assistant sees neither
 //  - running late asks how far behind first, then goes through the same running-late send (which opens first)
 //  - the staff app's visit drawer has the same tiles: running late (today, the provider or a manager, never a renter),
 //    adding something during the service, getting a manager (never for the owner), the full ticket and marking a no
@@ -44,17 +46,35 @@ console.log('On the visit');
 const sheet = readFileSync('src/components/planner/AppointmentDetailsSheet.tsx', 'utf8');
 const bar = sheet.slice(sheet.indexOf('// Quick actions (board QA-01)'), sheet.indexOf('</QuickActions>;'));
 check('the bar sits on the visit’s Now tab, under the late banner', bar.length > 0 && sheet.indexOf('<LateBanner appointment') < sheet.indexOf('// Quick actions (board QA-01)'));
-check('running late and moving only before the visit is over', /live && appointment\?\.staffId && mayLate \? \[\{ key: 'late'/.test(bar) && /live \? \[\{ key: 'move'/.test(bar)
+check('running late and moving only before the visit is over', /live && appointment\?\.staffId && mayLate \? \[\{ key: 'late'/.test(bar) && /live && mayManage \? \[\{ key: 'move'/.test(bar)
   && /const live = !\['cancelled', 'declined', 'no_show', 'completed', 'checked_out', 'paid', 'ready_for_checkout'\]\.includes\(st\)/.test(bar));
-check('running late only today, and only for the provider or a manager, as the send allows', /const mayLate = today && opsCan\(role, opsLevelOf\(selectedTenant\), !!appointment\?\.staffId && appointment\.staffId === currentUser\?\.uid, 'provider_late'\)/.test(bar)
+check('running late only today, and only for the provider or a manager, as the send allows', /const mayLate = today && opsCan\(role, opsLevelOf\(selectedTenant\), ownVisit, 'provider_late'\)/.test(bar)
   && /new Date\(startMs\)\.toDateString\(\) === new Date\(\)\.toDateString\(\) && startMs >= Date\.now\(\) - 4 \* 3600000/.test(bar));
 check('a hand-off only during the service, and only where someone else could take it', /st === 'servicing' && othersTake \? \[\{ key: 'handoff'/.test(bar));
-check('what’s still needed only when something is, and a photo only before it starts, each only when the client can be reached', /live && st !== 'servicing' && owed \? \[\{ key: 'needed'/.test(bar) && /live && st !== 'servicing' && reach \? \[\s*\{ key: 'photo'/.test(bar)
+check('what’s still needed only when something is, and a photo only before it starts, each only when the client can be reached', /live && st !== 'servicing' && owed && mayMessage \? \[\{ key: 'needed'/.test(bar) && /live && st !== 'servicing' && reach && mayMessage \? \[\s*\{ key: 'photo'/.test(bar)
   && /const missing = reach \? readinessOf\(appointment, service, client, selectedTenant, consentForms \|\| \[\]\)\.missing : \[\]/.test(bar)
   && /const owed = missing\.some\(\(x\) => \['forms', 'deposit', 'card', 'photo_current'\]\.includes\(x\)\)/.test(bar)
   && /const reach = !!\(client\?\.email \|\| client\?\.phone\) && !!appointment\?\.checkInToken && !!service/.test(bar));
 check('…each through the same send, which opens first where the business wants it', /handleSendRequirements\(\{ currentPhoto: missing\.includes\('photo_current'\) \}\)/.test(bar) && /handleSendRequirements\(\{ inspo: true \}\)/.test(bar));
-check('cancel only where the screen allows it, through the same cancel', /live && onCancel \? \[\{ key: 'cancel'/.test(bar) && /onCancel\(appointment\.id, !!appointment\.isWalkIn\)/.test(bar));
+check('cancel only where the screen allows it, through the same cancel', /live && onCancel && mayManage \? \[\{ key: 'cancel'/.test(bar) && /onCancel\(appointment\.id, !!appointment\.isWalkIn\)/.test(bar));
+check('by role: moving and canceling someone else’s visit needs “manage any booking”; messaging needs “message clients”', /const mayManage = ownVisit \|\| can\('bookings\.manage'\); const mayMessage = can\('clients\.message'\);/.test(sheet)
+  && /\['cancelled', 'declined'\]\.includes\(st\) && mayMessage \? \[\{ key: 'send'/.test(bar));
+check('…their own visit by their staff record, not their sign-in (an invited provider’s differ)', /const ownVisit = !!appointment\.staffId && appointment\.staffId === myStaffId;/.test(sheet) && /staffId: myStaffId \} = useTenant\(\)/.test(sheet) && !/=== currentUser\?\.uid, 'provider_late'/.test(sheet));
+check('…and More, the menu and the late banner follow the same', /!isCancelled && !isCompleted && mayManage \? \[\{ key: 'move'/.test(sheet) && /!isCancelled && mayMessage \? \[\{ key: 'send'/.test(sheet)
+  && /!isCancelled && onCancel && mayManage \? \[\{ key: 'cancel'/.test(sheet) && /\{!isCancelled && mayManage && \(\s*<DropdownMenuItem onClick=\{\(\) => setIsRescheduleOpen\(true\)\}/.test(sheet)
+  && /\{!isCancelled && mayManage && \(\s*<>\s*<DropdownMenuSeparator \/>/.test(sheet) && /onCancel=\{onCancel && mayManage \? \(id/.test(sheet));
+const rs = readFileSync('src/app/api/appointments/reschedule/route.ts', 'utf8'), scl = readFileSync('src/app/api/notifications/send-completion-link/route.ts', 'utf8'), sc = readFileSync('src/app/api/visits/send-client/route.ts', 'utf8');
+check('the server checks the same: moving someone else’s visit, and messaging a client by hand', /actor\.caps\.includes\('bookings\.manage'\)\) && String\(appt\.staffId \|\| ''\) !== String\(actor\.uid \|\| ''\)/.test(rs)
+  && /if \(byHand && !\(actor\.actor\?\.isTenantOwner \|\| actor\.actor\?\.isManager \|\| \(Array\.isArray\(actor\.actor\?\.caps\) && actor\.actor\.caps\.includes\('clients\.message'\)\)\)\)/.test(scl)
+  && /requireCan\(req, tenantId, 'clients\.message'\)/.test(sc));
+check('…the move itself only: looking up open times (for booking a next visit too) is for anyone', rs.indexOf("caps.includes('bookings.manage')") > rs.indexOf("if (b.action !== 'move' || !time)") && rs.indexOf("if (b.action !== 'move' || !time)") > rs.indexOf("if (b.action === 'range')"));
+const planner = readFileSync('src/app/(app)/planner/page.tsx', 'utf8');
+check('…moving a whole group is offered only to whoever may manage any booking, and anyone else is told the rest stayed', /if \(others\.length && can\('bookings\.manage'\)\) setGroupMoveAsk/.test(planner) && /const groupLine = left \? ' The rest of their group stayed at their times/.test(planner)
+  && /how to make another change\.\$\{groupLine\}/.test(planner) && /another way\.\$\{groupLine\}/.test(planner) && !/void moveAppointment\(a, sid, time\); if \(others\.length\) toast/.test(planner));
+check('…sending what’s missing in the saved wording counts as by hand, so the server checks it too', /sendRequestLink\(\{ items, reason: 'requirements', hand: true \}\)/.test(sheet) && /const byHand = b\.preview === true \|\| typeof b\.text === 'string' \|\| b\.hand === true;/.test(scl));
+check('…and the visit’s other send buttons follow the role', /onSendMissing=\{mayMessage \? /.test(sheet) && /onOpenSend=\{mayMessage \? \(\) => setSendOpen\(true\) : undefined\}/.test(sheet) && /disabled=\{reqSending \|\| !mayMessage\}/.test(sheet)
+  && /r\.missing\.length > 0 && onSendMissing && <button/.test(readFileSync('src/components/visit/VisitFlow.tsx', 'utf8')));
+check('…and “visits tomorrow not confirmed” only for whoever may message clients, with the reason when one doesn’t go', /unconfirmedTomorrow\.length && can\('clients\.message'\) \? \[\{/.test(planner) && /r\.reason \|\| r\.error \|\| 'Not sent'/.test(readFileSync('src/components/planner/UnconfirmedSheet.tsx', 'utf8')));
 check('moving opens the same move, on a phone or a computer', /asPage \? setMoveOpen\(true\) : setIsRescheduleOpen\(true\)/.test(bar));
 check('running late asks how far behind first, then the same running-late send', /About how far behind\?/.test(bar) && /\[5, 10, 15, 20, 30\]/.test(bar) && /void runningLate\(m\)/.test(bar) && /h-11/.test(bar));
 check('the minutes say minutes', /\{m\} minutes/.test(bar) && !/\bmin\b/.test(bar.replace(/min-h|minutes/g, '')));

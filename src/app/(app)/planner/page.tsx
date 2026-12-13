@@ -489,8 +489,11 @@ function PlannerPageContent() {
       if (!override) { const c: any = await call({ action: 'check' }); if (c && c.ok === false) { toast({ title: c.error || 'That time couldn’t be checked. Please try again.', variant: 'destructive' }); return; } if (c?.reason) { setMoveAsk({ appointment, staffId, time, reason: String(c.reason) }); return; } }
       const m: any = await call({ action: 'move', override, overrideReason: override ? 'Moved on the planner' : undefined });
       const who = String(appointment.clientName || 'The client').split(' ')[0]; const at = format(new Date(`${dateStr}T${time}:00`), 'h:mm a');
-      if (m?.ok) toast(m.told?.email || m.told?.sms ? { title: `${who} moved to ${at}`, description: `${who} has been sent the new time and how to make another change.` }
-        : { title: `${who} moved to ${at}`, description: `${who} couldn’t be messaged, so please let them know the new time another way.`, variant: 'destructive' });
+      // Part of a group, moved alone by someone who can't move the others: the rest stayed where they were, said in the same toast.
+      const gid = (appointment as any).groupId; const left = !!gid && !can('bookings.manage') && (appointments || []).some((x: any) => x.groupId === gid && x.id !== appointment.id && !['cancelled', 'declined', 'completed'].includes(String(x.status)));
+      const groupLine = left ? ' The rest of their group stayed at their times; someone who can manage every booking can move them.' : '';
+      if (m?.ok) toast(m.told?.email || m.told?.sms ? { title: `${who} moved to ${at}`, description: `${who} has been sent the new time and how to make another change.${groupLine}` }
+        : { title: `${who} moved to ${at}`, description: `${who} couldn’t be messaged, so please let them know the new time another way.${groupLine}`, variant: 'destructive' });
       else toast({ title: m?.error || m?.reason || 'That move didn’t go through. Please try another time.', variant: 'destructive' });
     } catch { toast({ title: 'That move didn’t go through. Please try again.', variant: 'destructive' }); }
   };
@@ -1616,7 +1619,7 @@ function PlannerPageContent() {
   const openBook = (mode: 'one' | 'group' | 'steps' | 'repeat' = 'one', preset: any = null) => { setBookPreset(preset); setAppointmentToRebook(null); setClientForNewApt(null); setBookGuests(null); setBookMode(mode); setIsAddAppointmentOpen(true); };
   // Tomorrow's visits nobody has confirmed (lib/confirm-ask) — one line, a sheet to ask them.
   const unconfirmedTomorrow = unconfirmedOn(appointments || [], addDays(startOfDay(new Date()), 1));
-  const unconfirmedItem = unconfirmedTomorrow.length ? [{ key: 'unconfirmed', label: `${unconfirmedTomorrow.length} visit${unconfirmedTomorrow.length === 1 ? '' : 's'} tomorrow not confirmed`, onClick: () => setUnconfOpen(true) }] : [];
+  const unconfirmedItem = unconfirmedTomorrow.length && can('clients.message') ? [{ key: 'unconfirmed', label: `${unconfirmedTomorrow.length} visit${unconfirmedTomorrow.length === 1 ? '' : 's'} tomorrow not confirmed`, onClick: () => setUnconfOpen(true) }] : [];
   const needsYouOthers = [
     ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
     ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: openBills, tone: 'warn' as const }] : []),
@@ -1762,7 +1765,8 @@ function PlannerPageContent() {
           density={density} onBookAt={(columnId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId: columns.find((c: any) => c.id === columnId && 'role' in c) ? columnId : undefined }); setIsAddAppointmentOpen(true); }}
           onMoveAppointment={(a: any, columnId: string, time: string) => { const col: any = columns.find((c: any) => c.id === columnId); const sid = col && 'role' in col ? columnId : a.staffId;
             const others = a.groupId ? (appointments || []).filter((x: any) => x.groupId === a.groupId && x.id !== a.id && !['cancelled', 'declined', 'completed'].includes(String(x.status))) : [];
-            if (others.length) setGroupMoveAsk({ appointment: a, staffId: sid, time, others }); else void moveAppointment(a, sid, time); }}
+            if (others.length && can('bookings.manage')) setGroupMoveAsk({ appointment: a, staffId: sid, time, others });
+            else void moveAppointment(a, sid, time); }}
           showColumnHeader={activeView === 'resources' || activeView === 'booths'} isMobile={isMobile || false} activeView={activeView}
           allStaff={allStaff || []} mobileSelectedColumnId={mobileSelectedColumnId} onMobileColumnChange={onMobileColumnChange}
           onCompleteClick={a => router.push(`/pos?checkout_id=${a.id}`)} onUpdateStatus={handleUpdateStatus}

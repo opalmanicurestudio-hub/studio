@@ -13,7 +13,7 @@ export function UnconfirmedSheet({ tenantId, visits, staff, onOpenVisit, onClose
   const send = async (a: any) => {
     setState((s) => ({ ...s, [a.id]: 'sending' }));
     const r: any = await fetch('/api/visits/send-client', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, appointmentId: a.id, kind: 'confirm' }) }).then((x) => x.json()).catch(() => ({ ok: false, reason: 'No connection.' }));
-    setState((s) => ({ ...s, [a.id]: r.ok ? 'sent' : (r.reason || 'Not sent') }));
+    setState((s) => ({ ...s, [a.id]: r.ok ? 'sent' : (r.reason || r.error || 'Not sent') }));
   };
   const waiting = visits.filter((a) => state[a.id] !== 'sent' && state[a.id] !== 'sending');
   const prov = (a: any) => String(staff.find((s) => s.id === a.staffId)?.name || '').split(' ')[0];

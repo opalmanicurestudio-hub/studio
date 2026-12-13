@@ -1654,7 +1654,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const [sameDayFrom, sameDayTo] = useMemo(() => (visitDayMs ? [new Date(visitDayMs), new Date(visitDayMs + 2 * 86_400_000)] : [null, null]), [visitDayMs]);
   const { appointments: sameDayVisits } = useAppointmentsInRange(open ? sameDayFrom : null, open ? sameDayTo : null);
   const allAppointments = useMemo(() => { const m = new Map<string, any>(); for (const a of [...sameDayVisits, ...clientVisits]) m.set(a.id, a); return [...m.values()]; }, [sameDayVisits, clientVisits]);
-  const { role, roleId, selectedTenant, can } = useTenant() as any;
+  const { role, roleId, selectedTenant, can, staffId: myStaffId } = useTenant() as any;
   const { user: currentUser } = useUser();
   const tenantId = selectedTenant?.id;
   const othersTake = othersCanTake(shapeOf(selectedTenant, staff || null));   // lib/business-shape: never "someone else" for one person
@@ -2336,7 +2336,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       // Sent by the server, which builds the link from this visit and says what actually went out.
       const items = [...(requiredFormIds.length ? ['forms'] : []), ...(preset?.currentPhoto ? ['photo_current'] : []), ...(requestPhotos || preset?.inspo ? ['inspo'] : []), ...(requestPhotoId ? ['photo_id'] : []), ...(customFileLabel.trim() ? ['file'] : []), ...(depositCents > 0 ? ['deposit'] : []), ...(!hasUsableCard ? ['card'] : []), ...(requestEmergencyContact ? ['emergency'] : [])];
       if (opensFirstFor(selectedTenant, role, currentUser?.uid)) { setReqFirst({ items }); return; }
-      const out = await sendRequestLink({ items, reason: 'requirements' });
+      const out = await sendRequestLink({ items, reason: 'requirements', hand: true });
       if (out.ok) toast({ title: 'Sent', description: `${out.smsSent ? 'Texted' : 'Emailed'} to ${client.name || 'the client'}.` });
       else toast({ variant: 'destructive', title: 'Not sent', description: `${out.reason || 'It could not be sent.'} The link is ready below to copy.` });
     } catch (e: any) {
@@ -2465,6 +2465,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const reqFiles = appointment.requirementFiles || [];
   const isCancelled = appointment.status === 'cancelled';
   const isCompleted = appointment.status === 'completed';
+  // By role (lib/permissions): moving and canceling someone else's visit is for whoever may manage any booking (the
+  // visit's own provider always may); messaging the client is for whoever may message clients. The quick tiles, More and
+  // the menu all follow it, and the server checks the same when it moves a visit or sends a message.
+  const ownVisit = !!appointment.staffId && appointment.staffId === myStaffId;
+  const mayManage = ownVisit || can('bookings.manage'); const mayMessage = can('clients.message');
   const outstandingBalance = safeNumber(client.outstandingBalance);
   const adjustmentCharge = financialData?.adjustmentCharge ?? 0;
 
@@ -2590,7 +2595,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <span aria-hidden className="inline-flex items-center gap-[3px]">{[8, 14, 20, 12, 6].map((h, i) => <i key={i} style={{ display: 'block', width: 3, height: h, borderRadius: 2, background: '#7fd1a5' }} />)}</span>
             Ask {klairSettings(selectedTenant).name} about {String(client?.name || appointment?.clientName || 'this visit').split(' ')[0]}
           </button>)}
-        <LateBanner appointment={appointment} tenantId={tenantId} othersTake={lateOthers} onCancel={onCancel ? (id: string, w: boolean) => { onOpenChange(false); onCancel(id, w); } : undefined} />
+        <LateBanner appointment={appointment} tenantId={tenantId} othersTake={lateOthers} onCancel={onCancel && mayManage ? (id: string, w: boolean) => { onOpenChange(false); onCancel(id, w); } : undefined} />
         {(() => {
           // Quick actions (board QA-01): what this visit can use now, by its status and how the business works.
           const st = String(appointment?.status || ''); const first = String(client?.name || appointment?.clientName || 'them').split(' ')[0];
@@ -2602,16 +2607,16 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           const owed = missing.some((x) => ['forms', 'deposit', 'card', 'photo_current'].includes(x));
           // Running late: the provider, or a manager, and for today's visits, as the running-late send allows.
           const startMs = Date.parse(String(appointment?.startTime || '')); const today = Number.isFinite(startMs) && new Date(startMs).toDateString() === new Date().toDateString() && startMs >= Date.now() - 4 * 3600000;
-          const mayLate = today && opsCan(role, opsLevelOf(selectedTenant), !!appointment?.staffId && appointment.staffId === currentUser?.uid, 'provider_late');
+          const mayLate = today && opsCan(role, opsLevelOf(selectedTenant), ownVisit, 'provider_late');
           const tiles: QuickTile[] = [
             ...(live && appointment?.staffId && mayLate ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setQuickLate((v) => !v) }] : []),
-            ...(live ? [{ key: 'move', label: 'Move to another time', icon: CalendarClock, kind: 'time' as const, onClick: () => (asPage ? setMoveOpen(true) : setIsRescheduleOpen(true)) }] : []),
+            ...(live && mayManage ? [{ key: 'move', label: 'Move to another time', icon: CalendarClock, kind: 'time' as const, onClick: () => (asPage ? setMoveOpen(true) : setIsRescheduleOpen(true)) }] : []),
             ...(st === 'servicing' && othersTake ? [{ key: 'handoff', label: 'Hand off to someone else', icon: Users, kind: 'time' as const, onClick: () => setIsHandoffOpen(true) }] : []),
-            ...(live && st !== 'servicing' && owed ? [{ key: 'needed', label: 'What’s still needed', icon: ListChecks, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ currentPhoto: missing.includes('photo_current') }); } }] : []),
-            ...(live && st !== 'servicing' && reach ? [
+            ...(live && st !== 'servicing' && owed && mayMessage ? [{ key: 'needed', label: 'What’s still needed', icon: ListChecks, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ currentPhoto: missing.includes('photo_current') }); } }] : []),
+            ...(live && st !== 'servicing' && reach && mayMessage ? [
               { key: 'photo', label: 'Ask for a photo', icon: Camera, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ inspo: true }); } }] : []),
-            ...(!['cancelled', 'declined'].includes(st) ? [{ key: 'send', label: `Send ${first} something`, icon: MessageSquareText, kind: 'talk' as const, onClick: () => setSendOpen(true) }] : []),
-            ...(live && onCancel ? [{ key: 'cancel', label: 'Cancel the visit', icon: CalendarX, kind: 'cancel' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
+            ...(!['cancelled', 'declined'].includes(st) && mayMessage ? [{ key: 'send', label: `Send ${first} something`, icon: MessageSquareText, kind: 'talk' as const, onClick: () => setSendOpen(true) }] : []),
+            ...(live && onCancel && mayManage ? [{ key: 'cancel', label: 'Cancel the visit', icon: CalendarX, kind: 'cancel' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
           ];
           return <QuickActions tiles={tiles}>
             {quickLate && <div className="space-y-2 rounded-[18px] border border-border p-3">
@@ -2669,7 +2674,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                   {appointment.status === 'pending_payment' && <HeldBooking tenantId={String(selectedTenant?.id || appointment?.tenantId || '')} tenant={selectedTenant} appointment={appointment} client={client}
                     isManager={isManagerRole(selectedTenant, String(roleId || role || '').toLowerCase()) || String((selectedTenant as any)?.userId || '') === String(currentUser?.uid || '-')} />}
                   {appointment.status !== 'servicing' && appointment.status !== 'ready_for_checkout' && <ReadyCard appointment={appointment} service={service} client={client} tenant={selectedTenant} forms={consentForms || []} sending={reqSending}
-                    onSendMissing={(items) => { void handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); }} onOpenSend={() => setSendOpen(true)} />}
+                    onSendMissing={mayMessage ? (items) => { void handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); } : undefined} onOpenSend={mayMessage ? () => setSendOpen(true) : undefined} />}
                   <ReadinessBanner appointment={appointment} client={client} complianceInfo={complianceInfo} hasDeposit={hasLiveDeposit} isLoadingDeposit={isLoadingLiveDeposit} cardSecured={cardSecured} skipChecklist />
                 </div>}
           {(appointment as any)?.fixBrief && (() => { const f: any = (appointment as any).fixBrief; return (
@@ -3063,7 +3068,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
                     )}
                   </div>
 
-                  <Button onClick={() => { void handleSendRequirements(); }} disabled={reqSending} className="w-full h-11 rounded-full font-semibold text-[13.5px]">
+                  <Button onClick={() => { void handleSendRequirements(); }} disabled={reqSending || !mayMessage} title={mayMessage ? undefined : 'Your role doesn’t allow messaging clients.'} className="w-full h-11 rounded-full font-semibold text-[13.5px]">
                     {reqSending ? <Loader className="w-4 h-4 animate-spin" /> : 'Send the link'}
                   </Button>
                 </div>
@@ -3516,7 +3521,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               <a href={`mailto:${client.email}`}><Mail className="mr-2 h-3.5 w-3.5" /> Email them</a>
             </DropdownMenuItem>
           )}
-          {!isCancelled && (
+          {!isCancelled && mayManage && (
             <DropdownMenuItem onClick={() => setIsRescheduleOpen(true)} className="min-h-11 text-[14px] font-medium">
               <CalendarClock className="mr-2 h-3.5 w-3.5" /> Move to another time
             </DropdownMenuItem>
@@ -3531,7 +3536,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               <Calendar className="mr-2 h-3.5 w-3.5" /> Book the next visit
             </DropdownMenuItem>
           )}
-          {!isCancelled && (
+          {!isCancelled && mayManage && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); }} className="min-h-11 text-[14px] font-medium text-destructive focus:text-destructive">
@@ -3571,12 +3576,12 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   type PageRow = { key: string; label: string; sub?: string; tone?: 'amber' | 'red'; onClick?: () => void; href?: string };
   const ROW_ICON: Record<string, string> = { move: 'move', next: 'cal', addon: 'plus', handoff: 'user', send: 'msg', email: 'mail', call: 'phone', text: 'msg', profile: 'user', print: 'print', link: 'copy', issue: 'flag', cancel: 'flag' };
   const pageRows: PageRow[] = [
-    ...(!isCancelled && !isCompleted ? [{ key: 'move', label: 'Move to another time', sub: 'Only times that fit are shown', onClick: () => { setMoreOpen(false); setMoveOpen(true); } }] : []),
+    ...(!isCancelled && !isCompleted && mayManage ? [{ key: 'move', label: 'Move to another time', sub: 'Only times that fit are shown', onClick: () => { setMoreOpen(false); setMoveOpen(true); } }] : []),
     ...(!isCancelled && onBookNewForClient ? [{ key: 'next', label: 'Book the next visit', onClick: () => onBookNewForClient(client.id) }] : []),
     ...(appointment.status === 'servicing' ? [{ key: 'addon', label: 'Add something', sub: `An add-on, with ${firstName}’s yes`, onClick: () => setAddOnOpen(true) },
       // (Working as one person: nobody else to hand it to.)
       ...(othersTake ? [{ key: 'handoff', label: 'Hand off to someone else', sub: 'Another provider finishes the visit', onClick: () => setIsHandoffOpen(true) }] : [])] : []),
-    ...(!isCancelled ? [{ key: 'send', label: `Send ${firstName} something`, sub: 'Forms, a photo request, running late', onClick: () => setSendOpen(true) }] : []),
+    ...(!isCancelled && mayMessage ? [{ key: 'send', label: `Send ${firstName} something`, sub: 'Forms, a photo request, running late', onClick: () => setSendOpen(true) }] : []),
     ...(client.email ? [{ key: 'email', label: `Email ${firstName}`, sub: 'From your own email', href: `mailto:${client.email}` }] : []),
     ...(client.phone ? [{ key: 'call', label: `Call ${firstName}`, sub: safeFormatPhone(client.phone), href: `tel:${client.phone}` }] : []),
     ...(client.phone ? [{ key: 'text', label: `Text ${firstName}`, sub: 'From your own phone', href: `sms:${client.phone}` }] : []),
@@ -3584,7 +3589,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     ...(onPrintTicket ? [{ key: 'print', label: 'Print the ticket', onClick: () => onPrintTicket(appointment) }] : []),
     ...(!isWalkInVisit ? [{ key: 'link', label: 'Copy a link to this visit', onClick: () => { void copyVisitLink(); } }] : []),
     ...(onReportIssue && !isCancelled && !isCompleted ? [{ key: 'issue', label: 'Report a problem', sub: 'A manager hears about it', tone: 'amber' as const, onClick: () => onReportIssue(appointment) }] : []),
-    ...(!isCancelled && onCancel ? [{ key: 'cancel', label: 'Cancel the visit', sub: 'Asks first, with any fee shown', tone: 'red' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
+    ...(!isCancelled && onCancel && mayManage ? [{ key: 'cancel', label: 'Cancel the visit', sub: 'Asks first, with any fee shown', tone: 'red' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
   ];
   const startWhy = complianceInfo.healthPendingForms.length > 0 ? 'The intake form is needed before starting.' : depositActuallyMissing ? 'The deposit is needed before starting.' : 'Forms are still to be signed before starting.';
   const primary: { label: string; onClick?: () => void; href?: string; disabled?: boolean } | null =

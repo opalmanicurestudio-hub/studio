@@ -13,7 +13,9 @@
 // give; { ..., text } sends it as it was left. Whether it was changed is worked out here, never taken from the browser;
 // a change is refused, before anything is sent, where the business keeps changes to managers. Left as it was, each
 // channel goes in its own wording.
-// POST { tenantId, appointmentId, items?: string[], reason?: 'requirements' | 'booking' | 'fee', clientEmail?, clientPhone?, preview?, text? }
+// { ..., hand: true } is someone on the team sending it in the saved wording (where messages don't open first): checked
+// the same way, by who they are and what their role allows.
+// POST { tenantId, appointmentId, items?: string[], reason?: 'requirements' | 'booking' | 'fee', clientEmail?, clientPhone?, preview?, text?, hand? }
 //   (older callers may also send { link } — only its token is read, and only if it matches a visit of this business)
 // → { ok, smsSent, emailSent, link, reason? }
 import { NextRequest, NextResponse } from 'next/server';
@@ -56,7 +58,7 @@ export async function POST(req: NextRequest) {
 
   // (Opened first or sent as it was left, by someone on the team: only the visit's and the client's own contacts, so free
   // words can never be pointed at another address.)
-  const byHand = b.preview === true || typeof b.text === 'string';
+  const byHand = b.preview === true || typeof b.text === 'string' || b.hand === true;
   let email = String((byHand ? '' : b.clientEmail) || apt.clientEmail || '').trim(); let phone = String((byHand ? '' : b.clientPhone) || apt.clientPhone || '').trim();
   if ((!email || !phone) && apt.clientId) {
     try { const c: any = (await db.doc(`tenants/${tenantId}/clients/${apt.clientId}`).get()).data() || {}; if (!email) email = String(c.email || '').trim(); if (!phone) phone = String(c.phone || '').trim(); } catch { /* use what we have */ }
@@ -71,6 +73,9 @@ export async function POST(req: NextRequest) {
   // Opened first, or sent as it was left: someone on the team, signed in (never the server's own calls).
   const actor: any = byHand ? await verifyStaffActor(req, tenantId).catch(() => null) : null;
   if (byHand && !actor?.ok) return NextResponse.json({ ok: false, reason: 'Please sign in again.' }, { status: 401 });
+  // Messaging a client by hand is for whoever may (lib/permissions "clients.message"; the owner and managers always).
+  if (byHand && !(actor.actor?.isTenantOwner || actor.actor?.isManager || (Array.isArray(actor.actor?.caps) && actor.actor.caps.includes('clients.message'))))
+    return NextResponse.json({ ok: false, reason: 'Your role doesn’t allow messaging clients. Please ask the owner.' }, { status: 403 });
   const shown = email ? msg.lines.join('\n') : msg.text;
   if (b.preview === true) {
     const cl: any = apt.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${apt.clientId}`).get().catch(() => null))?.data?.() || {}) : {};

@@ -110,6 +110,10 @@ export async function POST(req: NextRequest) {
   }
 
   if (b.action !== 'move' || !time) return NextResponse.json({ ok: false, error: 'Pick a time.' }, { status: 400 });
+  // Who may move it (lib/permissions): whoever may manage any booking, and the visit's own provider. (Looking up open
+  // times, above, is for anyone: booking a next visit uses it too.)
+  if (!isManager && !(Array.isArray(actor.caps) && actor.caps.includes('bookings.manage')) && String(appt.staffId || '') !== String(actor.uid || ''))
+    return NextResponse.json({ ok: false, error: 'Your role doesn’t allow moving someone else’s visit. Please ask the owner or a manager.' }, { status: 403 });
   const reason = explain(time);
   if (reason && !(b.override === true && isManager && reason !== 'That time has passed.')) {
     return NextResponse.json({ ok: false, error: reason, canOverride: isManager && reason !== 'That time has passed.' }, { status: 409 });

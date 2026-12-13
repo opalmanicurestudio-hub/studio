@@ -84,11 +84,18 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
   console.log('Who can change it');
   await reset({ messageSending: { whoCanEdit: 'managers' } });
-  actor = { uid: 'p1', name: 'Rae Kim', role: 'staff', isTenantOwner: false, isManager: false, caps: [] };
+  actor = { uid: 'p1', name: 'Rae Kim', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message'] };
   r = await call({ text: 'Hi Dana, please sign this.' });
   check('changes kept to managers: someone else’s change is refused, and nothing is sent', r.status === 403 && /Only managers can change a message before sending/.test(r.body.reason) && sent.length === 0, r);
   r = await call({ text: shown });
   check('…they can still send the saved wording', r.body.ok && sent.length === 1);
+  actor = { uid: 'a1', name: 'Kai Lee', role: 'assistant', isTenantOwner: false, isManager: false, caps: ['team.view'] };
+  const before = sent.length; r = await call({ text: shown });
+  check('someone whose role doesn’t allow messaging clients is refused, and nothing is sent', r.status === 403 && /doesn’t allow messaging clients/.test(r.body.reason) && sent.length === before, r);
+  r = await call({ preview: true });
+  check('…not even shown the message', r.status === 403, r);
+  r = await call({ hand: true });
+  check('…nor send it in the saved wording, where messages don’t open first', r.status === 403 && sent.length === before, r);
   actor = { uid: 'own1', name: 'Alex Kim', role: 'owner', isTenantOwner: true, isManager: true, caps: [] };
 
   console.log('The server’s own calls');
@@ -98,7 +105,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
   console.log('On the visit');
   const sh = read('src/components/planner/AppointmentDetailsSheet.tsx');
-  check('“Send what’s missing” opens it first by the business’s rules, otherwise sends at once', /if \(opensFirstFor\(selectedTenant, role, currentUser\?\.uid\)\) \{ setReqFirst\(\{ items \}\); return; \}/.test(sh) && /const out = await sendRequestLink\(\{ items, reason: 'requirements' \}\);/.test(sh));
+  check('“Send what’s missing” opens it first by the business’s rules, otherwise sends at once', /if \(opensFirstFor\(selectedTenant, role, currentUser\?\.uid\)\) \{ setReqFirst\(\{ items \}\); return; \}/.test(sh) && /const out = await sendRequestLink\(\{ items, reason: 'requirements', hand: true \}\);/.test(sh));
   check('…the same open-first message, loading from the server and sending what was left', /<OpenFirst load=\{\(\) => sendRequestLink\(\{ items: reqFirst\.items, reason: 'requirements', preview: true \}\)\} savedName=\{reqFirst\.items\.length \? 'What’s still needed' : 'Their visit link'\}/.test(sh) && /sendRequestLink\(\{ items: reqFirst\.items, reason: 'requirements', text, \.\.\.\(via \? \{ channels: via \} : \{\}\) \}\)/.test(sh));
   check('…closing it sends nothing, and the link is there to copy', /If you close this, nothing is sent; the link is ready below to copy\./.test(sh));
 

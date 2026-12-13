@@ -19,7 +19,7 @@ function Dot({ state }: { state: 'done' | 'waiting' | 'missing' }) {
   return <span aria-label={state === 'waiting' ? 'Waiting' : 'Not done'} style={{ width: 24, height: 24, borderRadius: 999, border: `1.5px solid ${state === 'waiting' ? '#e2b07a' : '#d6d7da'}`, flexShrink: 0 }} />;
 }
 
-export function ReadyCard({ appointment, service, client, tenant, forms, onSendMissing, onOpenSend, sending }: { appointment: any; service: any; client: any; tenant: any; forms?: any[]; onSendMissing: (items: RequestItem[]) => void; onOpenSend: () => void; sending?: boolean }) {
+export function ReadyCard({ appointment, service, client, tenant, forms, onSendMissing, onOpenSend, sending }: { appointment: any; service: any; client: any; tenant: any; forms?: any[]; onSendMissing?: (items: RequestItem[]) => void; onOpenSend?: () => void; sending?: boolean }) {
   const r = useMemo(() => readinessOf(appointment, service, client, tenant, forms), [appointment, service, client, tenant, forms]);
   if (!r.items.length) return null;
   const left = r.items.length - r.done;
@@ -35,8 +35,8 @@ export function ReadyCard({ appointment, service, client, tenant, forms, onSendM
           <span style={{ flex: 1, fontSize: 14.5 }}>{i.label}{i.rule === 'block' && i.state !== 'done' && <span style={{ fontSize: 12, color: AMBER, marginLeft: 6 }}>needed to start</span>}</span>
           <span style={{ fontSize: 12.5, color: i.state === 'done' ? MUTED : AMBER, textAlign: 'right' }}>{i.detail}</span>
         </div>))}
-      {r.missing.length > 0 && <button type="button" disabled={sending} onClick={() => onSendMissing(r.missing)} style={{ marginTop: 8, height: 46, borderRadius: 999, border: 0, background: INK, color: '#fff', font: 'inherit', fontSize: 14.5, fontWeight: 600, cursor: 'pointer', opacity: sending ? 0.6 : 1 }}>{sending ? 'Sending…' : 'Send what’s missing'}</button>}
-      <button type="button" onClick={onOpenSend} style={{ marginTop: 2, minHeight: 44, alignSelf: 'center', border: 0, background: 'none', font: 'inherit', fontSize: 13.5, fontWeight: 600, color: INK, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}><Send size={14} />More to send</button>
+      {r.missing.length > 0 && onSendMissing && <button type="button" disabled={sending} onClick={() => onSendMissing(r.missing)} style={{ marginTop: 8, height: 46, borderRadius: 999, border: 0, background: INK, color: '#fff', font: 'inherit', fontSize: 14.5, fontWeight: 600, cursor: 'pointer', opacity: sending ? 0.6 : 1 }}>{sending ? 'Sending…' : 'Send what’s missing'}</button>}
+      {onOpenSend && <button type="button" onClick={onOpenSend} style={{ marginTop: 2, minHeight: 44, alignSelf: 'center', border: 0, background: 'none', font: 'inherit', fontSize: 13.5, fontWeight: 600, color: INK, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}><Send size={14} />More to send</button>}
     </div>);
 }
 
