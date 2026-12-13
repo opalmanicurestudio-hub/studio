@@ -26,6 +26,7 @@ import { isSolo } from '@/lib/today-solo';
 import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { suggestionItems } from '@/lib/suggestions';
 import { seatsOf } from '@/lib/waiting-area';
+import { linkOrigin } from '@/lib/app-origin';
 import { atLocation, businessLocations } from '@/lib/business-locations';
 import { useLocation } from '@/context/LocationContext';
 import { shopItems } from '@/lib/today-shop';
@@ -269,6 +270,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
       // Suggestions from what's happening (lib/suggestions): the right message ready on the visit, by role.
       ...suggestionItems(visits.todays as any[], now, { tenant: selectedTenant, timeZone: tenantTimeZone(selectedTenant), graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds, waiting,
+        linkBase: typeof window !== 'undefined' ? linkOrigin(selectedTenant, window.location.origin) : '', canEdit: words.canEdit,
         mayTiming: can(selectedTenant, { role, isOwner: isOwnerHere }, 'messages.timing'),
         mayMove: (v: any) => can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.manage') || (!!staffId && v.staffId === staffId && can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.own')) }),
       ...closeNightItem(night, shape, zone, now),
@@ -420,6 +422,13 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       if (!sent?.ok) return again ? { ok: false, error: sent?.code === 'sending' ? String(sent.error) : 'Sending their choices didn’t finish. Try again; anyone who already has them isn’t texted twice.' } : { ok: true, said: `Approved, but sending the ${booked === 1 ? 'client' : `${booked} clients`} booked that day their choices didn’t finish. ${later}`, warn: true };
       const told = (Array.isArray(sent.affected) ? sent.affected : []).filter((e: any) => e?.notifiedAt).length;
       return { ok: true, said: told === booked ? `${head}${told === 1 ? 'The client' : `All ${told} clients`} booked that day ${told === 1 ? 'has' : 'have'} their choices.` : `${head}${told} of ${booked} clients have their choices; the rest have no phone or email, so they’re on the call list.`, warn: told !== booked };
+    }
+    if (op.type === 'quick-send') {
+      // A suggestion's message, from its card (api/visits/quick-message): the saved wording, or the words changed on the card.
+      const r: any = await payPost('/api/visits/quick-message', { tenantId, appointmentId: op.visitId, kind: op.kind, ...(typeof op.text === 'string' ? { text: op.text } : {}) }).catch(() => null);
+      if (!r?.ok) return { ok: false, error: String(r?.reason || r?.error || 'That didn’t send. Try again from the visit.') };
+      logDone('told', String(((appointments || []) as any[]).find((a: any) => a.id === op.visitId)?.clientName || 'the client').trim());
+      return { ok: true, said: String(r.said || 'Sent.'), warn: r.smsHeld === true };
     }
     if (op.type === 'gap-leave') {
       const r: any = await payPost('/api/tidy', { tenantId, action: 'decide', openingId: op.openingId, choice: 'leave' }); waitingData.reloadGaps();

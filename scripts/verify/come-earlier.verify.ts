@@ -226,7 +226,7 @@ const appt = (id: string, staffId: string, a: string, b: string, x: any = {}) =>
   const src = read('src/lib/tidy-server.ts');
   check('a yes that failed because the time was taken never says the time is open again', /\$\{status === 'failed' \? '\.' : `, so \$\{m\.toLabel\} is open again\.`\}/.test(src));
   check('the asks aren’t held for quiet hours (an email goes instead, or it says to call): Come earlier, Where are you? and Ready for you',
-    /text: textOut, noHold: true \}\)/.test(read('src/app/api/visits/come-earlier/route.ts')) && /\.\.\.\(kind === 'custom' \? \{\} : \{ noHold: true \}\)/.test(read('src/app/api/visits/quick-message/route.ts')));
+    /text: textOut, noHold: true \}\)/.test(read('src/app/api/visits/come-earlier/route.ts')) && /\.\.\.\(kind === 'custom' \? \{\} : \{ noHold: true \}\)/.test(read('src/lib/quick-send-server.ts')));
 
   console.log('The screens');
   const sheet = read('src/components/planner/AppointmentDetailsSheet.tsx'); const portal = read('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx'); const ui = read('src/components/visit/ComeEarlierFirst.tsx');

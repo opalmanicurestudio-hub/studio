@@ -1,6 +1,7 @@
 // src/lib/suggestions.ts — SUGGESTIONS FROM WHAT'S HAPPENING (board QA-01, "When this happens, this is suggested"). Pure,
 // client and server safe. Cards for Waiting on you (Today and the Front desk, lib/today-items), each opening the visit with
-// the right message ready to open first (/planner?visit=…&quick=…), by hand:
+// the right message ready to open first (/planner?visit=…&quick=…) by hand, or on the card to send with one tap, or sent on
+// its own, as the business chose for each (lib/suggestion-modes):
 //   • a client isn't here yet, a couple of minutes past their time → ask where they are ("Where are you?")
 //   • their grace time (Booking policies) is nearly over and they still aren't here → tell them the visit is at risk
 //     ("Your visit is at risk"); it takes the place of asking where they are
@@ -13,9 +14,10 @@
 // later start they were told). One card per visit, and one early offer per provider, never for someone already asked
 // to come earlier today.
 import { stageOf, flagsOf } from '@/lib/visit';
-import { earlierRoom, expectedStart, hereNow, begun } from '@/lib/quick-message';
+import { earlierRoom, expectedStart, hereNow, begun, quickMessageParts } from '@/lib/quick-message';
 import { isWalkInVisit, outsideAsks, outsideNow, waitingArea } from '@/lib/waiting-area';
-import type { TodayItem } from '@/lib/today-items';
+import { runModeOf, type RunMode } from '@/lib/suggestion-modes';
+import type { TodayAction, TodayItem } from '@/lib/today-items';
 
 const MIN = 60000;
 /** How long after their time "Where are you?" is suggested (a minute or two late isn't worth a message). */
@@ -39,38 +41,78 @@ export type SuggestOpts = {
   /** The waiting area (lib/waiting-area), for someone who sees everyone's visits, when the business set its seats: today's
    *  visits (anyone's, a renter's too, since their clients sit there as well) and the open walk-in line. */
   waiting?: { seats: number; everyone: any[]; walkIns: any[] } | null;
+  /** Where clients' links point (lib/app-origin), for a message shown on its card. */
+  linkBase?: string;
+  /** This person may change a message before it goes (lib/send-first): a card's message can be changed first. */
+  canEdit?: boolean;
 };
 
 const reachable = (v: any) => !!(v.clientPhone || v.clientEmail || v.clientId);
-const ownSoTheirs = (v: any, o: SuggestOpts) => v.isRenterBooking === true || !!v.renterProviderId || !!o.renters?.has(String(v.staffId || ''));
+const ownSoTheirs = (v: any, o: { renters?: Set<string> }) => v.isRenterBooking === true || !!v.renterProviderId || !!o.renters?.has(String(v.staffId || ''));
 const quick = (id: string, kind: string) => `/planner?visit=${encodeURIComponent(id)}&quick=${kind}`;
 
-/** The suggestions for today's visits, as cards. */
-export function suggestionItems(visits: any[], now: number, o: SuggestOpts): TodayItem[] {
-  if (!o.mayTiming) return [];
-  const out: TodayItem[] = []; const tz = o.timeZone || null; const grace = Math.max(0, Number(o.graceMinutes) || 0);
+/** Who's due a message now: a client a couple of minutes past their time and not here ("Where are you?"), or in the last
+ *  five minutes of their grace time ("Your visit is at risk", in its place). Never past the grace time (a decision on the
+ *  desk then), and never once it was sent. Shared by the cards and the ones that go on their own (lib/suggestion-tick). */
+export type DueAsk = { kind: 'where_are_you' | 'at_risk'; visit: any; start: number; late: number; graceEnd: number };
+export function dueAsks(visits: any[], now: number, o: { graceMinutes: number; renters?: Set<string> }): DueAsk[] {
+  const out: DueAsk[] = []; const grace = Math.max(0, Number(o.graceMinutes) || 0);
   for (const v of visits || []) {
     if (!v?.id || stageOf(v) !== 'booked' || ownSoTheirs(v, o) || v.isWalkIn === true || v.walkInId || hereNow(v) || begun(v) || !v.checkInToken || !reachable(v)) continue;
     const start = expectedStart(v) || ms(v.startTime); if (!start || now < start + ASK_AFTER_MIN * MIN) continue;
     // Said they're running late or on their way, or already a decision on the desk (choices, another provider): in hand.
     if (flagsOf(v).runningLate || String(v.checkInStatus || '') === 'on_my_way' || flagsOf(v).needsDecision || v.lateChoices?.status || v.providerOffer?.status) continue;
-    const name = String(v.clientName || '').trim() || 'A client'; const first = name.split(/\s+/)[0];
-    const prov = o.providerFirst(v.staffId); const what = `${clock(start, tz)} ${soft(v.serviceName) || 'visit'}${prov ? ` with ${prov}` : ''}`;
-    const late = Math.round((now - start) / MIN); const sent = v.quickSent || {};
-    const graceEnd = start + grace * MIN;
+    // (One that went on its own but couldn't be sent stays on the card for someone to send.)
+    const late = Math.round((now - start) / MIN); const graceEnd = start + grace * MIN;
+    const sent = (k: string) => !!v.quickSent?.[k]?.at && v.quickSent[k].failed !== true;
     if (grace > 0 && now >= graceEnd) continue;   // past it: a decision on the desk (lib/desk-attention), not a message
     if (grace === 0 && now > start + 30 * MIN) continue;   // (no grace time in the policy: asked about for half an hour)
-    if (grace > 0 && now >= graceEnd - RISK_BEFORE_MIN * MIN) {
-      if (sent.at_risk) continue;
-      out.push({ id: `sug_risk_${v.id}`, stream: 'bookings', soon: true, share: true, forStaffId: v.staffId || null, at: start,
-        title: `${name}’s visit is at risk`, sub: `Their ${what}. You’re holding it until ${clock(graceEnd, tz)}, and they aren’t here yet. Tell them, in your words.`,
-        action: { kind: 'link', label: `Tell ${first}`, href: quick(v.id, 'at_risk') } });
+    if (grace > 0 && now >= graceEnd - RISK_BEFORE_MIN * MIN) { if (!sent('at_risk')) out.push({ kind: 'at_risk', visit: v, start, late, graceEnd }); continue; }
+    if (!sent('where_are_you')) out.push({ kind: 'where_are_you', visit: v, start, late, graceEnd });
+  }
+  return out;
+}
+
+/** How a card offers its message, as the business chose (lib/suggestion-modes): by hand, it opens the visit with the
+ *  message ready; with approval (and on its own, until it goes), the message is on the card as it would go, sent with one
+ *  tap or changed first (where this person may change messages). */
+function offer(v: any, kind: 'where_are_you' | 'at_risk' | 'wait_outside' | 'ready_for_you', mode: RunMode, label: string, o: SuggestOpts, extra: { until?: number } = {}): TodayAction {
+  if (mode === 'hand') return { kind: 'link', label, href: quick(v.id, kind) };
+  const tz = o.timeZone || null; const first = String(v.clientName || '').trim().split(/\s+/)[0] || 'there';
+  const link = v.checkInToken && o.linkBase ? `${o.linkBase}/check-in/${v.checkInToken}` : '';
+  const until = extra.until ? clock(extra.until, tz) : '';
+  const parts = quickMessageParts(kind, { tenant: o.tenant, first, studio: String(o.tenant?.name || o.tenant?.businessName || 'Your business'), staff: o.providerFirst(v.staffId) || 'Your provider',
+    time: clock(ms(v.startTime), tz), link, until });
+  const text = parts.text; const mail = parts.lines.join(' ');
+  // (Where the business wrote its text and email differently, both are shown: they get the one for how they're reached.)
+  const same = text.replace(/\s+/g, ' ').trim() === mail.replace(/\s+/g, ' ').trim();
+  const facts = [...(link && text.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : []), ...(until && kind === 'at_risk' && text.includes(until) ? [{ key: 'until', label: `Held until ${until}`, value: until }] : [])];
+  const call = first === 'there' ? 'them' : first;
+  return { kind: 'confirm', label, yes: 'Send it', done: `Sent to ${call}`, op: { type: 'quick-send', visitId: String(v.id), kind },
+    says: same ? `Send ${call} this message? It goes the way they like to hear, by text or email.${mode === 'auto' ? ' Otherwise it goes on its own within a few minutes.' : ''} “${text}”`
+      : `Send ${call} this message? It goes the way they like to hear.${mode === 'auto' ? ' Otherwise it goes on its own within a few minutes.' : ''} By text: “${text}” By email: “${mail}”`,
+    ...(o.canEdit ? { edit: { label: `The message to ${call}`, text, ...(facts.length ? { facts } : {}) } } : {}) };
+}
+/** The end of a card's line, by how it runs. */
+const how = (mode: RunMode, hand: string) => (mode === 'hand' ? hand : mode === 'auto' ? 'It goes on its own within a few minutes, or send it now.' : 'Your message is ready to send from here.');
+
+/** The suggestions for today's visits, as cards. */
+export function suggestionItems(visits: any[], now: number, o: SuggestOpts): TodayItem[] {
+  if (!o.mayTiming) return [];
+  const out: TodayItem[] = []; const tz = o.timeZone || null;
+  for (const d of dueAsks(visits, now, o)) {
+    const v = d.visit; const name = String(v.clientName || '').trim() || 'A client'; const first = name.split(/\s+/)[0];
+    const prov = o.providerFirst(v.staffId); const what = `${clock(d.start, tz)} ${soft(v.serviceName) || 'visit'}${prov ? ` with ${prov}` : ''}`;
+    const mode = runModeOf(o.tenant, d.kind);
+    if (d.kind === 'at_risk') {
+      out.push({ id: `sug_risk_${v.id}`, stream: 'bookings', soon: true, share: true, forStaffId: v.staffId || null, at: d.start,
+        title: `${name}’s visit is at risk`, sub: `Their ${what}. You’re holding it until ${clock(d.graceEnd, tz)}, and they aren’t here yet. ${how(mode, 'Tell them, in your words.')}`,
+        action: offer(v, 'at_risk', mode, `Tell ${first}`, o, { until: d.graceEnd }) });
       continue;
     }
-    if (sent.where_are_you) continue;
-    out.push({ id: `sug_where_${v.id}`, stream: 'bookings', soon: true, share: true, forStaffId: v.staffId || null, at: start,
-      title: `${name} isn’t here yet`, sub: `Their ${what}, ${late} minutes ago. Ask where they are, in your words.`,
-      action: { kind: 'link', label: 'Ask where they are', href: quick(v.id, 'where_are_you') } });
+    out.push({ id: `sug_where_${v.id}`, stream: 'bookings', soon: true, share: true, forStaffId: v.staffId || null, at: d.start,
+      title: `${name} isn’t here yet`, sub: `Their ${what}, ${d.late} minutes ago. ${how(mode, 'Ask where they are, in your words.')}`,
+      action: offer(v, 'where_are_you', mode, 'Ask where they are', o) });
   }
   out.push(...earlierItems(visits, now, o), ...outsideItems(visits, now, o));
   return out;
@@ -90,15 +132,17 @@ function outsideItems(visits: any[], now: number, o: SuggestOpts): TodayItem[] {
     const area = waitingArea(all, W.walkIns || [], now);
     const byVisit = new Map<string, any>(all.map((v: any) => [String(v?.id || ''), v]));
     const { ask } = outsideAsks(area, W.seats, (g) => { const v = byVisit.get(g.visitId); return g.kind === 'visit' ? !v || ownSoTheirs(v, o) : !!(g.staffId && o.renters?.has(g.staffId)); });
+    // (With approval, the message shows on the card from their visit; a walk-in whose visit isn't loaded opens it instead.)
+    const mode = runModeOf(o.tenant, 'wait_outside');
     for (const g of ask) {
-      const first = g.name.split(/\s+/)[0];
+      const first = g.name.split(/\s+/)[0]; const v = byVisit.get(g.visitId); const m = v ? mode : 'hand';
       out.push({ id: `sug_out_${g.visitId}`, stream: 'bookings', soon: true, share: true, forStaffId: g.staffId, at: now,
-        title: `${g.name} could wait outside`, sub: `The waiting area is full, with ${area.here.length} here for ${W.seats} seats. ${first} has about ${g.toGo} minutes to go. Ask them, in your words.`,
-        action: { kind: 'link', label: `Ask ${first} to wait outside`, href: quick(g.visitId, 'wait_outside') } });
+        title: `${g.name} could wait outside`, sub: `The waiting area is full, with ${area.here.length} here for ${W.seats} seats. ${first} has about ${g.toGo} minutes to go. ${how(m, 'Ask them, in your words.')}`,
+        action: offer(v || { id: g.visitId }, 'wait_outside', m, `Ask ${first} to wait outside`, o) });
     }
   }
   // Back in: whoever's waiting outside, from the visits this person sees (a provider sees their own).
-  const list = W?.everyone || visits || [];
+  const list = W?.everyone || visits || []; const backMode = runModeOf(o.tenant, 'back_in');
   for (const v of visits || []) {
     if (!v?.id || isWalkInVisit(v) || ownSoTheirs(v, o) || !outsideNow(v, 'visit') || begun(v) || !hereNow(v) || !reachable(v)) continue;
     const due = expectedStart(v) || ms(v.startTime);
@@ -110,8 +154,8 @@ function outsideItems(visits: any[], now: number, o: SuggestOpts): TodayItem[] {
     const name = String(v.clientName || '').trim() || 'A client'; const first = name.split(/\s+/)[0];
     const prov = o.providerFirst(v.staffId);
     out.push({ id: `sug_back_${v.id}`, stream: 'bookings', soon: true, share: true, forStaffId: v.staffId || null, at: due,
-      title: `${name} is waiting outside`, sub: `Their ${clock(due, tz)} ${soft(v.serviceName) || 'visit'}${prov ? ` with ${prov}` : ''}. ${free ? `${prov || 'Their provider'} is free now` : 'It’s nearly their time'}. Let them know you’re ready, in your words.`,
-      action: { kind: 'link', label: `Tell ${first} you’re ready`, href: quick(v.id, 'ready_for_you') } });
+      title: `${name} is waiting outside`, sub: `Their ${clock(due, tz)} ${soft(v.serviceName) || 'visit'}${prov ? ` with ${prov}` : ''}. ${free ? `${prov || 'Their provider'} is free now` : 'It’s nearly their time'}. ${how(backMode, 'Let them know you’re ready, in your words.')}`,
+      action: offer(v, 'ready_for_you', backMode, `Tell ${first} you’re ready`, o) });
   }
   return out;
 }

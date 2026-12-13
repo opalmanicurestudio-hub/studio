@@ -27,6 +27,7 @@ import { useFirebase } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { WinBackSettings } from '@/components/settings/WinBackSettings';
 import { SendFirstSettings } from '@/components/settings/SendFirstSettings';
+import { SuggestionRunsSettings } from '@/components/settings/SuggestionRunsSettings';
 import { MessageEditor } from '@/components/settings/MessageEditor';
 import {
   MESSAGE_KINDS, resolveMessagePolicy, resolveQuietHours, resolveAddressPolicy,
@@ -368,6 +369,7 @@ export default function MessageSettingsPage() {
           </CardContent>
         </Card>
         {tenantId && <div className="pt-4"><SendFirstSettings tenantId={tenantId} tenant={selectedTenant} canEdit={isMgr} /></div>}
+        {tenantId && <div className="pt-4"><SuggestionRunsSettings tenantId={tenantId} tenant={selectedTenant} canEdit={isMgr} /></div>}
         {tenantId && <div id="win-back" className="space-y-2 pt-4"><h2 className="px-2 text-lg font-semibold">Winning clients back, and renter campaigns</h2>
           <WinBackSettings tenantId={tenantId} tenant={selectedTenant} canEdit={isMgr} /></div>}
 
