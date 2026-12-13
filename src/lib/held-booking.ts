@@ -9,7 +9,7 @@
 // one, and what's already done (policies agreed, their answers) so the desk sees the whole picture. Pure: the visit
 // sheet and the planner card read it.
 import { holdMinutesOf } from '@/lib/deposit-policy';
-import { releaseCall } from '@/lib/deposit-release';
+import { releaseCall } from '@/lib/deposit-release-rule';   // the rule alone: lib/deposit-release does server work
 
 export type HeldKind = 'checkout' | 'link' | 'desk' | 'ran_out';
 export type HeldNeed = { key: 'deposit' | 'card' | 'policies' | 'questions'; label: string; sub: string; state: 'done' | 'todo' | 'sent' };
