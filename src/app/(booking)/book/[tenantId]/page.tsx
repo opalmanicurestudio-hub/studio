@@ -191,7 +191,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
     try {
       const k = JSON.parse(localStorage.getItem(`cf.look.${tenantId}`) || 'null'); if (!k?.accent) return;
       const night = k.mood === 'night'; const accent = String(k.accent);
-      setLook({ accent: night ? lifted(accent) : accent, paper: night ? '#16171a' : k.mood === 'crisp' ? '#ffffff' : '#faf8f5' });
+      setLook({ accent: night ? lifted(accent) : accent, paper: night ? '#16171a' : '#ffffff' });
     } catch { /* none */ }
   }, [tenantId]);
   useEffect(() => { if (!tenant || !tenantId) return; try { localStorage.setItem(`cf.look.${tenantId}`, JSON.stringify({ name: tenant.name || '', accent: brandColor(tenant), mood: studioPage(tenant).mood, logoUrl: tenant.logoUrl || null })); } catch { /* none */ } }, [tenant, tenantId]);
@@ -542,7 +542,7 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
   // flashes the business's page before theirs.
   if (!configReady || loadedFor !== providerId) {
     return (
-      <div className="flex min-h-dvh w-full items-center justify-center" style={{ background: look?.paper || '#faf8f5' }} aria-busy="true">
+      <div className="flex min-h-dvh w-full items-center justify-center" style={{ background: look?.paper || '#ffffff' }} aria-busy="true">
         <style>{`@keyframes cfWaitIn{from{opacity:0}to{opacity:1}}@keyframes cfWait{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(.7);opacity:.45}}
 .cf-wait{width:10px;height:10px;border-radius:999px;animation:cfWaitIn .3s ease-out .4s both,cfWait 1.4s ease-in-out .4s infinite}@media (prefers-reduced-motion:reduce){.cf-wait{animation:cfWaitIn .3s ease-out .4s both}}`}</style>
         <span className="cf-wait" style={{ background: look?.accent || '#16171a' }} />
@@ -826,11 +826,11 @@ function BookingPageContent({ tenantId }: { tenantId: string }) {
     const p = linkedProvider;
     const brand = cleanBrand(p.brand);
     const dark = brand.tone === 'dark';
-    const bg = dark ? '#0c0a09' : '#faf9f7';
-    const ink = dark ? '#fafaf9' : '#1c1917';
-    const mute = dark ? '#c8c2ba' : '#78716c';
-    const line = dark ? 'rgba(250,250,249,0.12)' : 'rgba(28,25,23,0.10)';
-    const card = dark ? 'rgba(250,250,249,0.05)' : 'rgba(255,255,255,0.7)';
+    const bg = dark ? '#0c0a09' : '#ffffff';
+    const ink = dark ? '#fafaf9' : '#16171a';
+    const mute = dark ? '#c8c2ba' : '#64676c';
+    const line = dark ? 'rgba(250,250,249,0.12)' : '#e6e6e8';
+    const card = dark ? 'rgba(250,250,249,0.05)' : '#f3f3f5';
     // Night mode: the default accent is near-black, so on a dark page every
     // accent-coloured element — eyebrows, prices, the tab indicator, stars —
     // disappeared, and thin light type at 10px on dark was hard to read. On

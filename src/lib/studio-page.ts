@@ -54,8 +54,8 @@ export const COLORS: { name: string; hex: string }[] = [
 ];
 
 export const MOODS: { id: Mood; title: string; meaning: string }[] = [
-  { id: 'soft', title: 'Soft', meaning: 'Warm paper and round corners' },
-  { id: 'crisp', title: 'Crisp', meaning: 'White paper and tighter corners' },
+  { id: 'soft', title: 'Soft', meaning: 'White, with round corners' },
+  { id: 'crisp', title: 'Crisp', meaning: 'White, with tighter corners' },
   { id: 'night', title: 'Night', meaning: 'A dark page, lights down' },
 ];
 

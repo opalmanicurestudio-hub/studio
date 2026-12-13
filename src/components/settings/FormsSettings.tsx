@@ -210,7 +210,7 @@ export function ServiceNeeds({ service, forms, docTypes, tenant, canEdit, onSave
       </div>}
 
       <div className="mt-5"><Label>What clients read</Label>
-        <div className="rounded-2xl px-4 py-3.5" style={{ background: '#faf8f5', color: '#1c1917' }}>
+        <div className="rounded-2xl px-4 py-3.5" style={{ background: '#f3f3f5', color: '#16171a' }}>
           <p className="text-[13px] font-semibold" style={{ color: '#8b5e57' }}>Before your visit</p>
           <p className="mt-1.5 text-[14.5px] leading-relaxed">{clientReads(draft, forms, tenant)}</p>
         </div>

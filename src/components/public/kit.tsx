@@ -1,12 +1,12 @@
 // src/components/public/kit.tsx
 //
 // THE PUBLIC DESIGN KIT — the look of the school website, landing page and
-// the Studio booking page, in one place: warm paper and ink, the business's
-// own accent, Plus Jakarta Sans, white rounded cards with soft shadows, clear
+// the Studio booking page, in one place: white paper and ink (the app's own), the
+// business's own accent, Plus Jakarta Sans, white rounded cards with a fine line, clear
 // focus rings, and phone safe areas. Public pages wrap themselves in <PublicFrame>.
 //
-// MOODS (the business chooses one in Settings › Booking page): Soft is warm paper
-// and round corners; Crisp is white paper and tighter corners; Night is the same
+// MOODS (the business chooses one in Settings › Booking page): Soft is white with
+// round corners; Crisp is white with tighter corners; Night is the same
 // page with the lights down. A mood changes paper, corners and light, never the
 // layout. Colors on the page come from the variables below, so every part follows.
 //
@@ -26,14 +26,14 @@ import { PublicMotion } from './PublicMotion';
 export type PublicMood = 'soft' | 'crisp' | 'night';
 
 export const PUBLIC_CSS = String.raw`
-.pub{--surface:var(--card);--surface-soft:var(--soft);--ink:#1c1917;--muted:#57534e;--paper:#faf8f5;--card:#fff;--line:#e7e5e4;--soft:#f1ece6;--good:#1f7a4d;--good-soft:#e9f3ed;--warn:#b45309;--warn-soft:#fdf3e7;--r-card:1.5rem;color:var(--ink);background:var(--paper);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+.pub{--surface:var(--card);--surface-soft:var(--soft);--ink:#16171a;--muted:#64676c;--paper:#fff;--card:#fff;--line:#e6e6e8;--soft:#f3f3f5;--good:#1f7a4d;--good-soft:#e9f3ed;--warn:#b45309;--warn-soft:#fdf3e7;--r-card:1.5rem;color:var(--ink);background:var(--paper);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
 .pub h1,.pub h2{letter-spacing:-.02em;font-weight:300}.pub h1 b,.pub h2 b{font-weight:650}
 .pub-accent-text{color:var(--accent-text,var(--accent))}
 .pub-bar{background:var(--paper)}
 @supports (background:color-mix(in srgb,red 50%,transparent)){.pub-bar{background:color-mix(in srgb,var(--paper) 92%,transparent)}}
 @keyframes pubRise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 .pub-rise{animation:pubRise .7s cubic-bezier(.2,.8,.2,1) both}
-.pub-card{background:var(--card);border-radius:var(--r-card);box-shadow:0 1px 2px rgba(28,25,23,.04),0 12px 32px -18px rgba(28,25,23,.25)}
+.pub-card{background:var(--card);border-radius:var(--r-card);box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(22,23,26,.04),0 12px 32px -20px rgba(22,23,26,.22)}
 .pub a:focus-visible,.pub button:focus-visible,.pub input:focus-visible,.pub select:focus-visible,.pub textarea:focus-visible{outline:3px solid var(--accent-text,var(--accent));outline-offset:2px}
 .pub-safe-bottom{padding-bottom:calc(1rem + env(safe-area-inset-bottom,0px))}
 .pub-js .pub-reveal{opacity:0;transform:translateY(16px);transition:opacity .7s cubic-bezier(.2,.8,.2,1),transform .7s cubic-bezier(.2,.8,.2,1)}
@@ -53,9 +53,14 @@ export const PUBLIC_CSS = String.raw`
 @media (prefers-reduced-motion:reduce){.pub-rise,.pub-sheet,.pub-scrim,.pub-breathe{animation:none}.pub-press,.pub-press:active{transform:none;transition:none}
   .pub-js .pub-reveal,.pub-js .pub-reveal .pub-stagger{opacity:1!important;transform:none!important;transition:none!important;animation:none!important}}
 @media print{.pub-js .pub-reveal,.pub-js .pub-reveal .pub-stagger{opacity:1!important;transform:none!important;animation:none!important;transition:none!important}}
-.pub[data-mood=crisp]{--paper:#fff;--line:#ececee;--soft:#f3f3f5;--r-card:.75rem}
+.pub[data-mood=crisp]{--r-card:.75rem}
 .pub[data-mood=crisp] .pub-card{box-shadow:0 1px 2px rgba(22,23,26,.04);border:1px solid var(--line)}
-.pub[data-mood=crisp] .bg-white.shadow-sm{box-shadow:inset 0 0 0 1px var(--line),0 1px 2px rgba(22,23,26,.04)}
+.pub:not([data-mood=night]) .bg-white.shadow-sm{box-shadow:inset 0 0 0 1px var(--line),0 1px 2px rgba(22,23,26,.04)}
+.pub:not([data-mood=night]) :is(.text-stone-500,.text-stone-600){color:var(--muted)}.pub:not([data-mood=night]) :is(.text-stone-700,.text-stone-800,.text-stone-900){color:var(--ink)}
+.pub:not([data-mood=night]) .text-stone-400{color:#8a8d93}
+.pub:not([data-mood=night]) :is(.bg-stone-100,.hover\:bg-stone-100:hover,.bg-stone-50){background-color:var(--soft)}
+.pub:not([data-mood=night]) :is(.border-stone-200,.border-stone-200\/70,.border-stone-200\/60){border-color:var(--line)}
+.pub:not([data-mood=night]) .divide-stone-200>:not([hidden])~:not([hidden]){border-color:var(--line)}
 .pub[data-mood=crisp] :is(button,a,span).rounded-full:not(.pub-round){border-radius:.625rem}
 .pub[data-mood=crisp] .rounded-3xl,.pub[data-mood=crisp] .rounded-\[1\.75rem\]{border-radius:.875rem}
 .pub[data-mood=crisp] .rounded-2xl{border-radius:.625rem}
@@ -85,8 +90,8 @@ export const PUBLIC_CSS = String.raw`
 .pub[data-mood=night] .pub-plate .text-stone-700{color:#44403c}.pub[data-mood=night] .pub-plate .text-stone-800{color:#292524}
 .pub[data-mood=night] .pub-plate .shadow-sm{box-shadow:0 1px 2px 0 rgb(0 0 0/.05)}
 .pub[data-mood=night] .gcs-cta{box-shadow:inset 0 0 0 1px rgb(255 255 255/.28)!important}
-.pub-ui{--surface:hsl(var(--card));--surface-soft:hsl(var(--muted));--background:36 33% 97%;--foreground:24 10% 10%;--card:0 0% 100%;--card-foreground:24 10% 10%;--popover:0 0% 100%;--popover-foreground:24 10% 10%;--muted:30 14% 93%;--muted-foreground:25 5% 38%;
-  --border:30 12% 88%;--input:30 12% 88%;--primary:var(--accent-hsl,24 10% 10%);--primary-foreground:0 0% 100%;--ring:var(--accent-hsl,24 10% 10%);--radius:1rem;font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:hsl(var(--foreground))}
+.pub-ui{--surface:hsl(var(--card));--surface-soft:hsl(var(--muted));--background:0 0% 100%;--foreground:225 8% 9%;--card:0 0% 100%;--card-foreground:225 8% 9%;--popover:0 0% 100%;--popover-foreground:225 8% 9%;--muted:240 5% 96%;--muted-foreground:218 4% 41%;
+  --border:240 5% 90%;--input:240 5% 90%;--primary:var(--accent-hsl,225 8% 9%);--primary-foreground:0 0% 100%;--ring:var(--accent-hsl,225 8% 9%);--radius:1rem;font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:hsl(var(--foreground))}
 .pub[data-mood=crisp] .pub-ui{--background:0 0% 100%;--border:240 5% 93%;--input:240 5% 90%;--radius:.625rem}
 .pub[data-mood=night] .pub-ui{--glass-surface:34 35 38;--background:228 8% 9%;--foreground:240 5% 96%;--card:225 6% 14%;--card-foreground:240 5% 96%;--popover:225 6% 14%;--popover-foreground:240 5% 96%;
   --muted:228 6% 18%;--muted-foreground:240 4% 65%;--border:228 6% 21%;--input:228 6% 26%}
@@ -114,8 +119,8 @@ function hslOf(hex: string): string {
 }
 
 export function PublicFrame({ accent, children, className = '', app = false, mood = 'soft' }: { accent: string; children: ReactNode; className?: string; app?: boolean; mood?: PublicMood }) {
-  // app: the app's own neutral palette (soft grey paper, ink, muted) — the client's visit link uses it.
-  const palette = app ? { ['--paper' as any]: '#f3f3f5', ['--ink' as any]: '#16171a', ['--muted' as any]: '#6d7075' } : {};
+  // app: the app's own neutral palette (soft grey paper, ink, muted).
+  const palette = app ? { ['--paper' as any]: '#f3f3f5', ['--ink' as any]: '#16171a', ['--muted' as any]: '#64676c' } : {};
   const night = !app && mood === 'night';
   return (
     <div className={`pub min-h-dvh ${className}`} data-mood={app ? undefined : mood} style={{ ...moodStyle(accent, app ? 'soft' : mood), ...palette } as any}>

@@ -205,7 +205,7 @@ export const VISIT_CSS = String.raw`
 .v-btn{display:inline-flex;width:100%;min-height:52px;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:0 22px;background:var(--accent);color:#fff;font-size:16px;font-weight:600;text-align:center;box-shadow:0 10px 24px -16px rgba(0,0,0,.45)}
 .v-btn:disabled{opacity:.45;box-shadow:none}
 .v-btn-good{background:var(--good)}.pub[data-mood=night] .v-btn-good{color:#16171a}
-.v-btn-quiet{min-height:50px;background:var(--card);color:var(--ink);font-weight:500;box-shadow:inset 0 0 0 1px var(--line),0 1px 2px rgba(28,25,23,.05)}
+.v-btn-quiet{min-height:50px;background:var(--card);color:var(--ink);font-weight:500;box-shadow:inset 0 0 0 1px var(--line),0 1px 2px rgba(22,23,26,.05)}
 .pub[data-mood=crisp] :is(.v-btn,.v-pill){border-radius:12px}.pub[data-mood=crisp] .v-mark{border-radius:8px}
 .pub[data-mood=night] :is(.v-btn:not(.v-btn-quiet),.v-pill[aria-checked=true],.v-pill[aria-pressed=true],.v-mark){box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}
 .v-pill{min-height:44px;border-radius:999px;padding:0 14px;font-size:14.5px;font-weight:500;background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
@@ -213,7 +213,7 @@ export const VISIT_CSS = String.raw`
 .v-field{width:100%;border-radius:16px;background:var(--card);color:var(--ink);padding-left:16px;padding-right:16px;font-size:16px;outline:none;box-shadow:inset 0 0 0 1px var(--line)}
 .v-field::placeholder{color:var(--muted);opacity:.8}
 .pub[data-mood=crisp] .v-field{border-radius:10px}
-.v-grp{background:var(--card);border-radius:18px;overflow:hidden;box-shadow:0 1px 2px rgba(28,25,23,.05),0 8px 24px -18px rgba(28,25,23,.25)}
+.v-grp{background:var(--card);border-radius:18px;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(22,23,26,.04),0 8px 24px -20px rgba(22,23,26,.22)}
 .pub[data-mood=crisp] .v-grp{border-radius:12px;box-shadow:inset 0 0 0 1px var(--line)}
 .pub[data-mood=night] .v-grp{box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
 .v-row{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;border-top:1px solid var(--line);font-size:15.5px;color:var(--ink)}

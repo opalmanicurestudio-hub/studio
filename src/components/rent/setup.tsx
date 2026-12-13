@@ -654,9 +654,9 @@ export function MyBrand({ tenantId, token, renterId }: { tenantId: string; token
   return (
     <div className="space-y-3">
       <p className="text-[13px] font-medium text-[#6d7075]">Your page is your brand, not {bizs()}. Pick a color, light or dark, a cover, a typeface. Clients see it the moment they open your link.</p>
-      <div className="relative overflow-hidden rounded-2xl border" style={{ background: dark ? '#0c0a09' : '#faf9f7', aspectRatio: '4 / 3' }}>
+      <div className="relative overflow-hidden rounded-2xl border" style={{ background: dark ? '#0c0a09' : '#ffffff', aspectRatio: '4 / 3' }}>
         {cover && <img src={cover} alt="" className="absolute inset-0 h-full w-full object-cover opacity-80" />}
-        <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 40%, ${dark ? '#0c0a09' : '#faf9f7'} 100%)` }} />
+        <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 40%, ${dark ? '#0c0a09' : '#ffffff'} 100%)` }} />
         <div className="absolute inset-x-0 bottom-0 p-4">
           <p className="text-[12px] font-semibold" style={{ color: brand.accent }}>Preview</p>
           <p className="text-2xl font-light" style={{ color: dark ? '#fafaf9' : '#1c1917', fontFamily: RENTER_FONT_STACK[brand.font] }}>Your name</p>
