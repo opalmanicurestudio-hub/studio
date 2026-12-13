@@ -63,10 +63,12 @@ export function canSeeCareNoteContents(tenant: any, role?: string | null): boole
   return isPrivileged(role, tenant, 'clients.notes');
 }
 
-/** May this person text or email a client through the business? Owners and admins always; staff unless the business
- *  has switched it off. Works whether or not they can SEE the number — the server looks it up and sends. */
+/** May this person write to a client through the business, in their own words (a message from the client's page or a
+ *  reply in the inbox)? By their role, as the owner set it (lib/permissions "Messages in their own words", which needs
+ *  "Message clients from the business"); the owner always. Works whether or not they can SEE the number: the server
+ *  looks it up and sends. */
 export function canMessageClients(tenant: any, role?: string | null): boolean {
-  return isPrivileged(role, tenant, 'clients.message') || canSeeClientContact(tenant, role);
+  return isPrivileged(role, tenant, 'messages.written');
 }
 
 /** The fields that count as a client's contact details. */

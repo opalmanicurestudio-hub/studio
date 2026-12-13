@@ -26,7 +26,7 @@ const board = page.slice(page.indexOf('function WalkInLeaderboard'), page.indexO
   console.log('On the staff app');
   check('“Call up” on their own guest still waiting, a 44px tap', /\{!isArrived && !isNotified && !isHeld && !away && \(/.test(board) && /onClick=\{\(\) => callUp\(w\)\}/.test(board) && /min-h-11/.test(board.slice(board.indexOf('callUp(w)') - 200, board.indexOf('callUp(w)') + 400)));
   check('it marks them called, waiting for the message when it opens first', /status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, \.\.\.\(open \? \{ guestMessagePending: t \} : \{\}\)/.test(board)
-    && /const open = reachable\(w\) && opensFirst\(tenant \|\| \{\}, mayEdit === true\);/.test(board));
+    && /const open = reachable\(w\) && mayWords !== false && opensFirst\(tenant \|\| \{\}, mayEdit === true\);/.test(board));
   check('not opening first: the saved wording goes at once; no email or number: say it in person', /postWalkIns\(\{ tenantId, action: 'call_send', walkInId: w\.id, saved: true, byHand: true \}\)/.test(board) && /body\?\.byHand !== true/.test(readFileSync('src/app/api/walkins/route.ts', 'utf8')) && /We have no email or number for them, so let them know in person\./.test(board));
   check('the same sheet as the desk, with who’s calling', /<SendFirst tenantId=\{tenantId\} walkInId=\{sendFor\} staffId=\{currentStaffId \|\| null\}/.test(board));
   check('while it’s open the call keeps waiting; closed, the saved wording goes for their own guests', /guestMessagePending: new Date\(\)\.toISOString\(\)/.test(board) && /w\.staffId !== currentStaffId/.test(board) && /pendingCall\(w, tick\)/.test(board));

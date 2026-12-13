@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { logAuditAdmin } from '@/lib/audit';
 import { verifyStaffActor } from '@/lib/staff-auth';
+import { actorMay } from '@/lib/permissions';
 import { linkOrigin } from '@/lib/app-origin';
 import { opsCan, opsLevelOf, providerDelayImpact, canSendOverrun } from '@/lib/appointment-ops';
 
@@ -41,6 +42,8 @@ export async function POST(req: NextRequest) {
   const overrun = b.reason === 'overrun';
   if (!opsCan(auth.actor.role, opsLevelOf(tenant), staffId === auth.actor.uid, 'provider_late') && !(overrun && canSendOverrun(tenant, auth.actor.role)))
     return NextResponse.json({ ok: false, error: overrun ? 'A manager sends the running-over message here.' : 'Only the provider or a manager can say they’re running late.' }, { status: 403 });
+  // Sending running-late messages is the owner's choice for each role (lib/permissions "messages.timing"; the owner always).
+  if (!overrun && !actorMay(auth.actor, 'messages.timing')) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
   const preview = b.preview === true;
   // Told ONCE per running-over service (several devices may notice at the same moment).
   const inServiceRef = overrun && b.inServiceId ? db.doc(`${T}/appointments/${String(b.inServiceId)}`) : null;

@@ -95,13 +95,13 @@ const texts = () => sent.filter((x) => x.url.includes('twilio')).map((x) => Stri
 
   console.log('Who can change it');
   await reset({ messageSending: { whoCanEdit: 'managers' } });
-  actor = { uid: 'st2', name: 'Lee', isTenantOwner: false, isManager: false, caps: ['bookings.all'] };
+  actor = { uid: 'st2', name: 'Lee', isTenantOwner: false, isManager: false, caps: ['bookings.all', 'clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await call({ text: 'Hi Eve, quick heads-up, new time 6:05 PM.' });
   check('changes kept to managers: someone else’s change is refused and nothing goes', r.status === 403 && /Only managers can change a message before sending/.test(r.body.error) && sent.length === 0, r);
   r = await call({ text: ours });
   check('…they can still send the saved wording', r.body.ok && emails().length === 1);
   await reset({ messageSending: { whoCanEdit: 'managers' } });
-  actor = { uid: 'st3', name: 'Rae Morgan', isTenantOwner: false, isManager: true, caps: ['bookings.all'] };
+  actor = { uid: 'st3', name: 'Rae Morgan', isTenantOwner: false, isManager: true, caps: ['bookings.all', 'clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await call({ text: 'Hi Eve, quick heads-up, new time 6:05 PM.' });
   check('…and a manager can change it', r.body.ok && emails().length === 1);
   await reset({ messageSending: { openFirst: false } });

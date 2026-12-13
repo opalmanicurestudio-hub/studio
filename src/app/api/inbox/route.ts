@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
   }
   if (b.action === 'reply') {
     const tenant: any = (await db.doc(T).get()).data() || {};
-    if (!canMessageClients(tenant, auth.actor.isTenantOwner ? 'owner' : auth.actor.role)) return NextResponse.json({ ok: false, error: 'Messaging clients is switched off for staff in this business.' }, { status: 403 });
+    if (!canMessageClients(tenant, auth.actor.isTenantOwner ? 'owner' : auth.actor.role)) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow writing your own messages to clients.' }, { status: 403 });
     const text = s(b.text, 1600); if (!text) return NextResponse.json({ ok: false, error: 'Please write a reply first.' }, { status: 400 });
     // A message from the visit link or app: the reply shows there (and on their phone); a text follows if it isn't seen in 10 minutes.
     if (m.channel === 'app') {

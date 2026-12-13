@@ -1619,7 +1619,7 @@ function PlannerPageContent() {
   const openBook = (mode: 'one' | 'group' | 'steps' | 'repeat' = 'one', preset: any = null) => { setBookPreset(preset); setAppointmentToRebook(null); setClientForNewApt(null); setBookGuests(null); setBookMode(mode); setIsAddAppointmentOpen(true); };
   // Tomorrow's visits nobody has confirmed (lib/confirm-ask) — one line, a sheet to ask them.
   const unconfirmedTomorrow = unconfirmedOn(appointments || [], addDays(startOfDay(new Date()), 1));
-  const unconfirmedItem = unconfirmedTomorrow.length && can('clients.message') ? [{ key: 'unconfirmed', label: `${unconfirmedTomorrow.length} visit${unconfirmedTomorrow.length === 1 ? '' : 's'} tomorrow not confirmed`, onClick: () => setUnconfOpen(true) }] : [];
+  const unconfirmedItem = unconfirmedTomorrow.length && can('messages.links') ? [{ key: 'unconfirmed', label: `${unconfirmedTomorrow.length} visit${unconfirmedTomorrow.length === 1 ? '' : 's'} tomorrow not confirmed`, onClick: () => setUnconfOpen(true) }] : [];
   const needsYouOthers = [
     ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
     ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: openBills, tone: 'warn' as const }] : []),
@@ -1731,7 +1731,7 @@ function PlannerPageContent() {
           </span>}</>} />}
       <main className="flex-1 flex flex-col min-h-0 bg-muted/50" style={isMobile ? { paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', display: visitPage ? 'none' : undefined } : undefined}>
         {isMobile && phoneView === 'now' && <NowFirst appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
-          onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nx: any) => setLateAsk(nx)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onBook={() => openBook()}
+          onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={can('messages.timing') ? (nx: any) => setLateAsk(nx) : undefined} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onBook={() => openBook()}
           onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline} bare
           onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
         {(isMobile ? phoneView === 'month' : plannerView === 'month') && <MonthView date={currentDate} appointments={appointments || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
@@ -1749,7 +1749,7 @@ function PlannerPageContent() {
               extras={dayExtras} onOpenExtra={(x: any) => { if (x.itemType === 'life') setFamilyPlan(x); else if (x.itemType === 'event' && x.source !== 'family_calendar') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
               onBookAt={(staffId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId }); setIsAddAppointmentOpen(true); }} />
             {panelAppt && <div className="hidden w-[380px] shrink-0 lg:block"><VisitPanel appointment={dayAppointments.find((a: any) => a.id === panelAppt.id) || panelAppt} appointments={appointments || []} clients={clients || []} services={services || []} staff={allStaff || []}
-              onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nextA: any) => setLateAsk(nextA)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
+              onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={can('messages.timing') ? (nextA: any) => setLateAsk(nextA) : undefined} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
           </div>)}
         {cancelFirst && tenantId && <CancelFirst tenantId={tenantId} appointmentId={cancelFirst.appointmentId} outcome={cancelFirst.outcome} onClose={() => setCancelFirst(null)}
           onTold={(t) => toast(t ? { title: `${cancelFirst.first} has been sent the details, any fee, and how to book again.` } : { variant: 'destructive', title: `${cancelFirst.first} couldn’t be messaged, so please let them know another way.` })} />}
@@ -1789,7 +1789,7 @@ function PlannerPageContent() {
           walkIns={walkIns} clients={clients} services={services} resources={resourcesData || []}
         /></div>
           {wideScreen && !isMobile && panelAppt && <div className="w-[380px] shrink-0 overflow-y-auto border-l p-3" style={{ borderColor: 'var(--line)' }}><VisitPanel appointment={dayAppointments.find((a: any) => a.id === panelAppt.id) || panelAppt} appointments={appointments || []} clients={clients || []} services={services || []} staff={allStaff || []}
-            onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nextA: any) => setLateAsk(nextA)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
+            onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={can('messages.timing') ? (nextA: any) => setLateAsk(nextA) : undefined} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
         </div>}
       </main>
       {visitPage && <DebugErrorBoundary>{visitDetails(true)}</DebugErrorBoundary>}

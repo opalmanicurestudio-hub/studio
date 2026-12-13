@@ -61,7 +61,7 @@ const getReq = () => ({ headers: { get: () => null }, nextUrl: { origin: 'https:
   check('while the desk has it open, nothing goes out on its own', !sent.some((m) => m.kind === 'walkin_ready'), sent.map((m) => m.kind));
   let r: any = await W.POST(req({ tenantId: 't1', action: 'call_preview', source: 'desk', walkInId: maiId }));
   check('signed out: asked to sign in again', r.status === 401, r);
-  actor = { uid: 'u1', name: 'Bea Cruz', role: 'front_desk', isManager: false };
+  actor = { uid: 'u1', name: 'Bea Cruz', role: 'front_desk', isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await W.POST(req({ tenantId: 't1', action: 'call_preview', source: 'desk', walkInId: maiId }));
   check('the desk sees her message, filled in, with what it’s there to give', r.body?.ok && /Linh/.test(r.body.text) && new RegExp(`/check-in/${token}`).test(r.body.text) && r.body.channel === 'email' && r.body.to === 'Mai Tran'
     && r.body.facts.map((f: any) => f.key).join() === 'link,staff', r.body);
@@ -107,7 +107,7 @@ const getReq = () => ({ headers: { get: () => null }, nextUrl: { origin: 'https:
   check('…but can send the saved wording as it is, recorded as not changed and as sent on its own (the desk’s timer, not whoever is signed in)', r.body?.ok === true && (await get(`${T}/walkIns/${maiId}`)).guestMessageEdited === false && (await get(`${T}/walkIns/${maiId}`)).guestMessageBy === 'Walk-ins'
     && ((await get(`${T}/appointments/apt-walkin-${maiId}`))?.timeline || []).some((x: any) => x.by === 'Walk-ins' && /sent on its own/.test(x.text)) && /^Hey Mai!/.test(sent.find((m) => m.kind === 'walkin_ready')?.text || ''), r);
   await db.doc(`${T}/walkIns/${maiId}`).set({ guestNotifiedAt: null, guestMessagePending: iso(Date.now()) }, { merge: true });
-  actor = { uid: 'u2', name: 'Dee Park', role: 'shift_lead', isManager: true };
+  actor = { uid: 'u2', name: 'Dee Park', role: 'shift_lead', isManager: true, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await W.POST(req({ tenantId: 't1', action: 'call_send', source: 'desk', walkInId: maiId, text: 'Changed by a shift lead' }));
   check('…a role with manager permissions (or the owner) can', r.body?.ok === true && (await get(`${T}/walkIns/${maiId}`)).guestMessageEdited === true, r);
 
@@ -116,7 +116,7 @@ const getReq = () => ({ headers: { get: () => null }, nextUrl: { origin: 'https:
   const wreq = (body: any) => ({ json: async () => body, headers: { get: () => 'Bearer t' }, nextUrl: { origin: 'https://app.test', searchParams: new URLSearchParams() } }) as any;
   await db.doc(T).set({ messageSending: { openFirst: true, whoCanEdit: 'everyone' }, messagePolicy: {} }, { merge: true });
   await db.doc(`${T}/waitlist/w1`).set({ status: 'waiting', clientName: 'Rosa Lee', email: 'rosa@example.test', serviceName: 'Gel manicure', notifyCount: 0 });
-  actor = { staffId: 'u3', name: 'Kai Lee', role: 'front_desk', isManager: false, isOwner: false };
+  actor = { staffId: 'u3', name: 'Kai Lee', role: 'front_desk', isManager: false, isOwner: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   const slot = { holdMinutes: 15, offeredSlot: { date: '2026-12-13', time: '13:00' } };
   r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', preview: true, ...slot }));
   check('preview: the message as it would go, with the service, the offered time and the hold, and that it opens first', r.body?.ok && r.body.openFirst === true && r.body.to === 'Rosa Lee' && r.body.channel === 'email'
@@ -140,7 +140,7 @@ const getReq = () => ({ headers: { get: () => null }, nextUrl: { origin: 'https:
   sent.length = 0;
   r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', ...slot }));
   check('…the saved wording goes as it is, recorded as not changed', r.body?.ok && (await get(`${T}/waitlist/w1`)).lastMessageEdited === false && /^Good news Rosa!/.test(sent.find((m) => m.kind === 'waitlist_opening')?.text || ''), r.body);
-  actor = { staffId: 'u2', name: 'Dee Park', role: 'shift_lead', isManager: true, isOwner: false };
+  actor = { staffId: 'u2', name: 'Dee Park', role: 'shift_lead', isManager: true, isOwner: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await WL.POST(wreq({ tenantId: 't1', action: 'notify', entryId: 'w1', message: 'From a manager', ...slot }));
   check('…a manager can change it', r.body?.ok === true, r);
   const pol = await import('../../src/lib/message-policy');

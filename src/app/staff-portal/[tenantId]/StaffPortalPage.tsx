@@ -2104,7 +2104,7 @@ const WALKIN_ACTIVE: string[] = [...WALKIN_OPEN, ...WALKIN_WORKING];
 
 function WalkInLeaderboard({
   allWalkIns, allStaff, allShifts, services,
-  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork, tenant, mayEdit, othersTake,
+  tenantId, firestore, currentStaffId, activityLogs, compact, onOpen, turnsOn, givenRows, atWork, tenant, mayEdit, othersTake, mayWords,
 }: any) {
   // Turns (lib/turns): while the business has them on, the line goes by the day's turns, as the desk and kiosk do.
   const standing = useTurnStanding(tenantId, turnsOn === true);
@@ -2122,7 +2122,8 @@ function WalkInLeaderboard({
   const reachable = (w: any) => !!(w?.phone || w?.email || w?.clientPhone || w?.clientEmail || sameGuestOf(w));
   const callUp = async (w: any) => {
     if (!firestore || !tenantId || !w?.id) return;
-    const t = new Date().toISOString(); const open = reachable(w) && opensFirst(tenant || {}, mayEdit === true);
+    // (Without timing messages in their role, lib/permissions, the saved wording goes as it is: nothing opens to change.)
+    const t = new Date().toISOString(); const open = reachable(w) && mayWords !== false && opensFirst(tenant || {}, mayEdit === true);
     setProcessing(`call-${w.id}`); setCallSaid('');
     try {
       await updateDoc(doc(firestore, `tenants/${tenantId}/walkIns`, w.id), { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
@@ -4549,7 +4550,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <button onClick={() => setViewingWalkIns(false)} className="text-[14px] font-semibold text-[#6d7075]">‹ Today</button>
               <h2 className="text-[22px] font-extrabold">Walk-ins</h2>
               {floorPicker}
-              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} tenant={portalTenant} mayEdit={isMgr} othersTake={othersCanTake(shape)} />
+              <WalkInLeaderboard allWalkIns={todaysWalkIns} givenRows={givenWalkIns} atWork={walkInsAtWork} allStaff={floorStaff} allShifts={allShiftsRaw || []} services={services || []} tenantId={tenantId} firestore={firestore} currentStaffId={staffMember?.id} activityLogs={activityLogs || []} turnsOn={turnsOn} tenant={portalTenant} mayEdit={isMgr} othersTake={othersCanTake(shape)} mayWords={capsFor(portalTenant, String(staffMember?.role || '')).includes('messages.timing')} />
             </div>
           )}
           {activeTab==='today' && !viewingWalkIns && (
@@ -4650,6 +4651,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   tenant={portalTenant}
                   mayEdit={isMgr}
                   othersTake={othersCanTake(shape)}
+                  mayWords={capsFor(portalTenant, String(staffMember?.role || '')).includes('messages.timing')}
                 />}
                 {turnsOn && !isRenter && <TurnsFeedCard tenantId={tenantId} />}
                 {todayView !== 'now' && <p className="px-1 pt-1 text-[13px] font-bold tracking-wide text-[#6d7075]">{todayView === 'floor' ? 'The floor today' : 'Rest of today'}</p>}
@@ -4921,11 +4923,12 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
           othersTake={offerCanReach(shape, portalTenant, allStaff?.length ? allStaff : null)}
           viewerIsRenter={isRenter}
           isOwner={String(staffMember?.role || '').toLowerCase() === 'owner'}
-          lateOk={!isRenter && !!drawerApt?.staffId && opsCan(staffMember?.role, opsLevelOf(portalTenant), drawerApt.staffId === staffMember?.id, 'provider_late')
+          lateOk={!isRenter && !!drawerApt?.staffId && capsFor(portalTenant, String(staffMember?.role || '')).includes('messages.timing') && opsCan(staffMember?.role, opsLevelOf(portalTenant), drawerApt.staffId === staffMember?.id, 'provider_late')
             && format(biz(safeDate(drawerApt.startTime)), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd') && safeDate(drawerApt.startTime).getTime() >= Date.now() - 4 * 3600000}
           onRunningLate={(m: number) => { void runLate(String(drawerApt?.staffId || ''), m); }}
-          quickKinds={!isRenter && drawerApt && !String(drawerApt.id || '').startsWith('apt-walkin-') && capsFor(portalTenant, String(staffMember?.role || '')).includes('clients.message')
-            ? (['where_are_you', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => !quickBlocked(k, drawerApt, Date.now(), bizTz || null) && (k !== 'where_are_you' || !!drawerApt.checkInToken)) : []}
+          quickKinds={!isRenter && drawerApt && !String(drawerApt.id || '').startsWith('apt-walkin-')
+            ? (['where_are_you', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
+              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null) && (k !== 'where_are_you' || !!drawerApt.checkInToken)) : []}
           onQuick={(k: QuickMessageKind) => { const a = drawerApt; if (a) setQuickAsk({ kind: k, apt: a }); }}
           apt={drawerApt}
           service={drawerSvc}

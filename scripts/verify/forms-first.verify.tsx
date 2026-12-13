@@ -15,7 +15,7 @@ import { makeDb, FV } from './fake-db';
 let bad = 0; const ok = (c: any, m: string, x?: any) => { if (!c) { bad++; console.error('FAIL', m, x !== undefined ? JSON.stringify(x).slice(0, 600) : ''); } else console.log('  ✓', m); };
 const src = (p: string) => fs.readFileSync(p, 'utf8');
 const db: any = makeDb(); const audit: any[] = []; const sent: any[] = [];
-const KAI = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: [] }; let actorNow: any = KAI;
+const KAI = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] }; let actorNow: any = KAI;
 const M: any = Module as any; const load = M._load;
 const fake = (request: string, fns: any) => { const mock = { __esModule: true, ...fns, default: fns }; const c = M._cache?.[request]; if (c) { c.exports = mock; c.loaded = true; } return mock; };
 M._load = function (request: string, ...rest: any[]) {
@@ -100,7 +100,7 @@ const VISIT_AT = (() => { const d = new Date(Date.now() + 30 * 864e5);
 
   console.log('Who can change it');
   await reset({ messageSending: { whoCanEdit: 'managers' } }, { staffId: 'p1' });
-  actorNow = { name: 'Rae Kim', uid: 'p1', role: 'staff', isManager: false, caps: [] };
+  actorNow = { name: 'Rae Kim', uid: 'p1', role: 'staff', isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await post({ action: 'remind', text: 'Hi Dana, please sign the consent form: https://opal.test/check-in/tok12345' });
   ok(r.status === 403 && /Only managers can change a message before sending/.test(r.body.error) && sent.length === 0 && !nudged(), 'changes kept to managers: the provider’s change is refused, and nothing is claimed or sent', r);
   r = await post({ action: 'remind', text: p.body.text });
@@ -113,7 +113,7 @@ const VISIT_AT = (() => { const d = new Date(Date.now() + 30 * 864e5);
   const bv = src('src/components/planner/BeforeVisit.tsx'); const sheet = src('src/components/planner/AppointmentDetailsSheet.tsx');
   ok(/onClick=\{\(\) => \{ if \(opensFirstFor\(tenant, role, me\?\.uid\)\) \{ setSaid\(null\); setRemindFirst\(true\); \} else void act\('remind', \{ action: 'remind' \}, `Reminder sent to \$\{first\}\.`\); \}\}/.test(bv), '“Send a reminder” opens it first by the business’s rules, otherwise sends it in one tap');
   ok(/<OpenFirst load=\{\(\) => call\(\{ action: 'remind', preview: true \}\)\} savedName="Forms still to finish"/.test(bv) && /call\(\{ action: 'remind', text, \.\.\.\(via \? \{ channels: via \} : \{\}\) \}\)/.test(bv) && /<OpenFirstSheet title="Their message"/.test(bv), '…the same open-first message, on the dialog layer over the visit');
-  ok(/solo=\{shapeOf\(selectedTenant, staff \|\| null\)\.alone\} role=\{role\} \/>/.test(sheet), 'the visit passes who’s signed in');
+  ok(/solo=\{shapeOf\(selectedTenant, staff \|\| null\)\.alone\} role=\{role\} mayLinks=\{mayMessage\} \/>/.test(sheet), 'the visit passes who’s signed in, and whether their role sends links');
   ok(SF.opensFirstFor({}, 'staff', 'x') && !SF.opensFirstFor({ messageSending: { whoCanEdit: 'managers' } }, 'staff', 'x') && SF.opensFirstFor({ messageSending: { whoCanEdit: 'managers' } }, 'manager', 'x') && SF.opensFirstFor({ userId: 'own', messageSending: { whoCanEdit: 'managers' } }, 'staff', 'own') && !SF.opensFirstFor({ messageSending: { openFirst: false } }, 'owner', 'x'), 'the rules: everyone by default; managers only (the owner included); off for everyone');
   ok(/can’t open what’s left to finish/.test(SF.whyItMatters('formlink')) && SF.whyItMatters('due') === 'This no longer says when it’s due.', 'dropping the link or the due time says why it matters');
 

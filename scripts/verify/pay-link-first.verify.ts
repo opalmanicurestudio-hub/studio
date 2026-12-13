@@ -76,7 +76,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
   console.log('Who can change it');
   await reset({ messageSending: { whoCanEdit: 'managers' } });
-  actor = { uid: 'd1', name: 'Rae Kim', role: 'front_desk', isTenantOwner: false, isManager: false, caps: [] };
+  actor = { uid: 'd1', name: 'Rae Kim', role: 'front_desk', isTenantOwner: false, isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await call({ text: 'Hi Dana, pay here: [their payment link]' });
   check('changes kept to managers: someone else’s change is refused, before any link is made', r.status === 403 && /Only managers can change a message before sending/.test(r.body.error) && sessions === 0 && sent.length === 0, r);
   r = await call({ text: shown });

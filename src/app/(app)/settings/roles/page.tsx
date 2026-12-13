@@ -23,7 +23,9 @@ function RoleEditor({ id, def, count, canEdit, onDone, others }: { id: string | 
   const [name, setName] = React.useState(def.name); const [caps, setCaps] = React.useState<Cap[]>(def.caps);
   const [busy, setBusy] = React.useState(false); const [moveTo, setMoveTo] = React.useState(def.base && def.base !== 'owner' ? def.base : 'staff');
   const owner = id === 'owner'; const locked = owner || !canEdit;
-  const flip = (c: Cap, on: boolean) => setCaps((x) => (on ? [...new Set([...x, c])] : x.filter((y) => y !== c)));
+  // Turning "Message clients" on with no kind of message on turns them all on, as the starting roles have them.
+  const KINDS: Cap[] = ['messages.timing', 'messages.links', 'messages.money', 'messages.written'];
+  const flip = (c: Cap, on: boolean) => setCaps((x) => (on ? [...new Set([...x, c, ...(c === 'clients.message' && !KINDS.some((k) => x.includes(k)) ? KINDS : [])])] : x.filter((y) => y !== c)));
   const run = async (body: any, ok: string) => {
     setBusy(true);
     try { const r = await call({ tenantId: selectedTenant?.id, ...body }); if (!r.ok) { toast({ variant: 'destructive', title: 'Not saved', description: r.error }); return; } onDone(ok + (r.synced ? ` ${r.synced} sign-in${r.synced === 1 ? '' : 's'} updated.` : '')); }
@@ -37,10 +39,10 @@ function RoleEditor({ id, def, count, canEdit, onDone, others }: { id: string | 
       {CAPS.map((g) => (
         <div key={g.group} className="space-y-1">
           <p className="text-[13px] font-semibold uppercase tracking-wide cf-muted">{g.group}</p>
-          {g.items.map((it) => { const on = owner || caps.includes(it.id); return (
+          {g.items.map((it) => { const off = !!it.needs && !owner && !caps.includes(it.needs); const on = !off && (owner || caps.includes(it.id)); return (
             <div key={it.id} className="flex items-center justify-between gap-3 py-2">
-              <div className="min-w-0"><p className="text-[15px]">{it.label}</p>{it.hint && <p className="text-[13px] cf-muted">{it.hint}</p>}</div>
-              <Toggle checked={on} disabled={locked} label={it.label} onChange={(v) => flip(it.id, v)} />
+              <div className="min-w-0"><p className="text-[15px]">{it.label}</p>{(off || it.hint) && <p className="text-[13px] cf-muted">{off ? 'Turn on “Message clients from the business” first.' : it.hint}</p>}</div>
+              <Toggle checked={on} disabled={locked || off} label={it.label} onChange={(v) => flip(it.id, v)} />
             </div>); })}
         </div>))}
       {!locked && <div className="flex flex-wrap gap-2 pt-1">

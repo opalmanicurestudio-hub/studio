@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
+import { actorMay } from '@/lib/permissions';
 import { tellClientDelay, delayPreview, delayWordsFor } from '@/lib/delay-tick';
 import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { logAuditAdmin } from '@/lib/audit';
@@ -34,6 +35,8 @@ export async function POST(req: NextRequest) {
   if (b.skip) { await ref.set({ delayToConfirm: false, delaySkipped: { at, by: by.name } }, { merge: true });
     await logAuditAdmin(db, tenantId, { action: 'appointment.delay_not_told', targetType: 'appointment', targetId: appointmentId, actor: { type: 'user', id: by.uid, name: by.name }, summary: `${ap.clientName || 'Client'}: chose not to message about the delay` }).catch(() => {});
     return NextResponse.json({ ok: true, via: 'none' }); }
+  // Telling them is the owner's choice for each role (lib/permissions "messages.timing"; the owner always).
+  if (!actorMay(auth.actor, 'messages.timing')) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
   const expected = Date.parse(String(b.expectedStartAt || ap.expectedStartAt || '')) || 0; const start = Date.parse(String(ap.startTime || '')) || 0;
   if (!expected || expected <= start) return NextResponse.json({ ok: false, error: 'This visit isn’t expected to start late any more.' }, { status: 409 });
   const tenant: any = ((await db.doc(T).get()).data() as any) || {};

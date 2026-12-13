@@ -34,7 +34,7 @@ const Pill = ({ children, onClick, ink, disabled }: { children: React.ReactNode;
   <button type="button" onClick={onClick} disabled={disabled} className="inline-flex min-h-11 items-center rounded-full px-4 text-[14px] font-medium disabled:opacity-50"
     style={ink ? { background: INK, color: '#fff', fontWeight: 600 } : { background: SOFT, color: INK }}>{children}</button>);
 
-export function BeforeVisit({ tenantId, tenant, appointment, client, services, forms, signedConsents, canSeeHealth = false, formsLoading, me, solo = false, role }: {
+export function BeforeVisit({ tenantId, tenant, appointment, client, services, forms, signedConsents, canSeeHealth = false, formsLoading, me, solo = false, role, mayLinks: mayLinksProp }: {
   tenantId: string; tenant: any; appointment: any; client: any; services: any[]; forms: any[]; signedConsents?: any[] | null;
   /** May this person read private answers (Settings › privacy: care notes)? */
   canSeeHealth?: boolean;
@@ -46,9 +46,13 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
   solo?: boolean;
   /** Their role here: whether a reminder they send opens first (lib/send-first). */
   role?: string | null;
+  /** Their own role lets them send links (lib/permissions "messages.links"), from the tenant's can. */
+  mayLinks?: boolean;
 }) {
   const [open, setOpen] = React.useState<string | null>(null);
   const [remindFirst, setRemindFirst] = React.useState(false);
+  // Reminders and asking for new photos are links: the owner's choice for each role (lib/permissions); the server checks it too.
+  const mayLinks = mayLinksProp !== false;
   const [waiving, setWaiving] = React.useState<string | null>(null);
   const [reason, setReason] = React.useState('');
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -241,7 +245,7 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
                     <div className="flex gap-2"><Pill ink disabled={!reason.trim() || busy === `w${a.formId}`} onClick={async () => { if (await act(`w${a.formId}`, { action: 'waive', formId: a.formId, reason }, 'Waived for this visit.')) { setWaiving(null); setReason(''); } }}>Waive it</Pill><Pill onClick={() => { setWaiving(null); setReason(''); setSaid(null); }}>Keep asking</Pill></div>
                   </div>
                 : <div className="mt-3 flex flex-wrap gap-2 pl-[38px]">
-                    <Pill disabled={busy === 'remind'} onClick={() => { if (opensFirstFor(tenant, role, me?.uid)) { setSaid(null); setRemindFirst(true); } else void act('remind', { action: 'remind' }, `Reminder sent to ${first}.`); }}>{busy === 'remind' ? 'Sending…' : 'Send a reminder'}</Pill>
+                    {mayLinks && <Pill disabled={busy === 'remind'} onClick={() => { if (opensFirstFor(tenant, role, me?.uid)) { setSaid(null); setRemindFirst(true); } else void act('remind', { action: 'remind' }, `Reminder sent to ${first}.`); }}>{busy === 'remind' ? 'Sending…' : 'Send a reminder'}</Pill>}
                     <Pill onClick={() => { setWaiving(a.formId); setReason(''); setSaid(null); }}>Waive, with a reason</Pill>
                   </div>)}
             </div>);
@@ -285,8 +289,8 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
                   <input value={askNote} onChange={(e) => setAskNote(e.target.value)} maxLength={200} className="mt-1 h-11 w-full rounded-xl px-3 text-[15px] outline-none focus:ring-2" style={{ boxShadow: `inset 0 0 0 1px ${LINE}` }} placeholder="A closer photo of the shape you like" /></label>
                 <div className="flex gap-2"><Pill ink disabled={busy === 'again'} onClick={async () => { if (await act('again', { action: 'photos_again', note: askNote.trim() }, `Asked. ${first} can add new photos from their visit link.`)) { setAsking(false); setAskNote(''); } }}>{busy === 'again' ? 'Sending…' : 'Ask them'}</Pill><Pill onClick={() => { setAsking(false); setAskNote(''); setSaid(null); }}>Cancel</Pill></div>
               </div>
-            : askAgain ? <div className="mt-3 flex flex-wrap gap-2 pl-[38px]"><Pill onClick={() => { setAsking(true); setAskNote(String(inspo?.note || '')); setSaid(null); }}>Ask again</Pill></div>
-            : <div className="mt-3 flex flex-wrap gap-2 pl-[38px]"><Pill ink disabled={busy === 'photos'} onClick={() => void act('photos', { action: 'photos_ok' }, 'Marked as looked at.')}>Looks good</Pill><Pill onClick={() => { setAsking(true); setSaid(null); }}>Ask for different photos</Pill></div>)}
+            : askAgain && mayLinks ? <div className="mt-3 flex flex-wrap gap-2 pl-[38px]"><Pill onClick={() => { setAsking(true); setAskNote(String(inspo?.note || '')); setSaid(null); }}>Ask again</Pill></div>
+            : <div className="mt-3 flex flex-wrap gap-2 pl-[38px]"><Pill ink disabled={busy === 'photos'} onClick={() => void act('photos', { action: 'photos_ok' }, 'Marked as looked at.')}>Looks good</Pill>{mayLinks && <Pill onClick={() => { setAsking(true); setSaid(null); }}>Ask for different photos</Pill>}</div>)}
         </div>}
       </div>}
       {markAt >= 0 && <TeamPhotoMarkup key={marking!} tenantId={tenantId} apptId={String(appointment.id)} photo={photos[markAt]} n={markAt + 1} of={photos.length}

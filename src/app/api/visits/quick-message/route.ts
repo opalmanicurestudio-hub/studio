@@ -1,7 +1,7 @@
 // src/app/api/visits/quick-message/route.ts — QUICK MESSAGES from a visit's tiles (board QA-01, lib/quick-message):
 // "Where are you?" to a client who isn't here yet, "Ready for you" to one who's checked in and waiting, and a message
-// someone on the team writes themselves. Signed-in team only, and only someone whose role may message clients
-// (lib/permissions "clients.message"; the owner and managers always).
+// someone on the team writes themselves. Signed-in team only, and only someone whose role may send that kind (lib/permissions
+// "messages.timing" for the first two, "messages.written" for their own words; the owner always).
 //   { preview: true }                → the message as it would go (the email's words when they have an email, the
 //                                      text's too), what the client can get and how they like to hear (lib/reach)
 //   { text, channels? }              → sent as it was left, by text, email or both as chosen (never more than they can
@@ -23,6 +23,7 @@ import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { reachFor } from '@/lib/reach-server';
 import { chosenVia } from '@/lib/reach';
 import { tenantTimeZone } from '@/lib/tenant-time';
+import { actorMay } from '@/lib/permissions';
 import { replyToArrival } from '@/lib/arrival-nudge-server';
 import { QUICK_MESSAGE_KINDS, QUICK_MESSAGE_NAMES, QUICK_GAP_MS, quickBlocked, quickMessageParts, type QuickMessageKind } from '@/lib/quick-message';
 
@@ -37,7 +38,8 @@ export async function POST(req: NextRequest) {
   const auth: any = await verifyStaffActor(req, tenantId).catch(() => null);
   if (!auth?.ok) return bad('Please sign in again.', 401);
   const actor = auth.actor || {};
-  if (!(actor.isTenantOwner || actor.isManager || (Array.isArray(actor.caps) && actor.caps.includes('clients.message')))) return bad('Your role doesn’t allow messaging clients. Please ask the owner.', 403);
+  // Which messages a role may send is the owner's choice (lib/permissions): timing ones, or their own words.
+  if (!actorMay(actor, kind === 'custom' ? 'messages.written' : 'messages.timing')) return bad('Your role doesn’t allow sending this message. Please ask the owner.', 403);
   const db = getAdminDb(); const T = `tenants/${tenantId}`; const ref = db.doc(`${T}/appointments/${id}`);
   const a: any = (await ref.get()).data() || null; if (!a) return bad('That visit couldn’t be found.', 404);
   const t: any = (await db.doc(T).get()).data() || {};

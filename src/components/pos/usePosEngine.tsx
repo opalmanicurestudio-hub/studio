@@ -1875,7 +1875,7 @@ export function usePosEngine() {
     addRentToCart, addTuitionToCart,
     isMobile, inventory, services, appointmentsFromInventory, clients, walkIns, staff, transactions, shiftsToday, shiftDay, shiftTz,
     memberships, packages, resources, discounts, tillSessions, isInventoryLoading, firestore, currentUser,
-    selectedTenant, role, tenantId, toast, selectedAppointmentIds, setSelectedAppointmentIds, selectedClientId, setSelectedClientId,
+    selectedTenant, role, can, tenantId, toast, selectedAppointmentIds, setSelectedAppointmentIds, selectedClientId, setSelectedClientId,
     retailItems, setRetailItems, tipAmount, setTipAmount, tipAllocations, setTipAllocations, paymentTab, setPaymentTab,
     amountTendered, setAmountTendered, isAddClientOpen, setIsAddClientOpen, isDetailsOpen, setIsDetailsOpen, isCancelDialogOpen, setIsCancelDialogOpen,
     isOverrideOpen, setIsOverrideOpen, isCartSheetOpen, setIsCartSheetOpen, isTechnicianReviewOpen, setIsTechnicianReviewOpen, isCartCollapsed, setIsCartCollapsed,

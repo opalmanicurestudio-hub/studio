@@ -36,6 +36,7 @@
 // the rules, so the planner subscribes to it live rather than polling a route.
 
 import { NextRequest, NextResponse } from 'next/server';
+import { actorMay } from '@/lib/permissions';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { sendNotification } from '@/lib/notify';
 import { resolveMessagePolicy, fillCustom, MESSAGE_KIND_BY_ID } from '@/lib/message-policy';
@@ -124,6 +125,8 @@ export async function POST(req: NextRequest) {
       const w = await requestActor(db, req.headers.get('authorization'), tenantId);
       if (!w.ok) return NextResponse.json({ ok: false, error: w.error }, { status: w.status });
       teamActor = w.actor;
+      // Offering an opening sends them a booking link: who may is the owner's choice for each role (lib/permissions).
+      if ((action === 'notify' || action === 'offer_now') && !actorMay(w.actor, 'messages.links')) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
       const W = await import('@/lib/waitlist-server');
       if (action === 'desk') return NextResponse.json(await W.deskView(db, tenantId));
       if (action === 'auto') { if (!(w.actor.isManager || w.actor.isOwner)) return NextResponse.json({ ok: false, error: 'Managers only.' }, { status: 403 });

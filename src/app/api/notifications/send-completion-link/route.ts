@@ -30,6 +30,7 @@ import { verifyStaffActor } from '@/lib/staff-auth';
 import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { reachFor } from '@/lib/reach-server';
 import { chosenVia } from '@/lib/reach';
+import { actorMay } from '@/lib/permissions';
 import { logAuditAdmin } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -73,9 +74,9 @@ export async function POST(req: NextRequest) {
   // Opened first, or sent as it was left: someone on the team, signed in (never the server's own calls).
   const actor: any = byHand ? await verifyStaffActor(req, tenantId).catch(() => null) : null;
   if (byHand && !actor?.ok) return NextResponse.json({ ok: false, reason: 'Please sign in again.' }, { status: 401 });
-  // Messaging a client by hand is for whoever may (lib/permissions "clients.message"; the owner and managers always).
-  if (byHand && !(actor.actor?.isTenantOwner || actor.actor?.isManager || (Array.isArray(actor.actor?.caps) && actor.actor.caps.includes('clients.message'))))
-    return NextResponse.json({ ok: false, reason: 'Your role doesn’t allow messaging clients. Please ask the owner.' }, { status: 403 });
+  // Sending it by hand is for whoever the owner lets send links (lib/permissions "messages.links"; the owner always).
+  if (byHand && !actorMay(actor.actor, 'messages.links'))
+    return NextResponse.json({ ok: false, reason: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
   const shown = email ? msg.lines.join('\n') : msg.text;
   if (b.preview === true) {
     const cl: any = apt.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${apt.clientId}`).get().catch(() => null))?.data?.() || {}) : {};

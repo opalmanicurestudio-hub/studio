@@ -447,7 +447,7 @@ function overrunCases(appts: any[], now = new Date()) {
 
 /** The Needs-attention board: provider running late + today's cases. Fed the
  *  data by its host (the POS panel), so it shows exactly what the desk sees. */
-export function OpsBoard({ appts, staff, tenant, tenantId, role, uid, focusId = null }: { appts: any[]; staff: any[]; tenant: any; tenantId: string; role: string; uid?: string; focusId?: string | null }) {
+export function OpsBoard({ appts, staff, tenant, tenantId, role, uid, focusId = null, mayTiming }: { mayTiming?: boolean; appts: any[]; staff: any[]; tenant: any; tenantId: string; role: string; uid?: string; focusId?: string | null }) {
   // Asks to other providers have an answer time — move unanswered ones along while the desk is open.
   useEffect(() => { if (!tenantId) return; tickProviderAsks(tenantId, appts); const t = setInterval(() => tickProviderAsks(tenantId, appts), 60000); return () => clearInterval(t); }, [tenantId, appts]);
   const [view, setView] = useState<'attention' | 'all'>('attention');
@@ -472,7 +472,7 @@ export function OpsBoard({ appts, staff, tenant, tenantId, role, uid, focusId = 
   const decisions = attention.filter((r) => r.ops.needsDecision).length;
   return (
     <div className="space-y-4">
-      <ProviderLate tenantId={tenantId} staff={(staff || []).filter((s: any) => s.isActive !== false)} role={role} uid={uid} tenant={tenant} />
+      {mayTiming !== false && <ProviderLate tenantId={tenantId} staff={(staff || []).filter((s: any) => s.isActive !== false)} role={role} uid={uid} tenant={tenant} />}
       <RefundQueue tenantId={tenantId} role={role} />
       <SalesNotRecorded tenantId={tenantId} role={role} />
       <CallsPanel tenantId={tenantId} uid={uid} role={role} staff={staff} />

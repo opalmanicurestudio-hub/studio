@@ -484,7 +484,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // (Their message opens first when the business has it on and they can be reached: lib/send-first. With changes kept to
   // managers, the business's own manager test decides, the owner included.)
   const mayEdit = isManagerRole(tenant, e.role) || (!!tenant?.userId && tenant.userId === e.currentUser?.uid);
-  const firstFor = (w: any) => !!w && opensFirst(tenant, mayEdit) && !!(w.phone || w.email || w.clientPhone || w.clientEmail || sameGuestOf(w));
+  // Timing messages are the owner's choice for each role (lib/permissions): without them, the saved wording goes as it is.
+  const mayTiming = typeof e.can === 'function' ? !!e.can('messages.timing') : true;
+  const firstFor = (w: any) => !!w && mayTiming && opensFirst(tenant, mayEdit) && !!(w.phone || w.email || w.clientPhone || w.clientEmail || sameGuestOf(w));
   const assign = (g: Guest, staffId: string) => { const open = firstFor(g.walkIn);
     e.handleAssignStaff(g.walkIn, staffId, open ? { guestMessagePending: new Date().toISOString() } : undefined); setAssigning(null);
     if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId }); } };
@@ -1014,7 +1016,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
         {lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
         {needsOn && <WalkInMoments items={momentItems} now={now.getTime()} onCallAgain={callAgain} onTakeNext={takeNext} onLeft={markLeft} onOpen={(k) => setSel(k)} />}
-        {needsOn && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} tenant={tenant} mayEdit={mayEdit} accent={accent} />}
+        {needsOn && mayTiming && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} tenant={tenant} mayEdit={mayEdit} accent={accent} />}
         {lineOn && <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}
           onDoorDone={(id: string) => updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'frontDoor', id), { status: 'handled', handledAt: new Date().toISOString(), handledBy: (e as any).currentUserName || (e as any).currentStaffName || 'Front desk' })}
           onNudge={async (id: string) => { const r = await arrivalCall({ tenantId: e.tenantId, appointmentId: id, action: 'again' }); return r.ok ? null : r.error || 'That didn’t go through. Try again.'; }} />}
@@ -1109,7 +1111,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       <Drawer accent={accent} open={screenOpen} onClose={() => setScreenOpen(false)} title="Client screen"><ClientScreenPanel tenantId={e.tenantId} /></Drawer>
       <Drawer accent={accent} open={attnOpen} onClose={() => { setAttnOpen(false); setFocusCase(null); }} title="Needs attention">
         {attnOpen && leftOpen.length > 0 && <section aria-label="Left open from earlier days" className="mb-5 space-y-2"><p className="text-[16px] font-bold">Left open from earlier days, {leftOpen.length}</p><LeftOpen firestore={e.firestore} tenantId={e.tenantId} items={leftOpen} staff={e.staff || []} who={e.currentUser?.displayName || 'Front desk'} /></section>}
-        {attnOpen && <OpsBoard appts={todaysAppts} staff={(e.staff || []).filter((s: any) => s.isActive !== false)} tenant={e.selectedTenant} tenantId={e.tenantId} role={e.role} uid={e.currentUser?.uid} focusId={focusCase} />}
+        {attnOpen && <OpsBoard mayTiming={mayTiming} appts={todaysAppts} staff={(e.staff || []).filter((s: any) => s.isActive !== false)} tenant={e.selectedTenant} tenantId={e.tenantId} role={e.role} uid={e.currentUser?.uid} focusId={focusCase} />}
       </Drawer>
       <DeskCancel e={e} accent={accent} onReschedule={(a: any) => setMoveAppt(a)} onOfferSlot={() => { setMoreTab('waitlist'); setMoreOpen(true); }} />
       <Drawer accent={accent} open={!!about} onClose={() => setAbout(null)} title="About this entry">

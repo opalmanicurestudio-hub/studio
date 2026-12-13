@@ -26,6 +26,7 @@ function rescheduleFeeFor(t: any, appt: any, service: any) {
 }
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
+import { actorMay } from '@/lib/permissions';
 import { logAuditAdmin } from '@/lib/audit';
 import { tenantTimeZone, wallToUtc, addDays as addDaysStr } from '@/lib/tenant-time';
 import { buildDayContext, computeAvailability, parseClock, verifyBookable } from '@/lib/availability';
@@ -110,10 +111,11 @@ export async function POST(req: NextRequest) {
   }
 
   if (b.action !== 'move' || !time) return NextResponse.json({ ok: false, error: 'Pick a time.' }, { status: 400 });
-  // Who may move it (lib/permissions): whoever may manage any booking, and the visit's own provider. (Looking up open
-  // times, above, is for anyone: booking a next visit uses it too.)
-  if (!isManager && !(Array.isArray(actor.caps) && actor.caps.includes('bookings.manage')) && String(appt.staffId || '') !== String(actor.uid || ''))
-    return NextResponse.json({ ok: false, error: 'Your role doesn’t allow moving someone else’s visit. Please ask the owner or a manager.' }, { status: 403 });
+  // Who may move it (lib/permissions, as the owner set each role): whoever may move any visit, or the visit's own provider
+  // where their role may move their own. (Looking up open times, above, is for anyone: booking a next visit uses it too.)
+  const own = !!appt.staffId && String(appt.staffId) === String(actor.uid || '');
+  if (!actorMay(actor, 'bookings.manage') && !(own && actorMay(actor, 'bookings.own')))
+    return NextResponse.json({ ok: false, error: own ? 'Your role doesn’t allow moving visits. Please ask the owner or a manager.' : 'Your role doesn’t allow moving someone else’s visit. Please ask the owner or a manager.' }, { status: 403 });
   const reason = explain(time);
   if (reason && !(b.override === true && isManager && reason !== 'That time has passed.')) {
     return NextResponse.json({ ok: false, error: reason, canOverride: isManager && reason !== 'That time has passed.' }, { status: 409 });

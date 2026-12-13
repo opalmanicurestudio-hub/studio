@@ -17,7 +17,7 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
   bare?: boolean; onBookAt?: (staffId: string, when: Date) => void;
   onApprove?: (a: any) => void; onDecline?: (a: any) => void; canDecline?: boolean;
   appointments: any[]; clients: any[]; services: any[]; staff: any[]; providerFilter: string; onProviderFilter: (id: string) => void;
-  onStart: (a: any) => void; onFinish: (a: any) => void; onToDesk: (a: any) => void; onRunningLate: (next: any) => void; onOpen: (a: any) => void; onBook: () => void;
+  onStart: (a: any) => void; onFinish: (a: any) => void; onToDesk: (a: any) => void; onRunningLate?: (next: any) => void; onOpen: (a: any) => void; onBook: () => void;
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;
   const formDefs = useInventoryOptional()?.consentForms;
@@ -93,7 +93,7 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
                 {now.status === 'servicing' && <button type="button" onClick={() => onFinish(now)} className={`${main} ${solid}`}>Finished</button>}
                 {now.status === 'ready_for_checkout' && <button type="button" onClick={() => onToDesk(now)} className={`${main} ${solid}`}>Take payment</button>}
                 {now.status === 'confirmed' && <button type="button" onClick={() => onStart(now)} className={`${main} ${solid}`}>Start</button>}
-                {nx ? <button type="button" onClick={() => onRunningLate(nx)} className={main} style={{ border: '1px solid rgba(255,255,255,.35)' }}>Tell {first(nx)} I’m late</button>
+                {nx && onRunningLate ? <button type="button" onClick={() => onRunningLate(nx)} className={main} style={{ border: '1px solid rgba(255,255,255,.35)' }}>Tell {first(nx)} I’m late</button>
                   : <button type="button" onClick={() => onOpen(now)} className={main} style={{ border: '1px solid rgba(255,255,255,.35)' }}>Open</button>}
               </div>
             </section>); })()

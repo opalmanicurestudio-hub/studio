@@ -111,7 +111,7 @@ const toOf = (e: any) => (Array.isArray(e?.to) ? e.to[0] : e?.to);
 
   console.log('Who can change it');
   await reset({ messageSending: { whoCanEdit: 'managers' } });
-  actor = { uid: 'jo', name: 'Jo Park', role: 'staff', isTenantOwner: false, isManager: false, caps: [] };
+  actor = { uid: 'jo', name: 'Jo Park', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await call({ texts: { eve1: 'Hi Eve, Jo is a bit behind, see you soon.' } });
   check('changes kept to managers: a provider’s change is refused, and nothing is saved or sent', r.status === 403 && /Only managers can change a message before sending/.test(r.body.error) && sent.length === 0 && !(await db.doc(`${T}/appointments/eve1`).get()).data().providerDelay, r);
   r = await call({ texts: { eve1: g[0].text } });

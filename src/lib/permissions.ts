@@ -11,16 +11,18 @@
 // "Trainer", "Artist", "Server"); the capabilities are the same everywhere, so screens never check a trade word.
 
 export type Cap =
-  | 'bookings.all' | 'bookings.manage' | 'checkout.take' | 'checkout.discount' | 'checkout.refund'
+  | 'bookings.all' | 'bookings.manage' | 'bookings.own' | 'checkout.take' | 'checkout.discount' | 'checkout.refund'
   | 'clients.contact' | 'clients.notes' | 'clients.export' | 'clients.delete' | 'clients.message'
+  | 'messages.timing' | 'messages.links' | 'messages.money' | 'messages.written'
   | 'team.view' | 'team.manage' | 'team.pay' | 'team.announce' | 'schedule.manage' | 'time.approve' | 'hiring.manage'
   | 'documents.manage' | 'money.view' | 'money.payroll' | 'money.manage'
   | 'services.manage' | 'inventory.manage' | 'marketing.manage' | 'settings.manage';
 
-export const CAPS: { group: string; items: { id: Cap; label: string; hint?: string }[] }[] = [
+export const CAPS: { group: string; items: { id: Cap; label: string; hint?: string; needs?: Cap }[] }[] = [
   { group: 'Bookings and checkout', items: [
     { id: 'bookings.all', label: 'See everyone’s bookings', hint: 'Otherwise only their own' },
     { id: 'bookings.manage', label: 'Book, move and cancel any visit' },
+    { id: 'bookings.own', label: 'Move and cancel their own visits', hint: 'Their own clients only' },
     { id: 'checkout.take', label: 'Take payments' },
     { id: 'checkout.discount', label: 'Give discounts and change prices' },
     { id: 'checkout.refund', label: 'Refund payments' },
@@ -31,6 +33,13 @@ export const CAPS: { group: string; items: { id: Cap; label: string; hint?: stri
     { id: 'clients.message', label: 'Message clients from the business' },
     { id: 'clients.export', label: 'Export the client list' },
     { id: 'clients.delete', label: 'Delete clients' },
+  ] },
+  // Which messages a role may send a client by hand (each needs "Message clients from the business" on too).
+  { group: 'Messages to clients', items: [
+    { id: 'messages.timing', label: 'Running late, “Where are you?” and “Ready for you”', needs: 'clients.message' },
+    { id: 'messages.links', label: 'What’s still needed, photos and visit links', hint: 'Also aftercare, “How was your visit?” and booking again', needs: 'clients.message' },
+    { id: 'messages.money', label: 'Payment links', needs: 'clients.message' },
+    { id: 'messages.written', label: 'Messages in their own words', needs: 'clients.message' },
   ] },
   { group: 'Team', items: [
     { id: 'team.view', label: 'See the team list and who’s working' },
@@ -61,8 +70,9 @@ export const MANAGER_CAPS: Cap[] = ['team.manage', 'schedule.manage', 'time.appr
 
 export type RoleDef = { name: string; caps: Cap[]; base?: string; about?: string };
 
-const FRONT: Cap[] = ['bookings.all', 'bookings.manage', 'checkout.take', 'clients.contact', 'clients.message', 'team.view'];
-const PROVIDER: Cap[] = ['checkout.take', 'clients.contact', 'clients.message', 'team.view'];
+const MESSAGES: Cap[] = ['messages.timing', 'messages.links', 'messages.money', 'messages.written'];
+const FRONT: Cap[] = ['bookings.all', 'bookings.manage', 'bookings.own', 'checkout.take', 'clients.contact', 'clients.message', ...MESSAGES, 'team.view'];
+const PROVIDER: Cap[] = ['bookings.own', 'checkout.take', 'clients.contact', 'clients.message', ...MESSAGES, 'team.view'];
 const MANAGER: Cap[] = ALL_CAPS.filter((c) => !['money.manage', 'settings.manage', 'clients.delete', 'clients.export'].includes(c));
 
 /** Built-in roles. `staff` is the everyday provider role (and what anyone with an unknown role gets). */
@@ -72,7 +82,7 @@ export const BUILT_IN: Record<string, RoleDef> = {
   manager: { name: 'Manager', caps: MANAGER, about: 'Runs the team and the day; no books or business settings.' },
   front_desk: { name: 'Front desk', caps: FRONT, about: 'The whole calendar, check-in and checkout.' },
   staff: { name: 'Provider', caps: PROVIDER, about: 'Their own clients and visits.' },
-  assistant: { name: 'Assistant', caps: ['team.view'], about: 'Helps providers; sees their own schedule and pay.' },
+  assistant: { name: 'Assistant', caps: ['team.view', 'bookings.own'], about: 'Helps providers; sees their own schedule and pay.' },
   renter: { name: 'Renter', caps: [], about: 'Runs their own business in your space.' },
 };
 
@@ -99,10 +109,21 @@ export const NICHE_EXTRAS: Record<string, { id: string; def: RoleDef }[]> = {
 function withPrivacy(caps: Cap[], p: any): Cap[] {
   const set = new Set<Cap>(caps); const t = (k: string, cap: Cap, dflt: string) => { const v = String(p?.[k] || dflt); if (v === 'all_staff') set.add(cap); else set.delete(cap); };
   t('clientContact', 'clients.contact', 'all_staff'); t('careNoteContents', 'clients.notes', 'admins_only'); t('financials', 'money.view', 'admins_only');
-  if (p?.staffMessaging === false) set.delete('clients.message'); else if (caps.includes('clients.message') || p?.staffMessaging === true) set.add('clients.message');
+  if (p?.staffMessaging === false) set.delete('clients.message'); else if (caps.includes('clients.message') || p?.staffMessaging === true) { set.add('clients.message'); if (!caps.includes('clients.message')) for (const m of MESSAGES) set.add(m); }
   return [...set];
 }
 const clean = (caps: any): Cap[] => Array.isArray(caps) ? caps.filter((c: any) => (ALL_CAPS as string[]).includes(String(c))) as Cap[] : [];
+/** Permissions added after a business may have saved its roles (a role saved since keeps `seen`, the list it was shown).
+ *  Until the owner sets them, each keeps what that role could already do: moving and canceling their own visits was
+ *  always allowed, and every message went with "Message clients from the business". */
+export const LATER_CAPS: Cap[] = ['bookings.own', ...MESSAGES];
+function withLater(caps: Cap[], seen: any): Cap[] {
+  const knew = new Set<string>(Array.isArray(seen) ? seen.map(String) : []); const set = new Set<Cap>(caps);
+  for (const c of LATER_CAPS) if (!knew.has(c) && (c === 'bookings.own' || set.has('clients.message'))) set.add(c);
+  return [...set];
+}
+/** A message permission needs "Message clients from the business": without it, none go. */
+const withNeeds = (caps: Cap[]): Cap[] => (caps.includes('clients.message') ? caps : caps.filter((c) => !c.startsWith('messages.')));
 
 /** Every role this business has: built-ins (with its own names and changes) plus its own roles. */
 export function rolesFor(tenant: any): Record<string, RoleDef & { builtIn: boolean }> {
@@ -112,12 +133,12 @@ export function rolesFor(tenant: any): Record<string, RoleDef & { builtIn: boole
   const out: Record<string, RoleDef & { builtIn: boolean }> = {};
   for (const [id, d] of Object.entries(BUILT_IN)) {
     const o = own[id] || {};
-    let caps: Cap[] = id === 'owner' ? ALL_CAPS : o.caps ? clean(o.caps) : d.caps;
+    let caps: Cap[] = id === 'owner' ? ALL_CAPS : o.caps ? withLater(clean(o.caps), o.seen) : d.caps;
     // Until a business changes a role, its privacy choices (Settings → privacy) shape the everyday roles.
     if (!o.caps && ['staff', 'assistant', 'front_desk'].includes(id)) caps = withPrivacy(caps, tenant?.staffPrivacy);
-    out[id] = { ...d, name: String(o.name || names[id] || d.name), caps, builtIn: true };
+    out[id] = { ...d, name: String(o.name || names[id] || d.name), caps: id === 'owner' ? caps : withNeeds(caps), builtIn: true };
   }
-  for (const [id, o] of Object.entries(own)) if (!BUILT_IN[id] && o && typeof o === 'object' && !o.deleted) out[id] = { name: String(o.name || id), caps: clean(o.caps), base: o.base, about: o.about, builtIn: false };
+  for (const [id, o] of Object.entries(own)) if (!BUILT_IN[id] && o && typeof o === 'object' && !o.deleted) out[id] = { name: String(o.name || id), caps: withNeeds(withLater(clean(o.caps), o.seen)), base: o.base, about: o.about, builtIn: false };
   return out;
 }
 
@@ -135,6 +156,10 @@ export function can(tenant: any, who: string | { role?: string | null; isOwner?:
   if (role === 'owner') return true;
   return capsFor(tenant, role).includes(cap);
 }
+
+/** Server: may this signed-in person (a lib/staff-auth actor, whose caps are their role's here) do it? The owner always
+ *  may; everyone else by what their role allows, as the owner set it. */
+export const actorMay = (actor: any, cap: Cap): boolean => !!actor && (actor.isTenantOwner === true || actor.isOwner === true || (Array.isArray(actor.caps) && actor.caps.includes(cap)));
 
 /** Does this role act on other people (rules + server "manager")? */
 export function isManagerRole(tenant: any, role?: string | null): boolean {

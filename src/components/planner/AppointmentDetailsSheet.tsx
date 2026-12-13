@@ -2468,11 +2468,13 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const reqFiles = appointment.requirementFiles || [];
   const isCancelled = appointment.status === 'cancelled';
   const isCompleted = appointment.status === 'completed';
-  // By role (lib/permissions): moving and canceling someone else's visit is for whoever may manage any booking (the
-  // visit's own provider always may); messaging the client is for whoever may message clients. The quick tiles, More and
-  // the menu all follow it, and the server checks the same when it moves a visit or sends a message.
+  // By role, as the owner set each one (Settings, Roles; lib/permissions): moving and canceling any visit, or only their
+  // own; and which messages they may send: timing ones, links (what's still needed, photos, visit links), their own words.
+  // The quick tiles, More and the menu all follow it, and the server checks the same when it moves a visit or sends.
   const ownVisit = !!appointment.staffId && appointment.staffId === myStaffId;
-  const mayManage = ownVisit || can('bookings.manage'); const mayMessage = can('clients.message');
+  const mayManage = can('bookings.manage') || (ownVisit && can('bookings.own'));
+  const mayMessage = can('messages.links'); const mayTiming = can('messages.timing'); const mayWrite = can('messages.written');
+  const maySayLate = mayTiming && opsCan(role, opsLevelOf(selectedTenant), ownVisit, 'provider_late');   // running late, from anywhere on the visit
   const outstandingBalance = safeNumber(client.outstandingBalance);
   const adjustmentCharge = financialData?.adjustmentCharge ?? 0;
 
@@ -2610,10 +2612,10 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           const owed = missing.some((x) => ['forms', 'deposit', 'card', 'photo_current'].includes(x));
           // Running late: the provider, or a manager, and for today's visits, as the running-late send allows.
           const startMs = Date.parse(String(appointment?.startTime || '')); const today = Number.isFinite(startMs) && new Date(startMs).toDateString() === new Date().toDateString() && startMs >= Date.now() - 4 * 3600000;
-          const mayLate = today && opsCan(role, opsLevelOf(selectedTenant), ownVisit, 'provider_late');
+          const mayLate = today && mayTiming && opsCan(role, opsLevelOf(selectedTenant), ownVisit, 'provider_late');
           // Where are you? / Ready for you / a message they write (lib/quick-message): by what's happening with the visit now.
           const contact = !!(client?.email || client?.phone || appointment?.clientEmail || appointment?.clientPhone); const tz = tenantTimeZone(selectedTenant);
-          const mayQuick = (k: QuickMessageKind) => mayMessage && contact && !quickBlocked(k, appointment, Date.now(), tz) && (k !== 'where_are_you' || !!appointment?.checkInToken);
+          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz) && (k !== 'where_are_you' || !!appointment?.checkInToken);
           const tiles: QuickTile[] = [
             ...(live && appointment?.staffId && mayLate ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setQuickLate((v) => !v) }] : []),
             ...(mayQuick('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => setQuickMsg('where_are_you') }] : []),
@@ -2939,7 +2941,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           <BeforeVisit tenantId={tenantId!} tenant={selectedTenant} appointment={appointment} client={client}
             services={[service, ...(((appointment as any)?.addOnIds || []) as string[]).map((id) => (allServices || []).find((x: any) => x.id === id))]}
             forms={consentForms || []} signedConsents={signedConsents} canSeeHealth={canSeeCareNoteContents(selectedTenant, roleId || role)} formsLoading={consentFormsLoading}
-            me={{ uid: currentUser?.uid || null, name: (staff || []).find((s: any) => s.id === currentUser?.uid)?.name || currentUser?.displayName || null }} solo={shapeOf(selectedTenant, staff || null).alone} role={role} />
+            me={{ uid: currentUser?.uid || null, name: (staff || []).find((s: any) => s.id === currentUser?.uid)?.name || currentUser?.displayName || null }} solo={shapeOf(selectedTenant, staff || null).alone} role={role} mayLinks={mayMessage} />
 
           <div className="p-4 rounded-2xl bg-muted/10 border space-y-1 shadow-inner divide-y divide-dashed divide-muted/30">
             <div className="pt-2">
@@ -3717,7 +3719,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
       <SendToClient open={sendOpen} onClose={() => setSendOpen(false)} appointment={appointment} service={service} client={client} tenant={selectedTenant} forms={consentForms || []}
         onSendRequests={async (items) => { await handleSendRequirements({ currentPhoto: items.includes('photo_current'), inspo: items.includes('inspo') }); setSendOpen(false); }}
-        onSendKind={sendKind} onRunningLate={runningLate} />
+        onSendKind={sendKind} onRunningLate={maySayLate ? runningLate : undefined} />
       {reqFirst && <OpenFirstSheet title="Their message" onClose={() => setReqFirst(null)}>
         <OpenFirst load={() => sendRequestLink({ items: reqFirst.items, reason: 'requirements', preview: true })} savedName={reqFirst.items.length ? 'What’s still needed' : 'Their visit link'}
           onDone={(t) => { setReqFirst(null); if (t) toast({ title: 'Sent', description: t }); }}

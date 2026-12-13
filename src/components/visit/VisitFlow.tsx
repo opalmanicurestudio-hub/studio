@@ -86,7 +86,7 @@ export function AfterCard({ appointment, nextVisit, suggestDate, onBookNext, onS
 
 /** Every link a client can be sent from a visit, grouped by when. */
 export function SendToClient({ open, onClose, appointment, service, client, tenant, forms, onSendRequests, onSendKind, onRunningLate }: { open: boolean; onClose: () => void; appointment: any; service: any; client: any; tenant: any; forms?: any[];
-  onSendRequests: (items: RequestItem[]) => Promise<void> | void; onSendKind: (kind: 'aftercare' | 'review' | 'rebook' | 'visit_link') => Promise<void> | void; onRunningLate: (minutes: number) => Promise<void> | void }) {
+  onSendRequests: (items: RequestItem[]) => Promise<void> | void; onSendKind: (kind: 'aftercare' | 'review' | 'rebook' | 'visit_link') => Promise<void> | void; onRunningLate?: (minutes: number) => Promise<void> | void }) {
   const r = useMemo(() => readinessOf(appointment, service, client, tenant, forms), [appointment, service, client, tenant, forms]);
   const [extra, setExtra] = useState<RequestItem[]>([]); const [late, setLate] = useState(false); const [busy, setBusy] = useState(false);
   if (!open) return null;
@@ -117,10 +117,10 @@ export function SendToClient({ open, onClose, appointment, service, client, tena
           <button type="button" disabled={busy || !items.length} onClick={() => run(() => onSendRequests(items))} style={{ height: 48, borderRadius: 999, border: 0, background: INK, color: '#fff', font: 'inherit', fontSize: 15, fontWeight: 600, cursor: 'pointer', opacity: busy || !items.length ? 0.45 : 1 }}>{items.length ? `Send ${items.length} request${items.length === 1 ? '' : 's'}` : 'Nothing to ask for'}</button>
           <div style={head}>Today</div>
           {!late ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            <button type="button" style={btn} onClick={() => setLate(true)}><Clock size={14} />We’re running late</button>
+            {onRunningLate && <button type="button" style={btn} onClick={() => setLate(true)}><Clock size={14} />We’re running late</button>}
             <button type="button" style={btn} disabled={busy} onClick={() => run(() => onSendKind('visit_link'))}>Their visit link</button>
           </div> : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
-            {[5, 10, 15, 20].map((m) => <button key={m} type="button" style={btn} disabled={busy} onClick={() => run(async () => { await onRunningLate(m); setLate(false); })}>{m} minutes</button>)}
+            {[5, 10, 15, 20].map((m) => <button key={m} type="button" style={btn} disabled={busy} onClick={() => run(async () => { await onRunningLate?.(m); setLate(false); })}>{m} minutes</button>)}
           </div>}
         </>}
         <div style={head}>After the visit</div>

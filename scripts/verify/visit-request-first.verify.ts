@@ -84,14 +84,14 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
   console.log('Who can change it');
   await reset({ messageSending: { whoCanEdit: 'managers' } });
-  actor = { uid: 'p1', name: 'Rae Kim', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message'] };
+  actor = { uid: 'p1', name: 'Rae Kim', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   r = await call({ text: 'Hi Dana, please sign this.' });
   check('changes kept to managers: someone else’s change is refused, and nothing is sent', r.status === 403 && /Only managers can change a message before sending/.test(r.body.reason) && sent.length === 0, r);
   r = await call({ text: shown });
   check('…they can still send the saved wording', r.body.ok && sent.length === 1);
   actor = { uid: 'a1', name: 'Kai Lee', role: 'assistant', isTenantOwner: false, isManager: false, caps: ['team.view'] };
   const before = sent.length; r = await call({ text: shown });
-  check('someone whose role doesn’t allow messaging clients is refused, and nothing is sent', r.status === 403 && /doesn’t allow messaging clients/.test(r.body.reason) && sent.length === before, r);
+  check('someone whose role doesn’t allow sending this message is refused, and nothing is sent', r.status === 403 && /doesn’t allow sending this message/.test(r.body.reason) && sent.length === before, r);
   r = await call({ preview: true });
   check('…not even shown the message', r.status === 403, r);
   r = await call({ hand: true });

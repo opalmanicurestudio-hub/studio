@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
       roleId = roleIdFrom(name, Object.keys(roles));
     } else if (!roles[roleId]) return NextResponse.json({ ok: false, error: 'That role isn’t here any more.' }, { status: 404 });
     const base = BUILT_IN[String(b.base || '')] && b.base !== 'owner' ? String(b.base) : undefined;
-    const rec: any = { ...(name ? { name } : {}), ...(caps ? { caps } : {}), ...(base ? { base } : {}), updatedAt: now, updatedBy: g.actor.uid };
+    // `seen`: every permission there was when it was saved, so one added later keeps its starting point (lib/permissions).
+    const rec: any = { ...(name ? { name } : {}), ...(caps ? { caps, seen: ALL_CAPS } : {}), ...(base ? { base } : {}), updatedAt: now, updatedBy: g.actor.uid };
     await db.doc(T).set({ roles: { [roleId]: rec } }, { merge: true });
     summary = `${g.actor.name} ${b.roleId ? 'changed' : 'added'} the role ${name || roles[roleId]?.name || roleId}`;
   } else if (b.action === 'reset') {

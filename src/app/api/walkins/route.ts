@@ -86,6 +86,7 @@
 import { verifyStaffActor } from '@/lib/staff-auth';
 import { closedReplyFor } from '@/lib/tenant-open-server';
 import { NextRequest, NextResponse } from 'next/server';
+import { actorMay } from '@/lib/permissions';
 import { getAdminDb } from '@/lib/firebase-admin';
 
 // A renter's clients share this collection but are not the studio's: any
@@ -1169,6 +1170,9 @@ async function findBoothToday(db: any, tenantId: string, phone: string) {
  *  up without a message. Both record on their visit what happened and who did it. Staff only (checked by the caller). */
 async function handleCall(db: any, tenantId: string, tenant: any, body: any, base: string, actor: any) {
   const action = str(body?.action, 20); const walkInId = str(body?.walkInId, 200);
+  // "Your turn" is a timing message: opening it to change, or sending changed words, is the owner's choice for each role
+  // (lib/permissions). The saved wording, the same the two-minute send uses, always goes, so a called guest is told.
+  if ((action === 'call_preview' || (action === 'call_send' && body?.saved !== true)) && !actorMay(actor, 'messages.timing')) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(walkInId)) return NextResponse.json({ ok: false, error: 'That isn’t a place in today’s line.' }, { status: 400 });
   const ref = db.doc(`tenants/${tenantId}/walkIns/${walkInId}`);
   const row0: any = (await ref.get()).data(); if (!row0) return NextResponse.json({ ok: false, error: 'That isn’t a place in today’s line.' }, { status: 404 });

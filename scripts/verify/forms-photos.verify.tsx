@@ -15,7 +15,7 @@ import { makeDb, FV } from './fake-db';
 let bad = 0; const ok = (c: any, m: string, x?: any) => { if (!c) { bad++; console.error('FAIL', m, x !== undefined ? JSON.stringify(x).slice(0, 700) : ''); } else console.log('  ✓', m); };
 const src = (p: string) => fs.readFileSync(p, 'utf8');
 const db: any = makeDb(); const sent: any[] = []; const audit: any[] = []; const saved: any[] = [];
-let actorNow: any = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: [] };
+let actorNow: any = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
 const M: any = Module as any; const load = M._load;
 const fake = (request: string, fns: any) => { const mock = { __esModule: true, ...fns, default: fns }; const c = M._cache?.[request]; if (c) { c.exports = mock; c.loaded = true; } return mock; };
 M._load = function (request: string, ...rest: any[]) {
@@ -61,9 +61,9 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers(), ne
   const got = await post({ action: 'answers', formId: 'h1' });
   ok(got.body.ok && got.body.record?.formData?.q1 === 'Latex allergy' && got.body.record.signedName === 'Dana Reyes' && audit.some((e) => e.action === 'forms.answers_opened'), 'answers kept beside the visit open on the appointment (and the opening is noted)', got);
   ok((await db.doc(`${T}/visitFormAnswers/a1__h1`).get()).exists && !(await db.doc(`${T}/appointments/a1/formAnswers/h1`).get()).exists, 'answers kept under the visit before are moved, as they’re read, to where only the server reads them');
-  actorNow = { name: 'Lee Tran', uid: 'u9', role: 'staff', isManager: false, caps: [] };
+  actorNow = { name: 'Lee Tran', uid: 'u9', role: 'staff', isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   ok((await post({ action: 'answers', formId: 'h1' })).status === 403, '…health answers only for people who may see health notes');
-  actorNow = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: [] };
+  actorNow = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   ok((await post({ action: 'answers', formId: 'zz' })).status === 400 && (await post({ action: 'answers', formId: 'c1' })).status === 404, '…only a form of this visit, and only answers that are there');
   const BV = src('src/components/planner/BeforeVisit.tsx');
   ok(/post\(\{ action: 'answers', formId \}\)/.test(BV) && /Opening the answers…/.test(BV), 'the appointment reads them when opened');
@@ -80,9 +80,9 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers(), ne
   ok(sms && /^Opal Manicure Studio: Hi Dana, Kai would like a different inspiration photo for your gel manicure on \w{3} at \d{1,2}:\d{2} [AP]M: “A closer photo of the shape”\. You can add one here: https:\/\/opal\.test\/check-in\/tokA1234$/.test(sms.text), 'the client gets the visit link with the note', sms);
   ok((await post({ action: 'photos_again', note: 'x' })).status === 429, 'not twice within the hour');
   ok((await post({ action: 'photos_ok' })).status === 409 && db._store.get(`${T}/appointments/a1`).inspoReview.status === 'again', '“Looks good” on a stale screen never cancels an ask');
-  actorNow = { name: 'Lee Tran', uid: 'u9', role: 'staff', isManager: false, caps: [] };
+  actorNow = { name: 'Lee Tran', uid: 'u9', role: 'staff', isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   ok((await post({ action: 'photos_again' })).status === 403, 'someone else’s visit: for its provider or a manager');
-  actorNow = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: [] };
+  actorNow = { name: 'Kai Park', uid: 'u1', role: 'manager', isManager: true, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
 
   // ── the client sends new ones from the visit link
   await db.doc('appointmentCheckIns/tokA1234').set({ tenantId: 't1', id: 'a1' });

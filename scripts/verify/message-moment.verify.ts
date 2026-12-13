@@ -107,7 +107,7 @@ const texts = () => sent.filter((x) => x.url.includes('twilio')).map((x) => Stri
   await reset(); sent = [];
   r = await call({ expectedStartAt: new Date(at(18, 5)).toISOString(), text: 'Hi Eve Lang, sorry! Your 5:45 is running about 20 minutes behind, now 6:05 PM.', keep: true });
   check('words with this visit’s details left in them go, but aren’t kept, and it says why', r.body.ok && r.body.kept === false && /still has this visit’s details in it/.test(r.body.keptWhy) && texts().length === 1 && !(await db.doc(T).get()).data().messagePolicy?.visit_running_late, r.body);
-  actor = { uid: 'st2', name: 'Lee', isTenantOwner: false, caps: ['bookings.all'] }; await reset(); sent = [];
+  actor = { uid: 'st2', name: 'Lee', isTenantOwner: false, caps: ['bookings.all', 'clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] }; await reset(); sent = [];
   r = await call({ expectedStartAt: new Date(at(18, 5)).toISOString(), text: 'Hi Eve, new time 6:05 PM.', keep: true });
   check('a role that doesn’t run the settings can send its words, not keep them', r.body.ok && r.body.kept === false && /role can’t change message wording/.test(r.body.keptWhy) && !(await db.doc(T).get()).data().messagePolicy?.visit_running_late, r.body);
   actor = { uid: 'st1', name: 'Alex Kim', isTenantOwner: true, caps: [] };

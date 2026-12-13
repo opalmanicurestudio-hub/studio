@@ -41,7 +41,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /<div hidden=\{!needsOn\}><DeskNeedsYou openAttention=\{openAttention\} onCount=\{setNeedsN\} \/><\/div>/.test(pos) && />Nothing is waiting on you\.<\/p>/.test(pos)
     && /onCount\?: \(n: number\) => void/.test(src('src/components/pos/desk/DeskNeedsYou.tsx')));
   check('each part goes to its tab: the line’s things to Line, what needs you to Needs you, the rail the whole width to Turns',
-    /\{needsOn && <RunningBehind /.test(pos) && /\{lineOn && <HereNow /.test(pos) && /\{needsOn && mode === 'desk' && \(outages\.length > 0/.test(pos) && /\{!lineOn \? null : mode === 'counter'/.test(pos)
+    /\{needsOn && mayTiming && <RunningBehind /.test(pos) && /\{lineOn && <HereNow /.test(pos) && /\{needsOn && mode === 'desk' && \(outages\.length > 0/.test(pos) && /\{!lineOn \? null : mode === 'counter'/.test(pos)
     && /\{paneNow === 'turns' && <TurnsRail full tenantId=\{e\.tenantId\}/.test(pos) && /onFullSheet=\{openTurns\} onOpenVisit=\{\(id\) => openVisit\(id\)\} onState=\{setRailState\} \/>\}\n        \{paneNow !== 'turns'/.test(pos) && /\{lineOn && mode === 'desk' && !railOn && !turnsTab && teamStrip\}/.test(pos) && /setView\('day'\); setPane\('line'\); \}\}/.test(pos));
 
   check('anything the desk opens itself closes the full sheet first, so nothing opens underneath it: a visit, the checkout, cancel, details, the next visit, Finished, a scan',

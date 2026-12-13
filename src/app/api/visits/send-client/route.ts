@@ -23,8 +23,8 @@ export async function POST(req: NextRequest) {
   const b: any = await req.json().catch(() => ({}));
   const tenantId = String(b.tenantId || '').slice(0, 80); const id = String(b.appointmentId || '').slice(0, 80); const kind = String(b.kind || '') as Kind;
   if (!tenantId || !id || !KINDS.includes(kind)) return NextResponse.json({ ok: false, reason: 'Missing details.' }, { status: 400 });
-  // Messaging a client is for whoever may (lib/permissions "clients.message"; the owner always).
-  const g = await requireCan(req, tenantId, 'clients.message'); if ((g as any).deny) return (g as any).deny;
+  // Sending one of these links is for whoever the owner lets send links (lib/permissions "messages.links"; the owner always).
+  const g = await requireCan(req, tenantId, 'messages.links'); if ((g as any).deny) return (g as any).deny;
   const db = getAdminDb(); const ref = db.doc(`tenants/${tenantId}/appointments/${id}`); const snap = await ref.get();
   if (!snap.exists) return NextResponse.json({ ok: false, reason: 'We could not find this visit.' }, { status: 404 });
   const a: any = snap.data() || {}; const t: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};

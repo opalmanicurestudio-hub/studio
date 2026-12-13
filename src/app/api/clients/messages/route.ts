@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   }
   if (b.action === 'send') {
     const tenantDoc: any = (await db.doc(T).get()).data() || {};
-    if (!canMessageClients(tenantDoc, auth.actor.isTenantOwner ? 'owner' : auth.actor.role)) return NextResponse.json({ ok: false, error: 'Messaging clients is switched off for staff in this business.' }, { status: 403 });
+    if (!canMessageClients(tenantDoc, auth.actor.isTenantOwner ? 'owner' : auth.actor.role)) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow writing your own messages to clients.' }, { status: 403 });
     const text = s(b.text, 1200); if (!text) return NextResponse.json({ ok: false, error: 'Please write a message first.' }, { status: 400 });
     const canText = !!client.phone && client.smsConsent !== false && client.smsOptOut !== true;
     const channel: 'sms' | 'email' = b.channel === 'email' ? 'email' : b.channel === 'sms' ? 'sms' : canText ? 'sms' : 'email';

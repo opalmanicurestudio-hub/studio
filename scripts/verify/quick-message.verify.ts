@@ -18,7 +18,7 @@ import { readFileSync } from 'fs';
 import { makeDb, check, failures, FV } from './fake-db';
 
 const db: any = makeDb(); const sent: any[] = []; const audits: any[] = [];
-let actor: any = { uid: 'p1', name: 'Linh Tran', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message'] };
+let actor: any = { uid: 'p1', name: 'Linh Tran', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
 const M: any = Module as any; const load = M._load;
 M._load = function (request: string, ...rest: any[]) {
   if (request === 'next/server') return { NextResponse: { json: (body: any, init?: any) => ({ status: init?.status || 200, body }) } };
@@ -115,8 +115,8 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   await reset();
   actor = { uid: 'a2', name: 'Kai Lee', role: 'assistant', isTenantOwner: false, isManager: false, caps: ['team.view'] };
   r = await call({ kind: 'where_are_you', preview: true });
-  check('someone whose role doesn’t allow messaging clients is refused', r.status === 403 && /doesn’t allow messaging clients/.test(r.body.reason));
-  actor = { uid: 'p1', name: 'Linh Tran', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message'] };
+  check('someone whose role doesn’t allow sending this message is refused', r.status === 403 && /doesn’t allow sending this message/.test(r.body.reason));
+  actor = { uid: 'p1', name: 'Linh Tran', role: 'staff', isTenantOwner: false, isManager: false, caps: ['clients.message', 'messages.timing', 'messages.links', 'messages.money', 'messages.written', 'bookings.own'] };
   await reset({}, { startTime: new Date(Date.now() + 3 * 864e5).toISOString() });
   r = await call({ kind: 'where_are_you', preview: true });
   check('another day’s visit is refused, saying why', r.status === 409 && /today’s visits/.test(r.body.reason));
@@ -128,11 +128,11 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
 
   console.log('The screens');
   const sheet = read('src/components/planner/AppointmentDetailsSheet.tsx');
-  check('the visit: Where are you?, Ready for you and Write to them, by the same rules and the role', /const mayQuick = \(k: QuickMessageKind\) => mayMessage && contact && !quickBlocked\(k, appointment, Date\.now\(\), tz\)/.test(sheet)
+  check('the visit: Where are you?, Ready for you and Write to them, by the same rules and the role', /const mayQuick = \(k: QuickMessageKind\) => \(k === 'custom' \? mayWrite : mayTiming\) && contact && !quickBlocked\(k, appointment, Date\.now\(\), tz\)/.test(sheet)
     && /mayQuick\('where_are_you'\) \? \[\{ key: 'where', label: 'Where are you\?', icon: MapPin, kind: 'time'/.test(sheet) && /mayQuick\('ready_for_you'\) \? \[\{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk'/.test(sheet)
     && /mayQuick\('custom'\) \? \[\{ key: 'write', label: `Write to \$\{first\}`/.test(sheet) && /<QuickMessageFirst tenantId=\{tenantId\}/.test(sheet));
   const portal = read('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');
-  check('the staff app: the same three, never for a renter, by the role', /capsFor\(portalTenant, String\(staffMember\?\.role \|\| ''\)\)\.includes\('clients\.message'\)/.test(portal) && /!isRenter && drawerApt/.test(portal)
+  check('the staff app: the same three, never for a renter, by the role', /capsFor\(portalTenant, String\(staffMember\?\.role \|\| ''\)\)\.includes\(k === 'custom' \? 'messages\.written' : 'messages\.timing'\)/.test(portal) && /!isRenter && drawerApt/.test(portal)
     && /quickKinds\.includes\('ready_for_you'\)/.test(portal) && /<QuickMessageFirst tenantId=\{tenantId\} appointmentId=\{String\(quickAsk\.apt\.id\)\}/.test(portal));
   const qmf = read('src/components/visit/QuickMessageFirst.tsx'), of = read('src/components/messages/OpenFirst.tsx');
   check('opened first by the business’s rules, a written message always; its line says they’re their own words', /const open = opens \|\| kind === 'custom';/.test(qmf) && /intro=\{kind === 'custom' \? `Write your message to \$\{first\}\. It goes as you write it\.` : undefined\}/.test(qmf)

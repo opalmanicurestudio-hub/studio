@@ -145,7 +145,7 @@ export function ClientMessages({ tenantId, client, msgs, canSeeContact, canMessa
         {!canSeeContact && <p className="text-[12px]" style={muted}>Sent from the business; you won’t see their number or email.</p>}
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={`Write ${channel === 'sms' ? 'a text' : 'an email'} to ${first}…`} aria-label="Message" className="w-full rounded-2xl border p-3 text-[15px]" style={{ borderColor: 'hsl(var(--border))' }} />
         <div className="flex items-center gap-3"><button type="button" onClick={send} disabled={busy || !text.trim()} className="h-10 rounded-full px-5 text-[14px] font-semibold disabled:opacity-50" style={{ background: 'hsl(var(--foreground))', color: 'hsl(var(--background))' }}>{busy ? 'Sending…' : 'Send'}</button>{note && <span className="text-[13px]" style={/Sent|Queued/.test(note) ? { color: 'var(--ok, #15803d)' } : { color: 'var(--warn, #b45309)' }}>{note}</span>}</div>
-      </div> : <p className="text-[13px]" style={muted}>{!canMessage ? 'Messaging clients is switched off for staff here.' : canSeeContact ? `No way to reach ${first} — add a mobile number or email.` : `There’s no way to reach ${first} on file.`}</p>}
+      </div> : <p className="text-[13px]" style={muted}>{!canMessage ? 'Your role doesn’t allow writing your own messages to clients.' : canSeeContact ? `No way to reach ${first} — add a mobile number or email.` : `There’s no way to reach ${first} on file.`}</p>}
     </section>);
 }
 

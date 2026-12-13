@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
+import { actorMay } from '@/lib/permissions';
 import { linkOrigin } from '@/lib/app-origin';
 import { cardChargeRule } from '@/lib/fee-pay';
 import { accessLockOf, CLOSED_FOR_TEAM } from '@/lib/tenant-access';
@@ -54,6 +55,8 @@ export async function POST(req: NextRequest) {
   }
 
   if (b.action === 'pay-link') {
+    // Sending a payment link is the owner's choice for each role (lib/permissions "messages.money"; the owner always).
+    if (!actorMay(auth.actor, 'messages.money')) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
     const base = linkOrigin(tenant, req.nextUrl.origin); const { sendNotification } = await import('@/lib/notify'); const { resolveMessage } = await import('@/lib/message-policy');
     let to: { name: string; email?: string | null; phone?: string | null; clientId?: string | null } | null = null; let link = ''; let what = ''; let cents = 0;
     const isAccount = b.kind === 'rent' || b.kind === 'tuition'; const accountId = String(b.kind === 'rent' ? b.renterId : b.planId || '');

@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
+import { actorMay } from '@/lib/permissions';
 import { logAuditAdmin } from '@/lib/audit';
 import { FieldValue } from 'firebase-admin/firestore';
 
@@ -82,6 +83,7 @@ export async function POST(req: NextRequest) {
   // "Ask for different photos": the visit link asks for new ones, with the team's note, and the client is told once.
   // If the message can't go out, nothing changes and the team is told why (they can ask again straight away).
   if (action === 'photos_again') {
+    if (!actorMay(who, 'messages.links')) return bad('Your role doesn’t allow sending this message. Please ask the owner.', 403);   // asking them is the owner's choice for each role
     const note = String(b.note || '').trim().slice(0, 200);
     if (!(ms(appt.startTime) > Date.now())) return bad('This visit has already started, so there’s no time to send new photos.', 409);
     if (!appt.checkInToken || appt.linkRevokedAt) return bad('This client’s visit link is turned off, so they can’t send new photos there.', 409);
@@ -172,7 +174,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // action === 'remind'
+  // action === 'remind': sending it is the owner's choice for each role (lib/permissions "messages.links"; the owner always).
+  if (!actorMay(who, 'messages.links')) return bad('Your role doesn’t allow sending this message. Please ask the owner.', 403);
   if (!(ms(appt.startTime) > Date.now())) return bad('This visit has already started, so a reminder wouldn’t help now.', 409);
   if (!token || appt.linkRevokedAt) return bad('This client’s visit link is turned off, so a reminder can’t be sent.', 409);
   if (tenant?.clientNotify?.enabled === false) return bad('Messages to clients are switched off in Settings, so a reminder can’t be sent.', 409);
