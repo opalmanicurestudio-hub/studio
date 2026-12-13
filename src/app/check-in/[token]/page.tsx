@@ -721,6 +721,7 @@ export default function CheckInPage() {
             first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || 'there'}
             serviceName={service?.name || appointmentData?.serviceName || undefined}
             startTime={appointmentData?.startTime as any}
+            endTime={(appointmentData as any)?.endTime || undefined}
             provider={assignedStaff ? { name: assignedStaff.name, avatarUrl: (assignedStaff as any).avatarUrl } : null}
             address={address}
             graceMinutes={Number(resolvePolicy(tenant).late.graceMinutes.value) || 0}

@@ -33,6 +33,11 @@ const ALLOWED_FIELDS = [
   'lateNote',                         // optional note with "running late" — kept on the appointment only
 ];
 
+/** A running-late choice that has taken effect: an adjusted service, or another provider they've been moved to. (A new
+ *  time that was booked moved the visit and cleared its choices; one they tapped but never booked, or a provider who
+ *  turned out not to be free, hasn't happened.) */
+const choiceTook = (a: any): boolean => { const c = String(a?.lateChoices?.choice || ''); return c === 'condense' || (c === 'switch' && a?.providerOffer?.status === 'accepted'); };
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -129,6 +134,9 @@ export async function POST(req: NextRequest) {
     if (appt.clientId) clean.clientId = String(appt.clientId);
     if (appt.clientName) clean.clientName = String(appt.clientName);
     if (clean.checkInStatus === 'running_late') { clean.lateReply = null; clean.studioAskedToMove = false;
+      // A new "how late": choices they haven't answered (or a choice that never took effect) are worked out again for the
+      // new arrival time. A choice that took effect stands, and the desk takes it from there.
+      if (appt?.lateChoices && !choiceTook(appt)) clean.lateChoices = null;
       if (appt?.startTime) clean.etaAt = new Date(Date.parse(appt.startTime) + (Number(clean.lateTimeMinutes) || 0) * 60000).toISOString(); }
 
     // Scoped write (the target state) + legacy mirror (compatibility).
@@ -191,11 +199,13 @@ export async function POST(req: NextRequest) {
       const done = ['completed', 'cancelled', 'no_show', 'servicing'].includes(String(appt.status || ''));
       if (!done) await aRef.set({
         checkInStatus: st, clientCheckInStatus: st, clientStatusAt: nowIso, checkInStatusTimestamp: nowIso,
-        ...(st === 'running_late' ? { lateTimeMinutes: mins, clientLateMinutes: mins, clientEtaAt: etaAt, etaAt, clientLateNote: clean.lateNote || null, lateReply: null } : {}),
+        ...(st === 'running_late' ? { lateTimeMinutes: mins, clientLateMinutes: mins, clientEtaAt: etaAt, etaAt, clientLateNote: clean.lateNote || null, lateReply: null, ...(appt.lateChoices && !choiceTook(appt) ? { lateChoices: null } : {}) } : {}),
         ...(st === 'arrived' ? { clientTrip: null, ...arrivalFields(appt, 'client link', nowIso) } : {}),
       }, { merge: true });
       else if (st === 'arrived') await aRef.set({ clientTrip: null }, { merge: true });
-      reply = { graceMinutes: grace, withinGrace: st !== 'running_late' || mins <= grace, lateFee: Number(P.late.fee.value) || 0 };
+      reply = { graceMinutes: grace, graceSet: P.late.graceMinutes.source === 'business', withinGrace: st !== 'running_late' || mins <= grace, lateFee: Number(P.late.fee.value) || 0, ...(etaAt ? { etaAt } : {}),
+        // A choice they already made today stands, whatever the new "how late" (the desk takes it from there).
+        ...(st === 'running_late' && choiceTook(appt) ? { choiceStands: String(appt.lateChoices.choice) } : {}) };
       // Tell the team (renters are told above, in their own name). Here: their provider is nudged once, at once, and
       // can answer (lib/arrival-nudge-server); with no provider yet, the people running the floor are told instead.
       let nudged = false;
@@ -212,13 +222,27 @@ export async function POST(req: NextRequest) {
         if (st !== 'on_my_way') { try { await (await import('@/lib/push')).pushNow(db, tenantId); } catch { /* the 1-minute job sends it */ } }   // someone is waiting: buzz now
       }
       // Past the grace time → offer them their choices (Booking policies → "Offer late clients their choices").
-      if (!done && !appt.isRenterBooking && st === 'running_late' && mins > grace) {
+      if (!done && !appt.isRenterBooking && st === 'running_late' && mins > grace && !choiceTook(appt)) {
         const { lateChoicesModeOf } = await import('@/lib/late-choices');
         const mode = lateChoicesModeOf(t);
         if (mode !== 'off') {
           const { internalPost, internalOrigin } = await import('@/lib/message-policy');
           const lo = await internalPost(internalOrigin(t, req.nextUrl.origin), '/api/appointments/late-options', { tenantId, appointmentId: String(body.appointmentId), action: mode === 'send' ? 'send' : 'prepare' }, { retries: 0 });
           if (lo.ok && lo.data?.needed && lo.data?.status === 'sent') reply = { ...reply, choicesSent: true };
+          // Whether their full visit still fits, checked against the provider's real day (lib/late-fit), so their link can
+          // show them the answer, and why, straight away.
+          if (lo.ok && lo.data?.already) reply = { ...reply, choicesSent: true, fits: false };   // their choices are already with them
+          else if (lo.ok && lo.data?.needed === false) reply = { ...reply, fits: true };
+          else if (lo.ok && lo.data?.needed) reply = { ...reply, fits: false, why: lo.data.why || null };
+        } else {
+          // No choices are sent (the desk decides), but where the business has set its running-late policy, they're
+          // still told honestly whether their full visit fits. Nothing changes and nothing is offered here.
+          const { lateRulesOf } = await import('@/lib/late-policy');
+          if (lateRulesOf(t).set) {
+            const { planLateChoices } = await import('@/lib/late-choices');
+            const plan = await planLateChoices(db, tenantId, String(body.appointmentId), { ...appt, lateTimeMinutes: mins, etaAt }, false, t).catch(() => null);
+            if (plan) reply = { ...reply, fits: !plan.needed, ...(plan.needed ? { why: plan.why || null } : {}) };
+          }
         }
       }
     }

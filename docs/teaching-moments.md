@@ -17,11 +17,12 @@ Whenever the app explains a rule, a fee or a choice, to a client or to the busin
    | Past a limit | hourglass |
    | A promise the business keeps | shield |
    | Someone has been told | bell |
+   | Another provider | person |
    | The reason why | info |
 
-   Icons sit in a soft tile (`TeachIcon`) and are decorative: the words beside them always say the same thing.
+   Icons sit in a soft tile (`TeachIcon`; on client pages `PubIcon`, in the business's own colors and mood) and are decorative: the words beside them always say the same thing.
 
-2. **The plain reason why** (`WhyNote`), said where the rule meets the person, in the voice of docs/message-voice.md: "Why there's a late fee: arriving after our grace time means your provider runs behind for the clients after you." Explain the purpose, never "per the policy you agreed to".
+2. **The plain reason why** (`WhyNote`; on client pages `PubWhy`), said where the rule meets the person, in the voice of docs/message-voice.md: "Why there's a late fee: your time was held for you, and it went unused while we waited." Explain the purpose, never "per the policy you agreed to".
 
 3. **Motion only where it shows what just changed.** A check that pops in when something is settled (`teach-pop`), a summary that fades in when a setting changes it (`teach-fade`), time moving on a line when a visit shifts. Motion runs once and stops at its finished state. With reduced motion turned on, the finished state shows straight away (globals.css). Never motion for decoration, and never on a loop in the app.
 
