@@ -87,6 +87,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   await db.doc(`${T}/appointments/a2`).set({ staffId: 'p1', serviceId: 's1', clientName: 'Ana Ruiz', startTime: at(15, 30), endTime: at(17), status: 'confirmed' });
   let p: any = await plan('cleanup', false);
   check('the visit would end before the next client, but its cleanup wouldn’t: not offered in full, and said why', p.needed && p.why === 'cleanup' && p.options.includes('condense') && p.dropNames?.[0] === 'Nail art', p);
+  check('…with the minutes the adjusted service keeps, so its visit can end when it really will', Number(p.keepMinutes) > 0 && Number.isInteger(p.keepMinutes), p.keepMinutes);
 
   T = await setUp('lunch');
   await db.doc(`${T}/appointments/a2`).set({ staffId: 'p1', serviceId: 's1', clientName: 'Ana Ruiz', startTime: at(17), endTime: at(18, 30), status: 'confirmed' });

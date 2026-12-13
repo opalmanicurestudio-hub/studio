@@ -362,12 +362,12 @@ export async function POST(req: NextRequest) {
       const prov = String(a.staffName || '').split(' ')[0] || 'Your provider';
       const drop: string[] = Array.isArray(lc.dropAddOnIds) ? lc.dropAddOnIds : [];
       const names = (lc.dropNames || []).join(' and ') || 'the add-ons';
-      const { lateEndFields } = await import('@/lib/late-choices');
+      const { lateEndFields, adjustedEndFields } = await import('@/lib/late-choices');
       // Their full visit (still fits, or offered by their provider giving up their own time: lib/quick-send-server), an
       // adjusted service, another provider (the visit link confirms it, re-checking they're still free), or a new time
       // (their usual reschedule screen).
       const fields: any = choice === 'full' ? { ...lateEndFields(a, lc.etaAt || a.etaAt), lateReply: { kind: 'keep', message: `Thank you. ${prov} will see you for your full visit.`, at: nowIso, by: who, clientAgreed: true } }
-        : choice === 'condense' ? { addOnIds: (a.addOnIds || []).filter((id: string) => !drop.includes(id)), droppedAddOnIds: drop, lateReply: { kind: 'condense', message: `Thank you for letting us know. We’ll adjust your service today, without ${names}, so that you finish on time.`, at: nowIso, by: who, clientAgreed: true } }
+        : choice === 'condense' ? { ...adjustedEndFields(a, lc.etaAt || a.etaAt, lc.keepMinutes), addOnIds: (a.addOnIds || []).filter((id: string) => !drop.includes(id)), droppedAddOnIds: drop, lateReply: { kind: 'condense', message: `Thank you for letting us know. We’ll adjust your service today, without ${names}, so that you finish on time.`, at: nowIso, by: who, clientAgreed: true } }
         : choice === 'switch' ? { providerOffer: { toStaffId: lc.toStaffId, toStaffName: lc.toStaffName || null, fromStaffId: a.staffId || null, fromStaffName: a.staffName || null, startAt: lc.etaAt, at: nowIso, by: 'client’s choice (running late)', status: 'pending' } }
         : {};
       const fee = cost ? { lateFee: { amount: waived ? 0 : total, kind: cost.kind, lines: cost.lines || [], waived, at: nowIso, forStart: a.startTime || null } } : {};

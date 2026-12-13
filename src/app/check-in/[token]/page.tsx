@@ -628,6 +628,12 @@ export default function CheckInPage() {
                 onLateChoice={lateChoiceCall}
                 onReschedule={() => setShowRescheduleFlow(true)}
                 endTime={(appointmentData as any)?.bookedEndTime || (appointmentData as any)?.endTime || null}
+                finishAt={(appointmentData as any)?.endTime || null}
+                startedAt={(appointmentData as any)?.actualStartTime || null}
+                delayStartAt={(appointmentData as any)?.providerDelay?.reply === 'cancel' ? null : (appointmentData as any)?.providerDelay?.newStartAt || null}
+                checkedInAt={(appointmentData as any)?.checkedInAt || (appointmentData as any)?.checkInStatusTimestamp || null}
+                bookedEndTime={(appointmentData as any)?.bookedEndTime || null}
+                etaAt={(appointmentData as any)?.etaAt || null}
             />
         );
     }

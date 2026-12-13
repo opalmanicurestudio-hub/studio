@@ -35,6 +35,8 @@ export interface LateChoicesPlan {
   amounts?: LateAmounts;
   /** A late arrival's courtesy waiver they can use themselves on a fee here, when the business lets clients use one. */
   waiver?: { remaining: number; allowance: number; periodMonths: number };
+  /** The adjusted service's minutes (without the add-ons it drops), when it's offered: where its visit ends. */
+  keepMinutes?: number;
 }
 
 /** A courtesy waiver this client can use themselves for this kind of event (the business lets clients use it online, it
@@ -156,20 +158,11 @@ export async function planLateChoices(db: any, tenantId: string, apptId: string,
   options.push('reschedule');
   const amounts = await lateAmountsFor(db, tenantId, a, t, options, dropIds);
   const waiver = amounts?.condense && amounts.condense.total > 0 ? await selfWaiver(db, tenantId, a, t, 'late_arrival') : undefined;
-  return { needed: true, fits: false, etaAt, options, why: full.why, policy, ...(amounts ? { amounts } : {}), ...(waiver ? { waiver } : {}), ...(dropIds.length ? { dropAddOnIds: dropIds, dropNames: addOns.filter((x) => dropIds.includes(x.id)).map((x) => x.name) } : {}), ...(toStaffId ? { toStaffId, toStaffName } : {}) };
+  return { needed: true, fits: false, etaAt, options, why: full.why, policy, ...(amounts ? { amounts } : {}), ...(waiver ? { waiver } : {}), ...(dropIds.length ? { keepMinutes: remaining, dropAddOnIds: dropIds, dropNames: addOns.filter((x) => dropIds.includes(x.id)).map((x) => x.name) } : {}), ...(toStaffId ? { toStaffId, toStaffName } : {}) };
 }
 
-/** A late client's full visit, kept: it ends later than booked, so the time it now runs into isn't offered to anyone
- *  else. The booked end is kept (bookedEndTime) so their visit link still shows what was reserved, and a new "how late"
- *  is counted from it. {} when nothing moves. */
-export function lateEndFields(a: any, etaIso: string | null | undefined): { endTime?: string; bookedEndTime?: string } {
-  const start = Date.parse(String(a?.startTime || '')); const booked = Date.parse(String(a?.bookedEndTime || a?.endTime || '')); const eta = Date.parse(String(etaIso || ''));
-  if (![start, booked, eta].every(Number.isFinite) || booked <= start) return {};
-  const end = Math.max(booked, Math.max(eta, start) + (booked - start));
-  const iso = new Date(end).toISOString(); const bookedIso = new Date(booked).toISOString();
-  if (iso === String(a?.endTime || '') && (a?.bookedEndTime || end === booked)) return {};
-  return end === booked ? { endTime: bookedIso } : { endTime: iso, bookedEndTime: bookedIso };
-}
+// Where a late visit now ends (its full visit kept, or an adjusted service): pure, so the desk uses the same rules.
+export { lateEndFields, adjustedEndFields } from './late-end';
 
 /** The client's message listing their choices. */
 export function lateChoicesText(o: { first: string; lateMin: number; graceMin: number; plan: LateChoicesPlan; providerFirst?: string | null; when?: string | null; link?: string | null }): string {

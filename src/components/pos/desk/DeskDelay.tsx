@@ -16,6 +16,7 @@ import { ProviderShortlist } from '@/components/ops/ProviderShortlist';
 import { shapeOf, offerCanReach } from '@/lib/business-shape';
 import { getAuth } from 'firebase/auth';
 import { lateReplyText, type LateOption } from '@/lib/late-reply';
+import { lateEndFields, adjustedEndFields } from '@/lib/late-end';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { useEffect, useMemo, useState } from 'react';
 import { format, parseISO } from 'date-fns';
@@ -120,14 +121,27 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
     const decision: any = { option, minutesLate: late, etaAt: model.arrive.toISOString(), decidedAt: nowIso, decidedBy: by,
       ...(option === 'condense' ? { droppedAddOnIds: drop, clientAgreed: true } : {}), ...(option === 'switch' ? { fromStaffId: appt.staffId || null, toStaffId: toStaff.id } : {}),
       ...(option !== 'note' && model.fee > 0 ? { fee: charging ? model.fee : 0, feeWaived: !charging, waiveReason: charging ? null : waiveWhy.trim() } : {}) };
-    const patch: any = { checkInStatus: 'running_late', lateTimeMinutes: late, etaAt: model.arrive.toISOString(), lateUpdatedAt: nowIso, lateDecision: decision,
+    // The visit now ends when it really will (lib/late-end, the same rule as a client's own choice): the full visit from
+    // their arrival, or the adjusted service's minutes, the booked length less what's dropped. The booked end is kept, so
+    // their link knows how long what's left takes, and that time isn't booked twice.
+    const iso = (v: any) => { const d = toDate(v); return d ? d.toISOString() : null; };
+    const vis = { startTime: model.start.toISOString(), endTime: iso(appt.endTime), bookedEndTime: iso(appt.bookedEndTime) };
+    const bookedLen = ((toDate(appt.bookedEndTime || appt.endTime)?.getTime() ?? NaN) - model.start.getTime()) / 60000;
+    const dropped = drop.reduce((n: number, id: string) => n + (Number(svc(id)?.duration) || 0), 0);
+    // (Another provider: the visit moves to start when they arrive, for its booked length, the same as a client's own
+    // switch, so the new provider's day shows it where it really is.)
+    const switchTimes = option === 'switch' && Number.isFinite(bookedLen) && bookedLen > 0
+      ? { startTime: model.arrive.toISOString(), endTime: new Date(model.arrive.getTime() + bookedLen * 60000).toISOString(), bookedEndTime: null } : null;
+    const endFields: any = switchTimes || (option === 'keep' ? lateEndFields(vis, model.arrive.toISOString())
+      : option === 'condense' ? adjustedEndFields(vis, model.arrive.toISOString(), Number.isFinite(bookedLen) ? bookedLen - dropped : model.mins(drop)) : {});
+    const patch: any = { checkInStatus: 'running_late', lateTimeMinutes: late, etaAt: model.arrive.toISOString(), lateUpdatedAt: nowIso, lateDecision: decision, ...endFields,
       ...(option === 'condense' ? { addOnIds: (appt.addOnIds || []).filter((id: string) => !drop.includes(id)) } : {}),
       ...(option === 'switch' ? { staffId: toStaff.id, staffName: toStaff.name, originalStaffId: appt.originalStaffId || appt.staffId || null, originalScheduledTime: appt.originalScheduledTime || appt.startTime,
         providerHistory: arrayUnion({ from: appt.staffId || null, to: toStaff.id, toName: toStaff.name || null, at: nowIso, by: 'client agreed in person', recordedBy: by }) } : {}) };
     try {
       const b = writeBatch(e.firestore);
       b.update(doc(e.firestore, 'tenants', e.tenantId, 'appointments', appt.id), patch);
-      if (appt.checkInToken) b.set(doc(e.firestore, 'appointmentCheckIns', appt.checkInToken), { checkInStatus: 'running_late', lateTimeMinutes: late, etaAt: patch.etaAt, tenantId: e.tenantId, ...(option === 'switch' ? { staffId: toStaff.id } : {}) }, { merge: true });
+      if (appt.checkInToken) b.set(doc(e.firestore, 'appointmentCheckIns', appt.checkInToken), { checkInStatus: 'running_late', lateTimeMinutes: late, etaAt: patch.etaAt, tenantId: e.tenantId, ...endFields, ...(option === 'switch' ? { staffId: toStaff.id } : {}) }, { merge: true });
       if (charging && appt.clientId) b.update(doc(e.firestore, 'tenants', e.tenantId, 'clients', appt.clientId), { outstandingBalance: increment(model.fee), unpaidFees: arrayUnion({ feeId: nanoid(), appointmentId: appt.id, appointmentDate: model.start.toISOString(), feeAmount: model.fee, reason: `Late arrival: +${late}m` }) });
       const tell = (who: any, msg: string) => { if (!who) return; const n = doc(collection(e.firestore, 'tenants', e.tenantId, 'notifications')); b.set(n, { id: n.id, userId: who.userId || who.uid || who.id, read: false, createdAt: nowIso, type: 'guest_running_late', link: 'pos', message: msg }); };
       const what = option === 'keep' ? 'keeping the full service' : option === 'condense' ? `dropping ${drop.map((id) => svc(id)?.name).filter(Boolean).join(', ')}` : option === 'switch' ? `moved to ${toStaff.name}` : 'ETA noted';

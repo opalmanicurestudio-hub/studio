@@ -1,6 +1,7 @@
 'use client';
 // src/components/visit/VisitLounge.tsx — the visit link once they've checked in, when the business offers the waiting
-// lounge (Settings: guest experience on). ClientVisit board, "Checked in": a calm check and who'll be with them; then
+// lounge (Settings: guest experience on). ClientVisit board, "Checked in": a calm check, where the visit is up to in four
+// steps, and when they'll be seen in a ring that fills (or the time left once it's started; board VS-01); then
 // "While you wait", the comforts the business offers as one-tap choices (a drink, a blanket, a charger), with the
 // quantity, what it costs or that it's included, and where each request is (sent, being made, on its way, and recall
 // while it's still only sent); "Need a hand?" (someone comes over, with who's coming); what's happening today; the
@@ -10,10 +11,12 @@
 import { guestWaitLine } from '@/lib/arrival-nudge';
 import * as React from 'react';
 import { format, startOfMonth, subMonths, subYears, isAfter } from 'date-fns';
-import { Bell, Clock, CreditCard, SunDim, MapPin, User, Sparkles, Wifi, MessageSquare, Award, Calendar, Coffee, Minus, Plus } from 'lucide-react';
+import { Bell, CalendarClock, Clock, CreditCard, SunDim, MapPin, User, Sparkles, Wifi, MessageSquare, Award, Calendar, Coffee, Minus, Plus } from 'lucide-react';
 import { VisitShell, VisitButton, VisitMuted, VisitRows, VisitLabel, VisitCheck, VisitSaid, type VisitBrand } from '@/components/booking/VisitShell';
 import { CopyButton, safeDate } from '@/components/visit/VisitStages';
 import { wallDate } from '@/lib/tenant-time';
+import { waitWhen, waitShare, replyWait, serviceProgress, visitLength } from '@/lib/visit-wait';
+import { useNow, useAnnounce, VisitSteps, VisitNowCard } from '@/components/visit/VisitHere';
 import { ChoicePicker } from '@/components/menu/ChoicePicker';
 import { defaultPicks, orderable, priceChoices, type Picks } from '@/lib/menu-choices';
 import { offeredOnMenu } from '@/lib/menu-stock';
@@ -207,14 +210,38 @@ export function VisitLounge({ brand, client, inventory, activeRequests, appointm
   const first = lounge?.guest?.firstName || (client?.name ? String(client.name).split(/\s+/)[0] : '');
   const who = String(staff?.name || lounge?.session?.staffName || '').split(' ')[0];
   const start = lounge?.session?.startTime || appointment?.startTime || null; const end = lounge?.session?.endTime || appointment?.endTime || null;
-  const real = start ? safeDate(start) : null; const m = real ? Math.round((real.getTime() - Date.now()) / 60000) : 0;
-  const when = m > 90 ? `at ${format(wallDate(real!, brand.zone), 'h:mm a')}` : m > 1 ? `in about ${m} minutes` : 'shortly';
+  const real = start ? safeDate(start) : null;
+  // Never a time that's already gone by (lib/visit-wait), the same as the checked-in screen.
+  const now = useNow();
+  const w = waitWhen(start, now, brand.zone, appointment?.providerDelay?.reply === 'cancel' ? null : appointment?.providerDelay?.newStartAt); const when = w.words;
   const station = !isWaiting && appointment?.requiredResourceIds?.length && resources ? resources.find((r: any) => r.id === appointment.requiredResourceIds[0])?.name || '' : '';
+  const line = guestWaitLine(who, when, appointment?.providerReply, Date.now(), { outsideAt: appointment?.waitOutside?.at });
+  const otherDay = isWaiting && w.kind === 'other_day';
+  const progress = !isWaiting ? serviceProgress({ startTime: appointment?.startTime || start, bookedEndTime: appointment?.bookedEndTime, endTime: appointment?.endTime || end, etaAt: appointment?.etaAt, startedAt: appointment?.actualStartTime }, now) : null;
+  // When it should finish, for the Today row: once it's started, the card's own time (gone once it's past); while they
+  // wait, the visit's length from when they'll be seen, never earlier than now.
+  const len = visitLength({ startTime: appointment?.startTime || start, bookedEndTime: appointment?.bookedEndTime, endTime: appointment?.endTime || end, etaAt: appointment?.etaAt });
+  const finishMs = !isWaiting ? (progress && !progress.over ? progress.finishAt : null) : len ? Math.max(w.at ?? now, now) + len * 60000 : null;
+  const answered = isWaiting ? replyWait(appointment?.providerReply, appointment?.waitOutside?.at, now) : null;
+  const outside = !answered && !!appointment?.waitOutside?.at;
+  const clock = (ms: number) => format(wallDate(new Date(ms), brand.zone), 'h:mm a');
+  const heard = useAnnounce(!isWaiting ? 'in' : otherDay ? 'day' : `${appointment?.providerReply?.kind || ''}${appointment?.providerReply?.at || ''}${appointment?.waitOutside?.at || ''}${w.kind === 'shortly' ? 's' : ''}`, !isWaiting ? 'Your appointment has started.' : line);
 
   return (
     <VisitShell brand={brand} chip={isWaiting ? 'Checked in' : 'In progress'} kicker={<span className="mb-2 inline-block"><VisitCheck /></span>}
-      title={isWaiting ? <>You’re <b>checked in</b></> : <>You’re <b>all set</b></>}
-      subtitle={isWaiting ? guestWaitLine(who, when, appointment?.providerReply, Date.now(), { outsideAt: appointment?.waitOutside?.at }) : `Enjoy your appointment${first ? `, ${first}` : ''}.`}>
+      title={isWaiting ? <>You’re <b>checked in</b></> : who ? <>You’re with <b>{who}</b></> : <>You’re <b>all set</b></>}
+      subtitle={isWaiting ? [lounge?.session?.serviceName || appointment?.serviceName || 'Your appointment', who ? `with ${who}` : ''].filter(Boolean).join(' ') : `Enjoy your appointment${first ? `, ${first}` : ''}.`}>
+      <p className="sr-only" role="status">{heard}</p>
+      <VisitSteps at={isWaiting ? 'here' : 'with'} who={who} />
+      {!isWaiting
+        ? <VisitNowCard icon={Sparkles} share={progress ? progress.share : null} count={progress && progress.leftMinutes > 1 ? { n: progress.leftMinutes, unit: 'minutes' } : null}
+            title={!progress ? 'Enjoy your appointment' : progress.leftMinutes > 1 ? `About ${progress.leftMinutes} minutes left` : 'Finishing up'}
+            sub={progress && !progress.over ? `Should finish around ${clock(progress.finishAt)}.` : null} />
+        : otherDay
+          ? <VisitNowCard icon={CalendarClock} title={`Your appointment is ${when}`} sub="You’re checked in early. If that’s not right, please message us." />
+          : <VisitNowCard icon={Bell} share={answered ? answered.share : waitShare(appointment?.checkedInAt || appointment?.checkInStatusTimestamp, w.at, now) ?? (w.kind === 'shortly' ? 1 : null)}
+              count={answered ? (answered.minutes ? { n: answered.minutes, unit: 'minutes' } : null) : !outside && w.kind === 'minutes' && w.minutes ? { n: w.minutes, unit: 'minutes' } : null} title={line}
+              sub={answered || outside ? null : real && w.at !== null && w.at > real.getTime() + 60000 ? `${who || 'We'} ${who ? 'is' : 'are'} running a little behind, so it’s a bit after your booked time.` : w.kind === 'minutes' && real ? `Your appointment is at ${clock(real.getTime())}.` : null} />}
 
       {live.length > 0 && <section aria-label="On its way">
         <VisitLabel>On its way</VisitLabel>
@@ -290,7 +317,7 @@ export function VisitLounge({ brand, client, inventory, activeRequests, appointm
         (lounge?.session?.serviceName || appointment?.serviceName) && { key: 's', icon: ico(Sparkles), text: lounge?.session?.serviceName || appointment?.serviceName },
         who && { key: 'w', icon: ico(User), text: `With ${who}` },
         (isWaiting || station) && { key: 'p', icon: ico(MapPin), text: isWaiting ? 'Waiting in the lounge' : `At ${station}` },
-        (end || start) && { key: 't', icon: ico(Clock), text: end ? `Should finish around ${format(wallDate(safeDate(end), brand.zone), 'h:mm a')}` : `${real && real.getTime() > Date.now() ? 'Starts' : 'Started'} at ${format(wallDate(safeDate(start), brand.zone), 'h:mm a')}` },
+        finishMs ? { key: 't', icon: ico(Clock), text: `Should finish around ${clock(finishMs)}` } : isWaiting && real && real.getTime() > now && { key: 't', icon: ico(Clock), text: `Starts at ${clock(real.getTime())}` },
         isMember && { key: 'm', icon: ico(Award), text: <><span className="block font-semibold">{lounge?.guest?.membershipName || activeMembership?.name || 'Member'}</span><span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{perkTotal > 0 ? `${perkTotal} included ${perkTotal === 1 ? 'treat' : 'treats'} left this cycle` : 'Included treats used for this cycle'}</span></> },
       ]} />
 

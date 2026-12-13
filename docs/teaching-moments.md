@@ -31,6 +31,12 @@ Whenever the app explains a rule, a fee or a choice, to a client or to the busin
 - A waiver a client can use themselves is always a **courtesy waiver**, offered in one tick row with the gift icon: "Life happens: you have 1 courtesy waiver left (every 6 months). Use one, and there’s no fee." Say what it does when it does something else ("the fee is 50% less", "your deposit moves to a new booking").
 - A fee block names the fee in its first line ("Our $15.00 rescheduling fee applies"), says when it's charged, then gives the reason in its own "Why there’s a fee" note. With a courtesy waiver ticked, the block turns green and says "No fee this time".
 
+## Where the visit is up to
+
+On the visit link, the visit's progress is always the same four steps (`VisitSteps` in `src/components/visit/VisitHere.tsx`): on the way (car), here (door), with their provider (sparkles) and done (heart). Done steps show a check, the current step is in the business's color and pops in once, and steps still ahead are quiet. The wait before the visit, or the time left once it has started, sits in a ring that fills once, with the words beside it saying the same thing. A visit link never promises a time that has already gone by (`lib/visit-wait`): past the booked time it says "shortly", a provider running behind moves it to their new time, and a check-in on another day says which day.
+
+Accessibility, on every client screen: words carry the meaning, so color, icons and rings are never the only way to tell; icons and rings are hidden from screen readers; the current step is marked for them (`aria-current`); a screen reader hears a change once (their provider answered, it's nearly time), never every minute; everything tapped is at least 44px; text keeps the mood's contrast; motion runs once and is off with reduced motion.
+
 ## Privacy
 
 A client only ever sees their own visit. Other people's time shows as booked, with no name, no service and no time. Never a next client's name or details, on any client screen or message.

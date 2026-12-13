@@ -1,6 +1,7 @@
 'use client';
 // src/components/visit/VisitStages.tsx — the visit link's screens around the day itself (ClientVisit board): before the
-// day ("See you Friday at 3:30"), checked in (a calm check, who'll be with them and when, the Wi-Fi), finished ("How
+// day ("See you Friday at 3:30"), checked in (where the visit is up to in four steps, when they'll be seen in a ring that
+// fills, or the time left once it's started, what happens next, the Wi-Fi; board VS-01), finished ("How
 // was your visit?", book again, aftercare, their wallet), all set after finishing the booking, and the plain opening
 // and not-found pages. The day itself is DayOfView. Everything sits in VisitShell: the booking page's own header, color
 // and mood (Soft, Crisp or Night).
@@ -8,7 +9,7 @@ import { guestWaitLine } from '@/lib/arrival-nudge';
 import { LateOptionsCard, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 import * as React from 'react';
 import { format, isSameDay, addDays, differenceInCalendarDays, parseISO } from 'date-fns';
-import { Calendar, MessageSquare, Wifi, Phone, Heart } from 'lucide-react';
+import { Calendar, MessageSquare, Wifi, Phone, Heart, Bell, CalendarClock, Receipt, Sparkles, Star as StarIcon, UserRound } from 'lucide-react';
 import type { ServicePlace } from '@/lib/service-place';
 import type { VisitNotes } from '@/lib/studio-page';
 import { PublicFrame } from '@/components/public/kit';
@@ -20,6 +21,8 @@ import { ReferralCard } from '@/components/visit/ReferralCard';
 import { VisitCredit } from '@/components/visit/VisitCredit';
 import { greeting } from '@/components/booking/VisitHero';
 import { wallDate } from '@/lib/tenant-time';
+import { waitWhen, waitShare, replyWait, serviceProgress, visitLength } from '@/lib/visit-wait';
+import { useNow, useAnnounce, VisitSteps, VisitNowCard, VisitNext } from '@/components/visit/VisitHere';
 
 export const safeDate = (val: any): Date => {
   try {
@@ -144,8 +147,13 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     className="v-pill pub-press" style={{ minHeight: 44 }}>{done ? 'Copied' : 'Copy'}</button>;
 }
 
-export function CheckedInView({ brand, first, inService, who, startTime, serviceName, businessName, phone, wifi, timeline, onMessage, reply, outsideAt, lateChoices, onLateChoice, onReschedule, endTime }: {
+export function CheckedInView({ brand, first, inService, who, startTime, serviceName, businessName, phone, wifi, timeline, onMessage, reply, outsideAt, lateChoices, onLateChoice, onReschedule, endTime, finishAt, startedAt, delayStartAt, checkedInAt, bookedEndTime, etaAt }: {
   brand: VisitBrand; first?: string | null; inService: boolean; who?: string | null; startTime?: string | null; serviceName?: string | null; businessName?: string | null; phone?: string | null;
+  /** When the visit should end now (the visit's own end, which moves when time is added), when it actually started, a
+   *  provider running behind's new start, and when they checked in: the wait and the time left stay true. */
+  finishAt?: string | null; startedAt?: string | null; delayStartAt?: string | null; checkedInAt?: string | null;
+  /** A late arrival's kept booked end and their arrival time (lib/late-choices): the length of what's left to do. */
+  bookedEndTime?: string | null; etaAt?: string | null;
   /** What their provider said when told they're here (lib/arrival-nudge). */
   reply?: { kind?: string; at?: string | null } | null;
   /** When they were asked to wait outside while the waiting area is full (lib/waiting-area). */
@@ -156,19 +164,51 @@ export function CheckedInView({ brand, first, inService, who, startTime, service
   /** Running late with their options still open: they choose as they check in (lib/late-choices), before they're seen. */
   lateChoices?: LateChoicesView | null; onLateChoice?: (c: 'full' | 'condense' | 'switch' | 'reschedule', o?: { useWaiver?: boolean }) => Promise<any>; onReschedule?: () => void; endTime?: string | null;
 }) {
-  const real = startTime ? safeDate(startTime) : null; const at = real ? wallDate(real, brand.zone) : null;
-  const m = real ? Math.round((real.getTime() - Date.now()) / 60000) : 0;
-  const when = m > 90 ? `at ${format(at!, 'h:mm a')}` : m > 1 ? `in about ${m} minutes` : 'shortly';
+  // Never a time that's already gone by (lib/visit-wait): past the booked time it's "shortly", a provider running behind
+  // moves it to their new time, and a visit on another day says the day.
+  const now = useNow();
+  const w = waitWhen(startTime, now, brand.zone, delayStartAt); const when = w.words;
   const name = firstOf(who);
   const tel = String(phone || '').replace(/[^\d+]/g, '');
+  const line = guestWaitLine(name || '', when, reply, Date.now(), { outsideAt });
+  const otherDay = !inService && w.kind === 'other_day';
+  const startMs = startTime ? safeDate(startTime).getTime() : NaN;
+  const behind = !inService && w.at !== null && Number.isFinite(startMs) && w.at > startMs + 60000;
+  // (finishAt is the visit's end as it stands, moved for a late arrival; endTime here is the booked one.)
+  const progress = inService ? serviceProgress({ startTime, bookedEndTime, endTime: finishAt || endTime, etaAt, startedAt }, now) : null;
+  // Their provider's answer, when it's the newest word, sets the ring, so it never disagrees with the line beside it.
+  const answered = !inService ? replyWait(reply, outsideAt, now) : null;
+  const outside = !answered && !!outsideAt;
+  const lenRaw = visitLength({ startTime, bookedEndTime, endTime: finishAt || endTime, etaAt }); const len = lenRaw === null ? null : Math.round(lenRaw);
+  const clock = (ms: number) => format(wallDate(new Date(ms), brand.zone), 'h:mm a');
+  const heard = useAnnounce(inService ? 'in' : otherDay ? 'day' : `${reply?.kind || ''}${reply?.at || ''}${outsideAt || ''}${w.kind === 'shortly' ? 's' : ''}`, inService ? 'Your appointment has started.' : line);
   return (
     <VisitShell brand={brand} chip={inService ? 'In progress' : 'Checked in'} kicker={<span className="mb-2 inline-block"><VisitCheck /></span>}
-      title={inService ? <>You’re <b>all set</b></> : <>You’re <b>checked in</b></>}
-      subtitle={inService ? `Enjoy your appointment${first ? `, ${first}` : ''}.` : guestWaitLine(name || '', when, reply, Date.now(), { outsideAt })}>
+      title={inService ? (name ? <>You’re with <b>{name}</b></> : <>You’re <b>all set</b></>) : <>You’re <b>checked in</b></>}
+      subtitle={inService ? `Enjoy your appointment${first ? `, ${first}` : ''}.` : [serviceName || 'Your appointment', name ? `with ${name}` : businessName ? `at ${businessName}` : ''].filter(Boolean).join(' ')}>
+      <p className="sr-only" role="status">{heard}</p>
+      <VisitSteps at={inService ? 'with' : 'here'} who={name} />
       {!inService && <LateOptionsCard arrived lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={name || ''} startTime={startTime} endTime={endTime} zone={brand.zone} />}
-      <VisitRows label="Today" rows={[
-        { key: 'v', text: <><span className="block font-semibold">{serviceName || 'Your appointment'}</span>{(name || businessName) && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{name ? `with ${name}` : businessName}</span>}</>, right: at ? format(at, 'h:mm a') : undefined },
-      ]} />
+      {inService
+        ? <VisitNowCard icon={Sparkles} share={progress ? progress.share : null} count={progress && progress.leftMinutes > 1 ? { n: progress.leftMinutes, unit: 'minutes' } : null}
+            title={!progress ? 'Enjoy your appointment' : progress.leftMinutes > 1 ? `About ${progress.leftMinutes} minutes left` : 'Finishing up'}
+            sub={progress && !progress.over ? `Should finish around ${clock(progress.finishAt)}.` : null} />
+        : otherDay
+          ? <VisitNowCard icon={CalendarClock} title={`Your appointment is ${when}`} sub="You’re checked in early. If that’s not right, please message us.">
+              {onMessage && <VisitButton quiet onClick={onMessage}>Message us</VisitButton>}
+            </VisitNowCard>
+          : <VisitNowCard icon={Bell} share={answered ? answered.share : waitShare(checkedInAt, w.at, now) ?? (w.kind === 'shortly' ? 1 : null)}
+              count={answered ? (answered.minutes ? { n: answered.minutes, unit: 'minutes' } : null) : !outside && w.kind === 'minutes' && w.minutes ? { n: w.minutes, unit: 'minutes' } : null}
+              title={line}
+              sub={answered || outside ? null : behind ? `${name || 'We'} ${name ? 'is' : 'are'} running a little behind, so it’s a bit after your booked time.` : w.kind === 'minutes' && Number.isFinite(startMs) ? `Your appointment is at ${clock(startMs)}.` : null} />}
+      {!otherDay && <VisitNext items={inService ? [
+        { icon: Receipt, title: 'Check out and book your next visit', sub: 'When you’re done' },
+        { icon: StarIcon, title: 'Tell us how it went', sub: 'A quick tap, right here' },
+      ] : [
+        { icon: UserRound, title: outside ? 'We’ll let you know when it’s your turn' : name ? `${name} comes to get you` : 'We come to get you' },
+        { icon: Sparkles, title: serviceName || 'Your appointment', sub: len ? `About ${len} minutes` : null },
+        { icon: Receipt, title: 'Check out and book your next visit', sub: 'When you’re done' },
+      ]} />}
       {wifi?.network && <VisitRows label="Wi-Fi" rows={[
         { key: 'w', icon: ico(Wifi), text: <><span className="block font-semibold">{wifi.network}</span>{wifi.password && <span className="block text-[13.5px] break-all" style={{ color: 'var(--muted)' }}>Password: <span style={{ color: 'var(--ink)' }}>{wifi.password}</span></span>}</>,
           right: wifi.password ? <CopyButton text={wifi.password} label="Copy the Wi-Fi password" /> : undefined, chevron: false },

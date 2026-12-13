@@ -67,6 +67,10 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   await db.doc('tenants/tight/appointments/a1').set({ clientStatusAt: null }, { merge: true });
   const r4 = await late('tight', 10);
   check('…even when the new “how late” is inside the grace time: their link says their choice stands, never “nothing changes”', r4.withinGrace === true && r4.choiceStands === 'condense', r4);
+  await db.doc('tenants/tight/appointments/a1').set({ lateChoices: { status: 'sent', options: ['condense', 'reschedule'], choice: 'condense', why: 'cleanup', keepMinutes: 60 }, endTime: at(14, 30), bookedEndTime: null, clientStatusAt: null }, { merge: true });
+  await late('tight', 25);
+  const moved = (await db.doc('tenants/tight/appointments/a1').get()).data(); const movedCopy = (await db.doc('appointmentCheckIns/tok-tight').get()).data();
+  check('…and with a new “how late”, the adjusted service they chose ends when it now will: from the new arrival for the minutes it keeps, on the visit and its link', moved.endTime === at(14, 25) && moved.bookedEndTime === at(14, 30) && movedCopy.endTime === at(14, 25), { end: moved.endTime, booked: moved.bookedEndTime, copy: movedCopy.endTime });
   await db.doc('tenants/tight/appointments/a1').set({ lateChoices: { status: 'sent', options: ['switch', 'reschedule'], choice: 'switch', toStaffName: 'Vy Lee', why: 'cleanup' }, providerOffer: { status: 'expired' }, clientStatusAt: null }, { merge: true });
   const r5 = await late('tight', 10);
   check('a choice that never took effect (the other provider’s time had just gone) doesn’t “stand”: it’s cleared, and they get the usual answer', !r5.choiceStands && (await db.doc('tenants/tight/appointments/a1').get()).data().lateChoices === null, r5);

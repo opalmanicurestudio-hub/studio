@@ -206,6 +206,16 @@ export async function POST(req: NextRequest) {
         await aRef.set(f, { merge: true }).catch(() => {});
         await Promise.all([db.doc(`appointmentCheckIns/${token}`), db.doc(`tenants/${tenantId}/appointmentCheckIns/${token}`)].map((r: any) => r.set(f, { merge: true }).catch(() => {})));
       };
+      // A choice they already made stands (their full visit, or an adjusted service): with a new "how late" it ends when it
+      // now really will, from the new arrival time, so the visit, its link and the calendar stay true.
+      const standsLater = async () => {
+        const { lateEndFields, adjustedEndFields } = await import('@/lib/late-end');
+        const c = String(appt.lateChoices?.choice || '');
+        const f = c === 'condense' ? adjustedEndFields(appt, etaAt, appt.lateChoices?.keepMinutes) : c === 'full' ? lateEndFields(appt, etaAt) : {};
+        if (!f.endTime) return;
+        await aRef.set(f, { merge: true }).catch(() => {});
+        await Promise.all([db.doc(`appointmentCheckIns/${token}`), db.doc(`tenants/${tenantId}/appointmentCheckIns/${token}`)].map((r: any) => r.set(f, { merge: true }).catch(() => {})));
+      };
       // The fields the PLANNER and the DESK already show (checkInStatus / lateTimeMinutes):
       // what the client tells us from their link now appears everywhere, straight away.
       const done = ['completed', 'cancelled', 'no_show', 'servicing'].includes(String(appt.status || ''));
@@ -215,6 +225,7 @@ export async function POST(req: NextRequest) {
         ...(st === 'arrived' ? { clientTrip: null, ...arrivalFields(appt, 'client link', nowIso) } : {}),
       }, { merge: true });
       else if (st === 'arrived') await aRef.set({ clientTrip: null }, { merge: true });
+      if (!done && st === 'running_late' && etaAt && choiceTook(appt)) await standsLater();
       reply = { graceMinutes: grace, graceSet: P.late.graceMinutes.source === 'business', withinGrace: st !== 'running_late' || mins <= grace, lateFee: Number(P.late.fee.value) || 0, ...(etaAt ? { etaAt } : {}),
         // A choice they already made today stands, whatever the new "how late" (the desk takes it from there).
         ...(st === 'running_late' && choiceTook(appt) ? { choiceStands: String(appt.lateChoices.choice) } : {}) };

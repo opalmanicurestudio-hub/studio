@@ -1,8 +1,10 @@
 'use client';
 // src/components/booking/DayOfView.tsx — the client's visit link, ON THE DAY (ClientVisit board, "On the day").
-// "Hi Dana — See you at 3:30", what and with whom, then the one thing to do next: "I'm on my way" (or "I'm here" once
-// they're close), with "Running a few minutes late" beside it. Getting here (the address, parking, the way in, a
-// video) from the business's own notes, the pass for the desk, and changing or canceling with until when it's free.
+// "Hi Dana — See you at 3:30", what and with whom, the four steps of the visit (on the way, here, with their provider,
+// done; board VS-01), then the one thing to do next: "I'm on my way" (or "I'm here" once they're close), with "Running a
+// few minutes late" beside it. Once they've said they're coming, a card says who knows and when they're expected (the
+// car drives in once). Getting here (the address, parking, the way in, a video) from the business's own notes, the
+// pass for the desk, and changing or canceling with until when it's free.
 // Everything that can come up on the day is answered right here: running past the grace time (an adjusted service, another
 // provider, a new time), the provider running behind, another provider offered, a disruption, a message from the
 // business, sharing the trip (distance only, ends at check-in), online and phone appointments, and visits at home.
@@ -18,6 +20,7 @@ import { VisitShell, VisitRows, VisitButton, VisitGettingHere, VisitChange, type
 import { PubRule, PubWhy, PubPill } from '@/components/teach/Teach';
 import { GraceDial, LateTimeline } from '@/components/booking/LateVisuals';
 import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/components/booking/LateOptionsCard';
+import { VisitSteps, OnTheWayCard } from '@/components/visit/VisitHere';
 
 const safeDate = (v: any): Date => { try { const d = v?.toDate ? v.toDate() : new Date(v); return isNaN(d.getTime()) ? new Date() : d; } catch { return new Date(); } };
 const LATE_CHOICES = [5, 10, 15, 20, 30, 45];
@@ -86,7 +89,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     // Every time shown is the business's own clock (when it has set its zone).
     const at = (v: any) => wallDate(safeDate(v), brand.zone);
     const [lateOpen, setLateOpen] = useState(!!openLate); const [mins, setMins] = useState<number | null>(null); const [note, setNote] = useState('');
-    const [said, setSaid] = useState<string | null>(null); const [answer, setAnswer] = useState<LateAnswer | null>(null); const [busy, setBusy] = useState(false);
+    const [answer, setAnswer] = useState<LateAnswer | null>(null); const [busy, setBusy] = useState(false);
     const [sharing, setSharing] = useState(false); const [tripMsg, setTripMsg] = useState<string | null>(null);
     const [dist, setDist] = useState<number | null>(null); const [confirmHere, setConfirmHere] = useState(false); const [tripNudge, setTripNudge] = useState(false);
     const watchRef = React.useRef<number | null>(null); const lastSent = React.useRef(0);
@@ -127,6 +130,9 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const canDraw = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs;
     const time = startTime ? format(at(startTime), 'h:mm') : '';
     const ampm = startTime ? format(at(startTime), 'a') : '';
+    // Never a time that's already gone by: a few minutes past it, it's "starting now"; after that the title says "See you
+    // soon" and the booked time is said as that.
+    const pastStart = minutesAway !== null && minutesAway !== undefined && minutesAway < -5;
     const told = status === 'on_my_way' || status === 'running_late';
     // The next thing to do: on the way first, then "I'm here" once they've said so or it's nearly time.
     const [toldNow, setToldNow] = useState(false);
@@ -140,14 +146,15 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     // Trip sharing ends once they're checked in (not before: if check-in doesn't go through, it keeps going).
     const arrive = async () => { setBusy(true); setActErr(''); const d: any = await onArrived(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } setConfirmHere(false); if (sharing) await stopTrip(true); };
     const checkIn = async () => { if (dist != null && dist > 1) { setConfirmHere(true); return; } await arrive(); };
-    const sayOnWay = async () => { setBusy(true); setActErr(''); const d: any = await onMyWay(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } { setToldNow(true); setSaid(`Thanks. ${who || 'The team'} knows you’re on your way.`); if (trip && !sharing) setTripNudge(true); } };
+    const sayOnWay = async () => { setBusy(true); setActErr(''); const d: any = await onMyWay(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } { setToldNow(true); if (trip && !sharing) setTripNudge(true); } };
     const accentCard = { boxShadow: 'inset 0 0 0 2px var(--accent-text, var(--accent))' };
     const chip = askedToMove ? 'Needs you' : status === 'running_late' ? 'Running late' : status === 'on_my_way' ? 'On the way' : 'Today';
 
     return (
         <VisitShell brand={brand} chip={chip} kicker={`Hi ${first}`}
-            title={status === 'running_late' ? <>On your <b>way</b></> : time ? <>See you at <b>{time}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {ampm}</span></> : <>See you <b>today</b></>}
-            subtitle={[serviceName, who ? `with ${who}` : '', soonWords(minutesAway ?? null)].filter(Boolean).join(' · ')}>
+            title={status === 'running_late' ? <>On your <b>way</b></> : time && pastStart ? <>See you <b>soon</b></> : time ? <>See you at <b>{time}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {ampm}</span></> : <>See you <b>today</b></>}
+            subtitle={[serviceName, who ? `with ${who}` : '', pastStart && time ? `booked for ${time} ${ampm}` : soonWords(minutesAway ?? null)].filter(Boolean).join(' · ')}>
+            {isStudio && !askedToMove && <VisitSteps at={told || toldNow ? 'way' : null} who={who} />}
             {notice}
             <LateOptionsCard lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={who} startTime={startTime} endTime={endTime} zone={brand.zone} />
             {onDisruptionCancel && <DisruptionCard disruption={disruption} hasDeposit={!!hasDeposit} onReschedule={onReschedule} onCancel={onDisruptionCancel} />}
@@ -176,8 +183,8 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                 <p className="text-[15px]">{reply.message}</p>
                 {askedToMove && onReschedule && <VisitButton onClick={onReschedule}>Choose a new time</VisitButton>}
             </section>}
-            {!askedToMove && status === 'running_late' && !said && !answer && <p className="v-note">You told us you’re about <b>{Number(lateMinutes) || '?'} minutes</b> late{etaAt ? <>, arriving about <b>{format(at(etaAt), 'h:mm a')}</b></> : null}. {who || 'The team'} knows.</p>}
-            {!askedToMove && status === 'on_my_way' && !said && <p className="v-note">You’re on your way. {who || 'The team'} knows.</p>}
+            {!askedToMove && status === 'running_late' && !answer && <OnTheWayCard late who={who} lateMinutes={Number(lateMinutes) || null} eta={etaAt && safeDate(etaAt).getTime() > Date.now() ? format(at(etaAt), 'h:mm a') : null} />}
+            {!askedToMove && status !== 'running_late' && (status === 'on_my_way' || toldNow) && <OnTheWayCard who={who} hint={isStudio && selfCheckIn ? 'Tap I’m here when you arrive.' : null} />}
 
             {!askedToMove && <section className="space-y-2.5">
                 {place?.kind === 'online' ? (place.meetingLink
@@ -252,7 +259,6 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                 </>}
                 <PubRule icon="bell">{who || 'The team'} can already see you’re on your way, so there’s no need to call.</PubRule>
             </section>}
-            {said && !reply?.message && <section className="pub-card space-y-3 p-5" aria-live="polite"><p className="text-[15px]">{said}</p></section>}
 
             {pass && isStudio && <div className="v-grp"><div className="v-row"><span className="min-w-0 flex-1 py-3"><span className="block text-[15.5px] font-semibold">Your pass</span><span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{shape?.desk === false ? `Show it to ${told2}, or tap it to make it big.` : 'Show it at the desk, or tap it to make it big.'}</span></span>{pass}</div></div>}
 

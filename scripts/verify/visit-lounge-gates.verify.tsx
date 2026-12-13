@@ -40,7 +40,11 @@ const L = (p: any = {}) => text(html(<VisitLounge brand={brand} client={null} in
   ok(guestStageOf({ status: 'weird' }) === 'new' && guestStageOf({ status: 'canceled' }) === 'cancelled' && guestStageOf({ status: 'ready_for_pickup' }) === 'ready', 'an unknown status reads as sent, so a request never vanishes');
   const off = L({ lounge: null, loungeError: true });
   ok(off.includes('We can’t show what’s on offer right now') && off.includes('Try again'), 'when the offer can’t be shown: said plainly, with Try again');
-  ok(L({ isWaiting: false }).includes('In progress') && L({ isWaiting: false }).includes('You’re all set'), 'in service: all set, in progress');
+  ok(L({ isWaiting: false }).includes('In progress') && L({ isWaiting: false }).includes('You’re with Maya'), 'in service: with their provider, in progress');
+  const lh = html(<VisitLounge brand={brand} client={null} inventory={[]} activeRequests={[]} appointment={{ id: 'ap1' }} staff={{ name: 'Maya Brooks' }} resources={[]} memberships={[]} isWaiting token="tok" lounge={lounge()} onRefresh={() => {}} />);
+  ok((lh.match(/<li class="v-step" data-state="(\w+)"/g) || []).map((x) => x.replace(/.*data-state="(\w+)"/, '$1')).join(',') === 'done,now,next,next' && /class="v-ring-arc"/.test(lh), 'the lounge has the same steps and the wait in a ring');
+  const ld = text(html(<VisitLounge brand={brand} client={null} inventory={[]} activeRequests={[]} appointment={{ id: 'ap1' }} staff={{ name: 'Maya Brooks' }} resources={[]} memberships={[]} isWaiting token="tok" lounge={lounge({ session: { serviceName: 'Gel manicure', staffName: 'Maya Brooks', startTime: inMin(-200), endTime: inMin(-140) } })} onRefresh={() => {}} />));
+  ok(/will be with you shortly\./.test(ld), 'the lounge never promises a time that’s gone by either');
   const ls = src('src/components/visit/VisitLounge.tsx');
   ok(ls.includes("fetch('/api/guest-lounge'") && ls.includes('JSON.stringify({ token, ...body })') && !/toast|useToast/.test(ls), 'every request goes through the server with the visit token, and nothing pops up: it’s said on the screen');
   ok(ls.includes('<VisitSaid text={orderSaid?.text}') && ls.includes('<VisitSaid text={assistSaid?.text}') && ls.includes('<VisitSaid text={askSaid?.text}'), 'what happened is said beside each part: requests, help, asking about a service');

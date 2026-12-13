@@ -229,6 +229,24 @@ export const VISIT_CSS = String.raw`
 .v-check{width:64px;height:64px;border-radius:50%;background:var(--good-soft);color:var(--good);display:inline-grid;place-items:center;animation:vPop .5s cubic-bezier(.2,.8,.2,1) both}
 .v-check .v-draw{stroke-dasharray:24;stroke-dashoffset:24;animation:vDraw .55s .2s cubic-bezier(.65,0,.35,1) forwards}
 @media (prefers-reduced-motion:reduce){.v-check{animation:none}.v-check .v-draw{animation:none;stroke-dashoffset:0}}
+.v-tile{width:40px;height:40px;border-radius:13px;display:inline-grid;place-items:center;flex:none;background:var(--soft);color:var(--ink)}
+.v-tile-accent{background:var(--accent);color:#fff}.v-tile-warn{background:var(--warn-soft);color:var(--warn)}
+.v-tile-big{width:64px;height:64px;border-radius:20px}
+.pub[data-mood=crisp] .v-tile{border-radius:10px}
+.v-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;list-style:none;margin:0;padding:14px 6px 12px}
+.v-step{position:relative;display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;min-width:0}
+.v-step+.v-step::before{content:'';position:absolute;top:19px;left:calc(-50% + 26px);right:calc(50% + 26px);height:2px;border-radius:2px;background:var(--line)}
+.v-step:is([data-state=done],[data-state=now])::before{background:var(--good)}
+.v-step-dot{width:40px;height:40px;border-radius:999px;display:grid;place-items:center;background:var(--soft);color:var(--muted)}
+.v-step[data-state=done] .v-step-dot{background:var(--good-soft);color:var(--good)}
+.v-step[data-state=now] .v-step-dot{background:var(--accent);color:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 20%,transparent);animation:vPop .45s cubic-bezier(.2,.8,.2,1) both}
+.v-step-label{font-size:12.5px;line-height:1.25;color:var(--muted);overflow-wrap:anywhere;padding:0 2px}
+.v-step:is([data-state=done],[data-state=now]) .v-step-label{color:var(--ink);font-weight:600}
+@keyframes vDrive{from{transform:translateX(-12px);opacity:0}to{transform:none;opacity:1}}
+.v-drive svg{animation:vDrive .7s cubic-bezier(.2,.8,.2,1) both}
+@keyframes vRing{from{stroke-dashoffset:var(--c)}}
+.v-ring-arc{animation:vRing 1s cubic-bezier(.2,.8,.2,1) both;transition:stroke-dashoffset .6s ease}
+@media (prefers-reduced-motion:reduce){.v-drive svg,.v-ring-arc,.v-step[data-state=now] .v-step-dot{animation:none}.v-ring-arc{transition:none}}
 `;
 
 /** A check that draws itself, in the good color of the mood. */

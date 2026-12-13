@@ -18,6 +18,8 @@ export const PUBLIC_VISIT_FIELDS = [
   'serviceId', 'serviceIds', 'serviceName', 'staffId', 'staffName',
   // when
   'startTime', 'endTime', 'bookedEndTime', 'duration', 'durationMinutes', 'estimatedDuration',
+  // when the service actually started (their link counts the time left from it)
+  'actualStartTime',
   // where it is up to (status, stage, the public timeline)
   'status', 'checkInStatus', 'checkInStatusTimestamp', 'checkedInAt', 'stage', 'stageLabel', 'label', 'flags',
   'paymentStatus', 'timelinePublic', 'timelineShowTimes', 'visitUpdatedAt', 'updatedAt', 'createdAt',
