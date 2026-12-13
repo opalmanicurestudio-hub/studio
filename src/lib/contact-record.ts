@@ -27,6 +27,7 @@ const KIND_WORDS: Record<string, string> = {
   booking_confirmation: 'booking confirmation', confirmation: 'confirmation', cancellation: 'cancellation',
   where_are_you: '“Where are you?”', ready_for_you: '“Ready for you”', at_risk: '“Your visit is at risk”', wait_outside: '“Our waiting area is full”', staff_message: 'message from the team',
   tidy_ask: '“Come in earlier?”', tidy_ask_day: '“Move to another time?”', tidy_done: 'new time confirmed', tidy_nochange: '“No change needed”',
+  text_way: 'reply: on their way', text_late_ok: 'reply: running late', text_late_over: 'reply: running late, past the grace time', text_kept: 'reply: their time is kept',
 };
 export const kindWords = (k: any) => KIND_WORDS[String(k || '')] || String(k || 'message').replace(/_/g, ' ');
 const LINK_WORDS: Record<string, string> = { visit: 'visit link', before: '“Before your visit” page', aftercare: 'aftercare page', feedback: '“How was your visit?” page' };

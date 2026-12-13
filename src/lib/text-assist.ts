@@ -3,6 +3,8 @@
 // A known client texts the business number about their appointment ("I need to cancel tomorrow", "running late",
 // "C"). We reply straight away, in the business's voice, with their visit link opened to that action. Nothing is
 // cancelled or moved from a text alone: any fee is shown on the page and accepted there. "C" / "confirm" confirms.
+// About today's visit, "on my way", a plain "10 minutes late" and "yes" to a provider running late do what the same tap
+// on their link would, and say so (lib/text-reply).
 // Anything unclear, upset or unsafe gets no automatic reply; it waits in the Inbox for a person.
 // An unknown number is asked, once a day, for their name, so the desk can link it.
 // The personal first line comes from the language model when it's connected; otherwise a warm fixed line is used.
@@ -33,7 +35,7 @@ async function readWithModel(t: string, body: string, studio: string, ask?: (o: 
   } catch { return null; }
 }
 
-export type AssistDeps = { ask?: (o: any) => Promise<any>; send?: (msg: any) => Promise<any> };
+export type AssistDeps = { ask?: (o: any) => Promise<any>; send?: (msg: any) => Promise<any>; /** The app's own routes, for replies that do the work (lib/text-reply). */ post?: (path: string, body: any) => Promise<{ ok: boolean; data: any }> };
 
 /** Answer a known client's text, when we safely can. */
 export async function textAssist(db: any, t: string, m: { clientId: string; clientName?: string | null; from: string; body: string; inboxId: string; complaint?: boolean }, now = Date.now(), d: AssistDeps = {}) {
@@ -52,6 +54,16 @@ export async function textAssist(db: any, t: string, m: { clientId: string; clie
   if (c.phoneReportedWrongAt) return { replied: false, why: 'number reported as wrong: a person answers' };
   if (c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'not_booked') return { replied: false, why: 'not to be booked: a manager answers' };
   if (c.offboard?.level === 'desk_only') return { replied: false, why: 'books only through the desk: a person answers' };
+  // Replies that do the work on today's visit (lib/text-reply): on their way, running late by so many minutes, keeping
+  // their time after a provider-running-late message. Done, it isn't left waiting in the Inbox; not done, a person answers.
+  { const { textReplyWork } = await import('@/lib/text-reply');
+    const w = await textReplyWork(db, t, tenant, c, m, now, { send: d.send, post: d.post });
+    if (w) {
+      await db.doc(`${T}/smsInbox/${m.inboxId}`).set({ autoReply: { intent: w.intent, at: iso(now), appointmentId: w.appointmentId, text: w.text, done: w.done },
+        ...(w.done && !w.failed ? { readAt: iso(now), readBy: { id: 'auto', name: 'Automatic reply' } } : {}) }, { merge: true });   // (a reply that didn't send waits for a person)
+      if (w.replied) await db.doc(`${T}/clients/${m.clientId}`).set({ textAssistAt: iso(now) }, { merge: true });
+      return { replied: w.replied, intent: w.intent, done: w.done, text: w.text, ...(w.why ? { why: w.why } : {}) };
+    } }
   if (Date.parse(c.textAssistAt || '') > now - 30 * MIN) return { replied: false, why: 'answered recently' };
   const words = intentByWords(m.body);
   const studio = tenant.name || 'our studio';
