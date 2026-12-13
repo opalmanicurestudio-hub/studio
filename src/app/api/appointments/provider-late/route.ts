@@ -24,7 +24,8 @@ import { opsCan, opsLevelOf, providerDelayImpact, canSendOverrun } from '@/lib/a
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { providerLateWords, providerLateSubject, lateClock, type ProviderLateFacts } from '@/lib/provider-late';
 import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
-import { canText, textsOff } from '@/lib/delay-tick';
+import { textsOff } from '@/lib/delay-tick';
+import { reachFor } from '@/lib/reach-server';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -96,8 +97,9 @@ export async function POST(req: NextRequest) {
     const guests = await Promise.all(impact.map(async ({ appt: a, delayMin, newStart }) => {
       const f = factsOf(a, delayMin, newStart); const text = providerLateWords(tenant, f); const when = lateClock(newStart, tz);
       const { cl, email, phone } = await clientOf(a);
-      const via = [...(email.includes('@') ? ['email'] : []), ...((await canText(db, tenantId, cl, phone)) ? ['text'] : [])];
-      return { id: a.id, to: String(a.clientName || 'A client'), line: `Booked ${lateClock(Date.parse(a.startTime), tz)}, now about ${when}`, text, subject: providerLateSubject(tenant, f), via,
+      const reach = await reachFor(db, tenantId, tenant, cl, email, phone, 'both');
+      const via = [...(reach.can.email ? ['email'] : []), ...(reach.can.text ? ['text'] : [])];
+      return { id: a.id, to: String(a.clientName || 'A client'), line: `Booked ${lateClock(Date.parse(a.startTime), tz)}, now about ${when}`, text, subject: providerLateSubject(tenant, f), via, can: reach.can, prefer: reach.prefer,
         facts: text.includes(when) ? [{ key: 'time', label: `The new time, ${when}`, value: when }] : [] };
     }));
     return NextResponse.json({ ok: true, at: now.toISOString(), guests });
@@ -112,6 +114,10 @@ export async function POST(req: NextRequest) {
     if (raw && !sameText(raw, providerLateWords(tenant, factsOf(a, delayMin, newStart)))) ownWords.set(a.id, raw.slice(0, MAX_TEXT));
   }
   if (ownWords.size && !opensFirst(tenant, auth.actor?.isManager === true)) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
+  // Text, email or both, as chosen when it opened, for everyone it can reach that way; anyone it can't reach that way is
+  // told however they can be (lib/reach).
+  const chosen: string[] | null = Array.isArray(b.channels) ? b.channels.map(String).filter((v: string) => v === 'email' || v === 'text') : null;
+  if (chosen && !chosen.length) return NextResponse.json({ ok: false, error: 'Choose text, email or both.' }, { status: 400 });
   // (Claimed in one step, so two screens noticing the same running-over service at once tell the next clients once.)
   if (inServiceRef) {
     const claimed = await db.runTransaction(async (tx: any) => {
@@ -136,10 +142,12 @@ export async function POST(req: NextRequest) {
       const link = a.checkInToken ? `${base}/check-in/${a.checkInToken}` : null;
       try {
         const { cl, email, phone } = await clientOf(a);
-        let ok = false;
-        if (email.includes('@')) ok = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: providerLateSubject(tenant, facts), kind: 'provider_late', wordingDone: true,
+        const can = { email: email.includes('@'), text: !!phone && !textsOff(cl) };
+        const use = chosen && ((chosen.includes('email') && can.email) || (chosen.includes('text') && can.text)) ? { email: chosen.includes('email'), text: chosen.includes('text') } : null;
+        let ok = false; let textOk = false;
+        if (phone && !textsOff(cl) && (!use || use.text)) { textOk = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'provider_late', wordingDone: true, text: `${msg}${link ? ` Your options: ${link}` : ''}`, appointmentId: a.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok; ok = textOk || ok; }
+        if (email.includes('@') && (!use || use.email || !textOk)) ok = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: providerLateSubject(tenant, facts), kind: 'provider_late', wordingDone: true,
           html: brandedEmailHtml({ studioName: studio, title: 'An update on your appointment today', bodyLines: [msg, `Kind regards, ${studio}`], cta: link ? { label: 'View my options', url: link } : null }), appointmentId: a.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok || ok;
-        if (phone && !textsOff(cl)) ok = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'provider_late', wordingDone: true, text: `${msg}${link ? ` Your options: ${link}` : ''}`, appointmentId: a.id, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok || ok;
         if (ok) told.push(a.id);
       } catch (e) { console.error('[provider-late] send failed', e); }
     }

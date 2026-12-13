@@ -191,21 +191,30 @@ export async function POST(req: NextRequest) {
     parts = await formsReminderParts(db, tenantId, { ...appt, id: apptId }, tenant, state, due);
     if (!parts) return bad('This client chose not to get messages, so a reminder can’t be sent.', 409);
     if (b.preview === true) {
-      // (By email when they have one, so the email's own words open; it goes by text too once texting is set up.)
-      const { canText } = await import('@/lib/delay-tick');
-      const byText = await canText(db, tenantId, parts.cl, parts.phone);
+      // (By email when they have one, so the email's own words open; Text and Email are there to choose, lib/reach.)
+      const { reachFor } = await import('@/lib/reach-server');
+      const reach: any = await reachFor(db, tenantId, tenant, parts.cl, parts.email, parts.phone, 'both'); const byText = reach.can.text;
+      // (A number on file, but they asked to hear by email: that's why there's no text option.)
+      if (!byText && !parts.phone && String(parts.cl?.phone || appt.clientPhone || '').trim()) reach.textWhy = 'They’ve asked to hear by email.';
       const channel = parts.email.includes('@') ? 'email' : byText ? 'sms' : null;
       const text = shownOf(parts);
       const facts = [...(text.includes(parts.link) ? [{ key: 'formlink', label: 'Their link', value: parts.link }] : []), ...(text.includes(parts.due) ? [{ key: 'due', label: `When it’s due, ${parts.due}`, value: parts.due }] : [])];
-      return NextResponse.json({ ok: true, text, subject: parts.subject, channel, via: [...(parts.email.includes('@') ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(appt.clientName || 'the client'), facts });
+      const altFacts = [...(parts.text.includes(parts.link) ? [{ key: 'formlink', label: 'Their link', value: parts.link }] : []), ...(parts.text.includes(parts.due) ? [{ key: 'due', label: `When it’s due, ${parts.due}`, value: parts.due }] : [])];
+      return NextResponse.json({ ok: true, text, subject: parts.subject, channel, via: [...(parts.email.includes('@') ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(appt.clientName || 'the client'), facts, ...(parts.email.includes('@') ? { textAlt: parts.text, factsAlt: altFacts } : {}), ...reach });
     }
   }
-  let said: string | null = null; let edited = false;
+  let said: string | null = null; let edited = false; let use: { email: boolean; text: boolean } | null = null;
+  if (typeof b.text === 'string' && b.channels !== undefined && parts) {
+    // (Text, email or both, as chosen when it opened: never more than this client can get.)
+    const { reachFor } = await import('@/lib/reach-server'); const { chosenVia } = await import('@/lib/reach');
+    const c = chosenVia(b.channels, (await reachFor(db, tenantId, tenant, parts.cl, parts.email, parts.phone, 'both')).can);
+    if (c.error) return bad(c.error); use = c.use;
+  }
   if (typeof b.text === 'string') {
     const { MAX_TEXT, opensFirst, sameText } = await import('@/lib/send-first');
     const raw = b.text.replace(/\s+/g, ' ').trim();
     if (!raw) return bad('Write something to send, or cancel.');
-    edited = !!parts && !sameText(raw, shownOf(parts));
+    edited = !!parts && !sameText(raw, use && !use.email ? parts.text : shownOf(parts));
     if (edited && !opensFirst(tenant, manager)) return bad('Only managers can change a message before sending.', 403);
     // (Left as it was: each channel goes in its own wording, as always. Changed: the words they left.)
     said = edited ? String(b.text).replace(/[ \t]+/g, ' ').trim().slice(0, MAX_TEXT) : null;
@@ -221,7 +230,7 @@ export async function POST(req: NextRequest) {
   });
   if (!claimed) return bad('A reminder went out in the last few hours. You can send another later.', 429);
   let sent = false;
-  try { sent = await sendFormsReminder(db, tenantId, { ...appt, id: apptId }, tenant, state, due, said); } catch (e) { console.error('[forms/visit] remind', e); }
+  try { sent = await sendFormsReminder(db, tenantId, { ...appt, id: apptId }, tenant, state, due, said, use); } catch (e) { console.error('[forms/visit] remind', e); }
   if (!sent) {
     await ref.set({ formsNudgedAt: before || FieldValue.delete() }, { merge: true }).catch(() => {});
     return bad('The reminder couldn’t be sent. Check the client’s phone number and email.', 409);

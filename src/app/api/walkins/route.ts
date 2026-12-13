@@ -329,6 +329,8 @@ async function messageGuest(
     walkInId: string;
     /** Sent as written, edited by the desk before sending (lib/send-first): the business's saved wording isn't laid over it. */
     wordingDone?: boolean;
+    /** Text, email or both, as chosen when it opened (lib/reach); a text that doesn't go falls back to email. */
+    use?: { email: boolean; text: boolean } | null;
   },
 ): Promise<{ sentSms: boolean; sentEmail: boolean; delivered: boolean }> {
   const kind = o.kind === 'ready' ? 'walkin_ready' : 'walkin_queued';
@@ -346,7 +348,7 @@ async function messageGuest(
   };
 
   let sentSms = false;
-  if (o.phone) {
+  if (o.phone && (!o.use || o.use.text)) {
     try {
       const r = await sendNotification(db, {
         tenantId, channel: 'sms', to: o.phone, text: o.msg.text, ...who, ...(o.wordingDone ? { wordingDone: true } : {}),
@@ -359,7 +361,7 @@ async function messageGuest(
   // written copy is worth keeping, or (b) the text did not go out, which today
   // is every single time.
   let sentEmail = false;
-  const wantEmail = !!o.email && (o.kind === 'queued' || !sentSms);
+  const wantEmail = !!o.email && (o.use ? o.use.email || !sentSms : o.kind === 'queued' || !sentSms);
   if (wantEmail) {
     try {
       const r = await sendNotification(db, {
@@ -1188,7 +1190,14 @@ async function handleCall(db: any, tenantId: string, tenant: any, body: any, bas
   const first = firstName(providerName);
   const facts = [link ? { key: 'link', label: 'Their link', value: link } : null, first ? { key: 'staff', label: `Who’s ready, ${first}`, value: first } : null,
     station?.name ? { key: 'station', label: `Where, ${station.name}`, value: station.name } : null].filter(Boolean);
-  if (action === 'call_preview') return NextResponse.json({ ok: true, text: msg.text, subject: msg.subject, channel, to: guest, facts });
+  const { reachFor } = await import('@/lib/reach-server');
+  const guestClient: any = str(row.clientId, 120) && /^[A-Za-z0-9_-]{1,120}$/.test(str(row.clientId, 120)) ? ((await db.doc(`tenants/${tenantId}/clients/${str(row.clientId, 120)}`).get().catch(() => null))?.data?.() || {}) : {};
+  const reach = await reachFor(db, tenantId, tenant, guestClient, email, phone, 'one');
+  if (action === 'call_preview') return NextResponse.json({ ok: true, text: msg.text, subject: msg.subject, channel, to: guest, facts, ...reach });
+  // (Text, email or both, as chosen when it opened: never more than this guest can get.)
+  let use: { email: boolean; text: boolean } | null = null;
+  if (action === 'call_send' && body?.channels !== undefined) { const { chosenVia } = await import('@/lib/reach'); const c = chosenVia(body.channels, reach.can);
+    if (c.error) return NextResponse.json({ ok: false, error: c.error }, { status: 400 }); use = c.use; }
 
   // (saved: the saved wording as it is, which the desk sends for a call nobody answered in time. Whether the text was
   // changed is worked out here, never taken from the browser.)
@@ -1210,7 +1219,7 @@ async function handleCall(db: any, tenantId: string, tenant: any, body: any, bas
   if (!claimed) return NextResponse.json({ ok: false, error: 'They’ve already been told.' }, { status: 409 });
   let delivered = false; let byText = false;
   if (action === 'call_send') {
-    const r = await messageGuest(db, tenantId, { kind: 'ready', msg: { subject: msg.subject, text, tokens: msg.tokens }, phone, email, clientId: str(row.clientId, 120), clientName: guest, walkInId, wordingDone: true });
+    const r = await messageGuest(db, tenantId, { kind: 'ready', msg: { subject: msg.subject, text, tokens: msg.tokens }, phone, email, clientId: str(row.clientId, 120), clientName: guest, walkInId, wordingDone: true, use });
     delivered = r.delivered; byText = r.sentSms;
     if (!delivered) await ref.set({ guestNotifyFailedAt: nowIso }, { merge: true }).catch(() => {});
   }

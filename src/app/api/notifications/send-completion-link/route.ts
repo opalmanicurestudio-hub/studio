@@ -26,7 +26,8 @@ import { smsConfigured } from '@/lib/sms';
 import { requestMessage, type RequestItem } from '@/lib/visit-requests';
 import { verifyStaffActor } from '@/lib/staff-auth';
 import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
-import { canText } from '@/lib/delay-tick';
+import { reachFor } from '@/lib/reach-server';
+import { chosenVia } from '@/lib/reach';
 import { logAuditAdmin } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -73,16 +74,22 @@ export async function POST(req: NextRequest) {
   const shown = email ? msg.lines.join('\n') : msg.text;
   if (b.preview === true) {
     const cl: any = apt.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${apt.clientId}`).get().catch(() => null))?.data?.() || {}) : {};
-    const byText = await canText(db, tenantId, cl, phone);
+    const reach = await reachFor(db, tenantId, tData, cl, email, phone, 'both'); const byText = reach.can.text;
     const asks = msg.tokens.asks || '';
     const facts = [...(shown.includes(link) ? [{ key: 'formlink', label: 'Their link', value: link }] : []), ...(asks && shown.includes(asks) ? [{ key: 'asks', label: 'What’s needed', value: asks }] : [])];
-    return NextResponse.json({ ok: true, text: shown, subject: msg.title, channel: email ? 'email' : byText ? 'sms' : null, via: [...(email ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(apt.clientName || 'the client'), facts, kind: msg.kind });
+    return NextResponse.json({ ok: true, text: shown, subject: msg.title, channel: email ? 'email' : byText ? 'sms' : null, via: [...(email ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(apt.clientName || 'the client'), facts, kind: msg.kind, ...(email ? { textAlt: msg.text, factsAlt: [...(msg.text.includes(link) ? [{ key: 'formlink', label: 'Their link', value: link }] : []), ...(asks && msg.text.includes(asks) ? [{ key: 'asks', label: 'What’s needed', value: asks }] : [])] } : {}), ...reach });
   }
-  let own = ''; let edited = false;
+  let own = ''; let edited = false; let use: { email: boolean; text: boolean } | null = null;
+  if (typeof b.text === 'string' && b.channels !== undefined) {
+    // (Text, email or both, as chosen when it opened: never more than this client can get.)
+    const cl: any = apt.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${apt.clientId}`).get().catch(() => null))?.data?.() || {}) : {};
+    const c = chosenVia(b.channels, (await reachFor(db, tenantId, tData, cl, email, phone, 'both')).can);
+    if (c.error) return NextResponse.json({ ok: false, reason: c.error }, { status: 400 }); use = c.use;
+  }
   if (typeof b.text === 'string') {
     const raw = String(b.text).replace(/[ \t]+/g, ' ').trim();
     if (!raw) return NextResponse.json({ ok: false, reason: 'Write something to send, or cancel.' }, { status: 400 });
-    edited = !sameText(raw, shown);
+    edited = !sameText(raw, use && !use.email ? msg.text : shown);
     if (edited && !opensFirst(tData, actor.actor?.isManager === true)) return NextResponse.json({ ok: false, reason: 'Only managers can change a message before sending.' }, { status: 403 });
     if (edited) own = raw.slice(0, MAX_TEXT);
   }
@@ -93,8 +100,8 @@ export async function POST(req: NextRequest) {
 
   let smsSent = false, emailSent = false;
   const common = { tenantId, kind: msg.kind, wordingDone: true, appointmentId, clientId: apt.clientId || null, clientName: apt.clientName || null };
-  if (phone && smsConfigured()) { const r = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut } as any); smsSent = !!r?.ok; }
-  if (email) {
+  if (phone && smsConfigured() && (!use || use.text)) { const r = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut } as any); smsSent = !!r?.ok; }
+  if (email && (!use || use.email || !smsSent)) {
     const html = brandedEmailHtml({ studioName, title: msg.title, bodyLines: linesOut, cta: { label: msg.cta, url: link }, secondaryCta: null, footerNote: `Sent by ${studioName}.` } as any);
     const r = await sendNotification(db, { ...common, channel: 'email', to: email, subject: msg.title, html } as any); emailSent = !!r?.ok;
   }

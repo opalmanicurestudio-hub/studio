@@ -80,7 +80,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
   console.log('On the screens');
   const cf = read('src/components/messages/CancelFirst.tsx'); const dc = read('src/components/pos/desk/DeskCancel.tsx'); const pl = read('src/app/(app)/planner/page.tsx');
-  check('closing it sends the saved wording, unless a send is already on its way', /onClose\(\); setTimeout\(\(\) => \{ if \(!sent\.current\) void sendSaved\(\); \}, 800\); \};/.test(cf) && /send=\{async \(text\) => \{ sent\.current = true;/.test(cf) && /If you close this, your saved wording goes, so they’re still told\./.test(cf));
+  check('closing it sends the saved wording, unless a send is already on its way', /onClose\(\); setTimeout\(\(\) => \{ if \(!sent\.current\) void sendSaved\(\); \}, 800\); \};/.test(cf) && /send=\{async \(text, via\) => \{ sent\.current = true;/.test(cf) && /If you close this, your saved wording goes, so they’re still told\./.test(cf));
   check('…and a send that fails after it was closed still tells them, in the saved wording', /if \(!r\?\.ok\) \{ sent\.current = false; if \(closed\.current\) void sendSaved\(\);/.test(cf) && /const close = \(\) => \{ closed\.current = true;/.test(cf));
   check('taking out which visit, or the fee, says why it matters', /which visit was canceled/.test((await import('../../src/lib/send-first')).whyItMatters('when')) && /fee or deposit/.test((await import('../../src/lib/send-first')).whyItMatters('outcome')));
   check('an undo clears the told mark, so a later cancellation is told', /waitlistOpeningId: null, cancelTold: null \}/.test(read('src/lib/undo-cancel.ts')));

@@ -23,12 +23,12 @@ export function CancelFirst({ tenantId, appointmentId, outcome, onClose, onTold 
   return (
     <OpenFirstSheet title="Their message" onClose={close}>
       <OpenFirst load={() => post({ ...body, preview: true })} savedName="Appointment canceled" onDone={() => onClose()}
-        send={async (text) => { sent.current = true; const r = await post({ ...body, text }).catch(() => null);
+        send={async (text, via) => { sent.current = true; const r = await post({ ...body, text, ...(via ? { channels: via } : {}) }).catch(() => null);
           // (Failed after the sheet was closed, nobody is there to try again: the saved wording goes, so they're still told.)
           if (!r?.ok) { sent.current = false; if (closed.current) void sendSaved(); return { ok: false, error: String(r?.error || 'That didn’t send. Please try again.') }; }
           onTold(toldBy(r)); return { ok: true }; }}
         noContact={{ text: 'We can’t reach them by message, so please let them know another way.', label: 'Done', run: async () => { await sendSaved(); return { ok: true }; } }}
-        note="If you close this, your saved wording goes, so they’re still told. A text option only once texting is approved. Until then, email." />
+        note="If you close this, your saved wording goes, so they’re still told." />
     </OpenFirstSheet>
   );
 }

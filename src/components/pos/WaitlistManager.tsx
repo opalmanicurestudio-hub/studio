@@ -46,7 +46,7 @@ import { OpenFirst } from '@/components/messages/OpenFirst';
 type Props = {
   waitlistClients: WaitlistEntry[];
   addToWaitlist: (input: AddToWaitlistInput) => Promise<string | null>;
-  notifyWaitlistClient: (entry: WaitlistEntry, slotDate: string, slotTime: string, message?: string) => Promise<{ ok: boolean; error?: string }>;
+  notifyWaitlistClient: (entry: WaitlistEntry, slotDate: string, slotTime: string, message?: string, channels?: string[]) => Promise<{ ok: boolean; error?: string }>;
   previewWaitlistClient?: (entry: WaitlistEntry, slotDate: string, slotTime: string) => Promise<any>;
   bookFromWaitlist: (
     entry: WaitlistEntry,
@@ -388,7 +388,7 @@ export function WaitlistManager({
               <Bell className="w-5 h-5 text-primary" /> Notify {activeEntry?.clientName}
             </DialogTitle>
             <DialogDescription className="text-xs font-bold uppercase tracking-widest opacity-60 mt-1">
-              They’re told by email, and by text once texting is set up, with 15 minutes to take it.
+              They’re told by text, email or both, with 15 minutes to take it.
             </DialogDescription>
           </DialogHeader>
           <div className="p-6 space-y-4">
@@ -420,9 +420,9 @@ export function WaitlistManager({
               <Button onClick={loadNotifyPreview} disabled={notifyLoading} className="w-full h-12 rounded-2xl font-semibold">{notifyLoading ? 'Getting their message…' : 'Next: their message'}</Button>
             ) : notifyPv.ok && notifyPv.openFirst && activeEntry ? (
               <OpenFirst key={`${notifyDate}-${notifyTime}`} preview={notifyPv} savedName="A spot opened up"
-                send={(text) => notifyWaitlistClient(activeEntry, notifyDate, notifyTime, text)}
+                send={(text, via) => notifyWaitlistClient(activeEntry, notifyDate, notifyTime, text, via)}
                 onDone={() => { setIsNotifyOpen(false); setActiveEntry(null); setNotifyPv(null); }}
-                note="A text option only once texting is approved. Until then, email. If you close this without pressing Send, nothing is sent." />
+                note="If you close this without pressing Send, nothing is sent." />
             ) : notifyPv.ok ? (
               <div className="space-y-3">
                 <p className="whitespace-pre-wrap rounded-xl bg-muted p-3 text-sm">{notifyPv.text}</p>

@@ -3670,9 +3670,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       {reqFirst && <OpenFirstSheet title="Their message" onClose={() => setReqFirst(null)}>
         <OpenFirst load={() => sendRequestLink({ items: reqFirst.items, reason: 'requirements', preview: true })} savedName={reqFirst.items.length ? 'What’s still needed' : 'Their visit link'}
           onDone={(t) => { setReqFirst(null); if (t) toast({ title: 'Sent', description: t }); }}
-          send={async (text) => { const out = await sendRequestLink({ items: reqFirst.items, reason: 'requirements', text }); return out.ok ? { ok: true, said: `${out.smsSent && out.emailSent ? 'Texted and emailed' : out.smsSent ? 'Texted' : 'Emailed'} to ${client?.name || 'the client'}.` } : { ok: false, error: String(out.reason || 'That didn’t send. Please try again.') }; }}
+          send={async (text, via) => { const out = await sendRequestLink({ items: reqFirst.items, reason: 'requirements', text, ...(via ? { channels: via } : {}) }); return out.ok ? { ok: true, said: `${out.smsSent && out.emailSent ? 'Texted and emailed' : out.smsSent ? 'Texted' : 'Emailed'} to ${client?.name || 'the client'}.` } : { ok: false, error: String(out.reason || 'That didn’t send. Please try again.') }; }}
           noContact={{ text: 'We can’t reach them by message. The link is ready below to copy and send yourself.', label: 'Done', run: async () => ({ ok: true }) }}
-          note="If you close this, nothing is sent; the link is ready below to copy. A text option only once texting is approved. Until then, email." />
+          note="If you close this, nothing is sent; the link is ready below to copy." />
       </OpenFirstSheet>}
       {lateFirst && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateFirst} onClose={() => setLateFirst(null)} onSent={(r) => lateToast(r, lateFirst.minutes)} />}
       {addOnOpen && firestore && tenantId && <MidServiceAddOnSheet apt={appointment} service={service} allServices={allServices || []} allStaff={staff || []} allShifts={[]} tenantId={tenantId} firestore={firestore} currentStaffId={appointment.staffId} onClose={() => setAddOnOpen(false)} />}

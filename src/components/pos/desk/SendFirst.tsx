@@ -19,14 +19,14 @@ export async function postWalkIns(body: any) {
 export function SendFirst({ tenantId, walkInId, staffId, onDone }: { tenantId: string; walkInId: string; staffId?: string | null; onDone: (said?: string) => void }) {
   const name = useRef('them');
   const load = async () => { const d = await postWalkIns({ tenantId, action: 'call_preview', walkInId, staffId: staffId || undefined }); if (d?.to) name.current = firstOf(d.to); return d; };
-  const send = async (text: string) => {
-    const d = await postWalkIns({ tenantId, action: 'call_send', walkInId, staffId: staffId || undefined, text });
+  const send = async (text: string, via?: string[]) => {
+    const d = await postWalkIns({ tenantId, action: 'call_send', walkInId, staffId: staffId || undefined, text, ...(via ? { channels: via } : {}) });
     return d?.ok ? { ok: true, said: d.delivered ? `${name.current} has been told.` : `That didn’t reach ${name.current}. Let them know in person.` } : { ok: false, error: String(d?.error || 'That didn’t send. Please try again.') };
   };
   const skip = async () => { const d = await postWalkIns({ tenantId, action: 'call_skip', walkInId });
     return d?.ok ? { ok: true, said: `${name.current} was called up without a message.` } : { ok: false, error: String(d?.error || 'That didn’t go through. Please try again.') }; };
   return <OpenFirst load={load} send={send} savedName="Your turn" onDone={onDone}
     skip={{ label: 'Call without a message', run: skip }}
-    noContact={{ text: 'We have no email or number for them, so they can’t be told by message. Please let them know in person.', label: 'Done', run: skip }}
-    note="A text option only once texting is approved. Until then, email. If you close this without sending, your saved wording goes out in about 2 minutes." />;
+    noContact={{ text: 'They can’t be told by message, so please let them know in person.', label: 'Done', run: skip }}
+    note="If you close this without sending, your saved wording goes out in about 2 minutes." />;
 }

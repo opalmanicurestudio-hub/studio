@@ -33,14 +33,14 @@ export function RunningBehind({ tenantId, delays, appts, staff, onOpenVisit, mar
     catch { setSaid((s) => ({ ...s, [id]: 'That didn’t send — try again.' })); } setBusy(null); };
   const tell = (id: string, expectedMs: number) => (opensFirst(tenant, mayEdit === true) ? setOpenFor({ id, expectedMs }) : void act(id, expectedMs));
   // (Sent from the open message: what went is said on the strip, as for one tap.)
-  const sendOpen = async (text: string | null) => { const o = openFor; if (!o) return { ok: false, error: 'That didn’t send. Please try again.' };
-    try { const r = await post(o.id, o.expectedMs, text === null ? {} : { text }); if (!r?.ok) return { ok: false, error: String(r?.error || 'That didn’t send. Please try again.') };
+  const sendOpen = async (text: string | null, via?: string[]) => { const o = openFor; if (!o) return { ok: false, error: 'That didn’t send. Please try again.' };
+    try { const r = await post(o.id, o.expectedMs, text === null ? {} : { text, ...(via ? { channels: via } : {}) }); if (!r?.ok) return { ok: false, error: String(r?.error || 'That didn’t send. Please try again.') };
       setSaid((s) => ({ ...s, [o.id]: saidOf(r) })); return { ok: true }; } catch { return { ok: false, error: 'That didn’t send. Please try again.' }; } };
   const sheet = (
     <Drawer accent={accent} open={!!openFor} onClose={() => setOpenFor(null)} title="Their message">
-      {openFor && <OpenFirst key={openFor.id} load={() => post(openFor.id, openFor.expectedMs, { preview: true })} send={(text) => sendOpen(text)} savedName="Running behind" onDone={() => setOpenFor(null)}
+      {openFor && <OpenFirst key={openFor.id} load={() => post(openFor.id, openFor.expectedMs, { preview: true })} send={(text, via) => sendOpen(text, via)} savedName="Running behind" onDone={() => setOpenFor(null)}
         noContact={{ text: 'We can’t reach them by message, so please call them to let them know.', label: 'Done', run: () => sendOpen(null) }}
-        note="If you close this, nothing is sent from here. A text option only once texting is approved. Until then, email." />}
+        note="If you close this, nothing is sent from here." />}
     </Drawer>);
   if (!delays.length) return openFor ? sheet : null;
   const RED = '#b42318', INK = '#17181a';

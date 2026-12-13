@@ -296,9 +296,9 @@ export function BeforeVisit({ tenantId, tenant, appointment, client, services, f
       {said && <p role={said.ok ? 'status' : 'alert'} className="px-1 text-[13.5px]" style={{ color: said.ok ? GOOD : WARN }}>{said.text}</p>}
       {remindFirst && <OpenFirstSheet title="Their message" onClose={() => setRemindFirst(false)}>
         <OpenFirst load={() => call({ action: 'remind', preview: true })} savedName="Forms still to finish" onDone={(t) => { setRemindFirst(false); if (t) setSaid({ text: t, ok: true }); }}
-          send={async (text) => { const d = await call({ action: 'remind', text }).catch(() => null); return d?.ok ? { ok: true, said: `Reminder sent to ${first}.` } : { ok: false, error: String(d?.error || 'That didn’t send. Please try again.') }; }}
+          send={async (text, via) => { const d = await call({ action: 'remind', text, ...(via ? { channels: via } : {}) }).catch(() => null); return d?.ok ? { ok: true, said: `Reminder sent to ${first}.` } : { ok: false, error: String(d?.error || 'That didn’t send. Please try again.') }; }}
           noContact={{ text: `We can’t reach ${first} by message, so please let them know another way.`, label: 'Done', run: async () => ({ ok: true }) }}
-          note="If you close this, nothing is sent. A text option only once texting is approved. Until then, email." />
+          note="If you close this, nothing is sent." />
       </OpenFirstSheet>}
       {todos.length > 0 && <p className="px-1 text-[13.5px] leading-relaxed" style={{ color: MUTED }}>
         {ownGated && own.release === 'auto'

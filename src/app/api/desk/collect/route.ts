@@ -73,21 +73,28 @@ export async function POST(req: NextRequest) {
     // What opens: the email's words when they have an email, otherwise the text's.
     const shownChannel = to.email ? 'email' : 'sms';
     const shown = resolveMessage(tenant, 'pay_link', toksFor(PLACE), shownChannel).body.trim();
+    const shownText = resolveMessage(tenant, 'pay_link', toksFor(PLACE), 'sms').body.trim();   // (the text's own words, for Text alone)
+    const { reachFor } = await import('@/lib/reach-server');
+    const reach = await reachFor(db, tenantId, tenant, to.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${to.clientId}`).get()).data() || {}) : {}, String(to.email || ''), String(to.phone || ''), 'both');
     if (b.preview === true) {
-      const { canText } = await import('@/lib/delay-tick');
-      const byText = !!to.phone && await canText(db, tenantId, to.clientId ? ((await db.doc(`tenants/${tenantId}/clients/${to.clientId}`).get()).data() || {}) : {}, String(to.phone));
+      const byText = reach.can.text;
       const amount = toksFor(PLACE).amount;
       const facts = [...(shown.includes(PLACE) ? [{ key: 'paylink', label: 'Their payment link', value: PLACE }] : []), ...(cents > 0 && shown.includes(amount) ? [{ key: 'amount', label: `How much, ${amount}`, value: amount }] : [])];
-      return NextResponse.json({ ok: true, text: shown, subject: resolveMessage(tenant, 'pay_link', toksFor(PLACE), 'email').subject, channel: to.email ? 'email' : byText ? 'sms' : null, via: [...(to.email ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(to.name || 'them'), facts, cents });
+      return NextResponse.json({ ok: true, text: shown, subject: resolveMessage(tenant, 'pay_link', toksFor(PLACE), 'email').subject, channel: to.email ? 'email' : byText ? 'sms' : null, via: [...(to.email ? ['email'] : []), ...(byText ? ['text'] : [])], to: String(to.name || 'them'), facts, cents, ...(to.email ? { textAlt: shownText, factsAlt: [...(shownText.includes(PLACE) ? [{ key: 'paylink', label: 'Their payment link', value: PLACE }] : []), ...(cents > 0 && shownText.includes(amount) ? [{ key: 'amount', label: `How much, ${amount}`, value: amount }] : [])] } : {}), ...reach });
     }
-    let own = '';
+    let own = ''; let use: { email: boolean; text: boolean } | null = null;
+    if (typeof b.text === 'string' && b.channels !== undefined) {
+      // (Text, email or both, as chosen when it opened: never more than they can get.)
+      const { chosenVia } = await import('@/lib/reach'); const c = chosenVia(b.channels, reach.can);
+      if (c.error) return NextResponse.json({ ok: false, error: c.error }, { status: 400 }); use = c.use;
+    }
     if (typeof b.text === 'string') {
       // (What's owed changed while it was open, a fee added or paid: it opens again, so the amount said is the one charged.)
       if (b.cents !== undefined && Math.round(num(b.cents)) !== cents) return NextResponse.json({ ok: false, error: 'The amount changed while this was open. Close it and open it again.' }, { status: 409 });
       const { MAX_TEXT, opensFirst, sameText } = await import('@/lib/send-first');
       const raw = String(b.text).replace(/[ \t]+/g, ' ').trim();
       if (!raw) return NextResponse.json({ ok: false, error: 'Write something to send, or cancel.' }, { status: 400 });
-      if (!sameText(raw, shown)) {
+      if (!sameText(raw, use && !use.email ? shownText : shown)) {
         if (!opensFirst(tenant, !!(auth.actor.isManager || auth.actor.isTenantOwner))) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
         own = raw.slice(0, MAX_TEXT);
       }
@@ -117,6 +124,7 @@ export async function POST(req: NextRequest) {
     // on one line.)
     const ownWith = own ? (own.includes(PLACE) ? own.split(PLACE).join(link) : `${own} ${link}`) : '';
     for (const channel of ['sms', 'email'] as const) { const addr = channel === 'sms' ? to.phone : to.email; if (!addr) continue;
+      if (use && (channel === 'sms' ? !use.text : !use.email && sent.includes('text'))) continue;   // (as chosen; a text that didn't go falls back to email)
       const m = resolveMessage(tenant, 'pay_link', toks, channel); if (!m.send) continue;
       const body = ownWith ? (channel === 'sms' ? ownWith.replace(/\s*\n+\s*/g, ' ') : ownWith) : m.body;   // their wording or ours, filled in (Settings, Messages), or changed for this one person
       try { const r: any = channel === 'sms' ? await sendNotification(db, { tenantId, channel, to: addr, kind: 'pay_link', clientId: to.clientId || null, clientName: to.name, text: body, tokens: toks, wordingDone: true, ...(m.ownWordingSkipped ? { ownWordingSkipped: m.ownWordingSkipped } : {}) } as any)

@@ -296,17 +296,26 @@ export async function POST(req: NextRequest) {
     // (Each channel in its own saved wording: the text one is built for texts, and the team's own version goes to both.)
     const builtSms = email ? openingMessage(tenant, 'sms', parts) : built;
     const mayEdit = opensFirst(tenant, teamActor?.isManager === true || teamActor?.isOwner === true);
+    // Text, email or both (lib/reach): what this person can get, and how they like to hear.
+    const { reachFor } = await import('@/lib/reach-server');
+    const waitClient: any = entry.clientId ? (((await db.doc(`tenants/${tenantId}/clients/${entry.clientId}`).get().catch(() => null))?.data?.() as any) || {}) : {};
+    const reach = await reachFor(db, tenantId, tenant, waitClient, email, phone, 'both');
     if (body?.preview === true) {
-      return NextResponse.json({ ok: true, text: built.text, subject: built.subject, channel: email ? 'email' : 'sms', to: who, openFirst: mayEdit,
+      return NextResponse.json({ ok: true, text: built.text, subject: built.subject, channel: email ? 'email' : 'sms', to: who, openFirst: mayEdit, ...reach, ...(email ? { textAlt: builtSms.text } : {}),
         facts: [serviceName ? { key: 'service', label: `Which service, ${serviceName}`, value: serviceName } : null, built.when ? { key: 'when', label: 'When', value: built.when } : null].filter(Boolean) });
     }
+    let use: { email: boolean; text: boolean } | null = null;
+    if (body?.channels !== undefined) { const { chosenVia } = await import('@/lib/reach'); const c = chosenVia(body.channels, reach.can);
+      if (c.error) return NextResponse.json({ ok: false, error: c.error }, { status: 400 }); use = c.use; }
+    // (Compared with the words for what was chosen: the text's when only Text was chosen, otherwise what opened.)
+    const opened = use && !use.email ? builtSms.text : built.text;
     const asked = str(body?.message, MAX_TEXT).trim();
-    const text = asked || built.text;
-    const edited = !sameText(text, built.text);
+    const text = asked || opened;
+    const edited = !sameText(text, opened);
     if (edited && !mayEdit) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
 
     const results: { channel: string; ok: boolean; status: string }[] = [];
-    if (phone) {
+    if (phone && (!use || use.text)) {
       // (A spot held for minutes: during the business's quiet hours it isn't held for the morning, the desk is told to call.)
       const r = await sendNotification(db, {
         tenantId, channel: 'sms', to: phone, text: edited ? text : builtSms.text, kind: 'waitlist_opening', noHold: true, wordingDone: true,
@@ -315,7 +324,7 @@ export async function POST(req: NextRequest) {
       });
       results.push({ channel: 'sms', ok: !!r.ok, status: (r as any).quiet ? 'quiet_hours' : r.status });
     }
-    if (email) {
+    if (email && (!use || use.email || !results.some((x) => x.ok))) {
       const r = await sendNotification(db, {
         tenantId, channel: 'email', to: email,
         subject: built.subject,

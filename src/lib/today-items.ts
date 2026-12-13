@@ -262,7 +262,7 @@ export function delayItems(visits: DayVisit[], now: number, o: DelayWords): Toda
         title: `${String(v.clientName || 'A client').trim()}’s ${timeOf(start)} visit will start about ${plural(late, 'minute')} late`,
         sub: `${prov ? `${prov} is running behind. ` : ''}Not told yet.`,
         action: { kind: 'confirm' as const, label: `Tell ${call}`, yes: 'Send it', done: `Sent to ${call}`, op: { type: 'delay-tell' as const, visitId: v.id, expectedStartAt: new Date(exp).toISOString() },
-          says: `Send ${call} this message? It goes by email with the link to their visit, or by text once texting is set up. “${message}”`,
+          says: `Send ${call} this message? It goes by text, or by email when a text can’t reach them, with the link to their visit. “${message}”`,
           ...(o.canEdit !== false ? { edit: { label: `The message to ${call}`, text: message, ...(o.canKeep ? { keep: 'Also use this wording for late starts from now on' } : {}), ...(message.includes(newTime) ? { facts: [{ key: 'time', label: `The new time, ${newTime}`, value: newTime }] } : {}) } } : {}) },
         dismiss: { label: 'Don’t tell', pending: `Not telling ${call}`, op: { type: 'delay-skip' as const, visitId: v.id } } };
     });

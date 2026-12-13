@@ -99,7 +99,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   console.log('On the visit');
   const sh = read('src/components/planner/AppointmentDetailsSheet.tsx');
   check('“Send what’s missing” opens it first by the business’s rules, otherwise sends at once', /if \(opensFirstFor\(selectedTenant, role, currentUser\?\.uid\)\) \{ setReqFirst\(\{ items \}\); return; \}/.test(sh) && /const out = await sendRequestLink\(\{ items, reason: 'requirements' \}\);/.test(sh));
-  check('…the same open-first message, loading from the server and sending what was left', /<OpenFirst load=\{\(\) => sendRequestLink\(\{ items: reqFirst\.items, reason: 'requirements', preview: true \}\)\} savedName=\{reqFirst\.items\.length \? 'What’s still needed' : 'Their visit link'\}/.test(sh) && /sendRequestLink\(\{ items: reqFirst\.items, reason: 'requirements', text \}\)/.test(sh));
+  check('…the same open-first message, loading from the server and sending what was left', /<OpenFirst load=\{\(\) => sendRequestLink\(\{ items: reqFirst\.items, reason: 'requirements', preview: true \}\)\} savedName=\{reqFirst\.items\.length \? 'What’s still needed' : 'Their visit link'\}/.test(sh) && /sendRequestLink\(\{ items: reqFirst\.items, reason: 'requirements', text, \.\.\.\(via \? \{ channels: via \} : \{\}\) \}\)/.test(sh));
   check('…closing it sends nothing, and the link is there to copy', /If you close this, nothing is sent; the link is ready below to copy\./.test(sh));
 
   console.log(failures ? `${failures} failed` : 'all passed');

@@ -5,7 +5,7 @@
 //  - left as it was, it goes as before; changed, it goes to that one person with the link where that was, or at the
 //    end, and is recorded as edited; a change is refused, before any link is made, from someone the business doesn't
 //    let change messages
-//  - the desk's buttons say "Send", not "Text", until texting is approved
+//  - the desk's buttons say "Send": text, email or both are chosen when it opens
 // Run: npx tsx --tsconfig tsconfig.json scripts/verify/pay-link-first.verify.ts
 import Module from 'module';
 import { readFileSync } from 'fs';
@@ -88,7 +88,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   check('“Send a link” opens it first by the business’s rules, otherwise sends at once', /if \(opensFirstFor\(e\.selectedTenant, e\.role, e\.currentUser\?\.uid\)\) \{ setAway\(null\); setLinkFirst\(body\); return; \}/.test(tp));
   check('…the same open-first message, on the dialog layer, sending what was left', /<OpenFirst load=\{async \(\) => \{ const d = await post\('\/api\/desk\/collect', \{ tenantId, action: 'pay-link', \.\.\.linkFirst, preview: true \}\); linkCents\.current = Number\.isFinite\(d\?\.cents\) \? d\.cents : undefined; return d; \}\} savedName="Payment link"/.test(tp) && /\.\.\.linkFirst, text, \.\.\.\(linkCents\.current !== undefined \? \{ cents: linkCents\.current \} : \{\}\)/.test(tp) && /<OpenFirstSheet title="Their message"/.test(tp));
   check('…it says where the link goes', /Their payment link is made when it goes, where “\[their payment link\]” is\./.test(tp));
-  check('the buttons say Send, not Text, until texting is approved', !/Text a link to pay/.test(tp) && /Send a link to pay \{money\(feeCents\)\} in fees/.test(tp) && />Send a link to pay tuition</.test(tp));
+  check('the buttons say Send (text, email or both are chosen when it opens)', !/Text a link to pay/.test(tp) && /Send a link to pay \{money\(feeCents\)\} in fees/.test(tp) && />Send a link to pay tuition</.test(tp));
 
   console.log(failures ? `${failures} failed` : 'all passed');
   process.exit(failures ? 1 : 0);

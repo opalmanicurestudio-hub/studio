@@ -31,8 +31,8 @@ export function ProviderLateFirst({ tenantId, ask, onClose, onSent }: { tenantId
   const at = useRef<string | null>(null);
   const body = { tenantId, staffId: ask.staffId, minutes: ask.minutes, ...(ask.reason ? { reason: ask.reason, inServiceId: ask.inServiceId } : {}) };
   const load = async () => { const d = await postProviderLate({ ...body, preview: true }); if (d?.at) at.current = d.at; return d; };
-  const send = async (texts: Record<string, string>) => {
-    const d = await postProviderLate({ ...body, texts, ...(at.current ? { at: at.current } : {}) });
+  const send = async (texts: Record<string, string>, via?: string[]) => {
+    const d = await postProviderLate({ ...body, texts, ...(at.current ? { at: at.current } : {}), ...(via ? { channels: via } : {}) });
     if (!d?.ok) return { ok: false, error: String(d?.error || 'That didn’t send. Please try again.') };
     onSent(d); return { ok: true };
   };
@@ -40,7 +40,7 @@ export function ProviderLateFirst({ tenantId, ask, onClose, onSent }: { tenantId
     <OpenFirstSheet title="Their messages" onClose={onClose}>
       <OpenFirstMany load={load} send={send} savedName="Provider running late" onDone={onClose}
         empty="Nobody after them is affected, so there’s no one to tell."
-        note="If you close this, nothing is sent and nobody’s time is marked as moved. A text option only once texting is approved. Until then, email." />
+        note="If you close this, nothing is sent and nobody’s time is marked as moved." />
     </OpenFirstSheet>
   );
 }

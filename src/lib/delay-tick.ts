@@ -12,6 +12,7 @@ import { attendantIds } from '@/lib/attendant';
 import { onTeam } from '@/lib/team-member';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { resolveMessage } from '@/lib/message-policy';
+import { textsOff, textState } from '@/lib/reach-server';
 
 const clock = (v: number, tz?: string) => new Date(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
 
@@ -66,17 +67,12 @@ export async function delayTick(db: any, tenantId: string, tenant: any, now = Da
   return sent;
 }
 
-/** They said no to texts on their record: a late-start message goes by email instead. */
-export const textsOff = (cl: any) => cl?.smsOptOut === true || cl?.smsConsent === false;
+/** They said no to texts on their record: a late-start message goes by email instead (lib/reach-server). */
+export { textsOff };
 
-/** Could a text reach them now: texting set up, and they haven't said no, on their record or by replying STOP to this
- *  business's number (lib/sms keeps that list by the number's digits). */
+/** Could a text reach them now: texting set up, and they haven't said no (lib/reach-server textState). */
 export async function canText(db: any, tenantId: string, cl: any, phone: string): Promise<boolean> {
-  const { smsConfigured, toE164 } = await import('@/lib/sms');
-  if (!phone || !smsConfigured() || textsOff(cl)) return false;
-  const e164 = toE164(phone); if (!e164) return true;
-  const stops: any = ((await db.doc(`tenants/${tenantId}/private/smsOptOuts`).get().catch(() => null))?.data?.() as any) || {};
-  return !stops[e164.replace(/[^\d]/g, '')];
+  return (await textState(db, tenantId, cl, phone)).ok;
 }
 
 /** The facts a late-start message is worded from, the same for the words shown and the words sent. */
@@ -90,22 +86,24 @@ export function delayWordsFor(tenant: any, ap: any, expectedMs: number, provider
 }
 
 /** Running behind, opened first at the desk (board MS-01, lib/send-first): the message as it would go, how it would go,
- *  and the fact it's there to give (the new time). It goes by text only where texting is set up, otherwise by email. */
+ *  and the fact it's there to give (the new time). Text and Email are there to choose (lib/reach): by default a text where one can reach them, otherwise email. */
 export async function delayPreview(db: any, tenantId: string, tenant: any, ap: any, expectedMs: number, providerFirst: string | null) {
   const cl: any = ap.clientId ? (((await db.doc(`tenants/${tenantId}/clients/${ap.clientId}`).get()).data() as any) || {}) : {};
   const em = String(cl.email || ap.clientEmail || '').trim(), phone = String(cl.phone || ap.clientPhone || '').trim();
   // (Not by text to someone who said STOP, on their record or to this business's number: the send goes by email then.)
   const channel: 'sms' | 'email' | null = (await canText(db, tenantId, cl, phone)) ? 'sms' : em.includes('@') ? 'email' : null;
+  const { reachFor } = await import('@/lib/reach-server'); const reach = await reachFor(db, tenantId, tenant, cl, em, phone, 'one');
   const studio = tenant?.name || tenant?.businessName || 'the studio';
   const text = delayWordsFor(tenant, ap, expectedMs, providerFirst);
   const newTime = delayTokens(delayFacts(tenant, ap, expectedMs, providerFirst)).new_time;
   const facts = newTime && text.includes(newTime) ? [{ key: 'time', label: `The new time, ${newTime}`, value: newTime }] : [];
-  return { text, subject: resolveMessage(tenant, 'visit_running_late', { studio }, 'email').subject || `An update on your appointment time from ${studio}`, channel, to: String(ap.clientName || 'the client'), facts };
+  return { text, subject: resolveMessage(tenant, 'visit_running_late', { studio }, 'email').subject || `An update on your appointment time from ${studio}`, channel, to: String(ap.clientName || 'the client'), facts, ...reach };
 }
 
 /** Text (or email) one client that their visit will start late; updates their visit page; audited. `said`: words
  *  someone changed before sending (sent as they left them, and recorded as changed). */
-export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap: any, expectedMs: number, providerFirst: string | null, by: { uid?: string; name: string } | null, requestOrigin?: string | null, said?: string | null): Promise<{ via: 'sms' | 'email' | 'both' | 'none'; message: string }> {
+export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap: any, expectedMs: number, providerFirst: string | null, by: { uid?: string; name: string } | null, requestOrigin?: string | null, said?: string | null,
+  /** Text, email or both, as chosen when it opened (lib/reach); a text that doesn't go falls back to email. */ use?: { email: boolean; text: boolean } | null): Promise<{ via: 'sms' | 'email' | 'both' | 'none'; message: string }> {
   const T = `tenants/${tenantId}`; const studio = tenant?.name || tenant?.businessName || 'the studio';
   const startMs = Date.parse(String(ap.startTime || '')) || 0;
   const late = Math.max(1, Math.round((expectedMs - startMs) / 60000)); const choiceFrom = delaySettings(tenant).choiceFromMin;
@@ -118,8 +116,8 @@ export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap
     const cl: any = ap.clientId ? (((await db.doc(`${T}/clients/${ap.clientId}`).get()).data() as any) || {}) : {};
     const em = String(cl.email || ap.clientEmail || '').trim(), phone = String(cl.phone || ap.clientPhone || '').trim();
     const { sendNotification } = await import('@/lib/notify');
-    if (phone && !textsOff(cl)) sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'visit_running_late', wordingDone: true, text: `${message}${link ? ` Your visit link: ${link}` : ''}`, appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok;
-    if (!sms && em.includes('@')) { const { brandedEmailHtml } = await import('@/lib/email-template');
+    if (phone && !textsOff(cl) && (!use || use.text)) sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'visit_running_late', wordingDone: true, text: `${message}${link ? ` Your visit link: ${link}` : ''}`, appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok;
+    if (em.includes('@') && (use ? use.email || !sms : !sms)) { const { brandedEmailHtml } = await import('@/lib/email-template');
       email = !!(await sendNotification(db, { tenantId, channel: 'email', to: em, subject: resolveMessage(tenant, 'visit_running_late', { studio }, 'email').subject || `An update on your appointment time from ${studio}`, kind: 'visit_running_late', wordingDone: true, html: brandedEmailHtml({ studioName: studio, title: 'An update on your appointment time', bodyLines: [message, `Kind regards, ${studio}`], cta: link ? { label: 'My visit', url: link } : null }), appointmentId: ap.id, clientId: ap.clientId || null, clientName: ap.clientName || null } as any))?.ok; }
     // Their visit page shows the same update. From the business's "offer a choice" point (default 15 min) it is the
     // usual provider-delay card — keep it / reschedule / cancel, no fee, plus any thank-you credit the business offers.

@@ -112,9 +112,9 @@ const texts = () => sent.filter((x) => x.url.includes('twilio')).map((x) => Stri
   console.log('On the desk');
   const rb = read('src/components/pos/desk/RunningBehind.tsx'); const desk = read('src/components/pos/desk/DeskPOS.tsx');
   check('“Tell” opens it first where the business has that on, otherwise one tap sends the saved wording', /const tell = \(id: string, expectedMs: number\) => \(opensFirst\(tenant, mayEdit === true\) \? setOpenFor\(\{ id, expectedMs \}\) : void act\(id, expectedMs\)\);/.test(rb) && /onClick=\{\(\) => tell\(k\.id, k\.expectedMs\)\} className="min-h-11 rounded-full px-4 text-\[14px\] font-\[700\] text-white disabled:opacity-50"/.test(rb));
-  check('…the same open-first sheet, loading the message from the server and sending what they left', /<OpenFirst key=\{openFor\.id\} load=\{\(\) => post\(openFor\.id, openFor\.expectedMs, \{ preview: true \}\)\} send=\{\(text\) => sendOpen\(text\)\} savedName="Running behind"/.test(rb) && /text === null \? \{\} : \{ text \}/.test(rb));
+  check('…the same open-first sheet, loading the message from the server and sending what they left', /<OpenFirst key=\{openFor\.id\} load=\{\(\) => post\(openFor\.id, openFor\.expectedMs, \{ preview: true \}\)\} send=\{\(text, via\) => sendOpen\(text, via\)\} savedName="Running behind"/.test(rb) && /text === null \? \{\} : \{ text, \.\.\.\(via \? \{ channels: via \} : \{\}\) \}/.test(rb));
   check('…no way to message them: call them', /We can’t reach them by message, so please call them to let them know\./.test(rb));
-  check('…email until texting is approved, and closing sends nothing', /If you close this, nothing is sent from here\. A text option only once texting is approved\. Until then, email\./.test(rb));
+  check('…closing it sends nothing', /If you close this, nothing is sent from here\." \/>/.test(rb));
   check('…the sheet stays while open, even if the strip empties', /if \(!delays\.length\) return openFor \? sheet : null;/.test(rb));
   check('the desk passes the business and its own manager test', /<RunningBehind tenantId=\{e\.tenantId\}[^\n]*? tenant=\{tenant\} mayEdit=\{mayEdit\} accent=\{accent\} \/>/.test(desk) && /const mayEdit = isManagerRole\(tenant, e\.role\) \|\| \(!!tenant\?\.userId && tenant\.userId === e\.currentUser\?\.uid\);/.test(desk));
 
@@ -124,7 +124,7 @@ const texts = () => sent.filter((x) => x.url.includes('twilio')).map((x) => Stri
   const a2: any = L.delayItems([visit] as any, at(17, 50), { ...w, canEdit: false })[0].action;
   check('Edit only for those who may change it', !!a1.edit && a2.edit === undefined && a2.op.type === 'delay-tell');
   check('…the new time is what it must keep', JSON.stringify(a1.edit.facts) === JSON.stringify([{ key: 'time', label: 'The new time, 6:05 PM', value: '6:05 PM' }]) && a1.edit.label === 'The message to Eve');
-  check('…and it doesn’t promise a text', /^Send Eve this message\? It goes by email with the link to their visit, or by text once texting is set up\./.test(a1.says));
+  check('…and it doesn’t promise a text', /^Send Eve this message\? It goes by text, or by email when a text can’t reach them, with the link to their visit\./.test(a1.says));
   const ny = read('src/components/today/useNeedsYou.ts'); const tv = read('src/components/today/TodayView.tsx');
   check('Today asks the same rules, with the business’s manager test', /canEdit: opensFirst\(selectedTenant, isManager\),/.test(ny) && /const isManager = tenantRole === 'owner' \|\| isManagerRole\(selectedTenant, role\);/.test(ny));
   check('an edit that drops the new time says so, and can still be sent', /const dropped = phase === 'edit' && a\.edit\?\.facts \? missingFacts\(draft, a\.edit\.facts\)\[0\] \|\| null : null;/.test(tv) && /\{whyItMatters\(dropped\.key\)\}/.test(tv) && !/disabled=\{[^}]*dropped/.test(tv));

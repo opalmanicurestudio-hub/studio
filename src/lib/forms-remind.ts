@@ -153,16 +153,17 @@ export async function formsReminderParts(db: any, tenantId: string, appt: any, t
 /** The reminder itself: the text above, and an email with the list ticked off and one button. `said`: words someone
  *  changed for this one client when it opened first (board MS-01), sent as the email's words (the list and button kept)
  *  and by text, with their link added to a text that lost it. Unchanged, each goes in its own wording, as always. */
-export async function sendFormsReminder(db: any, tenantId: string, appt: any, tenant: any, state: any, dueIso: string, said?: string | null): Promise<boolean> {
+export async function sendFormsReminder(db: any, tenantId: string, appt: any, tenant: any, state: any, dueIso: string, said?: string | null,
+  /** Text, email or both, as chosen when it opened (lib/reach); a text that doesn't go falls back to email. */ use?: { email: boolean; text: boolean } | null): Promise<boolean> {
   const p = await formsReminderParts(db, tenantId, appt, tenant, state, dueIso); if (!p) return false;
   const { email, phone, zone, link, studio, due, forms, files, lead, tokens, ours, oursEmail, subject } = p;
   const own = String(said || '').trim();
   const { sendNotification } = await import('./notify');
   let ok = false;
-  if (phone) ok = went(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'forms_reminder', tokens, ...(own ? { wordingDone: true } : {}),
+  if (phone && (!use || use.text)) ok = went(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'forms_reminder', tokens, ...(own ? { wordingDone: true } : {}),
     text: own ? ((line) => (line.includes(link) ? line : `${line} ${link}`))(own.replace(/\s*\n+\s*/g, ' ')) : ours,
     recipientType: 'client', recipientId: appt.clientId || null, recipientName: appt.clientName || null, appointmentId: appt.id || null } as any).catch(() => null)) || ok;
-  if (email.includes('@')) {
+  if (email.includes('@') && (!use || use.email || !ok)) {
     const { brandedEmailHtml, emailLookOf } = await import('./email-template');
     const tick = '<span style="display:inline-block;width:20px;height:20px;border-radius:50%;background:#eaf6ef;color:#1f7a4d;text-align:center;line-height:20px;font-size:12px;font-weight:700">&#10003;</span>';
     const ring = '<span style="display:inline-block;width:16px;height:16px;border-radius:50%;border:2px solid #b45309"></span>';

@@ -256,13 +256,13 @@ export function useWaitlist(params: {
     [tenantId],   // eslint-disable-line react-hooks/exhaustive-deps
   );
   const notifyWaitlistClient = useCallback(
-    async (entry: WaitlistEntry, slotDate: string, slotTime: string, message?: string): Promise<{ ok: boolean; error?: string }> => {
+    async (entry: WaitlistEntry, slotDate: string, slotTime: string, message?: string, channels?: string[]): Promise<{ ok: boolean; error?: string }> => {
       if (!firestore || !collectionPath || !tenantId || notifying.current.has(entry.id)) return { ok: false, error: 'Already sending.' };
       let res: any = null;
       notifying.current.add(entry.id);
       try {
         const r = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await staffAuthHeader()) },
-          body: JSON.stringify({ ...offer(entry, slotDate, slotTime), ...(message ? { message } : {}) }) });
+          body: JSON.stringify({ ...offer(entry, slotDate, slotTime), ...(message ? { message } : {}), ...(channels ? { channels } : {}) }) });
         res = await r.json().catch(() => null);
       } catch { res = null; } finally { notifying.current.delete(entry.id); }
       if (!res?.ok) {

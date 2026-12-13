@@ -47,7 +47,15 @@ export async function POST(req: NextRequest) {
   const edited = !!raw && !sameText(raw, delayWordsFor(tenant, ap, expected, provFirst));
   if (edited && !opensFirst(tenant, auth.actor?.isManager === true)) return NextResponse.json({ ok: false, error: 'Only managers can change a message before sending.' }, { status: 403 });
   const text = edited ? raw.slice(0, MAX_TEXT) : '';
-  const r = await tellClientDelay(db, tenantId, tenant, { ...ap, id: appointmentId }, expected, provFirst, by, req.nextUrl.origin, text || null);
+  // Text, email or both, as chosen when it opened (lib/reach): never more than this client can get.
+  let use: { email: boolean; text: boolean } | null = null;
+  if (b.channels !== undefined) {
+    const { reachFor } = await import('@/lib/reach-server'); const { chosenVia } = await import('@/lib/reach');
+    const cl: any = ap.clientId ? (((await db.doc(`${T}/clients/${ap.clientId}`).get()).data() as any) || {}) : {};
+    const c = chosenVia(b.channels, (await reachFor(db, tenantId, tenant, cl, String(cl.email || ap.clientEmail || ''), String(cl.phone || ap.clientPhone || ''), 'one')).can);
+    if (c.error) return NextResponse.json({ ok: false, error: c.error }, { status: 400 }); use = c.use;
+  }
+  const r = await tellClientDelay(db, tenantId, tenant, { ...ap, id: appointmentId }, expected, provFirst, by, req.nextUrl.origin, text || null, use);
   await ref.set({ delayToConfirm: false, delayTold: { min: Math.round((expected - start) / 60000), at, via: r.via, by: by.name, ...(text ? { ownWords: true } : {}) } }, { merge: true });
   // …and kept for next time, when they asked and may.
   let kept: boolean | null = null; let keptWhy = '';

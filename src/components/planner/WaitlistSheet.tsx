@@ -166,9 +166,9 @@ export function WaitlistSheet({
   // Telling someone a spot opened is sent by hand, so it opens first when the business has that on (board MS-01): the
   // server says so with the message as it would go, and the person's version goes to them only.
   const [firstFor, setFirstFor] = useState<null | { id: string; preview: any }>(null);
-  const sendNotify = async (row: any, message?: string): Promise<{ ok: boolean; error?: string }> => {
+  const sendNotify = async (row: any, message?: string, channels?: string[]): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const { res, data } = await call({ action: 'notify', entryId: row.id, ...(message ? { message } : {}) });
+      const { res, data } = await call({ action: 'notify', entryId: row.id, ...(message ? { message } : {}), ...(channels ? { channels } : {}) });
       if (data?.ok) {
         // The route answers { ok: true, sent: ['sms'] | ['email'] | both }.
         const sent: string[] = Array.isArray(data.sent) ? data.sent : [];
@@ -346,8 +346,8 @@ export function WaitlistSheet({
         {row.isOpen && firstFor && firstFor.id === row.id && (
           <div className="ml-14 rounded-2xl border p-4">
             <OpenFirst preview={firstFor.preview} savedName="A spot opened up" onDone={() => setFirstFor(null)}
-              send={(text) => sendNotify(row, text)}
-              note="A text option only once texting is approved. Until then, email. If you close this without pressing Send, nothing is sent." />
+              send={(text, via) => sendNotify(row, text, via)}
+              note="If you close this without pressing Send, nothing is sent." />
             <button type="button" onClick={() => setFirstFor(null)} className="mt-3 min-h-11 text-[14px] font-semibold text-muted-foreground">Close</button>
           </div>
         )}

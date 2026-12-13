@@ -27,15 +27,20 @@ export async function cancellationParts(db: any, tenantId: string, appointmentId
   const { resolveMessage, resolveMessagePolicy } = await import('@/lib/message-policy');
   const ownEmail = resolveMessage(tenant, 'appointment_cancelled', tokens, 'email'); const ownSms = resolveMessage(tenant, 'appointment_cancelled', tokens, 'sms');
   const shown = email.includes('@') ? (ownEmail.custom ? ownEmail.body.trim() : copy.lines.join('\n')) : (ownSms.custom ? ownSms.body.replace(/\s*\n+\s*/g, ' ').trim() : copy.sms);
-  const whenShown = [when, a.startTime ? at(false) : ''].find((w) => w && shown.includes(w)) || '';
   const firstOutcome = (copy.lines.find((l, i) => i > 1 && lines.some((x) => l.includes(x.replace(/(\w)'(\w)/g, '$1’$2').slice(0, 24)))) || '').trim();
-  const facts = [...(whenShown ? [{ key: 'when', label: `Which visit, ${whenShown}`, value: whenShown }] : []), ...(firstOutcome && shown.includes(firstOutcome) ? [{ key: 'outcome', label: 'What happens with any fee or deposit', value: firstOutcome }] : [])];
-  return { a, tenant, email, phone, studio, copy, tokens, lines, book, shown, facts, subject: resolveMessagePolicy(tenant, 'appointment_cancelled', 'email').subject && ownEmail.subject ? ownEmail.subject : copy.subject };
+  const factsOf = (words: string) => { const w = [when, a.startTime ? at(false) : ''].find((x) => x && words.includes(x)) || '';
+    const o = firstOutcome && words.includes(firstOutcome) ? firstOutcome : (lines.map((x) => x.replace(/(\w)'(\w)/g, '$1’$2').trim()).find((x) => x && words.includes(x)) || '');
+    return [...(w ? [{ key: 'when', label: `Which visit, ${w}`, value: w }] : []), ...(o ? [{ key: 'outcome', label: 'What happens with any fee or deposit', value: o }] : [])]; };
+  const facts = factsOf(shown);
+  // The text's own words, for when only Text is chosen (lib/reach): what a text would say.
+  const textShown = ownSms.custom ? ownSms.body.replace(/\s*\n+\s*/g, ' ').trim() : copy.sms;
+  return { a, tenant, email, phone, studio, copy, tokens, lines, book, shown, facts, textShown, factsText: factsOf(textShown), subject: resolveMessagePolicy(tenant, 'appointment_cancelled', 'email').subject && ownEmail.subject ? ownEmail.subject : copy.subject };
 }
 
 /** `said`: words someone changed for this one client when it opened first, sent as they left them (the email keeps its
  *  "Book again" button; a text gets the booking link if it lost it). Unchanged, each channel goes in its own wording. */
-export async function sendCancellationNotice(db: any, tenantId: string, appointmentId: string, o: CancelOutcome, base: string, ap?: any, said?: string | null): Promise<{ email: boolean; sms: boolean; lines: string[] }> {
+export async function sendCancellationNotice(db: any, tenantId: string, appointmentId: string, o: CancelOutcome, base: string, ap?: any, said?: string | null,
+  /** Text, email or both, as chosen when it opened (lib/reach); a text that doesn't go falls back to email. */ use?: { email: boolean; text: boolean } | null): Promise<{ email: boolean; sms: boolean; lines: string[] }> {
   const T = `tenants/${tenantId}`;
   const a: any = ap || ((await db.doc(`${T}/appointments/${appointmentId}`).get()).data() as any) || {};
   const tenant: any = ((await db.doc(T).get()).data() as any) || {};
@@ -60,11 +65,11 @@ export async function sendCancellationNotice(db: any, tenantId: string, appointm
   try {
     const { sendNotification } = await import('@/lib/notify');
     const { brandedEmailHtml } = await import('@/lib/email-template');
-    if (email.includes('@')) told.email = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: own ? ownSubject : copy.subject, kind: 'appointment_cancelled', tokens, ...(own ? { wordingDone: true } : {}),
+    if (phone && (!use || use.text)) told.sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'appointment_cancelled', tokens, ...(own ? { wordingDone: true } : {}),
+      text: own ? (ownLine.includes(book) ? ownLine : `${ownLine} ${book}`) : copy.sms, appointmentId, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
+    if (email.includes('@') && (!use || use.email || !told.sms)) told.email = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: own ? ownSubject : copy.subject, kind: 'appointment_cancelled', tokens, ...(own ? { wordingDone: true } : {}),
       html: brandedEmailHtml({ studioName: studio, title: copy.title, bodyLines: own ? own.split(/\n+/).map((l) => l.trim()).filter(Boolean) : copy.lines, cta: copy.cta }),
       appointmentId, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
-    if (phone) told.sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'appointment_cancelled', tokens, ...(own ? { wordingDone: true } : {}),
-      text: own ? (ownLine.includes(book) ? ownLine : `${ownLine} ${book}`) : copy.sms, appointmentId, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
   } catch (e) { console.error('[cancel-notice] send failed', e); }
   return { ...told, lines };
 }

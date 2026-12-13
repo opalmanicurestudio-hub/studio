@@ -4,10 +4,16 @@
 // changes. What the message is there to give is checked off, and dropping one is warned about, never blocked. After
 // Send it waits a few seconds with Undo; closed while counting down, it goes at once. Each screen that sends by hand
 // passes how to load the message, how to send it and, when there's one, what doing nothing instead means.
+// Text, email or both (lib/reach): when the message says what this client can get (`can`), Text and Email are there to
+// choose, set to how they like to hear from the business, and the send keeps to the choice.
 import React, { useEffect, useRef, useState } from 'react';
 import { missingFacts, UNDO_SECONDS, whyItMatters, type Fact } from '@/lib/send-first';
+import { viaWords, type Can, type Via } from '@/lib/reach';
 
-export type OpenFirstPreview = { text: string; subject?: string; channel: 'email' | 'sms' | null; to: string; facts: Fact[]; /** Every way it goes, when more than one ('email', 'text'). */ via?: string[] };
+export type OpenFirstPreview = { text: string; subject?: string; channel: 'email' | 'sms' | null; to: string; facts: Fact[]; /** Every way it goes, when more than one ('email', 'text'). */ via?: string[];
+  /** What this client can get, and how they like to hear from the business (lib/reach); with it, Text and Email to choose. */ can?: Can; prefer?: Via[];
+  /** Why there's no text option for them, in plain words. */ textWhy?: string;
+  /** The text's own words (and what they must give), when `text` is the email's: shown when only Text is chosen. */ textAlt?: string; factsAlt?: Fact[] };
 type Result = { ok: boolean; said?: string; error?: string };
 const firstOf = (v: string) => String(v || '').trim().split(/\s+/)[0] || 'them';
 // Its own colors, so it reads the same on the desk (following the desk's light or dark), in the planner and anywhere else.
@@ -24,8 +30,8 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
   /** Loads the message as it would go (or pass `preview` when the screen already has it). */
   load?: () => Promise<any>;
   preview?: OpenFirstPreview | null;
-  /** Sends exactly this text, to this one person. */
-  send: (text: string) => Promise<Result>;
+  /** Sends exactly this text, to this one person, by what was chosen (when there was a choice). */
+  send: (text: string, via?: Via[]) => Promise<Result>;
   /** Doing it without a message ("Call without a message"), when the screen has that. */
   skip?: { label: string; run: () => Promise<Result> };
   /** The message's name in Settings, Messages ("Your turn"). */
@@ -37,33 +43,44 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
   onDone: (said?: string) => void;
 }) {
   const [pv, setPv] = useState<OpenFirstPreview | null>(preview || null);
-  const [text, setText] = useState(preview?.text || '');
+  const startAlt = !!preview?.textAlt && (preview?.prefer || []).length === 1 && preview?.prefer?.[0] === 'text';
+  const [text, setText] = useState(startAlt ? preview!.textAlt! : preview?.text || '');
   const [err, setErr] = useState('');
   const [anyway, setAnyway] = useState(false);
   const [left, setLeft] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const pending = useRef<null | { timer: any; text: string }>(null);
+  const [via, setVia] = useState<Via[]>(preview?.prefer || []);
+  // Which words the box started from: the email's, or the text's (when only Text is chosen), and whether they changed it.
+  const [base, setBase] = useState<'email' | 'text'>(startAlt ? 'text' : 'email'); const [touched, setTouched] = useState(false);
+  const pending = useRef<null | { timer: any; text: string; via?: Via[] }>(null);
   const sendRef = useRef(send); sendRef.current = send;
 
   useEffect(() => { if (preview || !load) return; let live = true;
     void load().then((d) => { if (!live) return;
-      if (d?.ok) { setPv(d); setText(d.text || ''); } else setErr(String(d?.error || 'Their message didn’t load. Please try again.')); }).catch(() => live && setErr('Their message didn’t load. Please try again.'));
+      if (d?.ok) { const pre: Via[] = Array.isArray(d.prefer) ? d.prefer : []; const alt = !!d.textAlt && pre.length === 1 && pre[0] === 'text';
+        setPv(d); setText(alt ? d.textAlt : d.text || ''); setBase(alt ? 'text' : 'email'); setVia(pre); } else setErr(String(d?.error || 'Their message didn’t load. Please try again.')); }).catch(() => live && setErr('Their message didn’t load. Please try again.'));
     return () => { live = false; };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // Closed while counting down: what they wrote still goes, now.
-  useEffect(() => () => { const p = pending.current; if (p) { clearInterval(p.timer); pending.current = null; void sendRef.current(p.text); } }, []);
+  useEffect(() => () => { const p = pending.current; if (p) { clearInterval(p.timer); pending.current = null; void sendRef.current(p.text, p.via); } }, []);
+  const choosing = !!pv?.can; const reachable = !choosing || !!(pv?.can?.email || pv?.can?.text);
 
   const name = firstOf(pv?.to || '');
-  const missing = pv ? missingFacts(text, pv.facts || []) : [];
+  const factsNow = base === 'text' && pv?.factsAlt ? pv.factsAlt : pv?.facts || [];
+  const missing = pv ? missingFacts(text, factsNow) : [];
+  // (Text alone: the text's own words, while untouched; changed words are kept, with a word that they were written for email.)
+  const choose = (next: Via[]) => { setVia(next); if (!pv?.textAlt) return; const want = next.length === 1 && next[0] === 'text' ? 'text' : 'email';
+    if (!touched && want !== base) { setText(want === 'text' ? pv.textAlt : pv.text); setBase(want); setAnyway(false); } };
+  const forEmail = !!pv?.textAlt && touched && base === 'email' && via.length === 1 && via[0] === 'text';
   const finish = (r: Result, fallback: string) => { setBusy(false); setLeft(null); if (r?.ok) onDone(r.said); else setErr(String(r?.error || fallback)); };
   const go = () => {
     if (!pv || busy || pending.current) return; setErr('');
-    const words = text.trim(); let n = UNDO_SECONDS; setLeft(n);
+    const words = text.trim(); const ways = choosing ? via : undefined; let n = UNDO_SECONDS; setLeft(n);
     const timer = setInterval(() => { n -= 1; setLeft(n); if (n > 0) return;
       clearInterval(timer); pending.current = null; setBusy(true);
-      void send(words).then((r) => finish(r, 'That didn’t send. Please try again.')).catch(() => finish({ ok: false }, 'That didn’t send. Please try again.'));
+      void send(words, ways).then((r) => finish(r, 'That didn’t send. Please try again.')).catch(() => finish({ ok: false }, 'That didn’t send. Please try again.'));
     }, 1000);
-    pending.current = { timer, text: words };
+    pending.current = { timer, text: words, via: ways };
   };
   const undo = () => { const p = pending.current; if (p) clearInterval(p.timer); pending.current = null; setLeft(null); };
   const other = async (run: () => Promise<Result>) => { if (busy || pending.current) return; setBusy(true); setErr('');
@@ -75,14 +92,22 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
     <div className="open-first space-y-4"><style>{OPEN_FIRST_CSS}</style>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[18px] font-semibold">{savedName}</p>
-        <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>{(pv.via || []).length > 1 ? `To ${pv.to}, by email and text` : pv.channel === 'email' ? `To ${pv.to}, by email` : pv.channel === 'sms' ? `To ${pv.to}, by text once texting is set up` : `${pv.to} has no email or number`}</p>
+        <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>{choosing ? (via.length ? `To ${pv.to}, ${viaWords(via)}` : `To ${pv.to}`) : (pv.via || []).length > 1 ? `To ${pv.to}, by text and email` : pv.channel === 'email' ? `To ${pv.to}, by email` : pv.channel === 'sms' ? `To ${pv.to}, by text` : `${pv.to} has no email or number`}</p>
       </div>
-      {pv.channel ? <>
+      {pv.channel && reachable ? <>
+        {choosing && <div role="group" aria-label="Send by" className="flex flex-wrap items-center gap-2">
+          {(['text', 'email'] as Via[]).map((v) => { const ok = !!pv.can?.[v]; const on = via.includes(v);
+            return <button key={v} type="button" aria-pressed={on} disabled={!ok || left !== null || busy} onClick={() => choose(on ? via.filter((x) => x !== v) : [...via, v])}
+              className="inline-flex h-11 items-center rounded-full px-5 text-[14.5px] font-semibold transition disabled:opacity-40"
+              style={on ? { background: 'var(--of-ink)', color: 'var(--of-card)' } : { background: 'var(--of-soft)', color: 'var(--of-ink)' }}>{v === 'text' ? 'Text' : 'Email'}</button>; })}
+          {!pv.can?.text && pv.textWhy ? <span className="text-[13px]" style={{ color: 'var(--of-muted)' }}>{pv.textWhy}</span> : !via.length ? <span className="text-[13px]" style={{ color: 'var(--of-warn)' }}>Choose text, email or both.</span> : null}
+        </div>}
         <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>Your saved wording from Settings, Messages, filled in for {name}. Change anything for this message.</p>
-        <textarea aria-label={`Message to ${name}`} value={text} onChange={(ev) => { setText(ev.target.value); setAnyway(false); }} disabled={left !== null || busy} rows={7}
+        <textarea aria-label={`Message to ${name}`} value={text} onChange={(ev) => { setText(ev.target.value); setAnyway(false); setTouched(true); }} disabled={left !== null || busy} rows={7}
           className="w-full rounded-2xl px-4 py-3 text-[15px] leading-relaxed outline-none" style={{ border: '1.5px solid var(--of-ink)', background: 'var(--of-card)', color: 'var(--of-ink)' }} />
-        {(pv.facts || []).length > 0 && <ul className="flex flex-wrap gap-x-4 gap-y-2" aria-label="What this message gives them">
-          {pv.facts.map((f) => { const ok = !missing.some((m) => m.key === f.key);
+        {forEmail && <p className="text-[13.5px] font-semibold" style={{ color: 'var(--of-warn)' }}>These words were written for an email. Check they read well as a text before sending.</p>}
+        {factsNow.length > 0 && <ul className="flex flex-wrap gap-x-4 gap-y-2" aria-label="What this message gives them">
+          {factsNow.map((f) => { const ok = !missing.some((m) => m.key === f.key);
             return <li key={f.key} className="flex items-center gap-1.5 text-[13.5px]" style={{ color: ok ? 'var(--of-ink)' : 'var(--of-warn)' }}>
               <span aria-hidden className="inline-grid h-[18px] w-[18px] place-items-center rounded-full text-[11px] font-bold" style={{ background: ok ? 'color-mix(in srgb, var(--of-ok) 14%, transparent)' : 'color-mix(in srgb, var(--of-warn) 14%, transparent)', color: ok ? 'var(--of-ok)' : 'var(--of-warn)' }}>{ok ? <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2l2 2L8 3" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg> : '!'}</span>
               {f.label}{ok ? '' : ', missing'}</li>; })}
@@ -96,11 +121,12 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
             <span className="text-[14.5px]">Sending to {name} in {left} {left === 1 ? 'second' : 'seconds'}</span>
             <button type="button" onClick={undo} className="min-h-[44px] px-3 text-[14.5px] font-bold">Undo</button></div>
           : <div className="flex flex-wrap gap-2">
-            <OpenFirstBtn onClick={go} disabled={busy || !text.trim() || (missing.length > 0 && !anyway)}>{busy ? 'Sending' : `Send to ${name}`}</OpenFirstBtn>
+            <OpenFirstBtn onClick={go} disabled={busy || !text.trim() || (missing.length > 0 && !anyway) || (choosing && !via.length)}>{busy ? 'Sending' : `Send to ${name}`}</OpenFirstBtn>
             {skip && <OpenFirstBtn quiet onClick={() => other(skip.run)} disabled={busy}>{skip.label}</OpenFirstBtn>}</div>}
         <p className="text-[12.5px]" style={{ color: 'var(--of-muted)' }}>{note}</p>
       </> : <>
-        <p className="text-[14.5px]">{noContact?.text || `We have no email or number for ${name}, so they can’t be told by message.`}</p>
+        {pv.textWhy && pv.textWhy !== 'No mobile number on file.' ? <p className="text-[14.5px]">{pv.textWhy} There’s no email on file either, so {name} can’t be told by message. Please let them know another way.</p>
+          : <p className="text-[14.5px]">{noContact?.text || `We have no email or number for ${name}, so they can’t be told by message.`}</p>}
         {noContact && <OpenFirstBtn onClick={() => other(noContact.run)} disabled={busy}>{noContact.label}</OpenFirstBtn>}
       </>}
       {err && <p role="alert" className="text-[14px]" style={{ color: 'var(--of-warn)' }}>{err}</p>}

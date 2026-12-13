@@ -204,9 +204,9 @@ export function TakePayment({ e, onDone, preselect }: { e: any; onDone: () => vo
               {away && <p className="text-[13px] font-semibold" role="status">{away}</p>}
               {linkFirst && <OpenFirstSheet title="Their message" onClose={() => setLinkFirst(null)}>
                 <OpenFirst load={async () => { const d = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...linkFirst, preview: true }); linkCents.current = Number.isFinite(d?.cents) ? d.cents : undefined; return d; }} savedName="Payment link" onDone={(t) => { setLinkFirst(null); if (t) setAway(t); }}
-                  send={async (text) => { const r = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...linkFirst, text, ...(linkCents.current !== undefined ? { cents: linkCents.current } : {}) }); if (r.ok) void reload(); return r.ok ? { ok: true, said: `Payment link sent to ${r.sentTo}.` } : { ok: false, error: String(r.error || 'It didn’t send.') }; }}
+                  send={async (text, via) => { const r = await post('/api/desk/collect', { tenantId, action: 'pay-link', ...linkFirst, text, ...(linkCents.current !== undefined ? { cents: linkCents.current } : {}), ...(via ? { channels: via } : {}) }); if (r.ok) void reload(); return r.ok ? { ok: true, said: `Payment link sent to ${r.sentTo}.` } : { ok: false, error: String(r.error || 'It didn’t send.') }; }}
                   noContact={{ text: 'We can’t reach them by message, so please let them know another way.', label: 'Done', run: async () => ({ ok: true }) }}
-                  note="Their payment link is made when it goes, where “[their payment link]” is. If you close this, nothing is sent. A text option only once texting is approved. Until then, email." />
+                  note="Their payment link is made when it goes, where “[their payment link]” is. If you close this, nothing is sent." />
               </OpenFirstSheet>}
             </div></details>); })()}
         {(acc.rent.length > 0 || acc.tuition.length > 0 || acc.fees.length > 0 || acc.deposits.length > 0) && (
