@@ -142,5 +142,9 @@ export function visitProjection(a: any, tenant?: any) {
     startTime: a?.startTime || null, endTime: a?.endTime || null, staffId: a?.staffId || null, depositStatus: a?.depositStatus || null,
     // What their provider said when they were told the guest is here (lib/arrival-nudge): the answer and when, nothing else.
     providerReply: a?.arrivalReply?.kind ? { kind: String(a.arrivalReply.kind), at: a.arrivalReply.at || null } : null,
+    // Asked to wait outside while the waiting area is full (lib/waiting-area): when, until "Ready for you" goes after it or
+    // their provider answers that they're coming.
+    waitOutside: (() => { const at = Date.parse(String(a?.waitOutside?.at || '')); const told = Date.parse(String(a?.quickSent?.ready_for_you?.at || '')); const said = Date.parse(String(a?.arrivalReply?.at || ''));
+      return Number.isFinite(at) && !(told > at) && !(said > at) ? { at: String(a.waitOutside.at) } : null; })(),
     timelinePublic: publicTimeline(a?.timeline || [], a, tenant), timelineShowTimes: clientTimelineSettingsOf(tenant).showTimes, visitUpdatedAt: new Date().toISOString() };
 }

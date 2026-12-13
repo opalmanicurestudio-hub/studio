@@ -278,7 +278,9 @@ export async function passWalkIn(db: any, tenantId: string, input: any, viewer: 
     const notes = [...(Array.isArray(row.skipNotes) ? row.skipNotes : []), { by: firstOf(row.staffName) || firstOf(viewer.name) || 'Their provider', reason: reason || 'Couldn’t take them', at: iso }].slice(-5);
     const askedHer = [row.requestedStaffId, row.preferredStaffId, row.askedForStaffId].some((x: any) => x && String(x) === sid);
     tx.set(ref, { status: 'waiting', staffId: null, staffName: null, assignedStaffId: null, notifiedAt: null, notifiedTimestamp: null, guestNotifiedAt: null, offerTo: null, offerUntil: null,
-      skippedBy: skipped, skipNotes: notes, updatedAt: iso, ...(askedHer ? { waitingForRequested: false, waitForPreferred: false } : {}) }, { merge: true });
+      skippedBy: skipped, skipNotes: notes, updatedAt: iso, ...(askedHer ? { waitingForRequested: false, waitForPreferred: false } : {}),
+      // (Called in from waiting outside, lib/waiting-area: back to waiting, they're inside now.)
+      ...(row.waitOutside?.at && !row.waitOutside?.inAt && String(row.status || 'waiting') !== 'waiting' ? { waitOutside: { ...row.waitOutside, inAt: iso } } : {}) }, { merge: true });
     return { ok: true as const };
   });
   if (!r.ok) return r;

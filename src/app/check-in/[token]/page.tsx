@@ -607,6 +607,7 @@ export default function CheckInPage() {
                 inService={appointmentData?.status === 'servicing'}
                 who={(assignedStaff as any)?.name || null}
                 reply={(appointmentData as any)?.providerReply || null}
+                outsideAt={(appointmentData as any)?.waitOutside?.at || null}
                 startTime={appointmentData?.startTime as any}
                 serviceName={service?.name || appointmentData?.serviceName || null}
                 businessName={tenant?.name || null}

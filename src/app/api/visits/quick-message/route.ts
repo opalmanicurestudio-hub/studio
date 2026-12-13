@@ -11,7 +11,10 @@
 // (lib/send-first); a written message is the sender's own words. The same message to the same visit twice within two
 // minutes is refused. Each send is on the visit's history, with who sent it and whether it was changed first.
 // "Your visit is at risk" (also timing) goes to a client still not here as the grace time in the booking policy runs out.
-// POST { tenantId, appointmentId, kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'custom', preview?, text?, channels? }
+// "Our waiting area is full" (also timing) asks a client who's here to wait outside (lib/waiting-area): a walk-in only while
+// still waiting in line, here and not stepped out, and anyone only once. Sent, it's on the visit (and a walk-in's place in
+// line, and a booked client's visit link) so they aren't counted as inside and their page says so.
+// POST { tenantId, appointmentId, kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'custom', preview?, text?, channels? }
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
@@ -23,10 +26,12 @@ import { logAuditAdmin } from '@/lib/audit';
 import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { reachFor } from '@/lib/reach-server';
 import { chosenVia } from '@/lib/reach';
-import { tenantTimeZone } from '@/lib/tenant-time';
+import { dayKey, tenantTimeZone } from '@/lib/tenant-time';
 import { actorMay } from '@/lib/permissions';
 import { replyToArrival } from '@/lib/arrival-nudge-server';
 import { resolvePolicy } from '@/lib/booking-policies';
+import { awayOf } from '@/lib/walkin-line';
+import { isWalkInVisit } from '@/lib/waiting-area';
 import { QUICK_MESSAGE_KINDS, QUICK_MESSAGE_NAMES, QUICK_GAP_MS, expectedStart, quickBlocked, quickMessageParts, type QuickMessageKind } from '@/lib/quick-message';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +52,25 @@ export async function POST(req: NextRequest) {
   const t: any = (await db.doc(T).get()).data() || {};
   const graceMinutes = Number(resolvePolicy(t).late.graceMinutes.value) || 0;   // (the booking policy's grace time, for "Your visit is at risk")
   const blocked = quickBlocked(kind, a, Date.now(), tenantTimeZone(t), { graceMinutes }); if (blocked) return bad(blocked, 409);
+  // A walk-in asked to wait outside: their place in line says whether they're still waiting inside.
+  const walkInId = kind === 'wait_outside' && isWalkInVisit(a) ? String(a.walkInId || (id.startsWith('apt-walkin-') ? id.slice('apt-walkin-'.length) : '')) : '';
+  const rowRef = walkInId && /^[A-Za-z0-9_-]{1,200}$/.test(walkInId) ? db.doc(`${T}/walkIns/${walkInId}`) : null;
+  if (kind === 'wait_outside' && isWalkInVisit(a)) {
+    const row: any = rowRef ? ((await rowRef.get()).data() || null) : null;
+    if (!row) return bad('Their place in line couldn’t be found.', 404);
+    const st = String(row.status || 'waiting');
+    if (st === 'notified' || st === 'arrived') return bad('It’s their turn now, so there’s no need.', 409);
+    if (st !== 'waiting') return bad('They aren’t waiting in line now.', 409);
+    if (awayOf(row)) return bad('They’ve stepped out already.', 409);
+    if (row.waitOutside?.at) return bad('They’ve already been asked to wait outside.', 409);
+  }
+  // One client with two visits today is one person: asked on either, they've been asked.
+  if (kind === 'wait_outside' && !isWalkInVisit(a) && a.clientId) {
+    const day = dayKey(new Date(Date.parse(String(a.startTime))), tenantTimeZone(t));
+    const same = await db.collection(`${T}/appointments`).where('clientId', '==', String(a.clientId)).get().catch(() => ({ docs: [] as any[] }));
+    if (same.docs.some((d: any) => { const x: any = d.data() || {}; return d.id !== id && !!x.waitOutside?.at && dayKey(new Date(Date.parse(String(x.startTime))), tenantTimeZone(t)) === day; }))
+      return bad('They’ve already been asked to wait outside.', 409);
+  }
   const name = QUICK_MESSAGE_NAMES[kind];
 
   // Only the visit's and the client's own contacts, so free words can never be pointed at another address.
@@ -58,13 +82,13 @@ export async function POST(req: NextRequest) {
   const staffName = firstOf(a.staffName || ((await db.doc(`${T}/staff/${a.staffId}`).get().catch(() => null))?.data?.() || {}).name) || 'Your provider';
   const time = new Date(a.startTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(t) || undefined });
   const link = a.checkInToken ? `${linkOrigin(t, req.nextUrl.origin)}/check-in/${a.checkInToken}` : '';
-  if ((kind === 'where_are_you' || kind === 'at_risk') && !link) return bad('This visit has no client link yet.', 409);
+  if ((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside') && !link) return bad('This visit has no client link yet.', 409);
   const until = new Date((expectedStart(a) || Date.parse(String(a.startTime))) + graceMinutes * 60000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(t) || undefined });
   const msg = kind === 'custom' ? null : quickMessageParts(kind, { tenant: t, first, studio, staff: staffName, time, link, until });
   const shown = msg ? (email ? msg.lines.join('\n') : msg.text) : '';
   const facts = (words: string) => !msg ? [] : kind === 'at_risk'
     ? [...(words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : []), ...(words.includes(until) ? [{ key: 'until', label: `Held until ${until}`, value: until }] : [])]
-    : kind === 'where_are_you'
+    : kind === 'where_are_you' || kind === 'wait_outside'
     ? (words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : [])
     : (words.includes(staffName) ? [{ key: 'staff', label: 'Who’s ready', value: staffName }] : []);
 
@@ -107,7 +131,7 @@ export async function POST(req: NextRequest) {
   // instead. A message someone wrote waits for the quiet hours to end, and counts as on its way, so no email doubles it.)
   if (use.text && phone && smsConfigured()) { const r: any = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut, ...(kind === 'custom' ? {} : { noHold: true }) }); smsSent = !!r?.ok; smsHeld = !smsSent && r?.held === true; }
   if (email && (use.email || (use.text && !smsSent && !smsHeld))) {
-    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk') && link ? { cta: { label: 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
+    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside') && link ? { cta: { label: 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
     const r = await sendNotification(db, { ...common, channel: 'email', to: email, subject, html }); emailSent = !!r?.ok;
   }
   if (!smsSent && !emailSent && !smsHeld) {
@@ -117,6 +141,18 @@ export async function POST(req: NextRequest) {
   const how = smsHeld ? (emailSent ? 'email now, and text when quiet hours end' : 'text when quiet hours end') : smsSent && emailSent ? 'text and email' : smsSent ? 'text' : 'email';
   // "Ready for you" is their provider's answer to the arrival nudge (lib/arrival-nudge): the desk and the guest's page say
   // they're coming now. Only their provider or a manager answers for a visit; for anyone else it's just the message.
+  // Asked to wait outside: on the visit, a walk-in's place in line and a booked client's visit link, so the waiting area
+  // doesn't count them, nobody asks again, and their page says they can wait outside until it's their turn.
+  // ("Ready for you" to someone waiting outside: their page stops saying so.)
+  const copies = async (patch: any) => { if (!a.checkInToken || isWalkInVisit(a)) return; const tk = String(a.checkInToken);
+    await Promise.all([db.doc(`appointmentCheckIns/${tk}`), db.doc(`${T}/appointmentCheckIns/${tk}`)].map(async (r: any) => { if ((await r.get().catch(() => null))?.exists) await r.set(patch, { merge: true }).catch(() => {}); })); };
+  if (kind === 'wait_outside') {
+    const out = { at: new Date(now).toISOString(), by: actor.name || null };
+    await ref.set({ waitOutside: out }, { merge: true }).catch(() => {});
+    if (rowRef) await rowRef.set({ waitOutside: out, updatedAt: out.at }, { merge: true }).catch(() => {});
+    await copies({ waitOutside: { at: out.at } });
+  }
+  if (kind === 'ready_for_you' && a.waitOutside?.at) await copies({ waitOutside: null });
   if (kind === 'ready_for_you') await replyToArrival(db, tenantId, id, 'now', { uid: String(actor.uid || ''), name: String(actor.name || ''), isManager: !!(actor.isManager || actor.isTenantOwner) }).catch(() => null);
   await logAuditAdmin(db, tenantId, { action: 'visit.quick_message', targetType: 'appointment', targetId: id,
     summary: `${actor.name || 'Someone'} sent ${a.clientName || 'the client'} ${kind === 'custom' ? 'a message they wrote' : `“${name}”`}, by ${how}${edited ? ', edited before sending' : ''}`,

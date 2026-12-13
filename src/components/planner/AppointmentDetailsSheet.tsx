@@ -18,6 +18,7 @@ import { QuickActions, type QuickTile } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { readinessOf } from '@/lib/visit-readiness';
 import { earlierRoom, quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
+import { seatsOf } from '@/lib/waiting-area';
 import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
 import { ComeEarlierFirst } from '@/components/visit/ComeEarlierFirst';
 import { PayLinkSheet } from '@/components/visit/PayLinkSheet';
@@ -61,7 +62,7 @@ import {
   Printer, StickyNote, TrendingUp, Gift, ChevronRight, Star, ExternalLink,
   PenLine, ImagePlus, Expand, X, Hash, Info, BadgePercent, ArrowUpRight,
   BarChart2, Repeat2, UserCheck, Clock3, Activity, ChevronLeft, Download,
-  Lock, ListChecks, MessageSquareText, CalendarX, BellRing, Rewind, Hourglass,
+  Lock, ListChecks, MessageSquareText, CalendarX, BellRing, Rewind, Hourglass, DoorOpen,
 } from 'lucide-react';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { Badge } from '@/components/ui/badge';
@@ -2467,7 +2468,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     const tz = tenantTimeZone(selectedTenant); const now = Date.now();
     const mayMove = can('bookings.manage') || (!!appointment.staffId && appointment.staffId === myStaffId && can('bookings.own'));
     if (openQuick === 'earlier') { if (can('messages.timing') && mayMove && earlierRoom(appointment, selectedTenant, now, tz)) setEarlyOpen(true); return; }
-    if ((openQuick === 'where_are_you' || openQuick === 'at_risk') && can('messages.timing') && appointment.checkInToken
+    if ((openQuick === 'where_are_you' || openQuick === 'at_risk' || openQuick === 'wait_outside' || openQuick === 'ready_for_you') && can('messages.timing') && (openQuick === 'ready_for_you' || appointment.checkInToken)
       && !quickBlocked(openQuick, appointment, now, tz, { graceMinutes: Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0 })) setQuickMsg(openQuick);
   }, [open, openQuick, appointment?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2634,7 +2635,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           // Where are you? / Ready for you / a message they write (lib/quick-message): by what's happening with the visit now.
           const contact = !!(client?.email || client?.phone || appointment?.clientEmail || appointment?.clientPhone); const tz = tenantTimeZone(selectedTenant);
           const graceMinutes = Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0;
-          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz, { graceMinutes }) && (!['where_are_you', 'at_risk'].includes(k) || !!appointment?.checkInToken);
+          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz, { graceMinutes }) && (!['where_are_you', 'at_risk', 'wait_outside'].includes(k) || !!appointment?.checkInToken)
+            && (k !== 'wait_outside' || seatsOf(selectedTenant) != null);   // (asking to wait outside comes with the waiting area's seats, Settings, Guest comforts)
           // A payment link after the visit (lib/visit-pay-link): paid and waiting to be saved, open (send it again or call it
           // off), or one to send from checkout for a visit waiting to be paid, where the client can be reached by message.
           const L = appointment?.payLink || null; const aid = encodeURIComponent(String(appointment?.id || ''));
@@ -2656,6 +2658,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             ...(live && st !== 'servicing' && owed && mayMessage ? [{ key: 'needed', label: 'What’s still needed', icon: ListChecks, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ currentPhoto: missing.includes('photo_current') }); } }] : []),
             ...(live && st !== 'servicing' && reach && mayMessage ? [
               { key: 'photo', label: 'Ask for a photo', icon: Camera, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ inspo: true }); } }] : []),
+            ...(mayQuick('wait_outside') ? [{ key: 'outside', label: 'Ask them to wait outside', icon: DoorOpen, kind: 'talk' as const, onClick: () => setQuickMsg('wait_outside') }] : []),
             ...(mayQuick('ready_for_you') ? [{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk' as const, onClick: () => setQuickMsg('ready_for_you') }] : []),
             ...(mayQuick('custom') ? [{ key: 'write', label: `Write to ${first}`, icon: MessageSquareText, kind: 'talk' as const, onClick: () => setQuickMsg('custom') }] : []),
             ...(!['cancelled', 'declined'].includes(st) && mayMessage ? [{ key: 'send', label: `Send ${first} something`, icon: Send, kind: 'talk' as const, onClick: () => setSendOpen(true) }] : []),

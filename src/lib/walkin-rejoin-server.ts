@@ -24,7 +24,7 @@ const no = (error: string, status = 409): RejoinResult => ({ ok: false, error, s
 const FRESH = {
   notifiedAt: null, notifiedTimestamp: null, guestNotifiedAt: null, guestNotifyFailedAt: null, callReply: null, callReplyAt: null, callReplyFor: null,
   steppedOutAt: null, awayUntil: null, awayExtended: null, backAt: null, holdRemindedAt: null, nextAwayToldAt: null, holdEndedAt: null, lineUntil: null, lineEndedAt: null,
-  offerTo: null, offerUntil: null, behindToldAt: null, behindSeenAt: null, behindMin: null, behindWaitMin: null, behindNotSentAt: null,
+  offerTo: null, offerUntil: null, behindToldAt: null, behindSeenAt: null, behindMin: null, behindWaitMin: null, behindNotSentAt: null, waitOutside: null,
 };
 /** What leaving wrote, cleared by coming back (kept as lastLeftAt and lastLeftBy). */
 const UNLEFT = { cancelledAt: null, leftAt: null, leftBy: null, cancellationReason: null, noShowAt: null };
@@ -130,7 +130,7 @@ export async function rejoinWalkIn(db: any, tenantId: string, tenant: any, walkI
         const was = o.undo && cur.leftFromVisit ? cur.leftFromVisit : null;
         const status = was?.status || (o.undo && cur.staffId && !waitsForOne ? 'confirmed' : 'waiting'); const stage = was?.stage || (status === 'confirmed' ? 'arrived' : 'waiting');
         const text = o.undo ? 'Undid leaving the line, from their link' : `Rejoined the line (${o.from === 'link' ? 'their link' : o.from === 'kiosk' ? 'the kiosk' : 'the desk'})`;
-        tx.set(vRef, { status, stage, cancelledAt: null, cancellationReason: null, cancelReason: null, ...(o.undo ? {} : { staffId: null, staffName: null }), updatedAt: iso,
+        tx.set(vRef, { status, stage, cancelledAt: null, cancellationReason: null, cancelReason: null, ...(o.undo ? {} : { staffId: null, staffName: null, waitOutside: null }), updatedAt: iso,
           timeline: FieldValue.arrayUnion({ at: iso, kind: 'stage', stage, text, by: firstOf(cur.customerName || cur.clientName) || 'Guest', via: 'walk-in' }) }, { merge: true });
       }
       const token = String(cur.checkInToken || '');

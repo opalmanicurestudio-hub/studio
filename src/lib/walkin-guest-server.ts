@@ -78,7 +78,7 @@ const baseOf = (me: any, see: string) => { const state = guestStateOf(me);
   return { ok: true as const, state, inLine: state === 'waiting' || state === 'called' || state === 'held', byGuest: state === 'left' && String(me?.leftBy || '') === 'guest', see,
     first: firstOf(me?.customerName || me?.clientName), service: String(me?.serviceName || '').slice(0, 80) || null }; };
 const outOfLine = (me: any, see: string) => ({ ...baseOf(me, see), place: null, ahead: 0, waitMin: null, party: 1, with: null, asked: null, station: null, here: false, reply: null,
-  canNeedMinute: false, away: null, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
+  canNeedMinute: false, away: null, outside: false, canStepOut: false, canAnyone: false, finding: false, askedPassed: null, behind: null, holdMin: STEP_OUT_MIN, moreMin: MORE_TIME_MIN, needMin: NEED_MINUTE_MIN,
   holdLine: '', canMore: false, holdEnd: null, part: null, alsoPart: null, how: null, leftAt: null, undoUntil: null, undoPlace: null, rejoin: null, rejoinNote: null as string | null, canChange: false });
 
 /** Off the line (WK-06): how they came off, and whether they can undo it (for 2 minutes, their place exactly) or rejoin
@@ -172,7 +172,10 @@ export async function guestLineView(db: any, g: GuestWalkIn, nowMs = Date.now(),
     part: subj !== me ? String(subj.serviceName || '').slice(0, 80) || null : null,
     alsoPart: twin && subj === me ? String(twin.serviceName || '').slice(0, 80) || null : null,
     away: away ? { until: new Date(away.until).toISOString(), extended: away.extended, over: away.over } : null,
-    canStepOut: state === 'waiting' && !away, canAnyone: state === 'waiting' && canSwitchOf(me), canChange,
+    // (Asked to wait outside while the waiting area is full, lib/waiting-area: they keep their place and are told when it's
+    // their turn, so there's no hold to step out on.)
+    outside: state === 'waiting' && String(me.status || 'waiting') === 'waiting' && !!me.waitOutside?.at && !me.waitOutside?.inAt,
+    canStepOut: state === 'waiting' && !away && !(me.waitOutside?.at && !me.waitOutside?.inAt), canAnyone: state === 'waiting' && canSwitchOf(me), canChange,
     changed: me.changedAt ? new Date(String(me.changedAt)).toISOString() : null,
     finding, askedPassed,
     behind: state === 'waiting' && me.behindToldAt && !me.behindSeenAt ? { late: Math.max(BEHIND_MIN, Math.round((Number(me.behindMin) || 0) / 5) * 5), waitMin } : null,

@@ -446,6 +446,17 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    id: 'wait_outside', group: 'Booking', label: 'Our waiting area is full',
+    when: 'Your waiting area is full and someone on your team asks a client who has a while to go to wait outside or nearby, from the visit or from the suggestion on Today. They keep their place and are told when it’s their turn.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'It goes only when someone on your team sends it.',
+    tokens: ['{{client_first}}', '{{studio}}', '{{link}}'],
+    requiredTokens: ['{{link}}'],
+    defaultSubject: 'Our waiting area is full right now',
+    defaultBody: 'Hi {{client_first}}, our waiting area at {{studio}} is full right now. You’re welcome to wait outside or nearby, and we’ll let you know as soon as it’s your turn. You keep your place, and you can follow along here: {{link}}',
+    timing: 'immediate',
+  },
+  {
     id: 'tidy_ask', group: 'Booking', label: 'Come in earlier?',
     when: 'A time opens earlier today and someone on your team offers it to a client, from the visit (Come earlier) or with Tidy my day. Their new time is held until they answer, and nothing moves unless they say yes.',
     channels: ['email', 'sms'], canDisable: false,

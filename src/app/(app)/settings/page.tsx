@@ -25,6 +25,7 @@ import { useLocation } from '@/context/LocationContext';
 import { ProtocolsCard } from '@/components/settings/ProtocolsCard';
 import { KioskOptionsCard } from '@/components/settings/KioskOptionsCard';
 import { WalkInHoldCard } from '@/components/settings/WalkInHoldCard';
+import { SEATS_MAX } from '@/lib/waiting-area';
 import { WalkInRejoinCard } from '@/components/settings/WalkInRejoinCard';
 import { VisitStagesCard } from '@/components/settings/VisitStagesCard';
 import { ClientScreenCard } from '@/components/settings/ClientScreenCard';
@@ -720,6 +721,14 @@ function SettingsPageImpl() {
               <Section title="Wi-Fi for guests" help="Shown to clients when they check in, so nobody has to ask.">
                 {tenantId && <GuestWifiRows tenantId={tenantId} />}
               </Section>
+              <Section title="Your waiting area" help="With this set, when more people are waiting than it seats, Waiting on you suggests asking the ones with the longest to go to wait outside or nearby, and tells you when it’s their turn. Each one is asked only once, in your words.">
+                <Row label="Seats in your waiting area" help="Leave it empty to turn this off. With more than one location, each counts its own against this number." inline>
+                  <input type="number" inputMode="numeric" min={1} max={SEATS_MAX} value={(tenantData as any).waitingArea?.seats ?? ''} placeholder="Not set" aria-label="Seats in your waiting area"
+                    onChange={(e) => { const n = parseInt(e.target.value, 10); const seats = e.target.value === '' || !Number.isFinite(n) ? null : Math.max(1, Math.min(SEATS_MAX, n));
+                      setTenantData((prev) => ({ ...prev, waitingArea: { ...((prev as any).waitingArea || {}), seats } } as any)); }}
+                    className={`${cfInput} w-24 text-center`} style={cfInputStyle} />
+                </Row>
+              </Section>
               <Section title="Guest extras">
                 <Row label="Show the guest experience after check-in" help="Clients see the Wi-Fi and anything else you offer, on their phone." inline><Toggle checked={(tenantData as any).guestExperienceEnabled === true} onChange={(v) => setTenantData((prev) => ({ ...prev, guestExperienceEnabled: v } as any))} label="Show the guest experience after check-in" /></Row>
                 {moduleEnabled(selectedTenant, 'hospitality') && <><Row label="Offer drinks and refreshments" help="Clients can order from your refreshment menu while they wait." inline><Toggle checked={!!tenantData.refreshmentServiceEnabled} onChange={(v) => setTenantData((prev) => ({ ...prev, refreshmentServiceEnabled: v }))} label="Offer drinks and refreshments" /></Row>
@@ -1113,7 +1122,7 @@ const WHATS_HERE: Record<string, string> = {
   profile: 'Your business name, contact details and how you appear to clients.',
   locations: 'Where you work — addresses clients see and use for directions.',
   hours: 'The days and times clients can book.',
-  experience: 'What guests are offered while they’re with you — drinks, Wi-Fi and other comforts.',
+  experience: 'What guests are offered while they’re with you: your waiting area, drinks, Wi-Fi and other comforts.',
   policies: 'Fees clients owe, store credit, and making things right when a visit goes wrong.',
   payments: 'How clients pay you, and how money reaches your bank.',
   terminal: 'Your card reader for taking payments in person.',

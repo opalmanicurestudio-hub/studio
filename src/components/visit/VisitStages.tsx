@@ -143,10 +143,12 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     className="v-pill pub-press" style={{ minHeight: 44 }}>{done ? 'Copied' : 'Copy'}</button>;
 }
 
-export function CheckedInView({ brand, first, inService, who, startTime, serviceName, businessName, phone, wifi, timeline, onMessage, reply }: {
+export function CheckedInView({ brand, first, inService, who, startTime, serviceName, businessName, phone, wifi, timeline, onMessage, reply, outsideAt }: {
   brand: VisitBrand; first?: string | null; inService: boolean; who?: string | null; startTime?: string | null; serviceName?: string | null; businessName?: string | null; phone?: string | null;
   /** What their provider said when told they're here (lib/arrival-nudge). */
   reply?: { kind?: string; at?: string | null } | null;
+  /** When they were asked to wait outside while the waiting area is full (lib/waiting-area). */
+  outsideAt?: string | null;
   wifi?: { network?: string | null; password?: string | null } | null;
   timeline?: { items?: { at: string; text: string }[] | null; showTimes?: boolean } | null;
   onMessage?: () => void;
@@ -159,7 +161,7 @@ export function CheckedInView({ brand, first, inService, who, startTime, service
   return (
     <VisitShell brand={brand} chip={inService ? 'In progress' : 'Checked in'} kicker={<span className="mb-2 inline-block"><VisitCheck /></span>}
       title={inService ? <>You’re <b>all set</b></> : <>You’re <b>checked in</b></>}
-      subtitle={inService ? `Enjoy your appointment${first ? `, ${first}` : ''}.` : guestWaitLine(name || '', when, reply, Date.now())}>
+      subtitle={inService ? `Enjoy your appointment${first ? `, ${first}` : ''}.` : guestWaitLine(name || '', when, reply, Date.now(), { outsideAt })}>
       <VisitRows label="Today" rows={[
         { key: 'v', text: <><span className="block font-semibold">{serviceName || 'Your appointment'}</span>{(name || businessName) && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{name ? `with ${name}` : businessName}</span>}</>, right: at ? format(at, 'h:mm a') : undefined },
       ]} />

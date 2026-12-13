@@ -1197,7 +1197,9 @@ async function handleCall(db: any, tenantId: string, tenant: any, body: any, bas
   const { reachFor } = await import('@/lib/reach-server');
   const guestClient: any = str(row.clientId, 120) && /^[A-Za-z0-9_-]{1,120}$/.test(str(row.clientId, 120)) ? ((await db.doc(`tenants/${tenantId}/clients/${str(row.clientId, 120)}`).get().catch(() => null))?.data?.() || {}) : {};
   const reach = await reachFor(db, tenantId, tenant, guestClient, email, phone, 'one');
-  if (action === 'call_preview') return NextResponse.json({ ok: true, text: msg.text, subject: msg.subject, channel, to: guest, facts, ...reach });
+  // (Asked to wait outside, lib/waiting-area: this message is how they'll know it's their turn, and the desk is told so.)
+  const calledFromOutside = !!row.waitOutside?.at && (!row.waitOutside?.inAt || Date.parse(String(row.waitOutside.inAt)) >= Date.parse(String(row.notifiedAt || row.notifiedTimestamp || '')));
+  if (action === 'call_preview') return NextResponse.json({ ok: true, text: msg.text, subject: msg.subject, channel, to: guest, facts, outside: calledFromOutside, ...reach });
   // (Text, email or both, as chosen when it opened: never more than this guest can get.)
   let use: { email: boolean; text: boolean } | null = null;
   if (action === 'call_send' && body?.channels !== undefined) { const { chosenVia } = await import('@/lib/reach'); const c = chosenVia(body.channels, reach.can);
@@ -1217,7 +1219,8 @@ async function handleCall(db: any, tenantId: string, tenant: any, body: any, bas
   const claimed = await db.runTransaction(async (tx: any) => {
     const cur: any = (await tx.get(ref)).data();
     if (!cur || cur.guestNotifiedAt || String(cur.status || '') !== 'notified') return false;
-    tx.set(ref, { guestNotifiedAt: nowIso, guestMessagePending: null, guestMessageBy: by, ...(action === 'call_skip' ? { guestNotifySkippedAt: nowIso } : { guestMessageEdited: edited }), updatedAt: nowIso }, { merge: true });
+    tx.set(ref, { guestNotifiedAt: nowIso, guestMessagePending: null, guestMessageBy: by, ...(action === 'call_skip' ? { guestNotifySkippedAt: nowIso } : { guestMessageEdited: edited }),
+      ...(cur.waitOutside?.at && !cur.waitOutside?.inAt ? { waitOutside: { ...cur.waitOutside, inAt: nowIso } } : {}), updatedAt: nowIso }, { merge: true });   // (waiting outside: called in now)
     return true;
   }).catch(() => false);
   if (!claimed) return NextResponse.json({ ok: false, error: 'They’ve already been told.' }, { status: 409 });
@@ -3140,6 +3143,8 @@ async function handleNotify(db: any, tenantId: string, tenant: any, body: any, b
         status: 'notified',
         notifiedAt: cur.notifiedAt || nowIso,
         guestNotifiedAt: nowIso,
+        // (Waiting outside, lib/waiting-area: called in now, so going back to waiting later doesn't send them out again.)
+        ...(cur.waitOutside?.at && !cur.waitOutside?.inAt ? { waitOutside: { ...cur.waitOutside, inAt: nowIso } } : {}),
         updatedAt: nowIso,
         ...(resend ? { guestNotifyResentAt: nowIso } : {}),
       }, { merge: true });

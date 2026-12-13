@@ -1635,7 +1635,7 @@ function PlannerPageContent() {
     <AppointmentDetailsSheet
       // The LIVE row, not the snapshot taken when it opened: after Accept, Decline or any change it shows the new state at once.
       // From a suggestion on Today (lib/suggestions): the message it suggested opens first, for the visit it was about.
-      openQuick={visitParam && selectedAppointment?.id === visitParam && ['where_are_you', 'at_risk', 'earlier'].includes(String(searchParams.get('quick') || '')) ? searchParams.get('quick') : null}
+      openQuick={visitParam && selectedAppointment?.id === visitParam && ['where_are_you', 'at_risk', 'earlier', 'wait_outside', 'ready_for_you'].includes(String(searchParams.get('quick') || '')) ? searchParams.get('quick') : null}
       open={isDetailsOpen} asPage={asPage} onReportIssue={(a: any) => setIssueFor(a)} onOpenChange={setIsDetailsOpen} appointment={liveSelectedAppointment}
       client={clients?.find(c => c.id === liveSelectedAppointment?.clientId) || null}
       service={services?.find(s => s.id === liveSelectedAppointment?.serviceId) || null}

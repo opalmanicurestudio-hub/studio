@@ -48,9 +48,10 @@ export function nudgeView(a: any, now: number): { text: string; tone: 'ok' | 'in
 
 /** The line on the guest's own page once they've checked in: the provider's answer when there is one (counting down a
  *  5 or 10 minute answer), otherwise that they know. */
-export function guestWaitLine(who: string, when: string, reply: { kind?: unknown; at?: unknown } | null | undefined, now: number): string {
-  const name = firstOf(who); const at = ms(reply?.at);
-  if (isReply(reply?.kind) && at) {
+export function guestWaitLine(who: string, when: string, reply: { kind?: unknown; at?: unknown } | null | undefined, now: number, o: { outsideAt?: unknown } = {}): string {
+  const name = firstOf(who); const at = ms(reply?.at); const outAt = ms(o.outsideAt);
+  // (Asked to wait outside after their provider answered: that's the newer word, so it's what they read.)
+  if (isReply(reply?.kind) && at && !(outAt > at)) {
     const mins = (now - at) / 60000;
     if (reply!.kind === 'send') return `${name || 'We'} ${name ? 'is' : 'are'} ready for you. Someone will show you back.`;
     const left = reply!.kind === 'now' ? 0 : Math.round((reply!.kind === 'five' ? 5 : 10) - mins);
@@ -58,5 +59,7 @@ export function guestWaitLine(who: string, when: string, reply: { kind?: unknown
     if (left > 1) return `${name || 'We'} will be with you in about ${left} minutes.`;
     return `${name || 'We'} will be with you shortly.`;
   }
+  // (Asked to wait outside while the waiting area is full, lib/waiting-area: they keep their place and are told.)
+  if (outAt) return `${name ? `${name} knows` : 'We know'} you’re here. While our waiting area is full, you’re welcome to wait outside or nearby, and we’ll let you know when it’s your turn.`;
   return `${name ? `${name} knows` : 'We know'} you’re here and will be with you ${when}.`;
 }

@@ -30,6 +30,8 @@ export type LineView = {
   place: number | null; ahead: number; waitMin: number | null; party: number; with: Person | null; asked: Person | null; station: Station | null;
   here: boolean; reply: { kind: 'on_my_way' | 'need_minute'; until: string } | null; canNeedMinute: boolean;
   away: { until: string; extended: boolean; over: boolean } | null; canStepOut: boolean; canAnyone: boolean;
+  /** Asked to wait outside while the waiting area is full: they keep their place and are told when it's their turn. */
+  outside?: boolean;
   holdMin: number; moreMin: number; needMin: number;
   /** Someone couldn't take them and it's being offered on (or nobody's free yet). */
   finding: boolean;
@@ -328,6 +330,7 @@ export function WalkInLine({ brand, view: v, act, ask, finish }: { brand: VisitB
       {v.canStepOut && <VisitButton quiet onClick={() => { setSaid(null); setMode('stepout'); }} disabled={busy}>Step out for a bit</VisitButton>}
       {v.canAnyone && !v.askedPassed && <VisitButton quiet onClick={() => go('anyone', 'Done. You’ll be with whoever’s free first.')} disabled={busy}>See whoever’s free first</VisitButton>}
     </VisitCard>}
+    {v.outside && <VisitCard><p className="text-[15px]">Our waiting area is full right now, so you’re welcome to wait outside or nearby. You keep your place, and we’ll let you know when it’s your turn.</p></VisitCard>}
     <WhoCard v={v} busy={busy} onAnyone={() => go('anyone', 'Done. You’ll be with whoever’s free first.')}
       onWait={() => go('wait_for', v.askedPassed ? `Done. You’re waiting for ${v.askedPassed.first}, and you keep your place.` : undefined)} />
     {finish && <VisitCard tone="warn"><p className="text-[15px]">There’s something to finish for your visit. You can do it here while you wait.</p>

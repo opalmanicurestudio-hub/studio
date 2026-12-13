@@ -944,6 +944,8 @@ export function usePosEngine() {
       status: 'notified',
       notifiedTimestamp: now.toISOString(),
       notifiedAt: now.toISOString(),
+      // (Waiting outside, lib/waiting-area: called in now, so going back to waiting later doesn't send them out again.)
+      ...((walkIn as any)?.waitOutside?.at && !(walkIn as any)?.waitOutside?.inAt ? { waitOutside: { ...(walkIn as any).waitOutside, inAt: now.toISOString() } } : {}),
       ...(extra || {}),
     }), { merge: true });
     batch.set(doc(firestore, 'tenants', tenantId, 'appointments', appointmentId), sanitizeForFirestore({

@@ -112,6 +112,6 @@ const at = (m: number) => new Date(NOW + m * 60000).toISOString();
   check('Waiting on you: the suggestions, by the person’s own role', /\.\.\.suggestionItems\(visits\.todays as any\[\], now, \{/.test(today) && /mayTiming: can\(selectedTenant, \{ role, isOwner: isOwnerHere \}, 'messages\.timing'\)/.test(today));
   check('a card opens the visit with its message opened first, once', /openQuick=\{visitParam && selectedAppointment\?\.id === visitParam/.test(planner) && /if \(openQuick === 'earlier'\) \{ if \(can\('messages\.timing'\) && mayMove && earlierRoom\(/.test(sheet) && /setQuickMsg\(openQuick\)/.test(sheet));
   check('the visit: Their visit is at risk, by the grace time and the role', /mayQuick\('at_risk'\) \? \[\{ key: 'risk', label: 'Their visit is at risk', icon: Hourglass, kind: 'time'/.test(sheet) && /quickBlocked\(k, appointment, Date\.now\(\), tz, \{ graceMinutes \}\)/.test(sheet));
-  check('the staff app: the same tile, by the same rules', /quickKinds\.includes\('at_risk'\) \? \[\{ key: 'risk', label: 'Their visit is at risk'/.test(portal) && /\['where_are_you', 'at_risk', 'ready_for_you', 'custom'\]/.test(portal));
+  check('the staff app: the same tile, by the same rules', /quickKinds\.includes\('at_risk'\) \? \[\{ key: 'risk', label: 'Their visit is at risk'/.test(portal) && /\['where_are_you', 'at_risk', 'wait_outside', 'ready_for_you', 'custom'\]/.test(portal));
   console.log(failures ? `\n${failures} failed` : '\nAll checks passed'); process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

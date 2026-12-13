@@ -5,12 +5,16 @@
 //   • their grace time (Booking policies) is nearly over and they still aren't here → tell them the visit is at risk
 //     ("Your visit is at risk"); it takes the place of asking where they are
 //   • a provider finished early, with nobody in their chair now → offer their next client an earlier time (Come earlier)
+//   • the waiting area is full (lib/waiting-area, with the seats the business set) → ask the guests with the longest to go,
+//     one for each person over, to wait outside ("Our waiting area is full"), a walk-in too, from their visit
+//   • a booked client waiting outside, their provider free or their time nearly here → tell them ("Ready for you")
 // Never for a walk-in, a renter's own client, someone who said they're running late or on their way or is already being
 // handled, a message already sent for it, or someone whose role can't send it. Counted from when they're expected (a
 // later start they were told). One card per visit, and one early offer per provider, never for someone already asked
 // to come earlier today.
 import { stageOf, flagsOf } from '@/lib/visit';
 import { earlierRoom, expectedStart, hereNow, begun } from '@/lib/quick-message';
+import { isWalkInVisit, outsideAsks, outsideNow, waitingArea } from '@/lib/waiting-area';
 import type { TodayItem } from '@/lib/today-items';
 
 const MIN = 60000;
@@ -32,6 +36,9 @@ export type SuggestOpts = {
   mayMove: (v: any) => boolean;
   /** A renter's own visits stay theirs. */
   renters?: Set<string>;
+  /** The waiting area (lib/waiting-area), for someone who sees everyone's visits, when the business set its seats: today's
+   *  visits (anyone's, a renter's too, since their clients sit there as well) and the open walk-in line. */
+  waiting?: { seats: number; everyone: any[]; walkIns: any[] } | null;
 };
 
 const reachable = (v: any) => !!(v.clientPhone || v.clientEmail || v.clientId);
@@ -65,7 +72,47 @@ export function suggestionItems(visits: any[], now: number, o: SuggestOpts): Tod
       title: `${name} isn’t here yet`, sub: `Their ${what}, ${late} minutes ago. Ask where they are, in your words.`,
       action: { kind: 'link', label: 'Ask where they are', href: quick(v.id, 'where_are_you') } });
   }
-  out.push(...earlierItems(visits, now, o));
+  out.push(...earlierItems(visits, now, o), ...outsideItems(visits, now, o));
+  return out;
+}
+
+/** "Ready for you" opens when they're waiting outside and it's this close to their time. */
+export const BACK_BEFORE_MIN = 5;
+
+/** The waiting area is full: for each person over what it seats, the guest with the longest to go, asked to wait outside
+ *  (never a renter's own client, or anyone asked before). A booked client waiting outside, once their provider is free
+ *  (nobody with them, and nobody here for them sooner) or their time is nearly here: tell them you're ready. */
+function outsideItems(visits: any[], now: number, o: SuggestOpts): TodayItem[] {
+  const out: TodayItem[] = []; const tz = o.timeZone || null;
+  const W = o.waiting;
+  if (W && W.seats > 0) {
+    const all = W.everyone || visits || [];
+    const area = waitingArea(all, W.walkIns || [], now);
+    const byVisit = new Map<string, any>(all.map((v: any) => [String(v?.id || ''), v]));
+    const { ask } = outsideAsks(area, W.seats, (g) => { const v = byVisit.get(g.visitId); return g.kind === 'visit' ? !v || ownSoTheirs(v, o) : !!(g.staffId && o.renters?.has(g.staffId)); });
+    for (const g of ask) {
+      const first = g.name.split(/\s+/)[0];
+      out.push({ id: `sug_out_${g.visitId}`, stream: 'bookings', soon: true, share: true, forStaffId: g.staffId, at: now,
+        title: `${g.name} could wait outside`, sub: `The waiting area is full, with ${area.here.length} here for ${W.seats} seats. ${first} has about ${g.toGo} minutes to go. Ask them, in your words.`,
+        action: { kind: 'link', label: `Ask ${first} to wait outside`, href: quick(g.visitId, 'wait_outside') } });
+    }
+  }
+  // Back in: whoever's waiting outside, from the visits this person sees (a provider sees their own).
+  const list = W?.everyone || visits || [];
+  for (const v of visits || []) {
+    if (!v?.id || isWalkInVisit(v) || ownSoTheirs(v, o) || !outsideNow(v, 'visit') || begun(v) || !hereNow(v) || !reachable(v)) continue;
+    const due = expectedStart(v) || ms(v.startTime);
+    const sid = String(v.staffId || '');
+    const busy = !!sid && list.some((x: any) => String(x?.staffId || '') === sid && x.id !== v.id && (stageOf(x) === 'in_service'
+      || (['arrived', 'waiting'].includes(stageOf(x)) && !outsideNow(x, 'visit') && (expectedStart(x) || ms(x.startTime)) < due)));
+    const free = !!sid && !busy; const soon = due - now <= BACK_BEFORE_MIN * MIN;
+    if (!free && !soon) continue;
+    const name = String(v.clientName || '').trim() || 'A client'; const first = name.split(/\s+/)[0];
+    const prov = o.providerFirst(v.staffId);
+    out.push({ id: `sug_back_${v.id}`, stream: 'bookings', soon: true, share: true, forStaffId: v.staffId || null, at: due,
+      title: `${name} is waiting outside`, sub: `Their ${clock(due, tz)} ${soft(v.serviceName) || 'visit'}${prov ? ` with ${prov}` : ''}. ${free ? `${prov || 'Their provider'} is free now` : 'It’s nearly their time'}. Let them know you’re ready, in your words.`,
+      action: { kind: 'link', label: `Tell ${first} you’re ready`, href: quick(v.id, 'ready_for_you') } });
+  }
   return out;
 }
 

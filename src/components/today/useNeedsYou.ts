@@ -25,6 +25,9 @@ import { cleanArrange, type Arrange } from '@/lib/today-arrange';
 import { isSolo } from '@/lib/today-solo';
 import { attentionItems, followUpItems } from '@/lib/desk-attention';
 import { suggestionItems } from '@/lib/suggestions';
+import { seatsOf } from '@/lib/waiting-area';
+import { atLocation, businessLocations } from '@/lib/business-locations';
+import { useLocation } from '@/context/LocationContext';
 import { shopItems } from '@/lib/today-shop';
 import { noDepositItems } from '@/lib/no-deposit';
 import { noDepositPost } from '@/lib/no-deposit-client';
@@ -168,7 +171,7 @@ export function useWaiting(tenantId: string | undefined, staffId: string | null,
 export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
   const { firestore, user } = useFirebase();
   const { selectedTenant, role: tenantRole, roleId, staffId, viaPortal, screen } = useTenant() as any;
-  const { staff, billInstances, billDefinitions, scheduleProfiles } = useInventory() as any;
+  const inventory = useInventory() as any; const { staff, billInstances, billDefinitions, scheduleProfiles } = inventory;
   const { appointments } = useAppointmentWindow();
   const tenantId: string | undefined = selectedTenant?.id;
   const { toast } = useToast();
@@ -237,6 +240,20 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     canEdit: opensFirst(selectedTenant, isManager),
   }), [staff, selectedTenant, role, isOwnerHere, isManager]);
 
+  // The waiting area (lib/waiting-area): with its seats set, for someone who sees everyone's visits, today's visits (a
+  // renter's too, their clients sit there as well) and the walk-in line, read only then. With more than one location, each
+  // counts its own against the seats: the one picked in the app, and none until one is.
+  const { selectedLocationId } = useLocation();
+  const seats = useMemo(() => (seesAll ? seatsOf(selectedTenant) : null), [seesAll, selectedTenant]);
+  const lineWalkIns: any[] | null = seats ? (inventory.walkIns || []) : null;
+  const waiting = useMemo(() => {
+    if (!seats) return null; const t0 = dayStart.getTime(); const t1 = dayEnd.getTime();
+    const locs = (inventory.locations || []) as any[]; const several = businessLocations(locs).length > 1;
+    if (several && !selectedLocationId) return null;
+    const here = (r: any) => !several || atLocation(r, (staff || []) as any[], locs, selectedLocationId);
+    return { seats, everyone: ((appointments || []) as any[]).filter((a) => { const t = safeDate(a.startTime).getTime(); return t >= t0 && t < t1 && here(a); }), walkIns: (lineWalkIns || []).filter(here) };
+  }, [seats, appointments, lineWalkIns, dayStart, dayEnd, inventory.locations, selectedLocationId, staff]);
+
   // The grace time a late client has before it's a decision (Booking policies), and who rents (their visits are theirs).
   const grace = useMemo(() => Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0, [selectedTenant]);
   const renterIds = useMemo(() => new Set<string>(((staff || []) as any[]).filter((m) => m.role === 'renter' || m.isRenter === true).map((m) => String(m.id))), [staff]);
@@ -251,7 +268,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
       // Suggestions from what's happening (lib/suggestions): the right message ready on the visit, by role.
-      ...suggestionItems(visits.todays as any[], now, { tenant: selectedTenant, timeZone: tenantTimeZone(selectedTenant), graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds,
+      ...suggestionItems(visits.todays as any[], now, { tenant: selectedTenant, timeZone: tenantTimeZone(selectedTenant), graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds, waiting,
         mayTiming: can(selectedTenant, { role, isOwner: isOwnerHere }, 'messages.timing'),
         mayMove: (v: any) => can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.manage') || (!!staffId && v.staffId === staffId && can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.own')) }),
       ...closeNightItem(night, shape, zone, now),
@@ -279,7 +296,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
     ];
     return list;
-  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen, quick, rush.mode, rush.data, role, isOwnerHere]);
+  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen, quick, rush.mode, rush.data, role, isOwnerHere, waiting]);
 
   // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
   const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage; arrange: Arrange | null } | null>(null);

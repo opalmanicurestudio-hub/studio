@@ -88,6 +88,9 @@ import { WalkInMoments, type MomentItem } from '@/components/pos/desk/WalkInMome
 import { sameGuestOf } from '@/lib/walkin-party';
 import { canRejoinOf, leftAtOf, leftHowOf, otherPlaceOf, rejoinRulesOf } from '@/lib/walkin-rejoin';
 import { opensFirst, pendingCall } from '@/lib/send-first';
+import { quickBlocked } from '@/lib/quick-message';
+import { outsideNow, seatsOf } from '@/lib/waiting-area';
+import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
 import { isManagerRole } from '@/lib/permissions';
 import { SendFirst, postWalkIns } from './SendFirst';
 import { CountUp, TeamNow, teamOrder, type TeamNowPerson } from '@/components/pos/desk/TeamNow';
@@ -135,6 +138,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Calling a walk-in up opens their message first (board MS-01, lib/send-first), and what happened after.
   const [sendFor, setSendFor] = useState<{ walkInId: string; staffId: string | null } | null>(null);
   const [sentNote, setSentNote] = useState('');
+  // Asking a guest to wait outside while the waiting area is full (lib/waiting-area): the visit it's for, opened first.
+  const [outsideFor, setOutsideFor] = useState<{ id: string; name: string } | null>(null);
   // Operations lives here: today's cases that need attention (late, overdue, payment, provider delays, offers).
   // Its cases and follow-ups are cards in Waiting on you (lib/desk-attention); a card's button opens it here, at that
   // case. /pos?attention=1 opens it, and /pos?case=<visit> opens it at one case (from Today).
@@ -408,6 +413,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     const bd = c?.birthday ? String(c.birthday).slice(5, 10) : null; const soon = bd ? [0, 1, 2, 3, 4, 5, 6].some((i) => { const d = new Date(now.getTime() + i * 864e5); return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` === bd; }) : false;
     const out: [string, 'soft' | 'warn' | 'ok' | 'accent'][] = [];
     // What the client told us from their visit link — first, while they're on their way.
+    // Asked to wait outside while the waiting area is full, and not told it's their turn yet (lib/waiting-area).
+    if (g.stage === 'waiting' && (g.kind === 'walkin' ? outsideNow(g.walkIn, 'walkin') : outsideNow(g.appt, 'visit'))) out.push(['Waiting outside', 'soft']);
     if (g.stage === 'arriving' || g.stage === 'waiting') {
       // The shared real-time status (same words as the planner, portal and Operations).
       const ops = opsStatus(a, now, { graceMinutes: Number(resolvePolicy(e.selectedTenant).late.graceMinutes.value) || 0 });
@@ -487,12 +494,24 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Timing messages are the owner's choice for each role (lib/permissions): without them, the saved wording goes as it is.
   const mayTiming = typeof e.can === 'function' ? !!e.can('messages.timing') : true;
   const firstFor = (w: any) => !!w && mayTiming && opensFirst(tenant, mayEdit) && !!(w.phone || w.email || w.clientPhone || w.clientEmail || sameGuestOf(w));
+  // Ask them to wait outside: with the waiting area's seats set (Settings, Guest comforts), for a guest who's here, can get a
+  // message and hasn't been asked; a walk-in while waiting in line and not stepped out (the server checks again).
+  const outsideItem = (g: Guest) => {
+    if (!mayTiming || seatsOf(tenant) == null || g.stage !== 'waiting') return null;
+    const w = g.walkIn; const id = g.kind === 'walkin' ? (w?.id ? `apt-walkin-${w.id}` : '') : String(g.appt?.id || '');
+    const ok = g.kind === 'walkin' ? !!w && String(w.status || 'waiting') === 'waiting' && !awayOf(w, now.getTime()) && !w.waitOutside?.at && !!w.checkInToken && !!(w.phone || w.email)
+      : !!g.appt && !!g.appt.checkInToken && !!(g.appt.clientPhone || g.appt.clientEmail || g.appt.clientId) && !quickBlocked('wait_outside', g.appt, now.getTime(), tz)
+        && !todaysAppts.some((x: any) => x.id !== g.appt.id && !!x.clientId && x.clientId === g.appt.clientId && !!x.waitOutside?.at);   // (one client, two visits: asked once)
+    return id && ok ? { label: 'Ask them to wait outside', hint: 'When the waiting area is full: they keep their place and are told when it’s their turn', onSelect: () => setOutsideFor({ id, name: g.name }) } : null;
+  };
   const assign = (g: Guest, staffId: string) => { const open = firstFor(g.walkIn);
     e.handleAssignStaff(g.walkIn, staffId, open ? { guestMessagePending: new Date().toISOString() } : undefined); setAssigning(null);
     if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId }); } };
   const callUp = (g: Guest) => { const t = new Date().toISOString(); const open = firstFor(g.walkIn);
     // (Called up by hand: any offer to take them is over, so a later hold that runs out never passes them on.)
-    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
+    // (Waiting outside, lib/waiting-area: called in now, so going back to waiting later doesn't send them out again.)
+    setWalkIn(g, { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}),
+      ...(g.walkIn?.waitOutside?.at && !g.walkIn?.waitOutside?.inAt ? { 'waitOutside.inAt': t } : {}), updatedAt: t });
     if (open) { setSentNote(''); setSendFor({ walkInId: String(g.walkIn.id), staffId: g.staffId || null }); } };
 
   const actionFor = (g: Guest) => {
@@ -526,6 +545,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       g.stage === 'arriving' && { label: 'Running late…', hint: 'See what it affects and choose — nothing is charged automatically', onSelect: () => setLateFor(g) },
       ph && { label: 'Call', onSelect: () => { window.location.href = `tel:${ph}`; } },
       ph && { label: 'Text', onSelect: () => { window.location.href = `sms:${ph}`; } },
+      outsideItem(g),
       (g.stage === 'arriving' || g.stage === 'waiting') && { label: 'Cancel or no-show…', tone: 'danger' as const, onSelect: () => e.handleCancelAction(g.appt.id, false) },
     ] : [
       aboutItem,
@@ -542,6 +562,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           const id = String(g.walkIn.id); const lead = sameGuestOf(g.walkIn) || id;
           for (const x of active) { const w = x.walkIn; if (!w || String(w.status || 'waiting') !== 'waiting') continue; if (String(w.id) === lead || sameGuestOf(w) === lead) setWalkIn(x, { lineAt: was, rejoinWasAt: null, movedBackAt: t, updatedAt: t }); } } },
       g.held && { label: 'Call them again', hint: 'Gives them the full time to come up again', onSelect: () => callUp(g) },
+      outsideItem(g),
       ph && { label: 'Text', onSelect: () => { window.location.href = `sms:${ph}`; } },
       { label: 'Skip for now', hint: 'Leaves the queue; they can be returned later', onSelect: () => setWalkIn(g, { status: 'skipped' }) },
       { label: 'Remove from the queue…', tone: 'danger' as const, onSelect: () => e.handleCancelAction(g.walkIn.id, true) },
@@ -1075,6 +1096,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
       <Drawer accent={accent} open={!!sendFor} onClose={() => setSendFor(null)} title="Their message">
         {sendFor && e.tenantId && <SendFirst tenantId={e.tenantId} walkInId={sendFor.walkInId} staffId={sendFor.staffId} onDone={(said) => { setSendFor(null); setSentNote(said || ''); }} />}
       </Drawer>
+      {outsideFor && e.tenantId && <QuickMessageFirst tenantId={e.tenantId} appointmentId={outsideFor.id} clientName={outsideFor.name} kind="wait_outside"
+        opens={opensFirst(tenant, mayEdit)} onClose={() => setOutsideFor(null)} onSaid={(_ok, said) => setSentNote(said)} />}
       {sentNote && <div role="status" className="fixed bottom-6 left-1/2 z-50 flex min-h-[48px] -translate-x-1/2 items-center gap-3 rounded-full px-5 text-[14.5px]" style={{ background: 'var(--ink)', color: 'var(--card)' }}>
         {sentNote}<button type="button" onClick={() => setSentNote('')} className="min-h-[44px] px-2 font-semibold">Close</button></div>}
       <Drawer accent={accent} open={!!overFor} onClose={() => setOverFor(null)} title="Running over">

@@ -1,16 +1,17 @@
 // src/lib/quick-message.ts — QUICK MESSAGES from a visit's tiles (board QA-01): "Where are you?" for a client who
 // isn't here yet, "Ready for you" for a client who's here and waiting, "Your visit is at risk" for a client still not here
-// as the grace time in the booking policy runs out, and a message someone on the team writes themselves. The first two are the business's own words (Settings, Messages), opened first to change for one client
+// as the grace time in the booking policy runs out, "Our waiting area is full" asking a client who's here with a while to
+// go to wait outside (lib/waiting-area), and a message someone on the team writes themselves. The first two are the business's own words (Settings, Messages), opened first to change for one client
 // where the business wants that (lib/send-first); a written message is the sender's own words, so it has no saved
 // wording. Sent by api/visits/quick-message, by text, email or both.
 import { resolveMessage } from './message-policy';
 import { dayKey } from './tenant-time';
 import { EARLIER_MIN, noticeOf } from './tidy-engine';
 
-export type QuickMessageKind = 'where_are_you' | 'ready_for_you' | 'at_risk' | 'custom';
-export const QUICK_MESSAGE_KINDS: readonly QuickMessageKind[] = ['where_are_you', 'ready_for_you', 'at_risk', 'custom'];
+export type QuickMessageKind = 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'custom';
+export const QUICK_MESSAGE_KINDS: readonly QuickMessageKind[] = ['where_are_you', 'ready_for_you', 'at_risk', 'wait_outside', 'custom'];
 /** Each one's name in Settings, Messages (a written message has none). */
-export const QUICK_MESSAGE_NAMES: Record<QuickMessageKind, string> = { where_are_you: 'Where are you?', ready_for_you: 'Ready for you', at_risk: 'Your visit is at risk', custom: 'Your message' };
+export const QUICK_MESSAGE_NAMES: Record<QuickMessageKind, string> = { where_are_you: 'Where are you?', ready_for_you: 'Ready for you', at_risk: 'Your visit is at risk', wait_outside: 'Our waiting area is full', custom: 'Your message' };
 
 const OVER = ['cancelled', 'canceled', 'declined', 'no_show', 'completed', 'checked_out', 'paid', 'expired'];
 /** They're here (checked in from anywhere, lib/check-in). */
@@ -25,8 +26,8 @@ export function expectedStart(a: any): number {
 }
 /** A visit moved to a new time: a later start it was told before (a provider running behind, lib/delay-tick) and the quick
  *  messages sent for the old time are done with. NEW_TIME_PAGE is what their visit page carries of it. */
-export const NEW_TIME = { expectedStartAt: null, delayedBy: null, delayTold: null, delayToConfirm: false, providerDelay: null, providerLateMinutes: 0, quickSent: null };
-export const NEW_TIME_PAGE = { providerDelay: null, providerLateMinutes: 0 };
+export const NEW_TIME = { expectedStartAt: null, delayedBy: null, delayTold: null, delayToConfirm: false, providerDelay: null, providerLateMinutes: 0, quickSent: null, waitOutside: null };
+export const NEW_TIME_PAGE = { providerDelay: null, providerLateMinutes: 0, waitOutside: null };
 /** How early "Where are you?" opens before their time. */
 export const ASK_EARLY_MIN = 15;
 /** The same message to the same visit within this long is refused (a double tap, or two people at once). */
@@ -42,6 +43,13 @@ export function quickBlocked(kind: QuickMessageKind, a: any, now: number = Date.
   if (!Number.isFinite(start)) return 'This visit has no time on it.';
   if (dayKey(new Date(start), timeZone) !== dayKey(new Date(now), timeZone)) return 'This is only for today’s visits.';
   if (begun(a)) return 'Their visit has already started.';
+  // Our waiting area is full: anyone here, a walk-in too (api/visits/quick-message checks their place in line), once.
+  if (kind === 'wait_outside') {
+    if (!hereNow(a)) return 'They haven’t checked in yet.';
+    if (a.isRenterBooking === true || !!a.renterProviderId) return 'A renter’s own clients hear from the renter.';
+    if (a.waitOutside?.at) return 'They’ve already been asked to wait outside.';
+    return null;
+  }
   // A walk-in is called up from the walk-in line ("Your turn"), which keeps their place and gives them time to answer.
   if (a.isWalkIn === true || !!a.walkInId) return 'For a walk-in, call them up from the walk-in line.';
   const due = expectedStart(a) || start;   // (told a later start: counted from that)
@@ -61,10 +69,11 @@ export function quickBlocked(kind: QuickMessageKind, a: any, now: number = Date.
 }
 
 /** The message as it would go, in each channel's own words: one line for a text, a few lines for an email. */
-export function quickMessageParts(kind: 'where_are_you' | 'ready_for_you' | 'at_risk', o: { tenant: any; first: string; studio: string; staff: string; time: string; link: string; until?: string }) {
+export function quickMessageParts(kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside', o: { tenant: any; first: string; studio: string; staff: string; time: string; link: string; until?: string }) {
   const tokens: Record<string, string> = kind === 'where_are_you'
     ? { client_first: o.first, time: o.time, studio: o.studio, link: o.link }
     : kind === 'at_risk' ? { client_first: o.first, time: o.time, until: o.until || '', studio: o.studio, link: o.link }
+    : kind === 'wait_outside' ? { client_first: o.first, studio: o.studio, link: o.link }
     : { client_first: o.first, staff: o.staff, studio: o.studio };
   const t = resolveMessage(o.tenant || {}, kind, tokens, 'sms'); const e = resolveMessage(o.tenant || {}, kind, tokens, 'email');
   return { kind, tokens, text: t.body.replace(/\s*\n+\s*/g, ' ').trim(), lines: e.body.split(/\n+/).map((l) => l.trim()).filter(Boolean), subject: e.subject };

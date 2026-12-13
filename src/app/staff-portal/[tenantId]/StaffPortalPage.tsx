@@ -150,6 +150,7 @@ import { SendFirst, postWalkIns } from '@/components/pos/desk/SendFirst';
 import { opensFirst, opensFirstFor, pendingCall } from '@/lib/send-first';
 import { capsFor } from '@/lib/permissions';
 import { earlierRoom, quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
+import { seatsOf } from '@/lib/waiting-area';
 import { resolvePolicy } from '@/lib/booking-policies';
 import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
 import { ComeEarlierFirst } from '@/components/visit/ComeEarlierFirst';
@@ -157,7 +158,7 @@ import { sameGuestOf } from '@/lib/walkin-party';
 import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
-import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing, Rewind, Hourglass } from 'lucide-react';
+import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing, Rewind, Hourglass, DoorOpen } from 'lucide-react';
 import { QuickActions } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
@@ -701,6 +702,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
               ...(onQuick && quickKinds.includes('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => { onClose(); onQuick('where_are_you'); } }] : []),
               ...(onEarlier ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => { onClose(); onEarlier(); } }] : []),
               ...(onQuick && quickKinds.includes('at_risk') ? [{ key: 'risk', label: 'Their visit is at risk', icon: Hourglass, kind: 'time' as const, onClick: () => { onClose(); onQuick('at_risk'); } }] : []),
+              ...(onQuick && quickKinds.includes('wait_outside') ? [{ key: 'outside', label: 'Ask them to wait outside', icon: DoorOpen, kind: 'talk' as const, onClick: () => { onClose(); onQuick('wait_outside'); } }] : []),
               ...(onQuick && quickKinds.includes('ready_for_you') ? [{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk' as const, onClick: () => { onClose(); onQuick('ready_for_you'); } }] : []),
               ...(st === 'servicing' ? [{ key: 'addon', label: 'Add something', icon: PlusCircle, kind: 'money' as const, onClick: () => setShowAddOn(true) }] : []),
               ...(!isOwner && (st === 'servicing' || st === 'ready_for_checkout') ? [{ key: 'manager', label: 'Get a manager', icon: ShieldAlert, kind: 'team' as const, onClick: () => { onEscalate(apt); onClose(); } }] : []),
@@ -2132,7 +2134,8 @@ function WalkInLeaderboard({
     const t = new Date().toISOString(); const open = reachable(w) && mayWords !== false && opensFirst(tenant || {}, mayEdit === true);
     setProcessing(`call-${w.id}`); setCallSaid('');
     try {
-      await updateDoc(doc(firestore, `tenants/${tenantId}/walkIns`, w.id), { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}), updatedAt: t });
+      await updateDoc(doc(firestore, `tenants/${tenantId}/walkIns`, w.id), { status: 'notified', notifiedAt: t, notifiedTimestamp: t, guestNotifiedAt: null, offerTo: null, offerUntil: null, ...(open ? { guestMessagePending: t } : {}),
+        ...(w.waitOutside?.at && !w.waitOutside?.inAt ? { 'waitOutside.inAt': t } : {}), updatedAt: t });   // (waiting outside: called in now, lib/waiting-area)
       if (open) setSendFor(String(w.id));
       else if (reachable(w)) { const d = await postWalkIns({ tenantId, action: 'call_send', walkInId: w.id, saved: true, byHand: true }).catch(() => null);
         setCallSaid(d?.ok ? (d.delivered ? 'They’ve been told it’s their turn.' : 'That didn’t reach them. Let them know in person.') : String(d?.error || 'They’re called up. Their message didn’t go, so let them know in person.')); }
@@ -4939,8 +4942,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
             && format(biz(safeDate(drawerApt.startTime)), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd') && safeDate(drawerApt.startTime).getTime() >= Date.now() - 4 * 3600000}
           onRunningLate={(m: number) => { void runLate(String(drawerApt?.staffId || ''), m); }}
           quickKinds={!isRenter && drawerApt && !String(drawerApt.id || '').startsWith('apt-walkin-')
-            ? (['where_are_you', 'at_risk', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
-              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null, { graceMinutes: Number(resolvePolicy(portalTenant).late.graceMinutes.value) || 0 }) && (!['where_are_you', 'at_risk'].includes(k) || !!drawerApt.checkInToken)) : []}
+            ? (['where_are_you', 'at_risk', 'wait_outside', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
+              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null, { graceMinutes: Number(resolvePolicy(portalTenant).late.graceMinutes.value) || 0 }) && (!['where_are_you', 'at_risk', 'wait_outside'].includes(k) || !!drawerApt.checkInToken)
+              && (k !== 'wait_outside' || seatsOf(portalTenant) != null)) : []}
           onQuick={(k: QuickMessageKind) => { const a = drawerApt; if (a) setQuickAsk({ kind: k, apt: a }); }}
           onEarlier={earlierOk(drawerApt) ? () => { const a = drawerApt; if (a) setEarlyApt(a); } : undefined}
           apt={drawerApt}

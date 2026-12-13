@@ -214,7 +214,7 @@ export function VisitLounge({ brand, client, inventory, activeRequests, appointm
   return (
     <VisitShell brand={brand} chip={isWaiting ? 'Checked in' : 'In progress'} kicker={<span className="mb-2 inline-block"><VisitCheck /></span>}
       title={isWaiting ? <>You’re <b>checked in</b></> : <>You’re <b>all set</b></>}
-      subtitle={isWaiting ? guestWaitLine(who, when, appointment?.providerReply, Date.now()) : `Enjoy your appointment${first ? `, ${first}` : ''}.`}>
+      subtitle={isWaiting ? guestWaitLine(who, when, appointment?.providerReply, Date.now(), { outsideAt: appointment?.waitOutside?.at }) : `Enjoy your appointment${first ? `, ${first}` : ''}.`}>
 
       {live.length > 0 && <section aria-label="On its way">
         <VisitLabel>On its way</VisitLabel>
