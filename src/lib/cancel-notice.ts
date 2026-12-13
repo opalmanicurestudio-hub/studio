@@ -4,7 +4,38 @@
 import { cancellationOutcomeLines, type CancelOutcome } from '@/lib/policy-copy';
 import { cancelledCopy } from '@/lib/change-message';
 
-export async function sendCancellationNotice(db: any, tenantId: string, appointmentId: string, o: CancelOutcome, base: string, ap?: any): Promise<{ email: boolean; sms: boolean; lines: string[] }> {
+/** The cancellation message worked out once (board MS-01): what opens first when someone on the team sends it by hand,
+ *  and what goes. `shown` is the email's words when they have an email, otherwise the text's, each in the business's
+ *  own wording when it wrote one (Settings, Messages, "Appointment canceled"), otherwise ours; `facts` is what it must
+ *  give (which visit, and what happens with any fee or deposit). */
+export async function cancellationParts(db: any, tenantId: string, appointmentId: string, o: CancelOutcome, base: string, ap?: any) {
+  const T = `tenants/${tenantId}`;
+  const a: any = ap || ((await db.doc(`${T}/appointments/${appointmentId}`).get()).data() as any) || {};
+  const tenant: any = ((await db.doc(T).get()).data() as any) || {};
+  const cl: any = a.clientId ? (((await db.doc(`${T}/clients/${a.clientId}`).get()).data() as any) || {}) : {};
+  const email = String(cl.email || a.clientEmail || '').trim(), phone = String(cl.phone || a.clientPhone || '').trim();
+  const studio = tenant.name || tenant.businessName || 'the studio';
+  const first = String(a.clientName || cl.name || '').split(' ')[0] || 'there';
+  const { tenantTimeZone } = await import('@/lib/tenant-time'); const tz = tenantTimeZone(tenant);
+  const at = (long: boolean) => { try { return new Date(a.startTime).toLocaleString('en-US', { weekday: long ? 'long' : 'short', month: long ? 'long' : 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz }).replace(/, (\d{1,2}:\d{2})/, ' at $1'); } catch { return ''; } };
+  const when = a.startTime ? at(true) || 'your appointment' : 'your appointment';
+  const book = `${base}/book/${tenantId}${a.serviceId ? `?service=${encodeURIComponent(String(a.serviceId))}` : ''}`;
+  const lines = cancellationOutcomeLines(o);
+  const { replyToFor } = await import('@/lib/notify'); const canReply = !!(await replyToFor(db, tenantId, { clientId: a.clientId || null }).catch(() => null));
+  const copy = cancelledCopy({ canReply, contact: tenant.phone || tenant.contactPhone || null, first, studio, service: a.serviceName || null, when, whenShort: a.startTime ? at(false) : undefined, who: o.who, outcome: lines, bookLink: book });
+  const tokens = { client_first: first, when, service: String(a.serviceName || ''), outcome: lines.join(' '), link: book, studio };
+  const { resolveMessage, resolveMessagePolicy } = await import('@/lib/message-policy');
+  const ownEmail = resolveMessage(tenant, 'appointment_cancelled', tokens, 'email'); const ownSms = resolveMessage(tenant, 'appointment_cancelled', tokens, 'sms');
+  const shown = email.includes('@') ? (ownEmail.custom ? ownEmail.body.trim() : copy.lines.join('\n')) : (ownSms.custom ? ownSms.body.replace(/\s*\n+\s*/g, ' ').trim() : copy.sms);
+  const whenShown = [when, a.startTime ? at(false) : ''].find((w) => w && shown.includes(w)) || '';
+  const firstOutcome = (copy.lines.find((l, i) => i > 1 && lines.some((x) => l.includes(x.replace(/(\w)'(\w)/g, '$1’$2').slice(0, 24)))) || '').trim();
+  const facts = [...(whenShown ? [{ key: 'when', label: `Which visit, ${whenShown}`, value: whenShown }] : []), ...(firstOutcome && shown.includes(firstOutcome) ? [{ key: 'outcome', label: 'What happens with any fee or deposit', value: firstOutcome }] : [])];
+  return { a, tenant, email, phone, studio, copy, tokens, lines, book, shown, facts, subject: resolveMessagePolicy(tenant, 'appointment_cancelled', 'email').subject && ownEmail.subject ? ownEmail.subject : copy.subject };
+}
+
+/** `said`: words someone changed for this one client when it opened first, sent as they left them (the email keeps its
+ *  "Book again" button; a text gets the booking link if it lost it). Unchanged, each channel goes in its own wording. */
+export async function sendCancellationNotice(db: any, tenantId: string, appointmentId: string, o: CancelOutcome, base: string, ap?: any, said?: string | null): Promise<{ email: boolean; sms: boolean; lines: string[] }> {
   const T = `tenants/${tenantId}`;
   const a: any = ap || ((await db.doc(`${T}/appointments/${appointmentId}`).get()).data() as any) || {};
   const tenant: any = ((await db.doc(T).get()).data() as any) || {};
@@ -23,14 +54,17 @@ export async function sendCancellationNotice(db: any, tenantId: string, appointm
   const told = { email: false, sms: false };
   // The words can be the business's own (Settings → Messages → Appointment cancelled) — these fill them in.
   const tokens = { client_first: first, when, service: String(a.serviceName || ''), outcome: lines.join(' '), link: book, studio };
+  const own = String(said || '').trim(); const ownLine = own.replace(/\s*\n+\s*/g, ' ');
+  // (Changed for this one client: their words, the subject they saw, and wording done, so nothing is laid over it.)
+  const ownSubject = own ? (await cancellationParts(db, tenantId, appointmentId, o, base, a)).subject : '';
   try {
     const { sendNotification } = await import('@/lib/notify');
     const { brandedEmailHtml } = await import('@/lib/email-template');
-    if (email.includes('@')) told.email = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: copy.subject, kind: 'appointment_cancelled', tokens,
-      html: brandedEmailHtml({ studioName: studio, title: copy.title, bodyLines: copy.lines, cta: copy.cta }),
+    if (email.includes('@')) told.email = !!(await sendNotification(db, { tenantId, channel: 'email', to: email, subject: own ? ownSubject : copy.subject, kind: 'appointment_cancelled', tokens, ...(own ? { wordingDone: true } : {}),
+      html: brandedEmailHtml({ studioName: studio, title: copy.title, bodyLines: own ? own.split(/\n+/).map((l) => l.trim()).filter(Boolean) : copy.lines, cta: copy.cta }),
       appointmentId, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
-    if (phone) told.sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'appointment_cancelled', tokens,
-      text: copy.sms, appointmentId, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
+    if (phone) told.sms = !!(await sendNotification(db, { tenantId, channel: 'sms', to: phone, kind: 'appointment_cancelled', tokens, ...(own ? { wordingDone: true } : {}),
+      text: own ? (ownLine.includes(book) ? ownLine : `${ownLine} ${book}`) : copy.sms, appointmentId, clientId: a.clientId || null, clientName: a.clientName || null } as any))?.ok;
   } catch (e) { console.error('[cancel-notice] send failed', e); }
   return { ...told, lines };
 }

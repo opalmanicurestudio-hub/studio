@@ -21,6 +21,8 @@ import { resolvePolicy } from '@/lib/booking-policies';
 import { cancellationOutcomeLines, planCancellation, type CancelOutcome } from '@/lib/policy-copy';
 import { logAuditClient } from '@/lib/audit-client';
 import { Drawer, Btn, Seg, Pill } from './kit';
+import { opensFirstFor } from '@/lib/send-first';
+import { CancelFirst, toldBy } from '@/components/messages/CancelFirst';
 
 const toDate = (v: any): Date | null => { if (!v) return null; try { const d = v?.toDate ? v.toDate() : v instanceof Date ? v : typeof v === 'string' ? parseISO(v) : new Date(v); return isNaN(d.getTime()) ? null : d; } catch { return null; } };
 const money = (n: number) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
@@ -40,7 +42,8 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
   const [emergency, setEmergency] = useState(false); // an emergency uses its OWN allowance, not their ordinary grace
   // A guest the organizer paid for (lib/group-deposit): a manager may give their kept share back, with a reason.
   const [giveBack, setGiveBack] = useState(false); const [giveWhy, setGiveWhy] = useState('');
-  const [done, setDone] = useState<{ lines: string[]; told: boolean } | null>(null); const [err, setErr] = useState('');
+  const [done, setDone] = useState<{ lines: string[]; told: boolean | null } | null>(null); const [err, setErr] = useState('');
+  const [cancelFirst, setCancelFirst] = useState<{ appointmentId: string; outcome: any } | null>(null);
   const [snap, setSnap] = useState<any>(null); // outcome computed at confirm time
   // A repeat series: how many later visits, and whether to cancel them too.
   const [seriesLater, setSeriesLater] = useState(0); const [cancelLater, setCancelLater] = useState(false);
@@ -87,8 +90,10 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
     if (collected === 'waived' && Number(o.outcome.feeDollars) > 0) logAuditClient(e.firestore, e.tenantId, { action: 'fee.waived', targetType: 'appointment', targetId: appt.id, amount: Number(o.outcome.feeDollars),
       summary: `${money(Number(o.outcome.feeDollars))} ${o.outcome.who === 'no_show' ? 'no-show' : 'cancellation'} fee waived — ${waiveWhy.trim()}`, actor: { type: 'user', id: e.currentUser?.uid || null, name: e.currentUser?.displayName || currentStaff?.name || 'Manager', role: e.role || 'manager', via: 'front desk' } } as any).catch(() => {});
     if (graceOn && appt.clientId) await staffPost('/api/grace', { tenantId: e.tenantId, action: 'use', event: graceEvent, clientId: appt.clientId, appointmentId: appt.id, serviceId: appt.serviceId || null, staffId: appt.staffId || null, reason: waiveWhy.trim() && waiveWhy.trim() !== 'Courtesy waiver' ? waiveWhy.trim() : null });
-    let told = false;
-    if (tell) { const n = await staffPost('/api/appointments/cancel-notify', { tenantId: e.tenantId, appointmentId: appt.id, outcome }); told = !!(n.told?.email || n.told?.sms); }
+    let told: boolean | null = false;
+    // (Where messages open first, their message opens to change before it goes: board MS-01.)
+    if (tell && opensFirstFor(e.selectedTenant, e.role, e.currentUser?.uid)) { told = null; setCancelFirst({ appointmentId: appt.id, outcome }); }
+    else if (tell) { const n = await staffPost('/api/appointments/cancel-notify', { tenantId: e.tenantId, appointmentId: appt.id, outcome }); told = toldBy(n); }
     doneRef.current = true; setDone({ lines: [...cancellationOutcomeLines(outcome), ...seriesLines], told });
   };
   const r: any = useCancelDialog({ open: !!appt, onOpenChange: (o: boolean) => { if (!o && !doneRef.current) close(); }, appointment: appt || ({} as any), tenant: e.selectedTenant, currentStaff, onConfirm } as any);
@@ -144,11 +149,12 @@ export function DeskCancel({ e, accent, onReschedule, onOfferSlot }: { e: any; a
       <div className="space-y-3">
         <Card><p className="text-[16px] font-semibold">{first} · {svcName}</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{start ? format(start, 'EEE, MMM d · h:mm a') : ''}</p>
           <ul className="list-disc space-y-1 pl-5 text-[14px]">{done.lines.map((l) => <li key={l}>{l}</li>)}</ul>
-          <p className="text-[12px]" style={{ color: 'var(--muted)' }}>{tell ? (done.told ? `${first} has been sent the details, any fee, and how to book again.` : `${first} has no email or mobile number on file, so they weren’t messaged. Please let them know another way.`) : `${first} wasn’t messaged, so please let them know.`}</p></Card>
+          <p className="text-[12px]" style={{ color: 'var(--muted)' }}>{tell ? (done.told === null ? `${first}’s message is open to send.` : done.told ? `${first} has been sent the details, any fee, and how to book again.` : `${first} has no email or mobile number on file, so they weren’t messaged. Please let them know another way.`) : `${first} wasn’t messaged, so please let them know.`}</p></Card>
         {err && <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>{err}</p>}
         {start && start.getTime() > Date.now() && onOfferSlot && <Card><p className="text-[14px] font-semibold">This time is free now</p><p className="text-[13px]" style={{ color: 'var(--muted)' }}>{format(start, 'EEE h:mm a')}{provider ? ` with ${String(provider.name).split(' ')[0]}` : ''} — someone on your waitlist may want it.</p>
           <Btn quiet onClick={() => { close(); onOfferSlot(); }}>Offer it to the waitlist</Btn></Card>}
         <Btn big className="w-full" onClick={close}>Done</Btn>
+        {cancelFirst && e.tenantId && <CancelFirst tenantId={e.tenantId} appointmentId={cancelFirst.appointmentId} outcome={cancelFirst.outcome} onClose={() => setCancelFirst(null)} onTold={(t) => setDone((d) => (d ? { ...d, told: t } : d))} />}
       </div>
     </Drawer>
   );

@@ -2,6 +2,7 @@
 
 import { hourlyRate } from '@/lib/product-cost';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
+import { CancelFirst, toldBy } from '@/components/messages/CancelFirst';
 import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentsInRange, useAppointmentById } from '@/hooks/use-appointments';
 import { useClient, useClientsByIds } from '@/hooks/use-clients';
@@ -451,6 +452,7 @@ function PlannerPageContent() {
   // "Tell them we're late": the provider-late route works out who moves and gives each client their choice.
   // (Where messages open first, each client's message opens to change before it goes: board MS-01.)
   const [lateFirst, setLateFirst] = useState<LateAsk | null>(null);
+  const [cancelFirst, setCancelFirst] = useState<{ appointmentId: string; outcome: any; first: string } | null>(null);
   const tellLate = async (minutes: number) => { if (!tenantId || !lateAsk) return; const staffId = lateAsk.staffId; setLateAsk(null);
     if (lateOpensFirst(selectedTenant, role, currentUser?.uid)) { setLateFirst({ staffId, minutes }); return; }
     try { const r: any = await postProviderLate({ tenantId, staffId, minutes }).catch(() => null);
@@ -1227,10 +1229,17 @@ function PlannerPageContent() {
         await batch.commit();
         // The client is told, in the business's own policy wording (lib/cancel-notice) — this sheet used to tell nobody.
         const fee = data.chargeFee ? Number(data.feeAmount) || 0 : 0;
-        const tell: any = await post('/api/appointments/cancel-notify', { appointmentId: selectedAppointment.id, outcome: { who, feeDollars: who === 'studio' ? 0 : Number(data.feeAmount) || 0, collected: !fee && Number(data.feeAmount) > 0 ? 'waived' : intentId ? 'card' : 'balance',
-          deposit: who === 'studio' && data.depositDisposition ? { outcome: data.depositDisposition === 'refund' ? 'refund' : 'store_credit', dollars: 0 } : null } });
+        const outcome = { who, feeDollars: who === 'studio' ? 0 : Number(data.feeAmount) || 0, collected: !fee && Number(data.feeAmount) > 0 ? 'waived' : intentId ? 'card' : 'balance',
+          deposit: who === 'studio' && data.depositDisposition ? { outcome: data.depositDisposition === 'refund' ? 'refund' : 'store_credit', dollars: 0 } : null };
         const clientFirst = String(selectedAppointment.clientName || 'The client').split(' ')[0];
-        const told = !!(tell?.told?.email || tell?.told?.sms);
+        // (Where messages open first, their message opens to change before it goes: board MS-01.)
+        if (lateOpensFirst(selectedTenant, role, currentUser?.uid)) {
+          setCancelFirst({ appointmentId: selectedAppointment.id, outcome, first: clientFirst });
+          toast({ title: `${clientFirst}’s visit is canceled`, description: `${siblings.length > 0 ? `${siblings.length} linked ${siblings.length === 1 ? 'booking' : 'bookings'} on the same visit ${siblings.length === 1 ? 'was' : 'were'} canceled too. ` : ''}Their message is open to send.` });
+          setIsCancelDialogOpen(false); setIsDetailsOpen(false); return;
+        }
+        const tell: any = await post('/api/appointments/cancel-notify', { appointmentId: selectedAppointment.id, outcome });
+        const told = toldBy(tell);
         toast({
             title: `${clientFirst}’s visit is canceled`,
             description: `${siblings.length > 0 ? `${siblings.length} linked ${siblings.length === 1 ? 'booking' : 'bookings'} on the same visit ${siblings.length === 1 ? 'was' : 'were'} canceled too. ` : ''}${told ? `${clientFirst} has been sent the details, any fee, and how to book again.` : `${clientFirst} couldn’t be messaged because there’s no email or mobile number on file, so please let them know another way.`} The time is free again.`,
@@ -1739,6 +1748,8 @@ function PlannerPageContent() {
             {panelAppt && <div className="hidden w-[380px] shrink-0 lg:block"><VisitPanel appointment={dayAppointments.find((a: any) => a.id === panelAppt.id) || panelAppt} appointments={appointments || []} clients={clients || []} services={services || []} staff={allStaff || []}
               onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={(nextA: any) => setLateAsk(nextA)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onClose={() => setPanelAppt(null)} actions={visitActions} /></div>}
           </div>)}
+        {cancelFirst && tenantId && <CancelFirst tenantId={tenantId} appointmentId={cancelFirst.appointmentId} outcome={cancelFirst.outcome} onClose={() => setCancelFirst(null)}
+          onTold={(t) => toast(t ? { title: `${cancelFirst.first} has been sent the details, any fee, and how to book again.` } : { variant: 'destructive', title: `${cancelFirst.first} couldn’t be messaged, so please let them know another way.` })} />}
         {lateFirst && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateFirst} onClose={() => setLateFirst(null)} onSent={(r) => lateSaid(r, lateFirst.minutes)} />}
         {lateAsk && <div role="dialog" aria-label="How far behind?" className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.35)' }} onClick={() => setLateAsk(null)}>
           <div className="w-full max-w-sm space-y-3 rounded-3xl p-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
