@@ -17,6 +17,7 @@
 import { checkChange, chainAfterMove, hoursToDeadline } from '@/lib/change-rules';
 import { bookingPolicyLines } from '@/lib/policy-copy';
 import { NextRequest, NextResponse } from 'next/server';
+import { NEW_TIME, NEW_TIME_PAGE } from '@/lib/quick-message';
 
 // The fee window counts from the ORIGINAL time (Booking policies → deadline), so moving twice can't dodge it.
 function rescheduleFeeFor(t: any, appt: any, service: any) {
@@ -131,7 +132,7 @@ export async function POST(req: NextRequest) {
   const batch = db.batch();
   const auditId = `resched_${appointmentId}_${Date.now()}`;
   batch.set(aRef, {
-    startTime: start.toISOString(), endTime: end.toISOString(), staffId, ...(who?.name ? { staffName: who.name } : {}),
+    startTime: start.toISOString(), endTime: end.toISOString(), staffId, ...(who?.name ? { staffName: who.name } : {}), ...NEW_TIME,   // (a new time: an old late start and its quick messages are done with)
     rescheduledFromTime: appt.startTime, ...(byStudio ? {} : { rescheduleCount: FieldValue.increment(1) }), originalStartTime: chainAfterMove(appt, { byStudio }).originalStartTime, rescheduledBy: byStudio ? 'studio' : 'client_request',
     ...(rule.staffNote ? { lastChangePastPolicy: rule.staffNote } : {}), changeRequestedAt: null,
     studioAskedToMove: false, lateReply: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lastRescheduledAt: nowIso, lastRescheduledBy: actor.uid || actor.name || 'staff',
@@ -139,7 +140,7 @@ export async function POST(req: NextRequest) {
     ...(applyFee ? { rescheduleFeeApplied: fee } : {}),
     rescheduleAuditTrail: FieldValue.arrayUnion({ id: auditId, fromTime: appt.startTime, toTime: start.toISOString(), at: nowIso, byId: actor.uid || null, byName: actor.name || null, feeApplied: applyFee ? fee : 0, ...(reason ? { overrode: reason } : {}) }),
   }, { merge: true });
-  if (appt.checkInToken) batch.set(db.doc(`appointmentCheckIns/${appt.checkInToken}`), { studioAskedToMove: false, lateReply: null, startTime: start.toISOString(), endTime: end.toISOString(), staffId }, { merge: true });
+  if (appt.checkInToken) batch.set(db.doc(`appointmentCheckIns/${appt.checkInToken}`), { studioAskedToMove: false, lateReply: null, startTime: start.toISOString(), endTime: end.toISOString(), staffId, ...NEW_TIME_PAGE }, { merge: true });
   if (appt.clientId) batch.set(db.doc(`${T}/clients/${appt.clientId}`), { ...(byStudio ? {} : { rescheduleCount: FieldValue.increment(1) }), ...(applyFee ? { outstandingBalance: FieldValue.increment(fee), unpaidFees: FieldValue.arrayUnion({ feeId: auditId, appointmentId, appointmentDate: nowIso, feeAmount: fee, reason: 'reschedule_fee' }) } : {}) }, { merge: true });
   await batch.commit();
 

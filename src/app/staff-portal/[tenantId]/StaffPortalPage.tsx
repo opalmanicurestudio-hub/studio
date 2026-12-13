@@ -150,13 +150,14 @@ import { SendFirst, postWalkIns } from '@/components/pos/desk/SendFirst';
 import { opensFirst, opensFirstFor, pendingCall } from '@/lib/send-first';
 import { capsFor } from '@/lib/permissions';
 import { earlierRoom, quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
+import { resolvePolicy } from '@/lib/booking-policies';
 import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
 import { ComeEarlierFirst } from '@/components/visit/ComeEarlierFirst';
 import { sameGuestOf } from '@/lib/walkin-party';
 import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
-import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing, Rewind } from 'lucide-react';
+import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing, Rewind, Hourglass } from 'lucide-react';
 import { QuickActions } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
@@ -699,6 +700,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
               ...(lateOk && onRunningLate && !['completed', 'cancelled', 'no_show', 'ready_for_checkout', 'checked_out', 'paid'].includes(st) ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setLate((v) => !v) }] : []),
               ...(onQuick && quickKinds.includes('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => { onClose(); onQuick('where_are_you'); } }] : []),
               ...(onEarlier ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => { onClose(); onEarlier(); } }] : []),
+              ...(onQuick && quickKinds.includes('at_risk') ? [{ key: 'risk', label: 'Their visit is at risk', icon: Hourglass, kind: 'time' as const, onClick: () => { onClose(); onQuick('at_risk'); } }] : []),
               ...(onQuick && quickKinds.includes('ready_for_you') ? [{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk' as const, onClick: () => { onClose(); onQuick('ready_for_you'); } }] : []),
               ...(st === 'servicing' ? [{ key: 'addon', label: 'Add something', icon: PlusCircle, kind: 'money' as const, onClick: () => setShowAddOn(true) }] : []),
               ...(!isOwner && (st === 'servicing' || st === 'ready_for_checkout') ? [{ key: 'manager', label: 'Get a manager', icon: ShieldAlert, kind: 'team' as const, onClick: () => { onEscalate(apt); onClose(); } }] : []),
@@ -4937,8 +4939,8 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
             && format(biz(safeDate(drawerApt.startTime)), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd') && safeDate(drawerApt.startTime).getTime() >= Date.now() - 4 * 3600000}
           onRunningLate={(m: number) => { void runLate(String(drawerApt?.staffId || ''), m); }}
           quickKinds={!isRenter && drawerApt && !String(drawerApt.id || '').startsWith('apt-walkin-')
-            ? (['where_are_you', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
-              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null) && (k !== 'where_are_you' || !!drawerApt.checkInToken)) : []}
+            ? (['where_are_you', 'at_risk', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => capsFor(portalTenant, String(staffMember?.role || '')).includes(k === 'custom' ? 'messages.written' : 'messages.timing')
+              && !quickBlocked(k, drawerApt, Date.now(), bizTz || null, { graceMinutes: Number(resolvePolicy(portalTenant).late.graceMinutes.value) || 0 }) && (!['where_are_you', 'at_risk'].includes(k) || !!drawerApt.checkInToken)) : []}
           onQuick={(k: QuickMessageKind) => { const a = drawerApt; if (a) setQuickAsk({ kind: k, apt: a }); }}
           onEarlier={earlierOk(drawerApt) ? () => { const a = drawerApt; if (a) setEarlyApt(a); } : undefined}
           apt={drawerApt}

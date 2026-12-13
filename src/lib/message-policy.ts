@@ -435,6 +435,17 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    id: 'at_risk', group: 'Booking', label: 'Your visit is at risk',
+    when: 'A client isn’t here yet and the grace time in your booking policy is nearly over. Someone on your team sends it from the visit, or from the suggestion on Today.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'It goes only when someone on your team sends it.',
+    tokens: ['{{client_first}}', '{{time}}', '{{until}}', '{{studio}}', '{{link}}'],
+    requiredTokens: ['{{link}}', '{{until}}'],
+    defaultSubject: 'We’re holding your {{time}} appointment',
+    defaultBody: 'Hi {{client_first}}, we haven’t seen you yet for your {{time}} appointment at {{studio}}, and we can hold it until {{until}}. If you can’t make it by then, please let us know here and we’ll help you find another time: {{link}}',
+    timing: 'immediate',
+  },
+  {
     id: 'tidy_ask', group: 'Booking', label: 'Come in earlier?',
     when: 'A time opens earlier today and someone on your team offers it to a client, from the visit (Come earlier) or with Tidy my day. Their new time is held until they answer, and nothing moves unless they say yes.',
     channels: ['email', 'sms'], canDisable: false,

@@ -10,7 +10,8 @@
 // A change to the saved wording is refused, before anything is sent, where the business keeps changes to managers
 // (lib/send-first); a written message is the sender's own words. The same message to the same visit twice within two
 // minutes is refused. Each send is on the visit's history, with who sent it and whether it was changed first.
-// POST { tenantId, appointmentId, kind: 'where_are_you' | 'ready_for_you' | 'custom', preview?, text?, channels? }
+// "Your visit is at risk" (also timing) goes to a client still not here as the grace time in the booking policy runs out.
+// POST { tenantId, appointmentId, kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'custom', preview?, text?, channels? }
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { verifyStaffActor } from '@/lib/staff-auth';
@@ -25,7 +26,8 @@ import { chosenVia } from '@/lib/reach';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { actorMay } from '@/lib/permissions';
 import { replyToArrival } from '@/lib/arrival-nudge-server';
-import { QUICK_MESSAGE_KINDS, QUICK_MESSAGE_NAMES, QUICK_GAP_MS, quickBlocked, quickMessageParts, type QuickMessageKind } from '@/lib/quick-message';
+import { resolvePolicy } from '@/lib/booking-policies';
+import { QUICK_MESSAGE_KINDS, QUICK_MESSAGE_NAMES, QUICK_GAP_MS, expectedStart, quickBlocked, quickMessageParts, type QuickMessageKind } from '@/lib/quick-message';
 
 export const dynamic = 'force-dynamic';
 const bad = (reason: string, status = 400) => NextResponse.json({ ok: false, reason, error: reason }, { status });
@@ -43,7 +45,8 @@ export async function POST(req: NextRequest) {
   const db = getAdminDb(); const T = `tenants/${tenantId}`; const ref = db.doc(`${T}/appointments/${id}`);
   const a: any = (await ref.get()).data() || null; if (!a) return bad('That visit couldn’t be found.', 404);
   const t: any = (await db.doc(T).get()).data() || {};
-  const blocked = quickBlocked(kind, a, Date.now(), tenantTimeZone(t)); if (blocked) return bad(blocked, 409);
+  const graceMinutes = Number(resolvePolicy(t).late.graceMinutes.value) || 0;   // (the booking policy's grace time, for "Your visit is at risk")
+  const blocked = quickBlocked(kind, a, Date.now(), tenantTimeZone(t), { graceMinutes }); if (blocked) return bad(blocked, 409);
   const name = QUICK_MESSAGE_NAMES[kind];
 
   // Only the visit's and the client's own contacts, so free words can never be pointed at another address.
@@ -55,10 +58,13 @@ export async function POST(req: NextRequest) {
   const staffName = firstOf(a.staffName || ((await db.doc(`${T}/staff/${a.staffId}`).get().catch(() => null))?.data?.() || {}).name) || 'Your provider';
   const time = new Date(a.startTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(t) || undefined });
   const link = a.checkInToken ? `${linkOrigin(t, req.nextUrl.origin)}/check-in/${a.checkInToken}` : '';
-  if (kind === 'where_are_you' && !link) return bad('This visit has no client link yet.', 409);
-  const msg = kind === 'custom' ? null : quickMessageParts(kind, { tenant: t, first, studio, staff: staffName, time, link });
+  if ((kind === 'where_are_you' || kind === 'at_risk') && !link) return bad('This visit has no client link yet.', 409);
+  const until = new Date((expectedStart(a) || Date.parse(String(a.startTime))) + graceMinutes * 60000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tenantTimeZone(t) || undefined });
+  const msg = kind === 'custom' ? null : quickMessageParts(kind, { tenant: t, first, studio, staff: staffName, time, link, until });
   const shown = msg ? (email ? msg.lines.join('\n') : msg.text) : '';
-  const facts = (words: string) => !msg ? [] : kind === 'where_are_you'
+  const facts = (words: string) => !msg ? [] : kind === 'at_risk'
+    ? [...(words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : []), ...(words.includes(until) ? [{ key: 'until', label: `Held until ${until}`, value: until }] : [])]
+    : kind === 'where_are_you'
     ? (words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : [])
     : (words.includes(staffName) ? [{ key: 'staff', label: 'Who’s ready', value: staffName }] : []);
 
@@ -101,7 +107,7 @@ export async function POST(req: NextRequest) {
   // instead. A message someone wrote waits for the quiet hours to end, and counts as on its way, so no email doubles it.)
   if (use.text && phone && smsConfigured()) { const r: any = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut, ...(kind === 'custom' ? {} : { noHold: true }) }); smsSent = !!r?.ok; smsHeld = !smsSent && r?.held === true; }
   if (email && (use.email || (use.text && !smsSent && !smsHeld))) {
-    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...(kind === 'where_are_you' && link ? { cta: { label: 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
+    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk') && link ? { cta: { label: 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
     const r = await sendNotification(db, { ...common, channel: 'email', to: email, subject, html }); emailSent = !!r?.ok;
   }
   if (!smsSent && !emailSent && !smsHeld) {

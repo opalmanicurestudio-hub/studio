@@ -18,7 +18,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { planDay, clearDay, touchOf, planKey, askText, doneText, noChangeText, cantMove, EARLIER_MIN, TIDY_DEFAULTS, type Visit, type Block, type Plan, type Move, type Slot, type TidySettings } from '@/lib/tidy-engine';
 import { resolveMessage } from '@/lib/message-policy';
-import { begun, hereNow } from '@/lib/quick-message';
+import { begun, hereNow, NEW_TIME, NEW_TIME_PAGE } from '@/lib/quick-message';
 
 const T = (t: string) => `tenants/${t}`;
 const MIN = 60000, H = 3600e3, DAY = 864e5;
@@ -264,6 +264,8 @@ export async function askEarlier(db: any, t: string, actor: { staffId: string; n
     await db.doc(`${T(t)}/openings/${op.id}`).set({ decided: 'tidy', tidyAskId: id }, { merge: true });
   const st = await askStep(db, t, ask, 0, now, D, tenant, o.say);
   if (!st.ok) { await stop(db, t, id, 'failed', `${r.name} couldn’t be reached`, now, d, { quiet: true }); return { ok: false as const, error: st.error === 'closed' ? 'This request was closed before it could be sent. Please try again.' : st.error || 'It couldn’t be sent.' }; }
+  // On the visit too, once they've been asked, so it isn't suggested again today (lib/suggestions).
+  await db.doc(`${T(t)}/appointments/${a.id}`).set({ earlierAsk: { askId: id, at: iso(now) } }, { merge: true }).catch(() => {});
   return { ok: true as const, askId: id, deadline: st.deadline || null, how: st.how || '', name: r.name, toLabel: m.toLabel, fromLabel: r.fromLabel };
 }
 
@@ -350,8 +352,8 @@ export async function tidyAnswer(db: any, t: string, token: string, yes: boolean
       if (!moves[x.i].movedAt) { tx.update(ref, { moves }); return { ask: { ...ask, moves }, failed: true }; }
       const dur = ms(a.endTime) - ms(a.startTime) || m.dur * MIN;
       const move = { startTime: m.to, endTime: iso(ms(m.to) + dur), previousStartTime: a.startTime, rescheduledAt: iso(now), rescheduledBy: 'tidy_my_day', reminderSentAt: null, tidyAskId: ask.id };
-      tx.set(db.doc(`${T(t)}/appointments/${m.apptId}`), move, { merge: true });
-      if (a.checkInToken) { tx.set(db.doc(`${T(t)}/appointmentCheckIns/${a.checkInToken}`), move, { merge: true }); tx.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), move, { merge: true }); }
+      tx.set(db.doc(`${T(t)}/appointments/${m.apptId}`), { ...move, ...NEW_TIME }, { merge: true });   // (a new time: an old late start and its quick messages are done with)
+      if (a.checkInToken) { tx.set(db.doc(`${T(t)}/appointmentCheckIns/${a.checkInToken}`), { ...move, ...NEW_TIME_PAGE }, { merge: true }); tx.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), { ...move, ...NEW_TIME_PAGE }, { merge: true }); }
       const last = x.i === ask.moves.length - 1;
       // The last yes finishes it here; otherwise keep it open a few minutes while the next person is asked (askStep sets her deadline).
       tx.update(ref, last ? { moves, status: 'done', closedAt: iso(now) } : { moves, deadline: iso(now + 3 * MIN) });
@@ -401,8 +403,8 @@ async function moveThese(db: any, t: string, ask: any, idx: number[], now: numbe
         const oS = ms(o.startTime) - (Number(o.padBefore) || 0) * MIN, oE = (ms(o.endTime) || ms(o.startTime) + 3600e3) + (Number(o.padAfter) || 0) * MIN; if (s < oE && e > oS) return false; } }
     list.forEach((m: any, i: number) => { const a = cur[i]; const dur = ms(a.endTime) - ms(a.startTime) || m.dur * MIN;
       const move = { startTime: m.to, endTime: iso(ms(m.to) + dur), previousStartTime: a.startTime, rescheduledAt: iso(now), rescheduledBy: 'tidy_my_day', reminderSentAt: null, tidyAskId: ask.id };
-      tx.set(db.doc(`${T(t)}/appointments/${m.apptId}`), move, { merge: true });
-      if (a.checkInToken) { tx.set(db.doc(`${T(t)}/appointmentCheckIns/${a.checkInToken}`), move, { merge: true }); tx.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), move, { merge: true }); } });
+      tx.set(db.doc(`${T(t)}/appointments/${m.apptId}`), { ...move, ...NEW_TIME }, { merge: true });
+      if (a.checkInToken) { tx.set(db.doc(`${T(t)}/appointmentCheckIns/${a.checkInToken}`), { ...move, ...NEW_TIME_PAGE }, { merge: true }); tx.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), { ...move, ...NEW_TIME_PAGE }, { merge: true }); } });
     tx.set(db.doc(`${T(t)}/tidyAsks/${ask.id}`), { moves: ask.moves.map((m: any, j: number) => (idx.includes(j) ? { ...m, movedAt: iso(now) } : m)) }, { merge: true });
     return true;
   });

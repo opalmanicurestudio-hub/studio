@@ -24,6 +24,7 @@ import { marksFor, isStartPage, type Claim, type Snooze, type DoneEntry, type Do
 import { cleanArrange, type Arrange } from '@/lib/today-arrange';
 import { isSolo } from '@/lib/today-solo';
 import { attentionItems, followUpItems } from '@/lib/desk-attention';
+import { suggestionItems } from '@/lib/suggestions';
 import { shopItems } from '@/lib/today-shop';
 import { noDepositItems } from '@/lib/no-deposit';
 import { noDepositPost } from '@/lib/no-deposit-client';
@@ -249,6 +250,10 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...gapItems((w.gaps || []) as any[]),
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
+      // Suggestions from what's happening (lib/suggestions): the right message ready on the visit, by role.
+      ...suggestionItems(visits.todays as any[], now, { tenant: selectedTenant, timeZone: tenantTimeZone(selectedTenant), graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds,
+        mayTiming: can(selectedTenant, { role, isOwner: isOwnerHere }, 'messages.timing'),
+        mayMove: (v: any) => can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.manage') || (!!staffId && v.staffId === staffId && can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.own')) }),
       ...closeNightItem(night, shape, zone, now),
       // A problem gone unanswered, or one no one is set up for (design board O, lib/maintenance-routing).
       ...(isManager && fullAccount ? repairItems((w.problems || []) as any[], now, zone) : []),
@@ -274,7 +279,7 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       ...(isManager ? pulseItems({ applications: w.applications as any[], invites: w.invites as any[], tasks: w.tasks as any[], rentInvoices: w.rentInvoices as any[], leases: w.leases as any[], renters: w.renters as any[], pendingRent: w.pendingRent as any[] }, nowD) : []),
     ];
     return list;
-  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen, quick, rush.mode, rush.data]);
+  }, [waitingData, now, visits.todays, words, seesAll, appointments, isManager, staffId, grace, renterIds, selectedTenant, billInstances, billDefinitions, night, shape, zone, staff, fullAccount, screen, quick, rush.mode, rush.data, role, isOwnerHere]);
 
   // Whose it is, Later and Done today (lib/today-marks), kept by the server and read every minute and after each change.
   const [marksData, setMarksData] = useState<{ claims: Claim[]; snoozes: Snooze[]; done: DoneEntry[]; me: string; seesAll: boolean; startPage: StartPage; arrange: Arrange | null } | null>(null);

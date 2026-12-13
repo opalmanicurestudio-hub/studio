@@ -34,6 +34,8 @@ const read = (p: string) => readFileSync(p, 'utf8');
 const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https://app.example.com' }, headers: { get: () => '' } });
 
 (async () => {
+  // (Pinned to the middle of a day, so “today” never runs past midnight while it checks.)
+  Date.now = () => Date.parse('2026-12-12T19:10:00Z');
   process.env.TWILIO_ACCOUNT_SID = 'AC1'; process.env.TWILIO_AUTH_TOKEN = 'tok'; process.env.TWILIO_FROM = '+15550009999'; process.env.RESEND_API_KEY = 'test';
   const MP = await import('../../src/lib/message-policy');
   const Q = await import('../../src/lib/quick-message');
@@ -136,7 +138,7 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
 
   console.log('The screens');
   const sheet = read('src/components/planner/AppointmentDetailsSheet.tsx');
-  check('the visit: Where are you?, Ready for you and Write to them, by the same rules and the role', /const mayQuick = \(k: QuickMessageKind\) => \(k === 'custom' \? mayWrite : mayTiming\) && contact && !quickBlocked\(k, appointment, Date\.now\(\), tz\)/.test(sheet)
+  check('the visit: Where are you?, Ready for you and Write to them, by the same rules and the role', /const mayQuick = \(k: QuickMessageKind\) => \(k === 'custom' \? mayWrite : mayTiming\) && contact && !quickBlocked\(k, appointment, Date\.now\(\), tz, \{ graceMinutes \}\)/.test(sheet)
     && /mayQuick\('where_are_you'\) \? \[\{ key: 'where', label: 'Where are you\?', icon: MapPin, kind: 'time'/.test(sheet) && /mayQuick\('ready_for_you'\) \? \[\{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk'/.test(sheet)
     && /mayQuick\('custom'\) \? \[\{ key: 'write', label: `Write to \$\{first\}`/.test(sheet) && /<QuickMessageFirst tenantId=\{tenantId\}/.test(sheet));
   const portal = read('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx');

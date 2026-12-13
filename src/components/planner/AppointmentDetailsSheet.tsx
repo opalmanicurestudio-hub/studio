@@ -61,8 +61,9 @@ import {
   Printer, StickyNote, TrendingUp, Gift, ChevronRight, Star, ExternalLink,
   PenLine, ImagePlus, Expand, X, Hash, Info, BadgePercent, ArrowUpRight,
   BarChart2, Repeat2, UserCheck, Clock3, Activity, ChevronLeft, Download,
-  Lock, ListChecks, MessageSquareText, CalendarX, BellRing, Rewind,
+  Lock, ListChecks, MessageSquareText, CalendarX, BellRing, Rewind, Hourglass,
 } from 'lucide-react';
+import { resolvePolicy } from '@/lib/booking-policies';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -1645,6 +1646,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   transactions: _transactionsFromParent, onStartService, onFinishService, onEdit, onDelete, onCancel,
   onReschedule, onRebook, onBookNewForClient, onPrintTicket, onOverride, onWaiveFee, inset = 0,
   asPage = false, onReportIssue,
+  /** Opened from a suggestion on Today (lib/suggestions): the message it suggested, opened first once. */
+  openQuick = null,
 }) => {
   const isMobile = useIsMobile();
   // This visit's own money records, whenever they happened (hooks/use-transactions), rather than whatever list the
@@ -2455,6 +2458,19 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     finally { setIsResolving(false); }
   };
 
+  // Opened from a suggestion on Today (lib/suggestions, /planner?visit=…&quick=…): the message it suggested opens first,
+  // once, where this person may send it and the visit can still use it.
+  const quickOpened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || !openQuick || !appointment?.id || quickOpened.current === `${appointment.id}|${openQuick}`) return;
+    quickOpened.current = `${appointment.id}|${openQuick}`;
+    const tz = tenantTimeZone(selectedTenant); const now = Date.now();
+    const mayMove = can('bookings.manage') || (!!appointment.staffId && appointment.staffId === myStaffId && can('bookings.own'));
+    if (openQuick === 'earlier') { if (can('messages.timing') && mayMove && earlierRoom(appointment, selectedTenant, now, tz)) setEarlyOpen(true); return; }
+    if ((openQuick === 'where_are_you' || openQuick === 'at_risk') && can('messages.timing') && appointment.checkInToken
+      && !quickBlocked(openQuick, appointment, now, tz, { graceMinutes: Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0 })) setQuickMsg(openQuick);
+  }, [open, openQuick, appointment?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── All hooks done — safe to early-return ──────────────────────────────────
   if (!mounted || !open) return null;
   if (!appointment || !client || !service) return asPage ? (
@@ -2617,7 +2633,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           const mayLate = today && mayTiming && opsCan(role, opsLevelOf(selectedTenant), ownVisit, 'provider_late');
           // Where are you? / Ready for you / a message they write (lib/quick-message): by what's happening with the visit now.
           const contact = !!(client?.email || client?.phone || appointment?.clientEmail || appointment?.clientPhone); const tz = tenantTimeZone(selectedTenant);
-          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz) && (k !== 'where_are_you' || !!appointment?.checkInToken);
+          const graceMinutes = Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0;
+          const mayQuick = (k: QuickMessageKind) => (k === 'custom' ? mayWrite : mayTiming) && contact && !quickBlocked(k, appointment, Date.now(), tz, { graceMinutes }) && (!['where_are_you', 'at_risk'].includes(k) || !!appointment?.checkInToken);
           // A payment link after the visit (lib/visit-pay-link): paid and waiting to be saved, open (send it again or call it
           // off), or one to send from checkout for a visit waiting to be paid, where the client can be reached by message.
           const L = appointment?.payLink || null; const aid = encodeURIComponent(String(appointment?.id || ''));
@@ -2631,6 +2648,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
               : linkSendable ? [{ key: 'paylink', label: 'Send a payment link', icon: CreditCard, kind: 'money' as const, href: `/pos?checkout_id=${aid}&later=1` }] : []),
             ...(live && appointment?.staffId && mayLate ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setQuickLate((v) => !v) }] : []),
             ...(mayQuick('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => setQuickMsg('where_are_you') }] : []),
+            ...(mayQuick('at_risk') ? [{ key: 'risk', label: 'Their visit is at risk', icon: Hourglass, kind: 'time' as const, onClick: () => setQuickMsg('at_risk') }] : []),
             ...(live && mayManage ? [{ key: 'move', label: 'Move to another time', icon: CalendarClock, kind: 'time' as const, onClick: () => (asPage ? setMoveOpen(true) : setIsRescheduleOpen(true)) }] : []),
             // Come earlier (api/visits/come-earlier): an earlier time today with their own provider, held until they say yes.
             ...(live && mayManage && mayTiming && contact && earlierRoom(appointment, selectedTenant, Date.now(), tz) ? [{ key: 'earlier', label: 'Come earlier', icon: Rewind, kind: 'time' as const, onClick: () => setEarlyOpen(true) }] : []),
