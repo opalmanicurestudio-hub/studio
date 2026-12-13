@@ -208,17 +208,21 @@ export async function GET(req: NextRequest) {
   // Their business's rule if the fee can't be charged — and, when that rule keeps the booking and there's no card, say so up front.
   const unpaidRule = unpaidFeeRuleOf(tenant);
   const feeBlock = !appt.isRenterBooking && pv.plan.due > 0 && !pv.hasCard && unpaidRule === 'keep_booking'
-    ? `Canceling now needs the $${pv.plan.due.toFixed(2)} fee paid by card, and there’s no card on file — so it can’t be canceled online.` : null;
+    ? `Canceling now needs the $${pv.plan.due.toFixed(2)} fee paid by card, and there’s no card on file, so it can’t be canceled online.` : null;
   let gracePreview: any = null;
-  if (!appt.isRenterBooking && (pv.plan.due > 0 || pv.plan.fee > 0 || pv.plan.applied > 0)) {
+  // A late cancellation's courtesy waiver: only for a cancel that's late.
+  if (!appt.isRenterBooking && isLate && (pv.plan.due > 0 || pv.plan.fee > 0 || pv.plan.applied > 0 || pv.plan.outcome.deposit?.outcome === 'forfeit')) {
     const g = await selfCancelGrace(db, tenantId, tenant, appt);
     if (g) { const pg = await planSelfCancel(db, tenantId, appointmentId, appt, tenant, service, clientDocG, false, { permits: g.rule.permits, reducePercent: g.rule.reducePercent });
-      gracePreview = { remaining: g.remaining, allowance: g.allowance, periodMonths: g.periodMonths, permitLabel: g.permitLabel, lines: cancellationOutcomeLines(pg.plan.outcome, { preview: true }), due: pg.plan.due }; }
+      // Offered only when using it changes something for them: less to pay, or more of their deposit back.
+      const back = (o: any) => (o?.deposit && ['refund', 'store_credit', 'rollover'].includes(String(o.deposit.outcome)) ? Number(o.deposit.dollars) || 0 : 0);
+      if (pg.plan.due < pv.plan.due || back(pg.plan.outcome) > back(pv.plan.outcome)) gracePreview = { remaining: g.remaining, allowance: g.allowance, periodMonths: g.periodMonths, permitLabel: g.permitLabel, permit: g.rule.permits, reducePercent: g.rule.reducePercent, lines: cancellationOutcomeLines(pg.plan.outcome, { preview: true }), due: pg.plan.due }; }
   }
 
   return NextResponse.json({
     // Exactly what will happen, in the business's policy wording — shown BEFORE they confirm.
-    preview: appt.isRenterBooking ? null : { lines: cancellationOutcomeLines(pv.plan.outcome, { preview: true }), due: pv.plan.due, applied: pv.plan.applied, fee: pv.plan.fee },
+    preview: appt.isRenterBooking ? null : { lines: cancellationOutcomeLines(pv.plan.outcome, { preview: true }), due: pv.plan.due, applied: pv.plan.applied, fee: pv.plan.fee,
+      kept: pv.plan.outcome.deposit && pv.plan.outcome.deposit.outcome === 'forfeit' ? Number(pv.plan.outcome.deposit.dollars) || 0 : 0 },
     grace: gracePreview,
     // A repeat series: how many later visits could be cancelled with this one, and whether the deposit moves.
     series: appt.seriesId ? { later: (await laterSeriesVisits(db, tenantId, { ...appt, id: appointmentId })).length, depositMoves: seriesMoveDepositOn(tenant) && appt.depositStatus === 'paid' } : null,
@@ -314,7 +318,7 @@ export async function POST(req: NextRequest) {
   const isReschedule = clientReason === 'rescheduled' && !!rescheduledToId;
   // Studio bookings: the shared plan (fee from Booking policies, minus any deposit
   // the policy counts toward it). Renter bookings keep their own rules.
-  const graceNow = (body as any)?.useGrace === true && !appt.isRenterBooking && !isReschedule ? await selfCancelGrace(db, tenantId, tenant, appt) : null;
+  const graceNow = (body as any)?.useGrace === true && !appt.isRenterBooking && !isReschedule && isLate ? await selfCancelGrace(db, tenantId, tenant, appt) : null;
   const pv = appt.isRenterBooking ? null : await planSelfCancel(db, tenantId, appointmentId, appt, tenant, service, client, isReschedule, graceNow ? { permits: graceNow.rule.permits, reducePercent: graceNow.rule.reducePercent } : null);
   const feeAmount = pv ? pv.plan.due : (isLate && !isReschedule ? (tenant.cancellationFee || service.price || 0) : 0);
   const chargeFee = feeAmount > 0; // flagged, not waived, when inside the window

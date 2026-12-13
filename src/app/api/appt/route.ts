@@ -248,6 +248,9 @@ export async function POST(req: NextRequest) {
           rescheduleCutoffHours, canReschedule: insideRescheduleWindow && !already,
           changeRule: change.allowed ? null : { reason: change.reason, needsApproval: change.needsApproval, canRequest: change.canRequest, count: change.count, limit: change.limit },
           rescheduleFee: feeIfMovedNow, rescheduleFeeWindowHours: rWin, graceAvailable: feeIfMovedNow > 0 ? selfGrace : null,
+          // Whether the fee can go on their card (or what happens instead: unpaidLine), so it's never promised wrongly.
+          ...(feeIfMovedNow > 0 && a.clientId ? { hasCard: await (async () => { const cl: any = ((await db.doc(`tenants/${tenantId}/clients/${a.clientId}`).get().catch(() => null))?.data?.() as any) || {};
+            return !!(cl.cardOnFile?.paymentMethodId && (cl.cardOnFile?.customerId || cl.cardOnFile?.stripeCustomerId || cl.stripeCustomerId)); })() } : {}),
           // Running late: what moving now counts as under their running-late policy, as their choices showed.
           ...(lateMove ? { lateMove: { kind: lateMove.kind, amount: feeIfMovedNow } } : {}),
           unpaidLine: feeIfMovedNow > 0 ? unpaidFeeLine(unpaidFeeRuleOf(tDoc)) : null,

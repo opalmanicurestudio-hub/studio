@@ -26,6 +26,11 @@ Whenever the app explains a rule, a fee or a choice, to a client or to the busin
 
 3. **Motion only where it shows what just changed.** A check that pops in when something is settled (`teach-pop`), a summary that fades in when a setting changes it (`teach-fade`), time moving on a line when a visit shifts. Motion runs once and stops at its finished state. With reduced motion turned on, the finished state shows straight away (globals.css). Never motion for decoration, and never on a loop in the app.
 
+## Words that stay the same
+
+- A waiver a client can use themselves is always a **courtesy waiver**, offered in one tick row with the gift icon: "Life happens: you have 1 courtesy waiver left (every 6 months). Use one, and there’s no fee." Say what it does when it does something else ("the fee is 50% less", "your deposit moves to a new booking").
+- A fee block names the fee in its first line ("Our $15.00 rescheduling fee applies"), says when it's charged, then gives the reason in its own "Why there’s a fee" note. With a courtesy waiver ticked, the block turns green and says "No fee this time".
+
 ## Privacy
 
 A client only ever sees their own visit. Other people's time shows as booked, with no name, no service and no time. Never a next client's name or details, on any client screen or message.

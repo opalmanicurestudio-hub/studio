@@ -17,6 +17,7 @@ import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitLabel, VisitChoice
 import { safeDate } from '@/components/visit/VisitStages';
 import { wallDate } from '@/lib/tenant-time';
 import { AGAIN_REASONS } from '@/lib/book-again';
+import { PubRule, PubWhy, PubIcon } from '@/components/teach/Teach';
 
 // v15 — CancelledView now optionally shows a self-service payment prompt
 // when bookingCompletions.status === 'fee_owed' (set by log-call-intent's
@@ -113,8 +114,8 @@ export const CancelledView = ({
         <VisitShell brand={brand} chip="Canceled" title={<>This appointment is <b>canceled</b></>} subtitle={why || undefined}>
             {owesFee && (
                 <VisitCard tone="warn">
-                    <p className="text-[15px] font-semibold">Cancellation fee: ${feeAmount.toFixed(2)}</p>
-                    <p className="text-[14px]">Under the cancellation policy, this fee applies. You can pay it securely here.</p>
+                    <PubRule icon="receipt" tone="warn"><p className="font-semibold">Cancellation fee: ${feeAmount.toFixed(2)}</p><p>Under the cancellation policy, this fee applies. You can pay it securely here.</p></PubRule>
+                    <PubWhy title="Why there’s a fee" icon="receipt">Your time was reserved just for you, and by then it was too late for anyone else to book it.</PubWhy>
                     {clientSecret && stripePromise ? (
                         <EmbeddedCheckoutProvider stripe={stripePromise} options={{ clientSecret, onComplete: handleFeePaid }}>
                             <EmbeddedCheckout />
@@ -127,9 +128,9 @@ export const CancelledView = ({
                     )}
                 </VisitCard>
             )}
-            {feeSettled && <VisitCard tone="ok"><p className="text-[15px]">Thank you. Your fee has been paid.</p></VisitCard>}
+            {feeSettled && <VisitCard tone="ok"><PubRule icon="receipt" tone="good" motion>Thank you. Your fee has been paid.</PubRule></VisitCard>}
             <VisitCard>
-                <p className="text-[15px]">What happens next: {owesFee ? 'once the fee is paid, there’s nothing else you need to do.' : 'there’s nothing else you need to do.'} We’d love to see you another time.</p>
+                <PubRule icon="calendar" tone="accent">What happens next: {owesFee ? 'once the fee is paid, there’s nothing else you need to do.' : 'there’s nothing else you need to do.'} We’d love to see you another time.</PubRule>
                 {canAgain ? <>
                     <p className="text-[14px]">Your details and answers are saved. Book again and it’s all filled in, with this time first if it’s still open.</p>
                     {againError && <p className="text-[14px] font-semibold" role="alert" style={{ color: 'var(--warn)' }}>{againError}</p>}
@@ -429,6 +430,7 @@ export const CompletionGateView = ({
                     <span className="min-w-0 flex-1 py-3"><span className="block font-semibold">Deposit due today</span><span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{completion?.serviceName || 'Your appointment'}</span></span>
                     <span className="text-[19px] font-semibold tabular-nums">${depositDollars.toFixed(2)}</span></div></div>
             )}
+            {!skipCardStep && depositDollars > 0 && <PubWhy title="Why a deposit" icon="calendar">It holds your time just for you, so it isn’t offered to anyone else.</PubWhy>}
 
             {shownVisit.asks.length + shownVisit.files.length > 0 && <FormsLeft brand={brand} visit={shownVisit} forms={allForms && allForms.length ? allForms : forms} token={token} tenantId={tenantId}
                 moreAfter={fileReqs.length > 0 || acknowledgments.length > 0 || !!completion?.requestMarketingConsent || !!completion?.requestEmergencyContact || !skipCardStep}
@@ -508,6 +510,7 @@ export const CompletionGateView = ({
                     <div style={{ borderTop: '1px solid var(--line)' }} className="pt-2">
                         <VisitCheckRow checked={accepted} onChange={setAccepted}>I have read and agree to the policy, and I authorize {studioName} to store my card securely and charge it for fees as described.</VisitCheckRow>
                     </div>
+                    <PubWhy title="Why we keep your card" icon="receipt">It keeps your booking secure, and it’s charged for fees under the policy above, such as a late cancellation or a missed visit.</PubWhy>
                 </section>
             )}
 
@@ -636,16 +639,17 @@ export const CancelGateView = ({
         return (
             <VisitShell brand={brand} chip="Canceled" title={<>You’re <b>canceled</b></>} subtitle={result.alreadyCancelled ? 'This appointment was already canceled.' : undefined}>
                 {!result.alreadyCancelled && <VisitCard tone="ok">
-                    {Array.isArray(result.lines) && result.lines.length ? result.lines.map((l: string) => <p key={l} className="text-[15px]">{l}</p>)
-                        : <p className="text-[15px]">{result.feeCharged ? `Because this was within ${details?.windowHours} hours of your appointment, our cancellation fee of $${Number(result.feeAmount).toFixed(2)} applies.` : 'There’s no cancellation fee. Thank you for letting us know in advance.'}</p>}
+                    <PubRule icon={result.feeCharged ? 'receipt' : 'calendar'} tone={result.feeCharged ? 'warn' : 'good'} motion>
+                        <div className="space-y-1.5">{Array.isArray(result.lines) && result.lines.length ? result.lines.map((l: string) => <p key={l}>{l}</p>)
+                            : <p>{result.feeCharged ? `Because this was within ${details?.windowHours} hours of your appointment, our cancellation fee of $${Number(result.feeAmount).toFixed(2)} applies.` : 'There’s no cancellation fee. Thank you for letting us know in advance.'}</p>}</div>
+                    </PubRule>
                 </VisitCard>}
                 {(Number(result.laterCancelled) > 0 || result.depositMovedTo) && <VisitCard tone="ok">
-                    {Number(result.laterCancelled) > 0 && <p className="text-[15px]">Your {result.laterCancelled} later visit{result.laterCancelled === 1 ? ' is' : 's are'} canceled too, with no fees.</p>}
-                    {result.depositMovedTo && <p className="text-[15px]">Your deposit has moved to your next visit.</p>}
+                    {Number(result.laterCancelled) > 0 && <PubRule icon="calendar" tone="good">Your {result.laterCancelled} later visit{result.laterCancelled === 1 ? ' is' : 's are'} canceled too, with no fees.</PubRule>}
+                    {result.depositMovedTo && <PubRule icon="receipt" tone="good">Your deposit has moved to your next visit.</PubRule>}
                 </VisitCard>}
                 {undoBy && Date.parse(result.undoUntil) > Date.now() && <VisitCard>
-                    <p className="text-[16px] font-semibold">Changed your mind?</p>
-                    <VisitMuted>No problem. You can undo this until {format(undoBy, 'h:mm a')}, as long as the time hasn’t been booked by someone else.</VisitMuted>
+                    <PubRule icon="clock" tone="accent" title="Changed your mind?">No problem. You can undo this until {format(undoBy, 'h:mm a')}, as long as the time hasn’t been booked by someone else.</PubRule>
                     <VisitSaid text={undoErr} />
                     <VisitButton disabled={undoing} onClick={async () => {
                         setUndoing(true); setUndoErr(null);
@@ -661,24 +665,34 @@ export const CancelGateView = ({
 
     const g = details?.grace || null; const graced = useGrace && !!g;
     const lines: string[] = graced ? (g.lines || []) : Array.isArray(details?.preview?.lines) ? details.preview.lines : [];
-    const owes = graced ? Number(g.due) > 0 : Number(details?.preview?.due) > 0 || Number(details?.preview?.fee) > 0 || !!details?.isLate;
+    // A fee, or (where the business keeps the deposit instead) a deposit kept: never said when neither happens.
+    const feeNow = details?.preview ? Number(details.preview.fee) > 0 || Number(details.preview.due) > 0 : !!details?.isLate && Number(details?.estimatedFee) > 0;
+    const keptNow = !feeNow && Number(details?.preview?.kept) > 0;
+    const owes = graced ? Number(g.due) > 0 : feeNow || keptNow;
     const blocked = !!details?.feeBlock && !(graced && Number(g?.due) === 0);
     const sameDay = was && wallDate(new Date(), brand.zone).toDateString() === was.toDateString();
     return (
         <VisitShell brand={brand} title={was ? <>Cancel your <b>{format(was, 'h:mm a')}</b> {sameDay ? 'today' : `on ${format(was, 'EEEE')}`}?</> : <>Cancel your <b>appointment</b>?</>}
             subtitle={[details?.appointment?.serviceName, was && !sameDay ? format(was, 'MMMM d') : ''].filter(Boolean).join(' · ') || undefined}>
             <VisitCard tone={owes ? 'warn' : 'ok'}>
-                {lines.length ? lines.map((l) => <p key={l} className="text-[15px] leading-relaxed">{l}</p>)
-                    : details?.isLate ? <p className="text-[15px] leading-relaxed">It’s within {details.windowHours} hours of your appointment, so our cancellation fee of ${Number(details.estimatedFee).toFixed(2)} would apply.</p>
-                    : <p className="text-[15px] leading-relaxed">There’s no cancellation fee. Thank you for letting us know in advance.</p>}
+                <PubRule key={graced ? 'waived' : 'policy'} icon={graced ? 'gift' : owes ? 'receipt' : 'calendar'} tone={owes ? 'warn' : 'good'} motion={graced}>
+                    <div className="space-y-1.5"><p className="font-semibold">{graced ? 'With your courtesy waiver' : feeNow ? 'Our late cancellation fee applies' : keptNow ? 'Your deposit is kept' : 'No cancellation fee'}</p>
+                    {lines.length ? lines.map((l) => <p key={l}>{l}</p>)
+                        : feeNow ? <p>It’s within {details.windowHours} hours of your appointment, so our cancellation fee of ${Number(details.estimatedFee).toFixed(2)} would apply.</p>
+                        : <p>Thank you for letting us know in advance.</p>}</div>
+                </PubRule>
                 {!graced && details?.unpaidLine && <VisitMuted>{details.unpaidLine}</VisitMuted>}
                 {details?.cancellationPolicyText && <VisitMuted>{details.cancellationPolicyText}</VisitMuted>}
             </VisitCard>
+            {!graced && (feeNow || keptNow) && <PubWhy title={feeNow ? 'Why there’s a fee' : 'Why your deposit is kept'} icon="receipt">{details?.isLate
+                ? <>Your time is reserved just for you. Within {details.windowHours} hours of it, it’s usually too late for anyone else to book it{keptNow ? ', so your deposit covers that time' : ''}.</>
+                : 'A deposit holds your time just for you, and our deposit policy keeps it for a cancellation like this one.'}</PubWhy>}
             {g && <VisitCard>
-                <VisitCheckRow checked={useGrace} onChange={setUseGrace}>You have {g.remaining} grace cancellation{g.remaining === 1 ? '' : 's'} left (every {g.periodMonths} months). Use one now: {String(g.permitLabel || '').toLowerCase()}.</VisitCheckRow>
+                <div className="flex items-start gap-3"><PubIcon name="gift" tone="good" motion={useGrace} />
+                    <VisitCheckRow checked={useGrace} onChange={setUseGrace}>Life happens: you have {g.remaining} courtesy waiver{g.remaining === 1 ? '' : 's'} left (every {g.periodMonths} months). {g.permit === 'waive_fee' ? 'Use one, and there’s no fee.' : g.permit === 'reduce_fee' && Number(g.reducePercent) > 0 ? `Use one, and the fee is ${g.reducePercent}% less.` : g.permit === 'transfer_deposit' ? 'Use one, and there’s no fee, and your deposit moves to a new booking.' : `Use one now: ${String(g.permitLabel || '').toLowerCase()}.`}</VisitCheckRow></div>
             </VisitCard>}
             {Number(details?.series?.later) > 0 && <VisitCard>
-                <p className="text-[15px] font-semibold">This is part of a repeat booking</p>
+                <PubRule icon="calendar" tone="accent" title="This is part of a repeat booking" />
                 <VisitChoice cols={2} value={scope} onChange={setScope as any} options={[['one', 'This visit only'], ['series', `This and all later visits (${details.series.later})`]]} />
                 {scope === 'series' && <VisitMuted>Your {details.series.later} later visit{details.series.later === 1 ? '' : 's'} will be canceled too, with no fee for {details.series.later === 1 ? 'it' : 'them'}.</VisitMuted>}
                 {scope === 'one' && details.series.depositMoves && !details?.isLate && <VisitMuted>Your deposit moves to your next visit.</VisitMuted>}
@@ -794,7 +808,7 @@ export const RescheduleGateView = ({
     if (result) {
         return (
             <VisitShell brand={brand} chip="Booked" kicker={<VisitCheck />} title={<>You’re <b>rescheduled</b></>} subtitle={`We look forward to seeing you ${result.whenLabel || 'then'}.`}>
-                <VisitCard tone="ok"><p className="text-[15px]">Thank you. Our calendar is updated, and your reminders will follow the new time. You can use this same link as your visit link on the day.</p></VisitCard>
+                <VisitCard tone="ok"><PubRule icon="bell" tone="good" motion title="Your reminders follow the new time">Thank you. Our calendar is updated, and you can use this same link as your visit link on the day.</PubRule></VisitCard>
                 <VisitButton onClick={onBack}>Done</VisitButton>
             </VisitShell>
         );
@@ -812,16 +826,23 @@ export const RescheduleGateView = ({
     const dayTimes = (slotDays || []).find((x) => x.date === newDate)?.times || [];
     return (
         <VisitShell brand={brand} title={<>Choose a <b>new time</b></>} subtitle={[info?.appt?.serviceName, info?.appt?.staffName ? `with ${String(info.appt.staffName).split(' ')[0]}` : ''].filter(Boolean).join(' · ') || undefined}>
-            {info?.appt?.whenLabel && <p className="v-note">Booked now for {info.appt.whenLabel}.</p>}
-            {!canChange && <VisitCard tone="warn"><p className="text-[15px]">{info?.policy?.changeRule?.reason || `Online rescheduling closes ${cutoffHours} hours before your appointment.`}</p></VisitCard>}
+            {info?.appt?.whenLabel && <div className="v-note"><PubRule icon="calendar" tone="accent">Booked now for {info.appt.whenLabel}.</PubRule></div>}
+            {!canChange && <VisitCard tone="warn">
+                <PubRule icon="hourglass" tone="warn" title="Online changes are closed for this visit">{info?.policy?.changeRule?.reason || `Online rescheduling closes ${cutoffHours} hours before your appointment.`}</PubRule>
+                <PubWhy title="Why we ask" icon="calendar">{Number(info?.policy?.changeRule?.limit) > 0 && Number(info?.policy?.changeRule?.count) >= Number(info?.policy?.changeRule?.limit)
+                    ? 'Each change frees a time we may not be able to fill, so after a few changes we arrange the next one with you.'
+                    : 'Close to your appointment, your time is hard for anyone else to use, so we arrange changes with you.'}</PubWhy>
+            </VisitCard>}
             {canChange && Number(info?.policy?.rescheduleFee) > 0 && (
-                <VisitCard tone="warn">
-                    <p className="text-[15px]">{info?.policy?.lateMove ? (useGrace ? <>Because you’re using a courtesy waiver, there’s <b>no fee</b> this time.</>
-                        : <>Because you’re running late past our grace time, choosing a new time counts as a {info.policy.lateMove.kind === 'late_cancellation' ? 'late cancellation' : 'late reschedule'}, so our <b>${Number(info.policy.rescheduleFee).toFixed(2)}</b> {info.policy.lateMove.kind === 'late_cancellation' ? 'late cancellation' : 'rescheduling'} fee applies. Your reserved time can’t be filled at this point. It’s charged to your card on file when you confirm.</>)
-                      : useGrace ? <>Because you’re using your grace allowance, there’s <b>no reschedule fee</b> this time.</> : <>Because it’s within {info.policy.rescheduleFeeWindowHours} hours of your appointment, our <b>${Number(info.policy.rescheduleFee).toFixed(2)}</b> rescheduling fee applies. It’s charged to your card on file when you confirm.</>}</p>
+                <VisitCard tone={useGrace ? 'ok' : 'warn'}>
+                    {useGrace ? <PubRule key="waived" icon="gift" tone="good" motion title="No fee this time">Because you’re using a courtesy waiver.</PubRule>
+                        : <PubRule key="fee" icon="receipt" tone="warn" title={<>Our <b>${Number(info.policy.rescheduleFee).toFixed(2)}</b> {info?.policy?.lateMove?.kind === 'late_cancellation' ? 'late cancellation' : 'rescheduling'} fee applies</>}>
+                            {info?.policy?.lateMove ? `You’re running late past our grace time, so choosing a new time counts as a ${info.policy.lateMove.kind === 'late_cancellation' ? 'late cancellation' : 'late reschedule'}. ` : ''}{info?.policy?.hasCard === false ? 'You don’t have a card on file with us, so it can’t be charged to a card.' : 'It’s charged to your card on file when you confirm.'}</PubRule>}
+                    {!useGrace && <PubWhy title="Why there’s a fee" icon="receipt">{info?.policy?.lateMove ? 'Your reserved time can’t be filled at this point, so moving it now is like canceling it late.'
+                        : `Within ${info.policy.rescheduleFeeWindowHours} hours of your appointment, the time we held for you is hard to offer to anyone else.`}</PubWhy>}
                     {!useGrace && info?.policy?.unpaidLine && <VisitMuted>{info.policy.unpaidLine}</VisitMuted>}
-                    {info?.policy?.graceAvailable && <VisitCheckRow checked={useGrace} onChange={setUseGrace}>{info?.policy?.lateMove ? <>Life happens: you have {info.policy.graceAvailable.remaining} courtesy waiver{info.policy.graceAvailable.remaining === 1 ? '' : 's'} left (every {info.policy.graceAvailable.periodMonths} months). Use one, and there’s no fee.</>
-                        : <>You have {info.policy.graceAvailable.remaining} grace reschedule{info.policy.graceAvailable.remaining === 1 ? '' : 's'} left (every {info.policy.graceAvailable.periodMonths} months). Use one to reschedule for free.</>}</VisitCheckRow>}
+                    {info?.policy?.graceAvailable && <div className="flex items-start gap-3"><PubIcon name="gift" tone="good" motion={useGrace} />
+                        <VisitCheckRow checked={useGrace} onChange={setUseGrace}>Life happens: you have {info.policy.graceAvailable.remaining} courtesy waiver{info.policy.graceAvailable.remaining === 1 ? '' : 's'} left (every {info.policy.graceAvailable.periodMonths} months). Use one, and there’s no fee.</VisitCheckRow></div>}
                 </VisitCard>
             )}
             {!canChange && (info?.policy?.changeRule?.canRequest ?? info?.policy?.changeRule?.needsApproval) ? <AskToMove apptApi={apptApi} />
