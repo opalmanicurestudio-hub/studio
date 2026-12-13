@@ -147,12 +147,15 @@ import { BottomNav, Segments, navOf, type NavKey } from '@/components/staff-port
 import { brandAccent, brandLogo } from '@/lib/brand-accent';
 import { can, isManagerRole } from '@/lib/permissions';
 import { SendFirst, postWalkIns } from '@/components/pos/desk/SendFirst';
-import { opensFirst, pendingCall } from '@/lib/send-first';
+import { opensFirst, opensFirstFor, pendingCall } from '@/lib/send-first';
+import { capsFor } from '@/lib/permissions';
+import { quickBlocked, type QuickMessageKind } from '@/lib/quick-message';
+import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
 import { sameGuestOf } from '@/lib/walkin-party';
 import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
-import { Star, Languages, Forward, ArrowLeftRight, UserX } from 'lucide-react';
+import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing } from 'lucide-react';
 import { QuickActions } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
@@ -559,11 +562,13 @@ function TabSkeleton() {
 // then writes to Firestore and notifies the assigned technician.
 // The mid-service add-on sheet lives in components/visit/AddOnSheet (shared with the planner's visit).
 // ─── APPOINTMENT ACTION DRAWER ────────────────────────────────────────────────
-function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true, lateOk = false, onRunningLate, isOwner = false }: {
+function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, currentStaffId, tenantId, firestore, onClose, onAction, onReview, onEscalate, onOpenTicket, viewerIsRenter = false, desk = true, othersTake = true, lateOk = false, onRunningLate, isOwner = false, quickKinds = [], onQuick }: {
   onOpenTicket?: (id: string) => void; viewerIsRenter?: boolean;
   /** Quick actions (board QA-01): running late is theirs to say for this visit today (the provider or a manager, as the
    *  running-late send allows), and how it's sent; the owner has no manager to fetch. */
   lateOk?: boolean; onRunningLate?: (minutes: number) => void; isOwner?: boolean;
+  /** The quick messages this visit can use now (lib/quick-message), and how one opens. */
+  quickKinds?: QuickMessageKind[]; onQuick?: (kind: QuickMessageKind) => void;
   /** The desk's Running late can offer someone else (lib/business-shape offerCanReach); never another provider when one
    *  person sees everyone. */
   othersTake?: boolean;
@@ -689,8 +694,11 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
 
             <QuickActions tiles={[
               ...(lateOk && onRunningLate && !['completed', 'cancelled', 'no_show', 'ready_for_checkout', 'checked_out', 'paid'].includes(st) ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setLate((v) => !v) }] : []),
+              ...(onQuick && quickKinds.includes('where_are_you') ? [{ key: 'where', label: 'Where are you?', icon: MapPin, kind: 'time' as const, onClick: () => { onClose(); onQuick('where_are_you'); } }] : []),
+              ...(onQuick && quickKinds.includes('ready_for_you') ? [{ key: 'ready', label: 'Ready for you', icon: BellRing, kind: 'talk' as const, onClick: () => { onClose(); onQuick('ready_for_you'); } }] : []),
               ...(st === 'servicing' ? [{ key: 'addon', label: 'Add something', icon: PlusCircle, kind: 'money' as const, onClick: () => setShowAddOn(true) }] : []),
               ...(!isOwner && (st === 'servicing' || st === 'ready_for_checkout') ? [{ key: 'manager', label: 'Get a manager', icon: ShieldAlert, kind: 'team' as const, onClick: () => { onEscalate(apt); onClose(); } }] : []),
+              ...(onQuick && quickKinds.includes('custom') ? [{ key: 'write', label: `Write to ${String(apt.clientName || 'them').split(' ')[0]}`, icon: MessageSquare, kind: 'talk' as const, onClick: () => { onClose(); onQuick('custom'); } }] : []),
               ...(onOpenTicket && !String(apt.id || '').startsWith('apt-walkin-') ? [{ key: 'ticket', label: 'Full ticket', icon: FileText, kind: 'team' as const, onClick: () => { onOpenTicket(apt.id); onClose(); } }] : []),
               ...(!['completed', 'cancelled', 'no_show'].includes(st) ? [{ key: 'noshow', label: 'Mark no show', icon: UserX, kind: 'cancel' as const, onClick: () => { onAction(apt.id, 'noshow', apt); onClose(); } }] : []),
             ]}>
@@ -3934,6 +3942,8 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
   const [reviewSvc, setReviewSvc]   = useState<any>(null);
   // Running late from a visit's quick actions (board QA-01): opened first where the business wants it, as on the visit.
   const [lateAsk, setLateAsk] = useState<LateAsk | null>(null);
+  // A quick message from a visit (lib/quick-message): Where are you?, Ready for you, or their own words.
+  const [quickAsk, setQuickAsk] = useState<{ kind: QuickMessageKind; apt: any } | null>(null);
   const lateSaid = (r: any, minutes: number) => { const n = Array.isArray(r?.affected) ? r.affected.filter((x: any) => x.told).length : 0;
     toast(r?.ok ? { title: n ? `Told ${n} client${n === 1 ? '' : 's'} you’re running about ${minutes} minutes behind` : 'Nobody else needed to be told' } : { variant: 'destructive', title: r?.error || 'Couldn’t send that' }); };
   const runLate = async (staffId: string, minutes: number) => {
@@ -4899,6 +4909,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
         </div>
       </div>
 
+      {quickAsk && tenantId && <QuickMessageFirst tenantId={tenantId} appointmentId={String(quickAsk.apt.id)} clientName={String(quickAsk.apt.clientName || '')} kind={quickAsk.kind}
+        opens={opensFirstFor(portalTenant, staffMember?.role, staffMember?.id)} onClose={() => setQuickAsk(null)}
+        onSaid={(ok, said) => toast(ok ? { title: 'Sent', description: said } : { variant: 'destructive', title: 'Not sent', description: said })} />}
       {lateAsk && tenantId && <ProviderLateFirst tenantId={tenantId} ask={lateAsk} onClose={() => setLateAsk(null)} onSent={(r) => lateSaid(r, lateAsk.minutes)} />}
       <PortalTicket tenantId={tenantId} appointmentId={ticketId} accent={accentColor} onClose={() => setTicketId(null)} />
       {scanOpen && <PortalScan open={scanOpen} onOpenChange={setScanOpen} firestore={firestore} tenantId={tenantId} appointments={[...(allTodayApptsRaw || []), ...(allMyApts || [])]} services={services || []} staff={allStaff || []} onFound={(a: any) => setTicketId(a.id)} />}
@@ -4911,6 +4924,9 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
           lateOk={!isRenter && !!drawerApt?.staffId && opsCan(staffMember?.role, opsLevelOf(portalTenant), drawerApt.staffId === staffMember?.id, 'provider_late')
             && format(biz(safeDate(drawerApt.startTime)), 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd') && safeDate(drawerApt.startTime).getTime() >= Date.now() - 4 * 3600000}
           onRunningLate={(m: number) => { void runLate(String(drawerApt?.staffId || ''), m); }}
+          quickKinds={!isRenter && drawerApt && !String(drawerApt.id || '').startsWith('apt-walkin-') && capsFor(portalTenant, String(staffMember?.role || '')).includes('clients.message')
+            ? (['where_are_you', 'ready_for_you', 'custom'] as QuickMessageKind[]).filter((k) => !quickBlocked(k, drawerApt, Date.now(), bizTz || null) && (k !== 'where_are_you' || !!drawerApt.checkInToken)) : []}
+          onQuick={(k: QuickMessageKind) => { const a = drawerApt; if (a) setQuickAsk({ kind: k, apt: a }); }}
           apt={drawerApt}
           service={drawerSvc}
           allServices={services || []}

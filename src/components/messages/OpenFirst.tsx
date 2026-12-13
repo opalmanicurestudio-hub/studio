@@ -26,7 +26,7 @@ export function OpenFirstBtn({ children, onClick, quiet, disabled }: { children:
     style={quiet ? { background: 'var(--of-soft)', color: 'var(--of-ink)' } : { background: 'var(--of-accent)', color: 'var(--of-accent-ink)' }}>{children}</button>;
 }
 
-export function OpenFirst({ load, preview, send, skip, savedName, note, noContact, onDone }: {
+export function OpenFirst({ load, preview, send, skip, savedName, note, noContact, onDone, intro }: {
   /** Loads the message as it would go (or pass `preview` when the screen already has it). */
   load?: () => Promise<any>;
   preview?: OpenFirstPreview | null;
@@ -36,6 +36,8 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
   skip?: { label: string; run: () => Promise<Result> };
   /** The message's name in Settings, Messages ("Your turn"). */
   savedName: string;
+  /** The line above the words, when they aren't saved wording (a message someone writes themselves). */
+  intro?: string;
   /** One plain line under the buttons: what closing it means, here. */
   note: string;
   /** What to say, and the one button, when they can't be reached by message. */
@@ -102,7 +104,7 @@ export function OpenFirst({ load, preview, send, skip, savedName, note, noContac
               style={on ? { background: 'var(--of-ink)', color: 'var(--of-card)' } : { background: 'var(--of-soft)', color: 'var(--of-ink)' }}>{v === 'text' ? 'Text' : 'Email'}</button>; })}
           {!pv.can?.text && pv.textWhy ? <span className="text-[13px]" style={{ color: 'var(--of-muted)' }}>{pv.textWhy}</span> : !via.length ? <span className="text-[13px]" style={{ color: 'var(--of-warn)' }}>Choose text, email or both.</span> : null}
         </div>}
-        <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>Your saved wording from Settings, Messages, filled in for {name}. Change anything for this message.</p>
+        <p className="text-[13.5px]" style={{ color: 'var(--of-muted)' }}>{intro || `Your saved wording from Settings, Messages, filled in for ${name}. Change anything for this message.`}</p>
         <textarea aria-label={`Message to ${name}`} value={text} onChange={(ev) => { setText(ev.target.value); setAnyway(false); setTouched(true); }} disabled={left !== null || busy} rows={7}
           className="w-full rounded-2xl px-4 py-3 text-[15px] leading-relaxed outline-none" style={{ border: '1.5px solid var(--of-ink)', background: 'var(--of-card)', color: 'var(--of-ink)' }} />
         {forEmail && <p className="text-[13.5px] font-semibold" style={{ color: 'var(--of-warn)' }}>These words were written for an email. Check they read well as a text before sending.</p>}
