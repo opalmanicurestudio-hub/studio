@@ -26,8 +26,8 @@ export function expectedStart(a: any): number {
 }
 /** A visit moved to a new time: a later start it was told before (a provider running behind, lib/delay-tick) and the quick
  *  messages sent for the old time are done with. NEW_TIME_PAGE is what their visit page carries of it. */
-export const NEW_TIME = { expectedStartAt: null, delayedBy: null, delayTold: null, delayToConfirm: false, providerDelay: null, providerLateMinutes: 0, quickSent: null, waitOutside: null };
-export const NEW_TIME_PAGE = { providerDelay: null, providerLateMinutes: 0, waitOutside: null };
+export const NEW_TIME = { expectedStartAt: null, delayedBy: null, delayTold: null, delayToConfirm: false, providerDelay: null, providerLateMinutes: 0, quickSent: null, waitOutside: null, lateChoices: null };
+export const NEW_TIME_PAGE = { providerDelay: null, providerLateMinutes: 0, waitOutside: null, lateChoices: null };
 /** How early "Where are you?" opens before their time. */
 export const ASK_EARLY_MIN = 15;
 /** The same message to the same visit within this long is refused (a double tap, or two people at once). */

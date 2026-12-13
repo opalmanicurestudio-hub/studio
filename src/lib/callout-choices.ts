@@ -13,6 +13,7 @@
 //   • AFTER THE CHOOSE-BY TIME — the undecided move to the call list; kept times nobody picked go to the waitlist.
 //   • BACK AFTER ALL — anyone who hasn't chosen keeps their visit as booked; anyone who moved keeps the new time.
 import { tenantTimeZone, wallParts, wallToUtc, addDays } from '@/lib/tenant-time';
+import { NEW_TIME, NEW_TIME_PAGE } from '@/lib/quick-message';
 
 import { chooseByFor, CALL_WITHIN_H } from '@/lib/callout-timing';
 export { chooseByFor, CALL_WITHIN_H };
@@ -161,7 +162,8 @@ export async function takeKeptTime(db: any, t: string, a: any, keptId: string, n
   const s = ms(r.k.start), dur = durMin(a); const tz = tenantTimeZone((await db.doc(T).get()).data() || {});
   const move = { startTime: iso(s), endTime: iso(s + dur * MIN), previousStartTime: a.startTime, originalScheduledTime: a.originalScheduledTime || a.startTime,
     rescheduledAt: iso(now), rescheduledBy: 'client_callout_choice', reminderSentAt: null, disruption: resolved(d, 'rescheduled') };
-  await db.doc(`${T}/appointments/${a.id}`).set(move, { merge: true }); await mirror(db, t, a, move);
+  // (A new time: an old late start, its late choices and quick messages are done with.)
+  await db.doc(`${T}/appointments/${a.id}`).set({ ...move, ...NEW_TIME }, { merge: true }); await mirror(db, t, a, { ...move, ...NEW_TIME_PAGE });
   await db.doc(`${T}/staffBlocks/co_${d.id}_${keptId}`).delete().catch(() => {});
   await cRef.set({ affected: { [a.id]: { outcome: 'rescheduled', outcomeAt: iso(now), by: 'client', newStartTime: iso(s), needsCall: false } } }, { merge: true });
   await bell(db, t, a.staffId || null, `${a.clientName || 'A client'} has chosen a new time with you: ${whenText(s, tz)}.`, now, { appointmentId: a.id });

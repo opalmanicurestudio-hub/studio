@@ -11,6 +11,7 @@ import { resolveDepositPolicy, holdMinutesOf } from '@/lib/deposit-policy';
 import { resolvePolicy, unpaidFeeLine, unpaidFeeRuleOf } from '@/lib/booking-policies';
 import { graceLines } from '@/lib/grace';
 import { downgradePolicyLine } from '@/lib/downgrade';
+import { lateRulesOf, LATE_FEES_LIVE } from '@/lib/late-policy';
 import { releasedPolicyLine } from '@/lib/released-credit';
 import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
 import { noShowWords } from '@/lib/booth-no-show';
@@ -119,8 +120,9 @@ export function bookingPolicyLines(tenant: any, service?: any, opts: { depositCe
     const early = p.onEarlyCancel === 'rollover' ? `we'll save it as credit toward your next visit${p.rolloverExpiryDays ? ` (valid for ${p.rolloverExpiryDays} days)` : ''}` : p.onEarlyCancel === 'refund' ? "we'll refund it" : "we'll keep it";
     out.push(`Deposit policy: ${dep > 0 ? `Your ${money(dep / 100)} deposit` : 'A deposit'} goes toward your total on the day of your appointment. If you cancel at least ${hrs(p.refundWindowHours)} in advance, ${early}. If you cancel later than that${p.onLateCancel === 'forfeit' ? (lc === 'fee' ? ", we'll save it as credit and the cancellation fee will apply" : lc === 'deposit' ? ", we'll keep it and there's no additional fee" : ", we'll keep it and put it toward the cancellation fee") : p.onLateCancel === 'rollover' ? ", we'll save it as credit" : ", we'll refund it"}.${p.onNoShow === 'forfeit' ? " If an appointment is missed without notice, we'll keep the deposit." : ''}`);
   }
-  const grace = Number(t.lateArrivalGracePeriod || 0);
+  const grace = Number(t.lateArrivalGracePeriod || 0); const lateWords = latePolicyParagraph(t);
   if (t.lateArrivalPolicy) out.push(`Late arrival policy: ${clip(t.lateArrivalPolicy)}`);
+  else if (lateWords) out.push(`Late arrival policy: ${lateWords}`);
   else out.push(`If you're running late, please let us know from your visit link and we'll talk you through your options.${grace > 0 ? ` We can usually hold your appointment for up to ${grace} minutes.` : ''}`);
   if (noShowWords(t)) out.push(`Missed appointment policy: ${clip(noShowWords(t))}`);
   // What happens if a change fee can't be charged — only when the business charges change fees.
@@ -137,11 +139,40 @@ export function liveDeposits(tenant: any, services: any[] = []) {
   return services.filter(publicService).map((s) => resolvePolicy(tenant, s).deposit).filter((d) => d.required.value);
 }
 
+/** The running-late policy in one paragraph, written from the business's settings (lib/late-policy, board RP-04): the
+ *  grace time, what happens past it, and what an adjusted service or a new time costs, each with its reason. '' until the
+ *  business sets its running-late policy; where it wrote its own late policy, that shows instead (their voice). */
+export function latePolicyParagraph(tenant: any, opts: { fees?: boolean } = {}): string {
+  const t = tenant || {}; const r = lateRulesOf(t); if (!r.set) return '';
+  const late = resolvePolicy(t).late; const grace = Number(late.graceMinutes.value) || 0; const fee = Number(late.fee.value) || 0;
+  const lateFee = fee > 0 ? money(fee) : ''; const cancelFee = feePhrase(t); const out: string[] = [];
+  const after = grace > 0 ? 'After that' : 'If you’re late';
+  out.push(grace > 0 ? `We hold your appointment for ${grace} minutes, because a few minutes happen to everyone.` : 'Your appointment starts at its booked time.');
+  if (r.pastGrace === 'reschedule') out.push(`${after}, we’ll ask you to choose a new time, so your provider never runs late for the clients after you.`);
+  else if (r.pastGrace === 'adjusted') out.push(`${after}, you can have an adjusted service that still ends at your booked time, when one fits, or choose a new time.`);
+  else out.push(`${after}, if your full visit still fits before your provider’s next client, a break or the end of the day, we’ll see you for all of it${lateFee ? `. A ${lateFee} late fee may apply, because the time held for you went unused while we waited` : ''}. If it doesn’t, you can choose an adjusted service, when one fits, or a new time.`);
+  // What an adjusted service and a new time cost: said only once those fees are applied from the policy (lib/late-policy).
+  if (!(opts.fees ?? LATE_FEES_LIVE)) return out.join(' ').replace(/\$(\d+)\.00\b/g, '$$$1');
+  if (r.pastGrace !== 'reschedule') {
+    const partial = cancelFee ? 'An adjusted service is a partial cancellation: what’s removed was reserved for you, and it’s too late to offer that time to anyone else, so the cancellation fee applies to what’s removed' : '';
+    if (r.shortened === 'adjustment') out.push(partial ? `${partial}.` : 'An adjusted service has no fee.');
+    else if (r.shortened === 'fee') out.push(lateFee ? `An adjusted service has the ${lateFee} late fee.` : 'An adjusted service has no fee.');
+    else if (r.shortened === 'both') out.push(partial && lateFee ? `${partial}, along with the ${lateFee} late fee.` : partial ? `${partial}.` : lateFee ? `An adjusted service has the ${lateFee} late fee.` : 'An adjusted service has no fee.');
+    else if (r.shortened === 'none') out.push('An adjusted service has no fee.');
+  }
+  const kept = resolvePolicy(t).cancel.lateConsequence.value === 'deposit'; const rf = Number(t.rescheduleFee || 0);
+  if (r.moved === 'late_cancellation') out.push(`Choosing a new time counts as a late cancellation, because your reserved time can’t be filled at this point${kept ? ', so a deposit you paid is kept' : cancelFee ? `, so ${cancelFee} applies` : ''}.`);
+  else if (r.moved === 'late_reschedule') out.push(rf > 0 ? `Choosing a new time counts as a late reschedule, so the ${money(rf)} rescheduling fee applies.` : 'Choosing a new time has no fee.');
+  else if (r.moved === 'none') out.push('Choosing a new time has no fee.');
+  return out.join(' ').replace(/\$(\d+)\.00\b/g, '$$$1');
+}
+
 /** "Before you book" on the booking page: the few rules a new client most needs, short, from the same settings and
  *  written policies as every message — and only the ones the business has actually set (an untouched default is never
  *  presented as their rule). The full wording is bookingPolicyLines. */
-export function pagePolicies(tenant: any, services: any[] = []): { title: string; text: string }[] {
-  const t = tenant || {}; const out: { title: string; text: string }[] = []; const short = (x: any) => clip(x, 160);
+export type PagePolicy = { title: string; text: string; icon: 'calendar' | 'scissors' | 'gift' | 'clock' | 'receipt' | 'calendar-x' };   // icon: the idea, as docs/teaching-moments.md names it
+export function pagePolicies(tenant: any, services: any[] = []): PagePolicy[] {
+  const t = tenant || {}; const out: PagePolicy[] = []; const short = (x: any) => clip(x, 160);
   const whole = (x: string) => x.replace(/\$(\d+)\.00\b/g, '$$$1');   // "$25", not "$25.00", in a short line
   const live = services.filter(publicService);
   const deposits = liveDeposits(t, live);
@@ -149,21 +180,22 @@ export function pagePolicies(tenant: any, services: any[] = []): { title: string
   const windowH = Number(t.cancellationWindowHours || 0); const lc = resolvePolicy(t).cancel.lateConsequence.value;
   const own = live.some((s) => { const c = resolvePolicy(t, s).cancel; return c.windowHours.source === 'service' || c.feeMode.source === 'service' || c.feeValue.source === 'service'; });
   const differs = own ? ' Some services have their own; you’ll see theirs when you book.' : '';
-  if (t.cancellationPolicy) out.push({ title: 'Changing or canceling', text: short(t.cancellationPolicy) });
+  if (t.cancellationPolicy) out.push({ title: 'Changing or canceling', icon: 'calendar', text: short(t.cancellationPolicy) });
   else if (windowH > 0) {
     const fee = feePhrase(t);
     const later = lc === 'deposit' && deposits.length ? ' Later than that, a deposit is kept.' : fee ? ` Later than that, ${fee}.` : '';
-    out.push({ title: 'Changing or canceling', text: whole(`Free up to ${hrs(windowH)} before.${later}${differs}`) });
+    out.push({ title: 'Changing or canceling', icon: 'calendar', text: whole(`Free up to ${hrs(windowH)} before.${later}${differs}`) });
   }
   // Service downgrades: a partial cancellation, when the business turned that on (lib/downgrade, board RP-01).
-  const dg = downgradePolicyLine(t); if (dg) out.push({ title: 'Service downgrades', text: dg });
-  const rc = releasedPolicyLine(t); if (rc) out.push({ title: 'When your time is rebooked', text: rc });
+  const dg = downgradePolicyLine(t); if (dg) out.push({ title: 'Service downgrades', icon: 'scissors', text: dg });
+  const rc = releasedPolicyLine(t); if (rc) out.push({ title: 'When your time is rebooked', icon: 'gift', text: rc });
   // Running late: their written policy, or the grace time / fee they set.
   const late = resolvePolicy(t).late; const lateFee = Number(late.fee.value) || 0;
-  if (t.lateArrivalPolicy) out.push({ title: 'Running late', text: short(t.lateArrivalPolicy) });
+  if (t.lateArrivalPolicy) out.push({ title: 'Running late', icon: 'clock', text: short(t.lateArrivalPolicy) });
+  else if (latePolicyParagraph(t)) out.push({ title: 'Running late', icon: 'clock', text: latePolicyParagraph(t) });
   else if (late.graceMinutes.source === 'business' || lateFee > 0) {
     const grace = Number(late.graceMinutes.value) || 0;
-    out.push({ title: 'Running late', text: whole(`${grace > 0 ? `We hold your time for ${grace} minutes, then ${late.autoCancel.value ? 'it may be canceled' : 'your service may need to be adjusted'}.` : 'Please be on time; a late start may mean adjusting your service.'}${lateFee > 0 ? ` A ${money(lateFee)} late fee may apply.` : ''}`) });
+    out.push({ title: 'Running late', icon: 'clock', text: whole(`${grace > 0 ? `We hold your time for ${grace} minutes, then ${late.autoCancel.value ? 'it may be canceled' : 'your service may need to be adjusted'}.` : 'Please be on time; a late start may mean adjusting your service.'}${lateFee > 0 ? ` A ${money(lateFee)} late fee may apply.` : ''}`) });
   }
   // Deposits: only when they're collected. Paid in full is said as that, not as a deposit.
   if (deposits.length) {
@@ -177,9 +209,9 @@ export function pagePolicies(tenant: any, services: any[] = []): { title: string
       bits.push(`${all && !full.length ? 'Each booking takes' : 'Some services take'} ${amount}.${toward}`);
     }
     if (full.length) bits.push(`${all && !part.length ? 'Each booking is' : 'Some services are'} paid in full when you book.`);
-    out.push({ title: 'Deposits', text: bits.join(' ') });
+    out.push({ title: 'Deposits', icon: 'receipt', text: bits.join(' ') });
   }
-  if (noShowWords(t)) out.push({ title: 'Missed appointments', text: short(noShowWords(t)) });
+  if (noShowWords(t)) out.push({ title: 'Missed appointments', icon: 'calendar-x', text: short(noShowWords(t)) });
   return out;
 }
 

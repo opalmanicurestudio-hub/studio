@@ -196,7 +196,12 @@ export async function POST(req: NextRequest) {
         return; }
       await db.doc(`tenants/${tenantId}/${d.kind === 'callout' ? 'providerCallouts' : 'interruptions'}/${d.id}`).set({ affected: { [apptId]: { ...fields, outcomeAt: new Date().toISOString(), by: a.clientName || 'Client' } } }, { merge: true }).catch(() => {});
       await ref.set({ disruption: { ...d, status: 'resolved', outcome: fields.outcome } }, { merge: true }).catch(() => {}); };
-    const change = studioCaused ? { ...checkChange(tDoc, a, 'client'), allowed: true, needsApproval: false, blocked: false, canRequest: false, reason: null } : checkChange(tDoc, a, 'client');
+    // Running late, and we offered them a new time (their late choices, lib/late-choices): the online cutoff and change
+    // limit don't stand in the way of the choice we gave them. It's still their move: counted, and any fee is the usual one.
+    // (Only for this visit as booked: their arrival time is the same day, so a visit already moved never keeps it.)
+    const lateOffered = a.lateChoices?.status === 'sent' && Array.isArray(a.lateChoices.options) && a.lateChoices.options.includes('reschedule') && (!a.lateChoices.choice || a.lateChoices.choice === 'reschedule')
+      && Math.abs((Date.parse(a.lateChoices.etaAt || '') || 0) - Date.parse(a.startTime)) < 12 * 3600000;
+    const change = studioCaused || lateOffered ? { ...checkChange(tDoc, a, 'client'), allowed: true, needsApproval: false, blocked: false, canRequest: false, reason: null } : checkChange(tDoc, a, 'client');
     const insideRescheduleWindow = change.allowed;
     // Your reschedule fee (Booking policies) — counted from the ORIGINAL time; none when WE asked them to move it; renters keep their own rules.
     const rp = resolvePolicy(tDoc).change;
@@ -604,7 +609,7 @@ export async function POST(req: NextRequest) {
           ...(feeIfMovedNow > 0 && !usingGrace ? { rescheduleFeeApplied: feeIfMovedNow, rescheduleFeePaid: !!feeIntent, ...(feeIntent ? { rescheduleFeeIntentId: feeIntent } : {}) } : {}),
           ...(usingGrace ? { rescheduleGraceUsed: true } : {}),
           // A new time is a fresh start: no longer late, no longer asked to move.
-          studioAskedToMove: false, lateReply: null, providerDelay: null, providerLateMinutes: 0, checkInStatus: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null,
+          studioAskedToMove: false, lateReply: null, providerDelay: null, providerLateMinutes: 0, checkInStatus: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lateChoices: null,
           startTime: newStart.toISOString(), endTime: newEnd.toISOString(),
           rescheduledAt: new Date().toISOString(), rescheduledBy: 'client_self_serve',
           ...(prepMove ? { ...bookingFieldsFor(a, prepMove, newStart.getTime()), endTime: newEnd.toISOString(), prep: { ...(a.prep || {}), status: 'moved', approvedAt: new Date().toISOString(), approvedBy: 'Client picked a new time' } } : {}),

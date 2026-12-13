@@ -46,7 +46,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     /** The studio's number, for phone appointments where the client calls. */
     callNumber?: string | null;
     /** Running late past the grace time — the options we sent them. */
-    lateChoices?: { status?: string; choice?: string | null; options?: string[]; dropNames?: string[]; toStaffName?: string | null; etaAt?: string } | null;
+    lateChoices?: { status?: string; choice?: string | null; options?: string[]; dropNames?: string[]; why?: string; toStaffName?: string | null; etaAt?: string } | null;
     onLateChoice?: (choice: 'condense' | 'switch' | 'reschedule') => Promise<any>;
     first: string; serviceName?: string; startTime?: string; provider?: { name?: string; avatarUrl?: string } | null; address?: string | null; graceMinutes: number;
     onArrived: () => Promise<any>; onMyWay: () => Promise<any>; onLate: (mins: number, note: string) => Promise<any>;
@@ -144,7 +144,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
             {lateChoices && (lcOpen || lcMsg) && onLateChoice && <section className="pub-card space-y-3 p-5" style={accentCard} aria-live="polite">
                 <p className="pub-accent-text text-[13px] font-semibold">Your options for today</p>
                 {lcMsg ? <p className="text-[15px]">{lcMsg}</p> : <>
-                    <p className="text-[15px]">You’re running past our grace time, so your full visit won’t fit. Choose what works for you:</p>
+                    <p className="text-[15px]">{lateChoices.why === 'policy' ? 'You’re running past our grace time. Our policy is to find you a new time, so the clients after you aren’t kept waiting.' : lateChoices.why === 'booked_end' ? 'You’re running past our grace time, so your visit needs to end at its booked time. Choose what works for you:' : 'You’re running past our grace time, so your full visit won’t fit. Choose what works for you:'}</p>
                     {(lateChoices.options || []).includes('condense') && <VisitButton disabled={!!lcBusy} onClick={() => pickLate('condense')}>{lcBusy === 'condense' ? 'Saving…' : `Adjusted service today${lateChoices.dropNames?.length ? ` (without ${lateChoices.dropNames.join(' and ')})` : ''}`}</VisitButton>}
                     {(lateChoices.options || []).includes('switch') && <VisitButton quiet disabled={!!lcBusy} onClick={() => pickLate('switch')}>{lcBusy === 'switch' ? 'Saving…' : `See ${String(lateChoices.toStaffName || 'another of our team').split(' ')[0]}${lateChoices.etaAt ? ` at ${format(at(lateChoices.etaAt), 'h:mm a')}` : ''}`}</VisitButton>}
                     {onReschedule && <VisitButton quiet disabled={!!lcBusy} onClick={async () => { await pickLate('reschedule'); onReschedule(); }}>Choose a new time</VisitButton>}

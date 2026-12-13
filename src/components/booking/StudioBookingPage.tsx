@@ -29,6 +29,7 @@ import { moduleEnabled } from '@/lib/modules';
 import { privacyOf } from '@/lib/health-privacy';
 import { StudioSplash, useSplash } from '@/components/booking/StudioSplash';
 import { Car, ChevronRight, Clock, DoorOpen, Mail, MapPin, Minus, PlayCircle, Phone, Plus, RotateCcw, Tag } from 'lucide-react';
+import { TeachIcon } from '@/components/teach/Teach';
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PublicFrame, Section, PrimaryButton, QuietButton, money, minutes } from '@/components/public/kit';
@@ -379,7 +380,7 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
     </Section>;
     if (id === 'policies') return <Section id="policies" eyebrow="Before you book" title={<>Good to <b>know</b></>}>
       <div className="pub-card max-w-3xl px-5 py-2">
-        <dl className="divide-y divide-stone-200">{rules.map((r) => <div key={r.title} className="py-3"><dt className="text-[15px] font-semibold">{r.title}</dt><dd className="mt-0.5 text-[14px] leading-relaxed text-stone-600">{r.text}</dd></div>)}</dl>
+        <dl className="divide-y divide-stone-200">{rules.map((r) => <div key={r.title} className="py-3"><dt className="flex items-center gap-2.5 text-[15px] font-semibold"><TeachIcon name={r.icon} tone="stone" size={30} />{r.title}</dt><dd className="mt-0.5 pl-10 text-[14px] leading-relaxed text-stone-600">{r.text}</dd></div>)}</dl>
         <div className="border-t border-stone-200 py-2"><button type="button" onClick={() => setFullPolicy(true)} className="inline-flex min-h-11 items-center text-[14px] font-medium" style={{ color: 'var(--accent-text, var(--accent))' }}>Read our full policy</button></div>
       </div>
     </Section>;

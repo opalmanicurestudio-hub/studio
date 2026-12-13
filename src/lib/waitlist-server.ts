@@ -9,6 +9,7 @@
 // that fit them, can be the backup for the one they missed, and is first — alone — for the next one. Nothing a client
 // sees ever names another client.
 import { randomBytes } from 'crypto';
+import { NEW_TIME, NEW_TIME_PAGE } from '@/lib/quick-message';
 import { partyOf, partySet, partyHoldMin, partyOfferText } from '@/lib/waitlist-party';
 import { offerModeFor, fitFor, moveUpOk, rank, planRound, owed, offerText, isWaiting, serviceOf, staffWanted, windowFits, HOLD_ONE_MIN, PRIORITY_DAYS, WAVE_FROM_H, STALE_AFTER, STALE_ANSWER_H, stillText, autoBookedText, type Entry, type Opening, type Mode } from '@/lib/waitlist-engine';
 import { publicLook } from '@/lib/public-look';
@@ -564,8 +565,8 @@ export async function moveUp(db: any, t: string, apptId: string, newStartMs: num
       const oS = ms(o.startTime) - (Number(o.padBefore) || 0) * 60000, oE = (ms(o.endTime) || ms(o.startTime)) + (Number(o.padAfter) || 0) * 60000;
       if (newStartMs < oE && newEnd > oS) return { ok: false, error: 'We’re sorry, that time has just been booked. Your appointment will stay as it was.' }; }
     const move = { startTime: iso(newStartMs), endTime: iso(newEnd), previousStartTime: a.startTime, rescheduledAt: iso(now), rescheduledBy: 'waitlist_move_up', reminderSentAt: null };
-    tx.set(ref, move, { merge: true });
-    if (a.checkInToken) { tx.set(db.doc(`${T(t)}/appointmentCheckIns/${a.checkInToken}`), move, { merge: true }); tx.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), move, { merge: true }); }
+    tx.set(ref, { ...move, ...NEW_TIME }, { merge: true });   // (a new time: an old late start, its late choices and quick messages are done with)
+    if (a.checkInToken) { tx.set(db.doc(`${T(t)}/appointmentCheckIns/${a.checkInToken}`), { ...move, ...NEW_TIME_PAGE }, { merge: true }); tx.set(db.doc(`appointmentCheckIns/${a.checkInToken}`), { ...move, ...NEW_TIME_PAGE }, { merge: true }); }
     return { ok: true, freedStart: a.startTime, freedEnd: a.endTime || iso(ms(a.startTime) + dur), staffId: a.staffId, staffName: a.staffName || '', serviceId: a.serviceId || null, serviceName: a.serviceName || '' };
   });
 }

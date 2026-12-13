@@ -17,9 +17,11 @@ import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import { useInventory } from '@/context/InventoryContext';
 import { resolvePolicy, sourceLabel, type Source } from '@/lib/booking-policies';
-import { bookingPolicyLines } from '@/lib/policy-copy';
+import { bookingPolicyLines, latePolicyParagraph } from '@/lib/policy-copy';
 import { GRACE_EVENTS, PERMIT_LABEL, graceRule } from '@/lib/grace';
 import { downgradeRulesOf } from '@/lib/downgrade';
+import { lateRulesOf, LATE_FEES_LIVE, PAST_GRACE_LABELS, SHORTENED_LABELS, MOVED_LABELS } from '@/lib/late-policy';
+import { TeachIcon, WhyNote, type TeachIconName, type TeachTone } from '@/components/teach/Teach';
 import { releasedRulesOf } from '@/lib/released-credit';
 import { PolicyRecommend } from '@/components/settings/PolicyRecommend';
 import { moduleEnabled } from '@/lib/modules';
@@ -35,9 +37,9 @@ const Ctx = React.createContext<CtxT>({ save: () => {}, isMgr: false, busy: null
 
 const Badge = ({ s }: { s: Source }) => <span className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-semibold ${s === 'default' ? 'bg-secondary text-muted-foreground' : 'bg-primary/10 text-primary'}`}>{sourceLabel(s)}</span>;
 const Soon = () => <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">{NEXT}</span>;
-const Row = ({ label, note, children, source, soon }: { label: string; note?: string; children: React.ReactNode; source?: Source; soon?: boolean }) => (
+const Row = ({ label, note, children, source, soon, icon, tone }: { label: string; note?: string; children: React.ReactNode; source?: Source; soon?: boolean; icon?: TeachIconName; tone?: TeachTone }) => (
   <div data-setting-row={label} className="space-y-1.5 border-t py-4 first:border-t-0 first:pt-0">
-    <p className="text-sm font-semibold">{label}{source && <Badge s={source} />}{soon && <Soon />}</p>
+    <p className={`text-sm font-semibold ${icon ? 'flex flex-wrap items-center gap-2' : ''}`}>{icon && <TeachIcon name={icon} tone={tone} size={28} />}<span>{label}</span>{source && <Badge s={source} />}{soon && <Soon />}</p>
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
     <div className="flex flex-wrap items-center gap-2">{children}</div>
   </div>
@@ -146,6 +148,7 @@ export default function BookingPoliciesPage() {
   const othersTake = othersCanTake(shapeOf(t, staff || null));   // one person sees everyone: no "another provider"
   const offersShown = othersTake || rentersOnTeam(staff);          // though renters who opt in can still be offered one
   const dg = downgradeRulesOf(t);
+  const lr = lateRulesOf(t); const lateWords = latePolicyParagraph(t);
   const rc = releasedRulesOf(t);
   const dp = P.deposit.outcomes;
   const [busy, setBusy] = useState<string | null>(null);
@@ -159,7 +162,11 @@ export default function BookingPoliciesPage() {
     // (Saving it on again while it's already on keeps the original start.)
     const since = field === 'bookingPolicies.downgrades.on' && (value !== true || !downgradeRulesOf(t).on) ? { 'bookingPolicies.downgrades.since': value === true ? new Date().toISOString() : null }
       // (A credit for rebooked time likewise counts only time given back after it's turned on: lib/released-credit.)
-      : field === 'bookingPolicies.releasedCredit.on' && (value !== true || !releasedRulesOf(t).on) ? { 'bookingPolicies.releasedCredit.since': value === true ? new Date().toISOString() : null } : {};
+      : field === 'bookingPolicies.releasedCredit.on' && (value !== true || !releasedRulesOf(t).on) ? { 'bookingPolicies.releasedCredit.since': value === true ? new Date().toISOString() : null }
+      // (The running-late policy likewise counts for bookings made from when it's first set: lib/late-policy.)
+      // A fee newly chosen for an adjusted service or a new time starts it again, so a booking only ever counts the fees
+      // that were in the policy when it was made.
+      : field.startsWith('bookingPolicies.lateRules.') && (!lateRulesOf(t).since || (/\.(shortened|moved)$/.test(field) && !['desk', 'none'].includes(String(value)) && value !== (lateRulesOf(t) as any)[field.split('.').pop() || ''])) ? { 'bookingPolicies.lateRules.since': new Date().toISOString() } : {};
     try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { [field]: value, ...keepBoothFee, ...since }); toast({ title: `${label} saved` }); }
     catch (e: any) { toast({ variant: 'destructive', title: `Couldn’t save ${label.toLowerCase()}`, description: e?.message }); }
     finally { setBusy(null); }
@@ -279,10 +286,22 @@ export default function BookingPoliciesPage() {
                 <span className="w-full text-xs text-muted-foreground">Clients read it in your policies as: if a payment it came from is later refunded or canceled, the credit is adjusted to match, and anything already used stays theirs.</span>
               </>}
             </Row>
-            <Row label="Running late" source={P.late.graceMinutes.source}>
+            <Row label="Running late" source={P.late.graceMinutes.source} icon="clock" tone="green" note="Within the grace time, nothing changes: their full visit, no fee. How late is always the client’s own tap on their visit link.">
               <Num field="lateArrivalGracePeriod" value={P.late.graceMinutes.value} unit="minutes grace" label="Grace period" max={120} />
               <Num field="lateArrivalFee" value={P.late.fee.value} unit="dollars late fee after that" label="Late fee" step={0.5} />
             </Row>
+            <Row label="Past the grace time" icon="hourglass" tone="amber" note="Their full visit is checked against your real day: the next client, the cleanup the service needs after it, breaks and blocked time, and the end of the day or shift. A squeeze-in never eats into any of them. Used whenever late clients’ choices are worked out (Offer late clients their choices, below) and in the policy clients read.">
+              <Choice field="bookingPolicies.lateRules.pastGrace" value={lr.pastGrace} label="Past the grace time" options={PAST_GRACE_LABELS} />
+            </Row>
+            {lr.pastGrace !== 'reschedule' && <Row label="When the service is adjusted" icon="scissors" tone="blue" soon={!LATE_FEES_LIVE} note="An adjusted service is a partial cancellation: the time removed was reserved for them, and it’s too late to offer it to anyone else. The late service adjustment is your cancellation fee on what’s removed.">
+              <Choice field="bookingPolicies.lateRules.shortened" value={lr.shortened} label="When the service is adjusted" options={SHORTENED_LABELS} />
+            </Row>}
+            <Row label="When they move to a new time" icon="calendar" soon={!LATE_FEES_LIVE} note="Their reserved time can’t be filled at this point.">
+              <Choice field="bookingPolicies.lateRules.moved" value={lr.moved} label="When they move to a new time" options={MOVED_LABELS} />
+            </Row>
+            {lateWords && <Row label="How it reads to clients" note={t.lateArrivalPolicy ? 'Your own late arrival words, under What do they receive, show instead while they’re written.' : 'On your booking page and in the policies clients agree to when they book, so it counts for bookings made after you first set it.'}>
+              <WhyNote key={lateWords} title="Running late" icon="clock" className="teach-fade w-full">{lateWords}</WhyNote>
+            </Row>}
             <Row label="Holding unpaid bookings" source={P.holds.holdMinutes.source}>
               <Num field="bookingMode.holdMinutes" value={P.holds.holdMinutes.value} unit="minutes while paying online" label="Hold time" max={1440} />
               <Num field="bookingMode.paymentGraceHours" value={P.holds.paymentGraceHours.value} unit="hours when a card fails / a link is sent" label="Payment grace" max={168} />
@@ -365,7 +384,7 @@ export default function BookingPoliciesPage() {
             <Row label="Video and phone appointments" note="Paid in full when booked — there’s no desk to pay at afterwards. Needs online payments switched on.">
               <Choice field="bookingPolicies.remotePayInFull" value={t.bookingPolicies?.remotePayInFull !== false} label="Video and phone appointments" options={[[true, 'Paid in full when booked'], [false, 'Your usual deposit rules']]} />
             </Row>
-            <Row label="Offer late clients their choices" note={`When a client tells us they’re running late past your grace time and the full visit won’t fit, work out what still can: an adjusted service (dropping add-ons), ${othersTake ? 'another free provider, ' : ''}or a new time. Nothing changes until they choose.`}>
+            <Row label="Offer late clients their choices" note={`When a client tells us they’re running late past your grace time and the full visit won’t fit, or your running-late policy says otherwise, work out what still can: an adjusted service (dropping add-ons), ${othersTake ? 'another free provider, ' : ''}or a new time. Nothing changes until they choose.`}>
               <Choice field="bookingPolicies.lateChoices" value={t.bookingPolicies?.lateChoices || 'off'} label="Offer late clients their choices" options={[['off', 'Off — staff decide'], ['prepare', 'Prepare them; staff send'], ['send', 'Send them automatically']]} />
               {(t.bookingPolicies?.lateChoices || 'off') !== 'off' && <Num field="bookingPolicies.lateChoicesWaitMinutes" value={Number(t.bookingPolicies?.lateChoicesWaitMinutes) || 10} unit="minutes to reply, then staff decide" label="Wait for a reply" min={5} max={60} />}
             </Row>
