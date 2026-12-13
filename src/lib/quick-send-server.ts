@@ -70,7 +70,7 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
     const { planLateChoices } = await import('@/lib/late-choices');
     const plan = await planLateChoices(db, tenantId, id, a, false, t).catch(() => null);
     if (!plan) return bad('Their visit couldn’t be checked just now. Please try again.', 409);
-    if (!plan.needed) return bad('Their full visit fits now, so there’s nothing to give up.', 409);
+    if (!plan.needed || plan.fits) return bad('Their full visit fits now, so there’s nothing to give up.', 409);
     fullWhy = String(plan.why || '');
     const still = quickBlocked('full_visit', { ...a, lateChoices: a.lateChoices ? { ...a.lateChoices, why: fullWhy } : null, lateFit: { why: fullWhy } }, Date.now(), tz, { graceMinutes });
     if (still) return bad(still, 409);
@@ -184,9 +184,14 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
   // Their full visit offered: it's the first choice on their visit link (with any others still there), until they tap it.
   if (kind === 'full_visit') {
     const at = new Date(now).toISOString(); const lc = a.lateChoices || null;
+    // What keeping it costs (the late fee, from the business's policy), beside it on their link before they agree.
+    const { lateAmountsFor } = await import('@/lib/late-choices');
+    const priced = await lateAmountsFor(db, tenantId, a, t, ['full', ...((lc?.options || ['reschedule']) as string[]).filter((o) => o !== 'full')], (lc?.dropAddOnIds || []) as string[]).catch(() => undefined);
+    const amounts = priced ? { ...(lc?.amounts || {}), ...priced } : (lc?.amounts || null);
+    const waiver = amounts?.full?.total > 0 && !lc?.waiver ? await (await import('@/lib/late-choices')).selfWaiver(db, tenantId, a, t, 'late_arrival').catch(() => undefined) : lc?.waiver;
     const offer = { at, by: actor.name || null, byId: actor.uid || null, gives: fullWhy || null };
-    const next = lc ? { ...lc, status: 'sent', choice: null, options: ['full', ...((lc.options || []) as string[]).filter((o) => o !== 'full')], fullOffer: offer, ...(lc.status !== 'sent' ? { sentAt: at } : {}) }
-      : { needed: true, status: 'sent', at, sentAt: at, choice: null, options: ['full', 'reschedule'], why: fullWhy || null, etaAt: a.etaAt || null, fullOffer: offer };
+    const next = lc ? { ...lc, status: 'sent', choice: null, options: ['full', ...((lc.options || []) as string[]).filter((o) => o !== 'full')], fullOffer: offer, ...(amounts ? { amounts } : {}), ...(waiver ? { waiver } : {}), ...(lc.status !== 'sent' ? { sentAt: at } : {}) }
+      : { needed: true, status: 'sent', at, sentAt: at, choice: null, options: ['full', 'reschedule'], why: fullWhy || null, etaAt: a.etaAt || null, fullOffer: offer, ...(amounts ? { amounts } : {}), ...(waiver ? { waiver } : {}) };
     await ref.set({ lateChoices: next }, { merge: true }).catch(() => {});
     await copies({ lateChoices: next });
   }

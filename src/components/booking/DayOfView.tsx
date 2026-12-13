@@ -35,7 +35,7 @@ const soonWords = (m: number | null) => {
 const wontFit = (why: string | null | undefined, who: string) => why === 'policy'
     ? { title: 'We’ll find you a new time', why: 'That way, the clients after you aren’t kept waiting' } : { title: 'Your full visit won’t fit today', why: lateWhyWords(why, who) };
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
-type LateAnswer = { kind: 'grace' | 'fits' | 'choices' | 'desk' | 'stands'; stands?: string; mins: number; grace: number; graceSet: boolean; etaAt: string | null; lateFee: number; why: string | null; wontFit: boolean };
+type LateAnswer = { kind: 'grace' | 'fits' | 'choices' | 'desk' | 'stands'; sent?: boolean; stands?: string; mins: number; grace: number; graceSet: boolean; etaAt: string | null; lateFee: number; why: string | null; wontFit: boolean };
 
 export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape }: {
     /** The business's header, color and mood. */
@@ -56,7 +56,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     callNumber?: string | null;
     /** Running late past the grace time — the options we sent them. */
     lateChoices?: LateChoicesView | null;
-    onLateChoice?: (choice: 'full' | 'condense' | 'switch' | 'reschedule') => Promise<any>;
+    onLateChoice?: (choice: 'full' | 'condense' | 'switch' | 'reschedule', o?: { useWaiver?: boolean }) => Promise<any>;
     first: string; serviceName?: string; startTime?: string; endTime?: string; provider?: { name?: string; avatarUrl?: string } | null; address?: string | null; graceMinutes: number;
     onArrived: () => Promise<any>; onMyWay: () => Promise<any>; onLate: (mins: number, note: string) => Promise<any>;
     onReschedule?: () => void; onCancel?: () => void; portalHref?: string | null; onNotifications?: () => void;
@@ -217,7 +217,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                     setLateOpen(false);
                     // The answer, straight away: inside the grace time, or past it and whether their full visit still fits.
                     const g = Number(d?.graceMinutes ?? graceMinutes) || 0; const over = mins > g;
-                    setAnswer({ kind: d?.choiceStands ? 'stands' : !over ? 'grace' : d?.choicesSent ? 'choices' : d?.fits === true ? 'fits' : 'desk', stands: d?.choiceStands || undefined, mins, grace: g, graceSet: d?.graceSet === true, etaAt: d?.etaAt || null, lateFee: Number(d?.lateFee) || 0, why: d?.why || null, wontFit: d?.fits === false });
+                    setAnswer({ kind: d?.choiceStands ? 'stands' : !over ? 'grace' : d?.choicesSent && d?.fits !== true ? 'choices' : d?.fits === true ? 'fits' : 'desk', sent: d?.choicesSent === true, stands: d?.choiceStands || undefined, mins, grace: g, graceSet: d?.graceSet === true, etaAt: d?.etaAt || null, lateFee: Number(d?.lateFee) || 0, why: d?.why || null, wontFit: d?.fits === false });
                 }}>Let them know</VisitButton>
                 {actErr && <p className="text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
             </section>}
@@ -233,8 +233,13 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                     {canDraw && answer.etaAt && (answer.kind === 'fits' || (answer.kind === 'desk' && answer.wontFit)) && answer.why !== 'policy' && <LateTimeline startMs={startMs} endMs={endMs} etaMs={safeDate(answer.etaAt).getTime()} fits={answer.kind === 'fits'} time={clock} />}
                     {answer.kind === 'fits' && <>
                         <PubRule icon="clock" tone="good" motion title="Your full visit still fits">We can still see you for all of it{answer.etaAt ? `, from about ${format(at(answer.etaAt), 'h:mm a')}` : ''}.</PubRule>
-                        {answer.lateFee > 0 && <PubRule icon="receipt" tone="warn" title={`A ${money(answer.lateFee)} late fee may apply`}>Because it’s past our grace time.</PubRule>}
-                        {answer.lateFee > 0 && <PubWhy title="Why there’s a late fee" icon="receipt">Your time was held for you, and it went unused while we waited. The fee covers that time.</PubWhy>}
+                        {answer.sent ? <>
+                            <PubRule icon="receipt" tone="warn" title={`A ${money(Number(lateChoices?.amounts?.full?.total) || answer.lateFee)} late fee applies`}>Because it’s past our grace time. {lcOpen ? 'Keep your full visit, or choose another option, at the top of this page.' : 'Your options will show at the top of this page in a moment.'}</PubRule>
+                            {lcOpen && <VisitButton onClick={() => { if (typeof document !== 'undefined') document.getElementById('late-options')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>See my options</VisitButton>}
+                        </> : <>
+                            {answer.lateFee > 0 && <PubRule icon="receipt" tone="warn" title={`A ${money(answer.lateFee)} late fee may apply`}>Because it’s past our grace time.</PubRule>}
+                            {answer.lateFee > 0 && <PubWhy title="Why there’s a late fee" icon="receipt">Your time was held for you, and it went unused while we waited. The fee covers that time.</PubWhy>}
+                        </>}
                     </>}
                     {answer.kind === 'choices' && <>
                         <PubRule icon="hourglass" tone="warn" title={wontFit(lateChoices?.why ?? answer.why, who).title}>{wontFit(lateChoices?.why ?? answer.why, who).why}. {lcOpen ? 'Your options are ready at the top of this page.' : 'Your options will show at the top of this page in a moment.'}</PubRule>

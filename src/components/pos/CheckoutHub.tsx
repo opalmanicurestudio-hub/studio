@@ -3,6 +3,7 @@
 import { depositCredit } from '@/lib/group-deposit';
 import { can as canDo } from '@/lib/permissions';
 import { posTaxOf } from '@/lib/pos-tax';
+import { lateFeeDue, lateFeeLabel } from '@/lib/late-fees';
 import { doc, updateDoc } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { visitTiming, overtimePrice } from '@/lib/timing';
@@ -1328,7 +1329,7 @@ export const CheckoutHub = ({
                 const additionalCharge = safeNumber(data.appointment.checkoutState?.additionalCharge);
                 const isWaived = waivedAppointmentFees.has(data.appointment.id);
                 const lateFeesForApt = Array.from(appliedAdjustments).map((id: any) => clients.flatMap((c: any) => c.unpaidFees || []).find((f: any) => f.feeId === id)).filter((fee: any) => fee && fee.appointmentId === data.appointment.id);
-                const feeRows: [string, number][] = isWaived ? [] : [['Reschedule fee', safeNumber(adjustments?.rescheduleFee)], ['Extra time', safeNumber(adjustments?.timeOverage)], ['Extra materials', safeNumber(adjustments?.materialOverage)], ...(!adjustments && additionalCharge > 0 ? [['Adjustment', additionalCharge] as [string, number]] : [])].filter(([, v]) => Number(v) > 0) as [string, number][];
+                const feeRows: [string, number][] = isWaived ? [] : [['Reschedule fee', safeNumber(adjustments?.rescheduleFee)], [lateFeeLabel(data.appointment), lateFeeDue(data.appointment)], ['Extra time', safeNumber(adjustments?.timeOverage)], ['Extra materials', safeNumber(adjustments?.materialOverage)], ...(!adjustments && additionalCharge > 0 ? [['Adjustment', additionalCharge] as [string, number]] : [])].filter(([, v]) => Number(v) > 0) as [string, number][];
                 const forWho = data.appointment.clientId && data.appointment.clientId !== selectedClientId ? (clients.find((c: any) => c.id === data.appointment.clientId)?.name || data.appointment.clientName) : null;
                 return <div key={data.appointment.id} className="space-y-1.5 rounded-2xl p-3" style={{ background: 'var(--soft)' }}>
                   <div className="flex items-start justify-between gap-2">

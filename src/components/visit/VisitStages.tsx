@@ -154,7 +154,7 @@ export function CheckedInView({ brand, first, inService, who, startTime, service
   timeline?: { items?: { at: string; text: string }[] | null; showTimes?: boolean } | null;
   onMessage?: () => void;
   /** Running late with their options still open: they choose as they check in (lib/late-choices), before they're seen. */
-  lateChoices?: LateChoicesView | null; onLateChoice?: (c: 'full' | 'condense' | 'switch' | 'reschedule') => Promise<any>; onReschedule?: () => void; endTime?: string | null;
+  lateChoices?: LateChoicesView | null; onLateChoice?: (c: 'full' | 'condense' | 'switch' | 'reschedule', o?: { useWaiver?: boolean }) => Promise<any>; onReschedule?: () => void; endTime?: string | null;
 }) {
   const real = startTime ? safeDate(startTime) : null; const at = real ? wallDate(real, brand.zone) : null;
   const m = real ? Math.round((real.getTime() - Date.now()) / 60000) : 0;

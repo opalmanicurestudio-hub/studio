@@ -244,10 +244,10 @@ export async function POST(req: NextRequest) {
           // Whether their full visit still fits, checked against the provider's real day (lib/late-fit), so their link can
           // show them the answer, and why, straight away.
           if (lo.ok && lo.data?.already) reply = { ...reply, choicesSent: true, fits: false };   // their choices are already with them
-          else if (lo.ok && lo.data?.needed === false) reply = { ...reply, fits: true };
+          else if (lo.ok && (lo.data?.needed === false || lo.data?.fits === true)) reply = { ...reply, fits: true };   // (a late fee to agree to: their full visit is a choice)
+          else if (lo.ok && lo.data?.needed) reply = { ...reply, fits: false, why: lo.data.why || null };
           // Their full visit still fits: it ends later than booked, so that time isn't offered to anyone else.
           if (reply.fits === true) await runsLater();
-          else if (lo.ok && lo.data?.needed) reply = { ...reply, fits: false, why: lo.data.why || null };
         } else {
           // No choices are sent (the desk decides), but where the business has set its running-late policy, they're
           // still told honestly whether their full visit fits. Nothing changes and nothing is offered here.
@@ -255,10 +255,11 @@ export async function POST(req: NextRequest) {
           if (lateRulesOf(t).set) {
             const { planLateChoices } = await import('@/lib/late-choices');
             const plan = await planLateChoices(db, tenantId, String(body.appointmentId), { ...appt, lateTimeMinutes: mins, etaAt }, false, t).catch(() => null);
-            if (plan) reply = { ...reply, fits: !plan.needed, ...(plan.needed ? { why: plan.why || null } : {}) };
+            const fitsNow = !!plan && (plan.fits === true || !plan.needed);
+            if (plan) reply = { ...reply, fits: fitsNow, ...(!fitsNow ? { why: plan.why || null } : {}) };
             // Kept on the visit (for the team), so their provider can choose to give up their own time for them.
-            if (plan) await aRef.set({ lateFit: { fits: !plan.needed, why: plan.needed ? plan.why || null : null, at: nowIso } }, { merge: true }).catch(() => {});
-            if (plan && !plan.needed) await runsLater();
+            if (plan) await aRef.set({ lateFit: { fits: fitsNow, why: fitsNow ? null : plan.why || null, at: nowIso } }, { merge: true }).catch(() => {});
+            if (plan && fitsNow) await runsLater();
           }
         }
       }

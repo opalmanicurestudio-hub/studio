@@ -1544,6 +1544,12 @@ export async function GET(req: NextRequest) {
     catch (e) { results[`stale:${tDoc.id}`] = { error: String((e as any)?.message || e).slice(0, 200) }; }
   }
 
+  // ── Courtesy waivers a late client used for a visit that then moved or didn't happen: given back (lib/late-choices).
+  for (const tDoc of allTenantsSnap.docs) {
+    try { const { returnUnusedLateWaivers } = await import('@/lib/late-choices'); const n = await returnUnusedLateWaivers(db, tDoc.id); if (n) results[`lateWaivers:${tDoc.id}`] = n; }
+    catch (e) { results[`lateWaivers:${tDoc.id}`] = { error: String((e as any)?.message || e).slice(0, 200) }; }
+  }
+
   // ── Booking requests: expire what died, nudge about what hasn't, and accepted bookings whose deposit never landed
   // (retry, remind, release). Each is marker-guarded inside the sweep, so a re-run sends nothing twice.
   const requestTotals = { requestsExpired: 0, requestNudges: 0, unpaidHandled: 0 };

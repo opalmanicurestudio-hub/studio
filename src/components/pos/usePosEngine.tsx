@@ -63,6 +63,7 @@ import { byRank, rulesOf } from '@/lib/turns';
 import { atWorkToday, awayOf, lineOrder, nextOrder, passedOn } from '@/lib/walkin-line';
 import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
 import { moduleEnabled } from '@/lib/modules';
+import { lateFeeDue } from '@/lib/late-fees';
 
 // Opens the ticket in a fresh, chrome-free browser window and auto-prints.
 // This sidesteps the core mobile print problem: window.print() from inside
@@ -517,13 +518,14 @@ export function usePosEngine() {
       let adjTotal = 0;
       if (adjustments) { const isWaived = waivedAppointmentFees.has(data.appointment.id); if (!isWaived) adjTotal = safeNumber(adjustments.rescheduleFee) + safeNumber(adjustments.timeOverage) + safeNumber(adjustments.materialOverage) + safeNumber(adjustments.dayChangeFee); }
       else { const isWaived = waivedAppointmentFees.has(data.appointment.id); adjTotal = isWaived ? 0 : safeNumber(data.appointment.checkoutState?.additionalCharge); }
+      if (!waivedAppointmentFees.has(data.appointment.id)) adjTotal += lateFeeDue(data.appointment);   // running late: what they agreed to (lib/late-fees)
       const refreshmentsSub = (data.appointment.checkoutState?.refreshments || []).reduce((sum: number, r: any) => sum + (safeNumber(r.price) * safeNumber(r.quantity || 1)), 0);
       return acc + mainPrice + addonsPrice + adjTotal + refreshmentsSub;
     }, 0);
     const retailSub = retailItems.reduce((acc, item) => acc + (item.price * item.quantity), 0);
     const adjustmentSub = Array.from(appliedAdjustments).reduce((acc, id) => { const fee = clients.flatMap(c => c.unpaidFees || []).find(f => f.feeId === id); return acc + safeNumber(fee?.feeAmount); }, 0);
     // Taxable amounts — the same rules as lib/checkout-calc (the server): fees never (incl. the reschedule fee), only real products as products.
-    const rescheduleFees = readyForCheckoutAppointments.filter(a => selectedAppointmentIds.has(a.id)).reduce((acc, d) => acc + (waivedAppointmentFees.has(d.appointment.id) ? 0 : safeNumber(d.appointment.checkoutState?.adjustments?.rescheduleFee) + safeNumber(d.appointment.checkoutState?.adjustments?.dayChangeFee)), 0);
+    const rescheduleFees = readyForCheckoutAppointments.filter(a => selectedAppointmentIds.has(a.id)).reduce((acc, d) => acc + (waivedAppointmentFees.has(d.appointment.id) ? 0 : safeNumber(d.appointment.checkoutState?.adjustments?.rescheduleFee) + safeNumber(d.appointment.checkoutState?.adjustments?.dayChangeFee) + lateFeeDue(d.appointment)), 0);
     const itemSum = (t: string) => retailItems.filter((it: any) => it.type === t).reduce((acc, it: any) => acc + (safeNumber(it.price) * safeNumber(it.quantity)), 0);
     taxPartsRef.current = { services: safeNumber(servicesSub - rescheduleFees + itemSum('service')), products: safeNumber(itemSum('product')) };
     eligibleServicesRef.current = readyForCheckoutAppointments.filter(a => selectedAppointmentIds.has(a.id)).reduce((acc, d) => { const o = d.appointment.checkoutState?.serviceStaffOverrides || {}; const who = (id: string) => (staff || []).find((m: any) => m.id === (o[id] || d.appointment.staffId));

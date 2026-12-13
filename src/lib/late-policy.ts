@@ -32,15 +32,17 @@ export function lateRulesOf(tenant: any): LateRules {
   return { pastGrace, shortened, moved, since: typeof r.since === 'string' ? r.since : null, employeeBreaks: r.employeeBreaks !== false, set: PAST.includes(r.pastGrace) || SHORT.includes(r.shortened) || MOVED.includes(r.moved) };
 }
 
-/** Whether an adjusted service's and a new time's fees are applied from the policy yet. Until they are, those two
- *  settings show as starting next update, and the paragraph clients read doesn't promise them. */
-export const LATE_FEES_LIVE = false;
+/** Whether a running-late choice's fee is shown before they agree and added once they do (lib/late-fees). On from
+ *  LATE_FEES_FROM: a booking made before then agreed to a policy that didn't say what an adjusted service or a new time
+ *  costs, so nothing is added for it (only ever undercharging). */
+export const LATE_FEES_LIVE = true;
+export const LATE_FEES_FROM = '2026-12-14T00:00:00.000Z';
 
 /** Does the business's policy (rather than the desk) settle a fee for this booking? Only for bookings made once the
- *  policy was set, which is the version the client agreed to. */
+ *  policy was set (and the fees were on), which is the version the client agreed to. */
 export function lateFeesApply(rules: LateRules, bookedAt: string | null | undefined): boolean {
   if (!rules.since || !bookedAt) return false;
-  const b = Date.parse(bookedAt), s = Date.parse(rules.since);
+  const b = Date.parse(bookedAt), s = Math.max(Date.parse(rules.since), Date.parse(LATE_FEES_FROM));
   return Number.isFinite(b) && Number.isFinite(s) && b >= s;
 }
 

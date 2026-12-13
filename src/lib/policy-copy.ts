@@ -161,7 +161,7 @@ export function latePolicyParagraph(tenant: any, opts: { fees?: boolean } = {}):
     else if (r.shortened === 'none') out.push('An adjusted service has no fee.');
   }
   const kept = resolvePolicy(t).cancel.lateConsequence.value === 'deposit'; const rf = Number(t.rescheduleFee || 0);
-  if (r.moved === 'late_cancellation') out.push(`Choosing a new time counts as a late cancellation, because your reserved time can’t be filled at this point${kept ? ', so a deposit you paid is kept' : cancelFee ? `, so ${cancelFee} applies` : ''}.`);
+  if (r.moved === 'late_cancellation') out.push(`Choosing a new time counts as a late cancellation, because your reserved time can’t be filled at this point${kept ? '. There’s no added fee' : cancelFee ? `, so ${cancelFee} applies` : ''}.`);
   else if (r.moved === 'late_reschedule') out.push(rf > 0 ? `Choosing a new time counts as a late reschedule, so the ${money(rf)} rescheduling fee applies.` : 'Choosing a new time has no fee.');
   else if (r.moved === 'none') out.push('Choosing a new time has no fee.');
   return out.join(' ').replace(/\$(\d+)\.00\b/g, '$$$1');

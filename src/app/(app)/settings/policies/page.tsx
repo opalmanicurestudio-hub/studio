@@ -296,7 +296,7 @@ export default function BookingPoliciesPage() {
             {lr.pastGrace !== 'reschedule' && <Row label="When the service is adjusted" icon="scissors" tone="blue" soon={!LATE_FEES_LIVE} note="An adjusted service is a partial cancellation: the time removed was reserved for them, and it’s too late to offer it to anyone else. The late service adjustment is your cancellation fee on what’s removed.">
               <Choice field="bookingPolicies.lateRules.shortened" value={lr.shortened} label="When the service is adjusted" options={SHORTENED_LABELS} />
             </Row>}
-            <Row label="When they move to a new time" icon="calendar" soon={!LATE_FEES_LIVE} note="Their reserved time can’t be filled at this point.">
+            <Row label="When they move to a new time" icon="calendar" soon={!LATE_FEES_LIVE} note="Their reserved time can’t be filled at this point. Where a late cancellation keeps the deposit (above), a new time has no added fee.">
               <Choice field="bookingPolicies.lateRules.moved" value={lr.moved} label="When they move to a new time" options={MOVED_LABELS} />
             </Row>
             <Row label="Making room for a late client" icon="shield" note="A provider can choose to fit a late client in through their own cleanup, break or end of day, with Fit them in anyway on the visit. Only that provider can, never anyone else for them. The client taps to keep their full visit.">
@@ -350,7 +350,7 @@ export default function BookingPoliciesPage() {
                   <Choice field={f('scope')} value={r.scope} label="Allowance applies" options={[['client', 'Per client'], ['client_service', 'Per client, per service'], ['client_provider', 'Per client, per provider']]} />
                   <span className="w-full text-xs text-muted-foreground">Who can apply it:</span>
                   <Choice field={f('approval')} value={r.approval} label="Who approves the waiver" options={[['staff', 'Any staff'], ['manager', 'A manager']]} />
-                  {(g.id === 'late_reschedule' || g.id === 'late_cancellation') && <><span className="w-full text-xs text-muted-foreground">Online:</span>
+                  {(g.id === 'late_reschedule' || g.id === 'late_cancellation' || (g.id === 'late_arrival' && r.permits === 'waive_fee')) && <><span className="w-full text-xs text-muted-foreground">Online:</span>
                     <Choice field={f('selfServe')} value={r.selfServe === true} label="Clients use it online" options={[[false, 'Staff apply it'], [true, 'Clients can use it themselves online']]} /></>}
                 </>}
               </Row>); })}

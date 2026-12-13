@@ -41,6 +41,7 @@ import React, { useMemo } from 'react';
 import { DollarSign, TrendingUp, TrendingDown, Minus, Receipt, Wrench, Clock, Award } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { computeServiceCost } from '@/lib/service-cost';
+import { lateFeeDue, lateFeeLabel } from '@/lib/late-fees';
 
 interface LineItem {
   label: string;
@@ -94,6 +95,7 @@ export function AppointmentFinancials({
     } else if (checkoutState.additionalCharge > 0) {
       lines.push({ label: 'Adjustment fee', amount: checkoutState.additionalCharge });
     }
+    if (lateFeeDue(appointment) > 0) lines.push({ label: lateFeeLabel(appointment), amount: lateFeeDue(appointment) });
 
     (checkoutState.refreshments || []).forEach((r: any) => {
       const qty = r.quantity || 1;
@@ -101,7 +103,7 @@ export function AppointmentFinancials({
     });
 
     return lines;
-  }, [service, addOnServices, checkoutState]);
+  }, [service, addOnServices, checkoutState, appointment]);
 
   const totalRevenue = revenueLines.reduce((acc, l) => acc + l.amount, 0);
 

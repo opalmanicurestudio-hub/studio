@@ -6,6 +6,7 @@
 import { groupDiscountFor, groupDiscountAmount } from '@/lib/team-discount';
 import { getServicePrice } from '@/lib/data';
 import { posTaxAmount, posTaxLabel, posTaxRates } from '@/lib/pos-tax';
+import { lateFeeDue } from '@/lib/late-fees';
 
 const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -25,7 +26,7 @@ export interface CalcInput {
   loyaltyReward?: { cents: number; label: string; rewardId: string } | null;   // a loyalty reward (lib/loyalty): money off, worked out from the bill
 }
 export interface VisitCalc { appointmentId: string; mainStaffId: string; mainPrice: number; mainRedeemed: boolean; mainList: number; addOns: { addon: any; staffId: string; price: number; redeemed: boolean; list: number }[];
-  rescheduleFee: number; dayChangeFee: number; timeOverage: number; materialOverage: number; additionalCharge: number; refreshments: { name: string; qty: number; price: number }[]; waived: boolean;
+  rescheduleFee: number; dayChangeFee: number; lateFee: number; timeOverage: number; materialOverage: number; additionalCharge: number; refreshments: { name: string; qty: number; price: number }[]; waived: boolean;
   /** A renter's visit: THEIR sale — their price, no studio tax, no studio discounts (the desk only collects it). */
   renter: boolean; renterStaffId: string | null }
 
@@ -49,17 +50,18 @@ export function computeCheckout(i: CalcInput) {
     const adj = cs.adjustments;
     const rescheduleFee = !waived && adj ? num(adj.rescheduleFee) : 0, dayChangeFee = !waived && adj ? num(adj.dayChangeFee) : 0, timeOverage = !waived && adj ? num(adj.timeOverage) : 0, materialOverage = !waived && adj ? num(adj.materialOverage) : 0;
     const additionalCharge = !waived && !adj ? num(cs.additionalCharge) : 0;
+    const lateFee = waived ? 0 : lateFeeDue(a);   // running late: what they agreed to on their visit link (lib/late-fees)
     const refreshments = (cs.refreshments || []).map((r: any) => ({ name: String(r.name || 'Refreshment'), qty: num(r.quantity || 1), price: num(r.price) }));
     const refreshSum = refreshments.reduce((s: number, r: any) => s + r.price * r.qty, 0);
     const addOnSum = addOns.reduce((s: number, x: any) => s + x.price, 0);
-    servicesSub += mainPrice + addOnSum + rescheduleFee + dayChangeFee + timeOverage + materialOverage + additionalCharge + refreshSum;
+    servicesSub += mainPrice + addOnSum + rescheduleFee + dayChangeFee + lateFee + timeOverage + materialOverage + additionalCharge + refreshSum;
     if (renter) renterSub += mainPrice + addOnSum;   // their sale: no studio tax, no studio discounts
     // Tax: a service (or add-on) marked "not taxed" stays out of the taxable total; extra time / product follow the main service.
     const taxedMain = renter || v.service?.taxExempt === true ? 0 : mainPrice;
     const taxedAddOns = renter ? 0 : addOns.reduce((s: number, x: any) => s + (x.addon?.taxExempt === true ? 0 : x.price), 0);
-    taxableServices += taxedMain + taxedAddOns + (v.service?.taxExempt === true ? 0 : timeOverage + materialOverage) + additionalCharge + refreshSum;   // not the reschedule fee
+    taxableServices += taxedMain + taxedAddOns + (v.service?.taxExempt === true ? 0 : timeOverage + materialOverage) + additionalCharge + refreshSum;   // not the reschedule fee, nor a late fee
     if (!renter) svcTaxable += taxedMain + taxedAddOns + (v.service?.taxExempt === true ? 0 : timeOverage);
-    visits.push({ appointmentId: a.id, mainStaffId, mainPrice, mainRedeemed, mainList: listPrice, addOns, rescheduleFee, dayChangeFee, timeOverage, materialOverage, additionalCharge, refreshments, waived, renter, renterStaffId: renter ? (renterStaff?.id || a.renterProviderId || mainStaffId) : null });
+    visits.push({ appointmentId: a.id, mainStaffId, mainPrice, mainRedeemed, mainList: listPrice, addOns, rescheduleFee, dayChangeFee, lateFee, timeOverage, materialOverage, additionalCharge, refreshments, waived, renter, renterStaffId: renter ? (renterStaff?.id || a.renterProviderId || mainStaffId) : null });
   }
   const retailSub = (i.items || []).reduce((s, it) => s + num(it.price) * num(it.quantity), 0);
   const taxableProducts = (i.items || []).filter((it) => it.type === 'product').reduce((s, it) => s + num(it.price) * num(it.quantity), 0);

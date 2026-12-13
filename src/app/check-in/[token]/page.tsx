@@ -589,9 +589,9 @@ export default function CheckInPage() {
     }
 
     // Their running-late choice, from their visit link (before they arrive, or as they check in).
-    const lateChoiceCall = async (choice: 'full' | 'condense' | 'switch' | 'reschedule') => {
+    const lateChoiceCall = async (choice: 'full' | 'condense' | 'switch' | 'reschedule', o?: { useWaiver?: boolean }) => {
         const call = async (payload: any) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, apptId: appointmentData?.id, k: token, ...payload }) }); return await r.json(); } catch { return { ok: false }; } };
-        const d = await call({ action: 'late_choice', choice });
+        const d = await call({ action: 'late_choice', choice, ...(o?.useWaiver ? { useWaiver: true } : {}) });
         if (d?.ok && d.next === 'accept_offer') { const acc = await call({ action: 'provider_offer_reply', choice: 'accept' }); return { ...d, accepted: !!acc?.ok, error: acc?.ok ? undefined : acc?.error }; }
         return d;
     };

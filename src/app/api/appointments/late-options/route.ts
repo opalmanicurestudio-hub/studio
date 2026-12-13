@@ -54,5 +54,5 @@ export async function POST(req: NextRequest) {
   await logAuditAdmin(db, tenantId, { action: action === 'send' ? 'late.options_sent' : 'late.options_prepared', targetType: 'appointment', targetId: appointmentId,
     summary: `Running late — ${action === 'send' ? `options sent to the client${told ? '' : ' (not delivered — tell them yourself)'}` : 'options prepared for staff to send'}: ${plan.options.join(', ')}`,
     actor: byServer ? { type: 'system', name: 'Booking' } : { type: 'user', id: auth.actor.uid, name: auth.actor.name, role: auth.actor.role } } as any).catch(() => {});
-  return NextResponse.json({ ok: true, needed: true, options: plan.options, why: plan.why || null, told, status: lc.status });
+  return NextResponse.json({ ok: true, needed: true, fits: plan.fits === true, options: plan.options, why: plan.why || null, told, status: lc.status });
 }

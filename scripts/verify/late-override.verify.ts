@@ -159,7 +159,7 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   const stages = read('src/components/visit/VisitStages.tsx'); const page = read('src/app/check-in/[token]/page.tsx');
   check('their visit link asks them as they check in, before they’re seen (even with the guest lounge on)', /\{!inService && <LateOptionsCard arrived lateChoices=\{lateChoices\}/.test(stages) && /guestExperienceEnabled !== true \|\| \(lateOpenNow && appointmentData\?\.status !== 'servicing'\)/.test(page) && /onLateChoice=\{lateChoiceCall\}/.test(page));
   const card = read('src/components/booking/LateOptionsCard.tsx');
-  check('the card: their full visit first, with its icon, then the rest; “Before you’re seen” once they’re here', /title=\{`\$\{who \|\| 'We'\} can fit your full visit`\}/.test(card) && /'Keep my full visit'/.test(card) && /arrived \? 'Before you’re seen' : 'Your options for today'/.test(card));
+  check('the card: their full visit first, with its icon, then the rest; “Before you’re seen” once they’re here', /title=\{fitsNow \? 'Keep your full visit' : `\$\{who \|\| 'We'\} can fit your full visit`\}/.test(card) && /'Keep my full visit'/.test(card) && /arrived \? 'Before you’re seen' : 'Your options for today'/.test(card));
 
   console.log('Words and screens');
   const MP = await import('../../src/lib/message-policy');

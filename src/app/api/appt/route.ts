@@ -197,7 +197,9 @@ export async function POST(req: NextRequest) {
       await db.doc(`tenants/${tenantId}/${d.kind === 'callout' ? 'providerCallouts' : 'interruptions'}/${d.id}`).set({ affected: { [apptId]: { ...fields, outcomeAt: new Date().toISOString(), by: a.clientName || 'Client' } } }, { merge: true }).catch(() => {});
       await ref.set({ disruption: { ...d, status: 'resolved', outcome: fields.outcome } }, { merge: true }).catch(() => {}); };
     // Running late, and we offered them a new time (their late choices, lib/late-choices): the online cutoff and change
-    // limit don't stand in the way of the choice we gave them. It's still their move: counted, and any fee is the usual one.
+    // limit don't stand in the way of the choice we gave them. It's still their move: counted, and the fee is the one their
+    // choices showed (the business's running-late policy: a late cancellation, a late reschedule or none), or the usual
+    // one where the policy leaves it to the desk.
     // (Only for this visit as booked: their arrival time is the same day, so a visit already moved never keeps it.)
     const lateOffered = a.lateChoices?.status === 'sent' && Array.isArray(a.lateChoices.options) && a.lateChoices.options.includes('reschedule') && (!a.lateChoices.choice || a.lateChoices.choice === 'reschedule')
       && Math.abs((Date.parse(a.lateChoices.etaAt || '') || 0) - Date.parse(a.startTime)) < 12 * 3600000;
@@ -206,13 +208,18 @@ export async function POST(req: NextRequest) {
     // Your reschedule fee (Booking policies) — counted from the ORIGINAL time; none when WE asked them to move it; renters keep their own rules.
     const rp = resolvePolicy(tDoc).change;
     const rFee = Number(rp.fee.value) || 0, rWin = Number(rp.feeWindowHours.value) || 0;
-    // Late-reschedule grace the client can use themselves (Booking policies → grace → "online").
+    const lateMove: { total: number; kind: string } | null = lateOffered && !studioCaused && !a.isRenterBooking && a.lateChoices?.amounts?.reschedule ? a.lateChoices.amounts.reschedule : null;
+    // Grace the client can use themselves (Booking policies → grace → "online"): a late reschedule's, or a late
+    // cancellation's when moving now counts as one under their running-late policy.
+    const graceEvent: 'late_reschedule' | 'late_cancellation' = lateMove?.kind === 'late_cancellation' ? 'late_cancellation' : 'late_reschedule';
     let selfGrace: { remaining: number; allowance: number; periodMonths: number } | null = null;
-    { const gr = graceRule(tDoc, 'late_reschedule');
-      if (gr.enabled && gr.selfServe && a.clientId) { const us = (await db.collection(`tenants/${tenantId}/graceUses`).where('clientId', '==', String(a.clientId)).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
-        const g = graceRemaining(tDoc, 'late_reschedule', us, { clientId: String(a.clientId), serviceId: a.serviceId || null, staffId: a.staffId || null });
+    { const gr = graceRule(tDoc, graceEvent);
+      // (A late cancellation's waiver only when it waives the fee: one that reduces it or moves a deposit is the desk's.)
+      if (gr.enabled && gr.selfServe && a.clientId && (graceEvent !== 'late_cancellation' || gr.permits === 'waive_fee')) { const us = (await db.collection(`tenants/${tenantId}/graceUses`).where('clientId', '==', String(a.clientId)).get()).docs.map((d: any) => ({ id: d.id, ...(d.data() as any) }));
+        const g = graceRemaining(tDoc, graceEvent, us, { clientId: String(a.clientId), serviceId: a.serviceId || null, staffId: a.staffId || null });
         if (g.remaining > 0) selfGrace = { remaining: g.remaining, allowance: g.allowance, periodMonths: g.periodMonths }; } }
-    const feeIfMovedNow = !studioCaused && !a.isRenterBooking && rFee > 0 && rWin > 0 && hoursToDeadline(tDoc, a) < rWin ? rFee : 0;
+    const feeIfMovedNow = lateMove ? Math.max(0, Number(lateMove.total) || 0) : !studioCaused && !a.isRenterBooking && rFee > 0 && rWin > 0 && hoursToDeadline(tDoc, a) < rWin ? rFee : 0;
+    const feeName = lateMove?.kind === 'late_cancellation' ? 'late cancellation fee' : 'rescheduling fee';
     // Over the change limit and the business approves further moves → tell the team, ONCE, with the client's note.
     const requestChange = async (note: string | null) => {
       if (a.changeRequestedAt) return false;
@@ -241,6 +248,8 @@ export async function POST(req: NextRequest) {
           rescheduleCutoffHours, canReschedule: insideRescheduleWindow && !already,
           changeRule: change.allowed ? null : { reason: change.reason, needsApproval: change.needsApproval, canRequest: change.canRequest, count: change.count, limit: change.limit },
           rescheduleFee: feeIfMovedNow, rescheduleFeeWindowHours: rWin, graceAvailable: feeIfMovedNow > 0 ? selfGrace : null,
+          // Running late: what moving now counts as under their running-late policy, as their choices showed.
+          ...(lateMove ? { lateMove: { kind: lateMove.kind, amount: feeIfMovedNow } } : {}),
           unpaidLine: feeIfMovedNow > 0 ? unpaidFeeLine(unpaidFeeRuleOf(tDoc)) : null,
           // The earliest date the CLIENT may pick, on the STUDIO's calendar.
           // The pages used to compute this from the browser's clock, so a
@@ -330,38 +339,69 @@ export async function POST(req: NextRequest) {
     // Running late, past the grace time → they chose from the options we sent (an adjusted service, another provider, a new time).
     if (action === 'late_choice') {
       const lc = a.lateChoices;
-      if (!lc || lc.status !== 'sent' || lc.choice) return NextResponse.json({ ok: false, error: "These options are no longer available, but our team will be in touch with you shortly." }, { status: 409 });
+      const gone = () => NextResponse.json({ ok: false, error: "These options are no longer available, but our team will be in touch with you shortly." }, { status: 409 });
+      if (!lc || lc.status !== 'sent' || lc.choice) return gone();
       const choice = String(body.choice || '');
       if (!Array.isArray(lc.options) || !lc.options.includes(choice)) return NextResponse.json({ ok: false, error: 'That option isn’t available.' }, { status: 400 });
       const nowIso = new Date().toISOString(); const who = a.clientName || 'Client';
-      const answered = { lateChoices: { ...lc, choice, answeredAt: nowIso } };
-      const put = async (f: any) => { await ref.set(f, { merge: true }); if (a.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${a.checkInToken}`).set(publicVisitCopy(f), { merge: true }).catch(() => {}), db.doc(`tenants/${tenantId}/appointmentCheckIns/${a.checkInToken}`).set(publicVisitCopy(f), { merge: true }).catch(() => {})]); };
+      // What it costs, as their choices showed it (lib/late-fees). It's due at this visit's checkout, so it's only ever
+      // paid for a visit that happens at this time (moved, canceled or missed, there's nothing to pay: lib/late-fees
+      // lateFeeDue). A courtesy waiver they can use themselves covers it. A new time's fee is the move's.
+      const cost: any = choice === 'full' || choice === 'condense' ? lc.amounts?.[choice] : null;
+      const total = Math.round((Number(cost?.total) || 0) * 100) / 100;
+      let waived = false;
+      if (body.useWaiver === true && cost && total > 0) {
+        const { selfWaiver } = await import('@/lib/late-choices');
+        const w = await selfWaiver(db, tenantId, a, tDoc, 'late_arrival');
+        if (!w || !a.clientId) return NextResponse.json({ ok: false, error: 'Your courtesy waiver isn’t available just now. Please choose again.' }, { status: 409 });
+        waived = true;
+      }
+      const prov = String(a.staffName || '').split(' ')[0] || 'Your provider';
+      const drop: string[] = Array.isArray(lc.dropAddOnIds) ? lc.dropAddOnIds : [];
+      const names = (lc.dropNames || []).join(' and ') || 'the add-ons';
+      const { lateEndFields } = await import('@/lib/late-choices');
+      // Their full visit (still fits, or offered by their provider giving up their own time: lib/quick-send-server), an
+      // adjusted service, another provider (the visit link confirms it, re-checking they're still free), or a new time
+      // (their usual reschedule screen).
+      const fields: any = choice === 'full' ? { ...lateEndFields(a, lc.etaAt || a.etaAt), lateReply: { kind: 'keep', message: `Thank you. ${prov} will see you for your full visit.`, at: nowIso, by: who, clientAgreed: true } }
+        : choice === 'condense' ? { addOnIds: (a.addOnIds || []).filter((id: string) => !drop.includes(id)), droppedAddOnIds: drop, lateReply: { kind: 'condense', message: `Thank you for letting us know. We’ll adjust your service today, without ${names}, so that you finish on time.`, at: nowIso, by: who, clientAgreed: true } }
+        : choice === 'switch' ? { providerOffer: { toStaffId: lc.toStaffId, toStaffName: lc.toStaffName || null, fromStaffId: a.staffId || null, fromStaffName: a.staffName || null, startAt: lc.etaAt, at: nowIso, by: 'client’s choice (running late)', status: 'pending' } }
+        : {};
+      const fee = cost ? { lateFee: { amount: waived ? 0 : total, kind: cost.kind, lines: cost.lines || [], waived, at: nowIso, forStart: a.startTime || null } } : {};
+      const gRef = waived ? db.collection(`tenants/${tenantId}/graceUses`).doc() : null;
+      // Claimed once, with everything it changes: a second tap, or a second phone, can't choose again, and nothing is
+      // left half done.
+      // (Only the choices they were looking at: if new ones replaced them meanwhile, they choose again from those.)
+      const sameAs = (x: any) => JSON.stringify([x?.sentAt || null, x?.options || [], x?.amounts || null, x?.dropAddOnIds || [], x?.etaAt || null, x?.fullOffer?.at || null]);
+      const claimed = await db.runTransaction(async (tx: any) => {
+        const cur = ((await tx.get(ref)).data() || {}).lateChoices;
+        if (!cur || cur.status !== 'sent' || cur.choice) return 'gone';
+        if (sameAs(cur) !== sameAs(lc)) return 'changed';
+        tx.set(ref, { lateChoices: { ...cur, choice, answeredAt: nowIso }, ...fields, ...fee }, { merge: true });
+        // The courtesy waiver they used, for this time (lib/late-choices returnUnusedLateWaivers gives it back if the
+        // visit then moves or doesn't happen, so nothing was owed).
+        if (gRef) tx.set(gRef, { id: gRef.id, tenantId, clientId: String(a.clientId), event: 'late_arrival', at: nowIso, appointmentId: apptId, forStart: a.startTime || null, serviceId: a.serviceId || null, staffId: a.staffId || null, permit: 'waive_fee', reason: 'Running late: used on their visit link', appliedBy: who, appliedById: null, voidedAt: null, via: 'visit-link', settled: false });
+        return 'ok';
+      });
+      if (claimed === 'changed') return NextResponse.json({ ok: false, error: 'Your options have just been updated. Please choose again.' }, { status: 409 });
+      if (claimed !== 'ok') return gone();
+      const pub = publicVisitCopy({ lateChoices: { ...lc, choice, answeredAt: nowIso }, ...fields });
+      if (a.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${a.checkInToken}`).set(pub, { merge: true }).catch(() => {}), db.doc(`tenants/${tenantId}/appointmentCheckIns/${a.checkInToken}`).set(pub, { merge: true }).catch(() => {})]);
+      // Their provider is told quietly; the amount is on the visit's ticket for whoever takes payment.
+      const feeNote = waived ? ' They used a courtesy waiver, so there’s no fee.' : cost && total > 0 ? ' The fee they agreed to is on their ticket at checkout.' : '';
       const tellTeam = async (message: string) => { const n = db.collection(`tenants/${tenantId}/notifications`).doc(); await n.set({ id: n.id, userId: a.staffId || null, read: false, createdAt: nowIso, type: 'late_choice', link: 'pos', appointmentId: apptId, message }).catch(() => {}); };
-      // Their full visit, offered by their provider giving up their own time (lib/quick-send-server): nothing on the
-      // booking changes; their provider is told quietly.
+      const said = (summary: string) => logAuditAdmin(db, tenantId, { action: 'late.client_chose', targetType: 'appointment', targetId: apptId, summary, actor: { type: 'user', name: who, role: 'client', via: 'visit link' } } as any).catch(() => {});
       if (choice === 'full') {
-        const prov = String(a.staffName || '').split(' ')[0] || 'Your provider';
-        const { lateEndFields } = await import('@/lib/late-choices');
-        await put({ ...answered, ...lateEndFields(a, lc.etaAt || a.etaAt), lateReply: { kind: 'keep', message: `Thank you. ${prov} will see you for your full visit.`, at: nowIso, by: who, clientAgreed: true } });
-        await tellTeam(`${who} is running late and has chosen to keep their full visit, as you offered.`);
-        await logAuditAdmin(db, tenantId, { action: 'late.client_chose', targetType: 'appointment', targetId: apptId, summary: `${who} kept their full visit, offered by their provider, after running late`, actor: { type: 'user', name: who, role: 'client', via: 'visit-link' } } as any).catch(() => {});
-        return NextResponse.json({ ok: true, choice });
+        await tellTeam(`${who} is running late and has chosen to keep their full visit${lc.fullOffer ? ', as you offered' : ''}.${feeNote}`);
+        await said(`${who} kept their full visit after running late${lc.fullOffer ? ', offered by their provider' : ''}${waived ? ' (courtesy waiver used)' : cost && total > 0 ? ` ($${total.toFixed(2)} due at checkout)` : ''}`);
+        return NextResponse.json({ ok: true, choice, fee: waived ? 0 : total, waived });
       }
       if (choice === 'condense') {
-        const drop: string[] = Array.isArray(lc.dropAddOnIds) ? lc.dropAddOnIds : [];
-        const names = (lc.dropNames || []).join(' and ') || 'the add-ons';
-        await put({ ...answered, addOnIds: (a.addOnIds || []).filter((id: string) => !drop.includes(id)), droppedAddOnIds: drop,
-          lateReply: { kind: 'condense', message: `Thank you for letting us know. We’ll adjust your service today, without ${names}, so that you finish on time.`, at: nowIso, by: who, clientAgreed: true } });
-        await tellTeam(`${who} is running late and has chosen an adjusted service, without ${names}.`);
-        await logAuditAdmin(db, tenantId, { action: 'late.client_chose', targetType: 'appointment', targetId: apptId, summary: `${who} chose an adjusted service (without ${names}) after running late`, actor: { type: 'user', name: who, role: 'client', via: 'visit link' } }).catch(() => {});
-        return NextResponse.json({ ok: true, choice });
+        await tellTeam(`${who} is running late and has chosen an adjusted service, without ${names}.${feeNote}`);
+        await said(`${who} chose an adjusted service (without ${names}) after running late${waived ? ' (courtesy waiver used)' : cost && total > 0 ? ` ($${total.toFixed(2)} due at checkout)` : ''}`);
+        return NextResponse.json({ ok: true, choice, fee: waived ? 0 : total, waived });
       }
-      if (choice === 'switch') {
-        const offer = { toStaffId: lc.toStaffId, toStaffName: lc.toStaffName || null, fromStaffId: a.staffId || null, fromStaffName: a.staffName || null, startAt: lc.etaAt, at: nowIso, by: 'client’s choice (running late)', status: 'pending' };
-        await put({ ...answered, providerOffer: offer });
-        return NextResponse.json({ ok: true, choice, next: 'accept_offer' });   // the visit link confirms it (re-checks they're still free)
-      }
-      await put(answered);                                                     // reschedule → their usual reschedule screen
+      if (choice === 'switch') return NextResponse.json({ ok: true, choice, next: 'accept_offer' });
       await tellTeam(`${who} is running late and has chosen to book a new time.`);
       return NextResponse.json({ ok: true, choice, next: 'reschedule' });
     }
@@ -593,15 +633,15 @@ export async function POST(req: NextRequest) {
         const hasCard = !!(cl.cardOnFile?.paymentMethodId && (cl.cardOnFile?.customerId || cl.cardOnFile?.stripeCustomerId || cl.stripeCustomerId));
         if (hasCard) {
           const cr = await internalPost(internalOrigin(tDoc, req.nextUrl.origin), '/api/stripe/charge-card', { tenantId, clientId: a.clientId, amountCents: Math.round(feeIfMovedNow * 100),
-            description: 'Late-reschedule fee', category: 'Reschedule Fees', appointmentId: apptId, reason: 'Client rescheduled inside the window', mode: 'auto', kind: 'deposit', onLost: 'refund' }, { retries: 0 });
+            description: lateMove?.kind === 'late_cancellation' ? 'Late cancellation fee (running late)' : 'Late-reschedule fee', category: lateMove?.kind === 'late_cancellation' ? 'Cancellation Fees' : 'Reschedule Fees', appointmentId: apptId, reason: lateMove ? 'Client running late chose a new time' : 'Client rescheduled inside the window', mode: 'auto', kind: 'deposit', onLost: 'refund' }, { retries: 0 });
           if (cr.ok && cr.data?.ok && cr.data?.paymentIntentId) feeIntent = cr.data.paymentIntentId;
           // No answer: the fee may have gone through, so the move waits. Asking again finds the same charge (one key).
           else if (cr.data?.unknown === true || !!cr.transportError || [0, 502, 503, 504].includes(Number(cr.status)))
-            return NextResponse.json({ ok: false, code: 'fee_unconfirmed', error: 'We couldn’t confirm the rescheduling fee with your card just now, so your appointment hasn’t been moved yet. Please try again in a couple of minutes. You won’t be charged twice.' }, { status: 502 });
+            return NextResponse.json({ ok: false, code: 'fee_unconfirmed', error: `We couldn’t confirm the ${feeName} with your card just now, so your appointment hasn’t been moved yet. Please try again in a couple of minutes. You won’t be charged twice.` }, { status: 502 });
         }
         if (!feeIntent && unpaidFeeRuleOf(tDoc) === 'keep_booking') return NextResponse.json({ ok: false, code: 'fee_unpaid', error: hasCard
           ? "We weren't able to process the card on file, so your appointment hasn't been moved. You're welcome to update your card and try again, or keep your current time."
-          : `Moving your appointment at this point carries our $${feeIfMovedNow.toFixed(2)} rescheduling fee, which needs to be paid by card. Because we don't have a card on file for you, your appointment hasn't been moved.` }, { status: 402 });
+          : `Moving your appointment at this point carries our $${feeIfMovedNow.toFixed(2)} ${feeName}, which needs to be paid by card. Because we don't have a card on file for you, your appointment hasn't been moved.` }, { status: 402 });
       }
       const result = await db.runTransaction(async (tx: any) => {
         const nearby = await tx.get(db.collection(`tenants/${tenantId}/appointments`)
@@ -640,8 +680,8 @@ export async function POST(req: NextRequest) {
       if (!result.conflict && a.disruption?.kind === 'callout' && a.disruption?.status === 'pending' && a.disruption?.id) { try { const { shrinkHolds } = await import('@/lib/callout-choices'); await shrinkHolds(db, tenantId, String(a.disruption.id)); } catch { /* the sweep tidies up */ } }
       if (!result.conflict && usingGrace && a.clientId) {
         const gRef = db.collection(`tenants/${tenantId}/graceUses`).doc(); const gNow = new Date().toISOString();
-        await gRef.set({ id: gRef.id, tenantId, clientId: String(a.clientId), event: 'late_reschedule', at: gNow, appointmentId: apptId, serviceId: a.serviceId || null, staffId: a.staffId || null, permit: 'free_reschedule', reason: null, appliedBy: a.clientName || 'Client', appliedById: null, approvedBy: null, voidedAt: null, via: 'visit link' });
-        await logAuditAdmin(db, tenantId, { action: 'grace.used', targetType: 'appointment', targetId: apptId, summary: `Grace used by the client — late reschedule: no fee. ${selfGrace!.remaining - 1} left in this ${selfGrace!.periodMonths}-month period.`, actor: { type: 'user', name: a.clientName || 'Client', role: 'client', via: 'visit link' } }).catch(() => {});
+        await gRef.set({ id: gRef.id, tenantId, clientId: String(a.clientId), event: graceEvent, at: gNow, appointmentId: apptId, serviceId: a.serviceId || null, staffId: a.staffId || null, permit: graceEvent === 'late_cancellation' ? 'waive_fee' : 'free_reschedule', reason: null, appliedBy: a.clientName || 'Client', appliedById: null, approvedBy: null, voidedAt: null, via: 'visit link' });
+        await logAuditAdmin(db, tenantId, { action: 'grace.used', targetType: 'appointment', targetId: apptId, summary: `Grace used by the client — ${graceEvent === 'late_cancellation' ? 'late cancellation (running late, a new time)' : 'late reschedule'}: no fee. ${selfGrace!.remaining - 1} left in this ${selfGrace!.periodMonths}-month period.`, actor: { type: 'user', name: a.clientName || 'Client', role: 'client', via: 'visit link' } }).catch(() => {});
       }
       if (result.conflict && feeIntent) {   // the time went in the split second after charging → give the fee back
         const { refundPaymentIntent } = await import('@/lib/stripe-refund');
@@ -652,7 +692,7 @@ export async function POST(req: NextRequest) {
       if (!result.conflict && feeIfMovedNow > 0 && !usingGrace && a.clientId && !feeIntent) {
         const feeId = `rf_${Date.now().toString(36)}`;
         await db.doc(`tenants/${tenantId}/clients/${a.clientId}`).set({ outstandingBalance: FieldValue.increment(feeIfMovedNow),
-          unpaidFees: FieldValue.arrayUnion({ feeId, appointmentId: apptId, appointmentDate: new Date().toISOString(), feeAmount: feeIfMovedNow, reason: 'reschedule_fee' }) }, { merge: true }).catch(() => {});
+          unpaidFees: FieldValue.arrayUnion({ feeId, appointmentId: apptId, appointmentDate: new Date().toISOString(), feeAmount: feeIfMovedNow, reason: lateMove?.kind === 'late_cancellation' ? 'late_cancellation_fee' : 'reschedule_fee' }) }, { merge: true }).catch(() => {});
       }
       if (result.conflict) return NextResponse.json({ ok: false, error: `We're sorry, ${a.staffName || 'that staff member'} isn't available at that time. Please choose another time.` }, { status: 409 });
       await notifyStaffAndOwner(db, tenantId, a,
@@ -665,7 +705,8 @@ export async function POST(req: NextRequest) {
       // The client hears it too — a move from the visit link used to tell only the team.
       try {
         const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n}`;
-        const feeLine = usingGrace ? 'No reschedule fee was charged this time.' : feeIfMovedNow > 0 ? (feeIntent ? `A ${money(feeIfMovedNow)} reschedule fee was charged to your card on file.` : `A ${money(feeIfMovedNow)} reschedule fee has been added to your balance.`) : null;
+        const feeWord = lateMove?.kind === 'late_cancellation' ? 'late cancellation fee' : 'reschedule fee';
+        const feeLine = usingGrace ? `No ${feeWord} was charged this time.` : feeIfMovedNow > 0 ? (feeIntent ? `A ${money(feeIfMovedNow)} ${feeWord} was charged to your card on file.` : `A ${money(feeIfMovedNow)} ${feeWord} has been added to your balance.`) : null;
         const { sendRescheduleNotice } = await import('@/lib/reschedule-notice');
         await sendRescheduleNotice(db, tenantId, { ...a, id: apptId }, { newStartIso: newStart.toISOString(), base: internalOrigin(tDoc, req.nextUrl.origin), feeLine });
       } catch (e) { console.error('[appt] reschedule notice failed (the move stands)', e); }
