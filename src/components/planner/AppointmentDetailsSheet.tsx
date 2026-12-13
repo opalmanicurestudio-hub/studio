@@ -14,6 +14,9 @@ import { VisitMoments } from '@/components/opportunities/VisitMoments';
 import { DayChange } from '@/components/staff-portal/DayChange';
 import { isSoloTeam } from '@/lib/solo';
 import { shapeOf, othersCanTake, offerCanReach } from '@/lib/business-shape';
+import { QuickActions, type QuickTile } from '@/components/visit/QuickActions';
+import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
+import { readinessOf } from '@/lib/visit-readiness';
 import { nicheOf, prepNoteFor } from '@/lib/niche';
 import { shrink } from '@/components/making-it-right/VoiceNote';
 
@@ -53,7 +56,7 @@ import {
   Printer, StickyNote, TrendingUp, Gift, ChevronRight, Star, ExternalLink,
   PenLine, ImagePlus, Expand, X, Hash, Info, BadgePercent, ArrowUpRight,
   BarChart2, Repeat2, UserCheck, Clock3, Activity, ChevronLeft, Download,
-  Lock,
+  Lock, ListChecks, MessageSquareText, CalendarX,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -1716,12 +1719,12 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   // (Where messages open first, what's still needed opens to change before it goes: board MS-01.)
   const [reqFirst, setReqFirst] = useState<{ items: string[] } | null>(null);
   const [reqCopied, setReqCopied] = useState(false);
-  const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false); const [addOnOpen, setAddOnOpen] = useState(false); const [quickLate, setQuickLate] = useState(false);
   // On a phone the visit is its own page (asPage): every action is a full row on a second screen, More, not a pop-up menu.
   const [moreOpen, setMoreOpen] = useState(false);
   // Move on a phone: tap Move, then a time that fits (planner, PL-05). Part of the page, not a pop-up.
   const [moveOpen, setMoveOpen] = useState(false);
-  useEffect(() => { setMoreOpen(false); setMoveOpen(false); }, [initialAppointment?.id]);
+  useEffect(() => { setMoreOpen(false); setMoveOpen(false); setQuickLate(false); }, [initialAppointment?.id]);
   // The phone's own Back closes More or Move, then the visit, instead of leaving the planner.
   useBackLayers(asPage && open ? (moreOpen || moveOpen ? 2 : 1) : 0, () => { if (moveOpen) setMoveOpen(false); else if (moreOpen) setMoreOpen(false); else onOpenChange(false); });
   // A new visit starts with a clean request composer: never the last client's link or ticks.
@@ -2588,6 +2591,37 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             Ask {klairSettings(selectedTenant).name} about {String(client?.name || appointment?.clientName || 'this visit').split(' ')[0]}
           </button>)}
         <LateBanner appointment={appointment} tenantId={tenantId} othersTake={lateOthers} onCancel={onCancel ? (id: string, w: boolean) => { onOpenChange(false); onCancel(id, w); } : undefined} />
+        {(() => {
+          // Quick actions (board QA-01): what this visit can use now, by its status and how the business works.
+          const st = String(appointment?.status || ''); const first = String(client?.name || appointment?.clientName || 'them').split(' ')[0];
+          const live = !['cancelled', 'declined', 'no_show', 'completed', 'checked_out', 'paid', 'ready_for_checkout'].includes(st);
+          const reach = !!(client?.email || client?.phone) && !!appointment?.checkInToken && !!service;
+          // What's still needed only when something this send asks for is (forms, a deposit, a card or a photo, from the send
+          // sheet's own list), so nothing is marked as owed that isn't. Confirming is their visit link, under Send something.
+          const missing = reach ? readinessOf(appointment, service, client, selectedTenant, consentForms || []).missing : [];
+          const owed = missing.some((x) => ['forms', 'deposit', 'card', 'photo_current'].includes(x));
+          // Running late: the provider, or a manager, and for today's visits, as the running-late send allows.
+          const startMs = Date.parse(String(appointment?.startTime || '')); const today = Number.isFinite(startMs) && new Date(startMs).toDateString() === new Date().toDateString() && startMs >= Date.now() - 4 * 3600000;
+          const mayLate = today && opsCan(role, opsLevelOf(selectedTenant), !!appointment?.staffId && appointment.staffId === currentUser?.uid, 'provider_late');
+          const tiles: QuickTile[] = [
+            ...(live && appointment?.staffId && mayLate ? [{ key: 'late', label: 'We’re running late', icon: Clock, kind: 'time' as const, onClick: () => setQuickLate((v) => !v) }] : []),
+            ...(live ? [{ key: 'move', label: 'Move to another time', icon: CalendarClock, kind: 'time' as const, onClick: () => (asPage ? setMoveOpen(true) : setIsRescheduleOpen(true)) }] : []),
+            ...(st === 'servicing' && othersTake ? [{ key: 'handoff', label: 'Hand off to someone else', icon: Users, kind: 'time' as const, onClick: () => setIsHandoffOpen(true) }] : []),
+            ...(live && st !== 'servicing' && owed ? [{ key: 'needed', label: 'What’s still needed', icon: ListChecks, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ currentPhoto: missing.includes('photo_current') }); } }] : []),
+            ...(live && st !== 'servicing' && reach ? [
+              { key: 'photo', label: 'Ask for a photo', icon: Camera, kind: 'before' as const, busy: reqSending, onClick: () => { void handleSendRequirements({ inspo: true }); } }] : []),
+            ...(!['cancelled', 'declined'].includes(st) ? [{ key: 'send', label: `Send ${first} something`, icon: MessageSquareText, kind: 'talk' as const, onClick: () => setSendOpen(true) }] : []),
+            ...(live && onCancel ? [{ key: 'cancel', label: 'Cancel the visit', icon: CalendarX, kind: 'cancel' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
+          ];
+          return <QuickActions tiles={tiles}>
+            {quickLate && <div className="space-y-2 rounded-[18px] border border-border p-3">
+              <p className="text-[14px] font-semibold">About how far behind?</p>
+              <div className="flex flex-wrap gap-2">{[5, 10, 15, 20, 30].map((m) => <button key={m} type="button" onClick={() => { setQuickLate(false); void runningLate(m); }}
+                className="inline-flex h-11 items-center rounded-full bg-secondary px-4 text-[14px] font-semibold">{m} minutes</button>)}</div>
+              <p className="text-[12.5px] text-muted-foreground">The clients whose times move are told, in your words.</p>
+            </div>}
+          </QuickActions>;
+        })()}
         {tenantId && appointment?.clientId && !['cancelled', 'no_show'].includes(String(appointment?.status || '')) && <VisitCue tenantId={tenantId} clientId={appointment.clientId} />}
         {tenantId && <OnlineLinkCard appointment={appointment} tenantId={tenantId} service={(allServices || []).find((x: any) => x.id === appointment?.serviceId)} />}
         {tenantId && appointment?.id && !['cancelled', 'no_show', 'completed', 'checked_out', 'paid'].includes(String(appointment?.status || '')) && <div className="space-y-2">

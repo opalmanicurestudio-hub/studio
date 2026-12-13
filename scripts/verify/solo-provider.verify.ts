@@ -117,7 +117,7 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
 
   console.log('The screens');
   const sheet = read('src/components/planner/AppointmentDetailsSheet.tsx');
-  check('the visit: every “Hand off to someone else” waits on othersTake', (sheet.match(/Hand off to someone else/g) || []).length === 4
+  check('the visit: every “Hand off to someone else” waits on othersTake', (sheet.match(/Hand off to someone else/g) || []).length === 5 && /st === 'servicing' && othersTake \? \[\{ key: 'handoff'/.test(sheet)
     && /othersTake && <button type="button" onClick=\{\(\) => setIsHandoffOpen\(true\)\}/.test(sheet) && /status === 'servicing' && othersTake && \(/.test(sheet) && /\.\.\.\(othersTake \? \[\{ key: 'handoff'/.test(sheet));
   check('…and the late note says another provider only when the desk could offer one', /othersTake \? 'An adjusted service, another provider or a late fee' : 'An adjusted service or a late fee'/.test(sheet) && /othersTake=\{lateOthers\}/.test(sheet)
     && /const lateOthers = offerCanReach\(/.test(sheet));

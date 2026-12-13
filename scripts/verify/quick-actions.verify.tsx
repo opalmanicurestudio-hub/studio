@@ -1,0 +1,61 @@
+// Checks the quick actions on a visit (board QA-01; components/visit/QuickActions and the visit screen):
+//  - each tile has its own icon on a badge colored by kind (timing blue, before the visit green, money amber, talking to
+//    the client dark, canceling red), light and dark, with the kind in words for a screen reader
+//  - tiles are 44px or taller, with no shadow; nothing shows when there's nothing to do
+//  - the visit offers only what it can use now: moving before it's over; running late only for today's visits and only
+//    to the provider or a manager (as the send allows); a hand-off only during the service and only where someone else
+//    could take it; a photo before it starts when the client can be reached, and what's still needed only when something
+//    is (so nothing is marked as owed that isn't); cancel only where the screen allows it
+//  - running late asks how far behind first, then goes through the same running-late send (which opens first)
+// Run: npx tsx --tsconfig tsconfig.json scripts/verify/quick-actions.verify.tsx
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync } from 'fs';
+import { Clock, Camera, CalendarX, MessageSquareText, ListChecks } from 'lucide-react';
+import { check, failures } from './fake-db';
+import { QuickActions, QUICK_KIND_WORDS } from '../../src/components/visit/QuickActions';
+
+const noop = () => {};
+const html = renderToStaticMarkup(<QuickActions tiles={[
+  { key: 'late', label: 'We’re running late', icon: Clock, kind: 'time', onClick: noop },
+  { key: 'needed', label: 'What’s still needed', icon: ListChecks, kind: 'before', onClick: noop },
+  { key: 'photo', label: 'Ask for a photo', icon: Camera, kind: 'before', onClick: noop, busy: true },
+  { key: 'send', label: 'Send Mia something', icon: MessageSquareText, kind: 'talk', onClick: noop },
+  { key: 'cancel', label: 'Cancel the visit', icon: CalendarX, kind: 'cancel', onClick: noop },
+]}><p>chips</p></QuickActions>);
+
+console.log('The tiles');
+check('one button per tile, in order, with its label', (html.match(/<button/g) || []).length === 5 && html.indexOf('We’re running late') < html.indexOf('Cancel the visit'));
+check('each has its own icon', (html.match(/<svg/g) || []).length === 5 && /lucide-clock/.test(html) && /lucide-camera/.test(html) && /lucide-calendar-x/.test(html));
+check('timing is blue, before the visit green, talking dark, canceling red, each with a dark look',
+  /bg-\[#3d5a99\] text-white dark:bg-\[#a9bce6\]/.test(html) && /bg-\[#1f7a4d\] text-white dark:bg-\[#7fd1a5\]/.test(html) && /bg-foreground text-background/.test(html) && /text-\[#b42318\] dark:text-\[#f3a59b\]/.test(html));
+const src = readFileSync('src/components/visit/QuickActions.tsx', 'utf8');
+check('money is amber', /money: 'bg-\[#b45309\] text-white dark:bg-\[#f2b36b\]/.test(src) && QUICK_KIND_WORDS.money === 'Money');
+check('the kind is in words too, for a screen reader', /aria-label="We’re running late, timing"/.test(html) && /aria-label="Cancel the visit, canceling"/.test(html));
+check('big enough to tap, no shadow', /min-h-\[88px\]/.test(html) && !/shadow/.test(src));
+check('a tile that’s busy can’t be tapped twice', /disabled=""[^>]*aria-label="Ask for a photo/.test(html) || /aria-label="Ask for a photo[^"]*"[^>]*disabled=""/.test(html));
+check('what goes under the tiles shows under them', html.indexOf('chips') > html.lastIndexOf('</button>'));
+check('nothing to do: no bar at all', renderToStaticMarkup(<QuickActions tiles={[]} />) === '');
+
+console.log('On the visit');
+const sheet = readFileSync('src/components/planner/AppointmentDetailsSheet.tsx', 'utf8');
+const bar = sheet.slice(sheet.indexOf('// Quick actions (board QA-01)'), sheet.indexOf('</QuickActions>;'));
+check('the bar sits on the visit’s Now tab, under the late banner', bar.length > 0 && sheet.indexOf('<LateBanner appointment') < sheet.indexOf('// Quick actions (board QA-01)'));
+check('running late and moving only before the visit is over', /live && appointment\?\.staffId && mayLate \? \[\{ key: 'late'/.test(bar) && /live \? \[\{ key: 'move'/.test(bar)
+  && /const live = !\['cancelled', 'declined', 'no_show', 'completed', 'checked_out', 'paid', 'ready_for_checkout'\]\.includes\(st\)/.test(bar));
+check('running late only today, and only for the provider or a manager, as the send allows', /const mayLate = today && opsCan\(role, opsLevelOf\(selectedTenant\), !!appointment\?\.staffId && appointment\.staffId === currentUser\?\.uid, 'provider_late'\)/.test(bar)
+  && /new Date\(startMs\)\.toDateString\(\) === new Date\(\)\.toDateString\(\) && startMs >= Date\.now\(\) - 4 \* 3600000/.test(bar));
+check('a hand-off only during the service, and only where someone else could take it', /st === 'servicing' && othersTake \? \[\{ key: 'handoff'/.test(bar));
+check('what’s still needed only when something is, and a photo only before it starts, each only when the client can be reached', /live && st !== 'servicing' && owed \? \[\{ key: 'needed'/.test(bar) && /live && st !== 'servicing' && reach \? \[\s*\{ key: 'photo'/.test(bar)
+  && /const missing = reach \? readinessOf\(appointment, service, client, selectedTenant, consentForms \|\| \[\]\)\.missing : \[\]/.test(bar)
+  && /const owed = missing\.some\(\(x\) => \['forms', 'deposit', 'card', 'photo_current'\]\.includes\(x\)\)/.test(bar)
+  && /const reach = !!\(client\?\.email \|\| client\?\.phone\) && !!appointment\?\.checkInToken && !!service/.test(bar));
+check('…each through the same send, which opens first where the business wants it', /handleSendRequirements\(\{ currentPhoto: missing\.includes\('photo_current'\) \}\)/.test(bar) && /handleSendRequirements\(\{ inspo: true \}\)/.test(bar));
+check('cancel only where the screen allows it, through the same cancel', /live && onCancel \? \[\{ key: 'cancel'/.test(bar) && /onCancel\(appointment\.id, !!appointment\.isWalkIn\)/.test(bar));
+check('moving opens the same move, on a phone or a computer', /asPage \? setMoveOpen\(true\) : setIsRescheduleOpen\(true\)/.test(bar));
+check('running late asks how far behind first, then the same running-late send', /About how far behind\?/.test(bar) && /\[5, 10, 15, 20, 30\]/.test(bar) && /void runningLate\(m\)/.test(bar) && /h-11/.test(bar));
+check('the minutes say minutes', /\{m\} minutes/.test(bar) && !/\bmin\b/.test(bar.replace(/min-h|minutes/g, '')));
+check('a new visit starts with the minutes closed', /setMoveOpen\(false\); setQuickLate\(false\); \}, \[initialAppointment\?\.id\]\)/.test(sheet));
+
+console.log(failures ? `\n${failures} failed` : '\nAll passed');
+process.exit(failures ? 1 : 0);
