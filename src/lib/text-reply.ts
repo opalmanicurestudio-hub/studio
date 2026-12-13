@@ -3,9 +3,9 @@
 // own words (Settings, Messages). Called by lib/text-assist for a known client's text, after its safety checks.
 //   • "on my way" (a reply to "Where are you?", say), or a time to get here that's still on time: marked on their way,
 //     and their provider is told (api/checkins, as their link's "I'm on my way").
-//   • running late by a number of minutes it says plainly ("10 minutes late", "be there in 15"): marked running late by
-//     that much (api/checkins, as their link's "Running late"). Within the grace time, they're told they'll be seen; past
-//     it, the business's rules take over (their choices go to them, or the desk decides and they're told that).
+//   Running late is never read from a text: how late decides fees, grace and what can still fit, so it's always their
+//   own tap on their link's buttons. A text saying they're late, or giving any number of minutes, gets their link opened
+//   to "How late?" (lib/text-assist).
 //   • "yes", "that works" or "keep my time" while a provider-running-late message waits for their answer: their time is
 //     kept (api/appt, as their link's "Keep my time"), with any thank-you credit the business gives.
 // Never for a visit already started or over, not today, or past its grace time (the desk decides then); once they're here,
@@ -29,7 +29,7 @@ export type ReplyDeps = {
   send?: (msg: any) => Promise<any>;
 };
 /** done: the visit was changed (the Inbox needn't wait on a person); replied: they were told, in `text`. */
-export type ReplyDone = { intent: 'on_my_way' | 'late' | 'keep'; done: boolean; replied: boolean; text: string | null; appointmentId: string; why?: string; /** The work was done but the reply didn't send. */ failed?: boolean };
+export type ReplyDone = { intent: 'on_my_way' | 'keep'; done: boolean; replied: boolean; text: string | null; appointmentId: string; why?: string; /** The work was done but the reply didn't send. */ failed?: boolean };
 
 /** Today's visit this text is about: the soonest of theirs today, not started or over, and still inside its grace time
  *  (Booking policies; half an hour where there's none). One past it, nobody marked as missed, is a decision for the desk,
@@ -48,7 +48,7 @@ export async function textReplyWork(db: any, t: string, tenant: any, client: any
   const words = intentByWords(m.body); const mins = minutesInText(m.body);
   const keepWords = /[a-z]/.test(body) && KEEP.test(body);   // (never an empty match: "..." or "!" isn't a yes)
   const pdWaits = (a: any) => !!a?.providerDelay && !a.providerDelay.reply && now - ms(a.providerDelay.at) < 3 * H;
-  if (words.intent !== 'on_my_way' && !mins && !keepWords) return null;
+  if (words.intent !== 'on_my_way' && !keepWords) return null;
   const { resolvePolicy } = await import('@/lib/booking-policies');
   const appts = ((await db.collection(`${T}/appointments`).where('clientId', '==', m.clientId).limit(100).get()).docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) }));
   const a = todaysVisit(appts, tz, now, Number(resolvePolicy(tenant).late.graceMinutes.value) || 0); if (!a || !a.checkInToken) return null;
@@ -79,24 +79,9 @@ export async function textReplyWork(db: any, t: string, tenant: any, client: any
     return done('keep', await reply('text_kept', { new_time: clock(ms(a.providerDelay.newStartAt) || expectedStart(a)) }));
   }
   if (hereNow(a)) return null;   // (already here: "on my way" or a time changes nothing; a person sees it)
-  const booked = ms(a.startTime); const told = expectedStart(a) || booked;
-  // How late, from their booked time (as their link counts it, so the time noted is when they'll really arrive): said
-  // plainly, or worked out from when they'll get here. Arriving by the start they were told is on time, so "on my way";
-  // after a later start they were told, how late is a person's call (their link asks).
-  let late = 0;
-  if (mins?.from === 'late') late = mins.minutes;
-  else if (mins) { const at = now + mins.minutes * MIN; if (at > told) { if (told > booked) return null; late = Math.round((at - booked) / MIN); } }
-  late = Math.min(120, late);
-  if (mins && late > 0) {
-    // Already noted as about this late: nothing changes, and nothing more is sent.
-    if (String(a.checkInStatus || '') === 'running_late' && Math.abs((Number(a.lateTimeMinutes) || 0) - late) < 5) return { intent: 'late', done: true, replied: false, text: null, appointmentId: a.id, why: 'already noted' };
-    const r = await post('/api/checkins', { tenantId: t, token: a.checkInToken, appointmentId: a.id, checkInStatus: 'running_late', lateTimeMinutes: late, source: 'text' });
-    if (!r.ok) return notDone('late', 'it couldn’t be noted from here: a person answers');
-    // Their choices already went to them (Booking policies): that message is the answer.
-    if (r.data?.choicesSent) return { intent: 'late', done: true, replied: false, text: null, appointmentId: a.id, why: 'their choices were sent' };
-    return done('late', r.data?.withinGrace !== false ? await reply('text_late_ok', { eta: clock(booked + late * MIN) }) : await reply('text_late_over', {}));
-  }
-  if (words.intent === 'on_my_way' || (mins && late === 0)) {
+  // Any number of minutes (late, or when they'll get here) is for their link's buttons, never read from the words.
+  if (mins) return null;
+  if (words.intent === 'on_my_way') {
     if (words.intent === 'on_my_way' && !words.sure && /\b(late|behind|traffic|delayed)\b/.test(body)) return null;   // (late, but how late isn't said: their link asks)
     if (String(a.checkInStatus || '') === 'on_my_way') return { intent: 'on_my_way', done: true, replied: false, text: null, appointmentId: a.id, why: 'already noted' };
     const r = await post('/api/checkins', { tenantId: t, token: a.checkInToken, appointmentId: a.id, checkInStatus: 'on_my_way', source: 'text' });

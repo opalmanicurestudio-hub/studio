@@ -3,8 +3,8 @@
 // A known client texts the business number about their appointment ("I need to cancel tomorrow", "running late",
 // "C"). We reply straight away, in the business's voice, with their visit link opened to that action. Nothing is
 // cancelled or moved from a text alone: any fee is shown on the page and accepted there. "C" / "confirm" confirms.
-// About today's visit, "on my way", a plain "10 minutes late" and "yes" to a provider running late do what the same tap
-// on their link would, and say so (lib/text-reply).
+// About today's visit, "on my way" and "yes" to a provider running late do what the same tap on their link would, and
+// say so (lib/text-reply). Running late is never read from the words: their link opens to "How late?".
 // Anything unclear, upset or unsafe gets no automatic reply; it waits in the Inbox for a person.
 // An unknown number is asked, once a day, for their name, so the desk can link it.
 // The personal first line comes from the language model when it's connected; otherwise a warm fixed line is used.
@@ -54,8 +54,8 @@ export async function textAssist(db: any, t: string, m: { clientId: string; clie
   if (c.phoneReportedWrongAt) return { replied: false, why: 'number reported as wrong: a person answers' };
   if (c.status === 'banned' || c.status === 'blocked' || c.offboard?.level === 'not_booked') return { replied: false, why: 'not to be booked: a manager answers' };
   if (c.offboard?.level === 'desk_only') return { replied: false, why: 'books only through the desk: a person answers' };
-  // Replies that do the work on today's visit (lib/text-reply): on their way, running late by so many minutes, keeping
-  // their time after a provider-running-late message. Done, it isn't left waiting in the Inbox; not done, a person answers.
+  // Replies that do the work on today's visit (lib/text-reply): on their way, or keeping their time after a
+  // provider-running-late message. Done, it isn't left waiting in the Inbox; not done, a person answers.
   { const { textReplyWork } = await import('@/lib/text-reply');
     const w = await textReplyWork(db, t, tenant, c, m, now, { send: d.send, post: d.post });
     if (w) {

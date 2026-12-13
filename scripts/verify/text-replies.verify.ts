@@ -1,9 +1,8 @@
 // Checks replies that do the work (board QA-01; lib/text-reply through lib/text-assist, lib/text-intent, the reply
 // messages in Settings, Messages):
 //  - "on my way" about today's visit: noted as their link's "I'm on my way" would, and they're told, in the business's words
-//  - running late by minutes said plainly ("10 minutes late", "be there in 25"): noted as running late by that much; within
-//    the grace time they're told they'll be seen, past it they're told the desk will let them know, and where their
-//    choices went to them on their own, that's the answer; a time that's still on time is "on my way"
+//  - running late is never read from a text (it decides fees, grace and what still fits): any lateness or number of
+//    minutes gets their link opened to "How late?", their own tap
 //  - "yes" to a provider running late: their time is kept, as their link's "Keep my time"
 //  - never for a visit not today, already here, a renter's client, or with automatic answers off; a bare "20 minutes" or
 //    anything unclear goes on to the usual answer; a reply message switched off still does the work; one that couldn't be
@@ -25,7 +24,7 @@ const MIN = 60000; const iso = (n: number) => new Date(n).toISOString();
 
   console.log('The reply messages');
   const k = (id: string) => MP.MESSAGE_KIND_BY_ID[id];
-  check('four of their own in Settings, Messages: by text, and each can be switched off', ['text_way', 'text_late_ok', 'text_late_over', 'text_kept'].every((id) => k(id) && k(id).channels.join() === 'sms' && k(id).canDisable === true && k(id).group === 'Booking'));
+  check('two of their own in Settings, Messages: by text, and each can be switched off; none for running late', !k('text_late_ok') && !k('text_late_over') && ['text_way', 'text_kept'].every((id) => k(id) && k(id).channels.join() === 'sms' && k(id).canDisable === true && k(id).group === 'Booking'));
 
   const now = Date.parse('2026-10-13T15:00:00-04:00');
   const fresh = async (appt: any = {}, tenant: any = {}) => { const db = makeDb();
@@ -44,32 +43,18 @@ const MIN = 60000; const iso = (n: number) => new Date(n).toISOString();
   check('noted as their link’s “I’m on my way” would (the same route, their own link)', posts.length === 1 && posts[0].path === '/api/checkins' && posts[0].body.checkInStatus === 'on_my_way' && posts[0].body.token === 'tokM' && posts[0].body.appointmentId === 'a1' && posts[0].body.source === 'text', posts);
   check('…and they’re told, in the business’s words', r.replied && r.intent === 'on_my_way' && sent.length === 1 && sent[0].kind === 'text_way' && sent[0].text === 'Hi Mia, thank you for letting us know. Linh knows you’re on your way, and we’ll see you soon.' && sent[0].to === '+15125550148', { r, sent });
   check('…done, so it isn’t left waiting in the Inbox', (await inbox(db)).autoReply?.done === true && !!(await inbox(db)).readAt);
-  db = await fresh(); r = await text(db, 'be there in 3');
-  check('a time to get here that’s still on time is on their way', posts[0]?.body.checkInStatus === 'on_my_way' && sent[0]?.kind === 'text_way');
 
-  console.log('Running late');
-  db = await fresh(); answer = { ok: true, data: { ok: true, withinGrace: true } }; r = await text(db, 'running 10 min late');
-  check('“running 10 min late”: noted as 10 minutes late; within the grace time, they’ll be seen at about 3:15 PM', posts[0]?.body.checkInStatus === 'running_late' && posts[0].body.lateTimeMinutes === 10
-    && sent[0]?.kind === 'text_late_ok' && /^Hi Mia, thank you for letting us know\. We’ll see you at about 3:15\sPM, and there’s nothing else you need to do\.$/.test(sent[0].text), { posts, sent });
-  db = await fresh(); answer = { ok: true, data: { ok: true, withinGrace: false } }; r = await text(db, 'be there in 25');
-  check('“be there in 25” for a 3:05 PM visit: 20 minutes late, past the grace time, so the desk decides and they’re told so', posts[0]?.body.lateTimeMinutes === 20 && sent[0]?.kind === 'text_late_over' && /we’ll check what we can do and let you know\.$/.test(sent[0].text));
-  db = await fresh(); answer = { ok: true, data: { ok: true, withinGrace: false, choicesSent: true } }; r = await text(db, 'running 30 minutes late');
-  check('where their choices went to them on their own, that’s the answer: nothing more is sent, and it’s done', posts.length === 1 && sent.length === 0 && r.done === true && (await inbox(db)).autoReply?.done === true);
-  db = await fresh(); answer = { ok: true, data: { ok: true } }; r = await text(db, 'sorry stuck in traffic, 20 minutes');
-  check('a bare “20 minutes” isn’t guessed at: their link asks how late, as before', posts.length === 0 && sent[0]?.kind === 'text_assist' && /\?do=late/.test(sent[0].text));
-
-  db = await fresh({ expectedStartAt: iso(now + 25 * MIN) }); answer = { ok: true, data: { ok: true } }; r = await text(db, 'be there in 15');
-  check('told a later start (their provider behind): getting there by it is on time, so “on my way”', posts[0]?.body.checkInStatus === 'on_my_way');
-  db = await fresh({ expectedStartAt: iso(now + 25 * MIN) }); r = await text(db, 'be there in 30');
-  check('…after it, how late is a person’s call: their link asks, as before', posts.length === 0 && /\?do=late/.test(String(sent[0]?.text)));
+  console.log('Running late: always their own tap on their link');
+  for (const t of ['running 10 min late', 'be there in 25', 'omw, be there in 10', 'be there in 3', 'running behind', 'sorry stuck in traffic, 20 minutes']) {
+    db = await fresh(); answer = { ok: true, data: { ok: true } }; r = await text(db, t);
+    check(`“${t}”: nothing is noted from the words; their link opens to “How late?”`, posts.length === 0 && sent[0]?.kind === 'text_assist' && /\?do=late/.test(String(sent[0]?.text)), { posts, sent: sent.map((x) => x.text) });
+  }
   db = await fresh({ startTime: iso(now - 120 * MIN) });
   await db.doc('tenants/t1/appointments/a2').set({ id: 'a2', clientId: 'mia', clientName: 'Mia Lee', staffId: 'p1', status: 'confirmed', startTime: iso(now + 20 * MIN), checkInToken: 'tokM2' });
-  answer = { ok: true, data: { ok: true, withinGrace: true } }; r = await text(db, 'running 10 min late');
+  answer = { ok: true, data: { ok: true } }; r = await text(db, 'on my way');
   check('a visit missed earlier today (past its grace time, not marked) never takes a text meant for the next one', posts[0]?.body.appointmentId === 'a2' && posts[0].body.token === 'tokM2', posts);
   db = await fresh({ checkInStatus: 'on_my_way' }); r = await text(db, 'omw!!');
   check('said again: nothing changes and nothing more is sent', posts.length === 0 && sent.length === 0 && r.done === true);
-  db = await fresh({ checkInStatus: 'running_late', lateTimeMinutes: 10 }); r = await text(db, 'running 12 min late');
-  check('…the same for about the same minutes late', posts.length === 0 && sent.length === 0);
   db = await fresh(); answer = { ok: true, data: { ok: true } };
   const failing = { ...deps, send: async () => ({ ok: false }) }; sent = []; posts = [];
   r = await A.textAssist(db, 't1', { clientId: 'mia', from: '+15125550148', body: 'omw', inboxId: 'i1' }, now, failing);
