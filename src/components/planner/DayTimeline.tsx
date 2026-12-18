@@ -9,6 +9,8 @@ import { AppointmentCard } from '@/components/planner/AppointmentCard';
 import { clashesOf, fixFirst } from '@/lib/visit-overlap';
 import { visitTone, TONE } from '@/lib/visit-state';
 import { partyKeyOf } from '@/lib/visit-together';
+import { visitEconomics, signed } from '@/lib/visit-economics';
+import { snapStart as snapTo, rawStartMin, snapEnd, whatsInTheWay } from '@/lib/planner-drag';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { delayChain, delaySettings } from '@/lib/delay';
 import { EventCard } from '@/components/planner/EventCard';
@@ -121,6 +123,15 @@ export const DayTimeline = ({
     placeAgain = 0,      // changes when the day was hidden and is shown again (the phone's visit page closing)
     focusGroup = null,   // a group lit up (lib/visit-together partyKeyOf): its visits stand out, the rest step back
     onShowGroup,         // (visit) — light up the group a visit is in
+    slotMinutes = 15,    // the business's booking interval: a moved or resized visit snaps to it
+    pendingMove = null,  // { id, columnId, startMs, lenMin, label, saving } — a move waiting out its Undo, shown where it's going
+    onResizeAppointment, // (visit, newEnd: Date) — the end dragged to a new time; the page asks first
+    onChangeLength,      // (visit) — change the length without dragging (the card's menu)
+    onDuplicate,         // (visit) — book this again, for them or someone else
+    onUndoMove,          // () — keep a waiting move's visit where it was
+    moneyLayer = false,  // the owner's money layer: a move or new length shows what it does to the visit's profit
+    inventory = [],
+    canSeePay = false,   // whether this person may see the team's pay (else a profit that depends on it stays pending)
 }: any) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const safeColumns = columns || [];
@@ -178,7 +189,10 @@ export const DayTimeline = ({
         return { start: toMin(d.start), end: toMin(d.end) };
     };
     // Drag to move: the card being dragged, and where it would land (snapped to 5 min).
-    const [drag, setDrag] = useState<{ id: string; mins: number; columnId: string | null; top: number } | null>(null);
+    const [drag, setDrag] = useState<{ id: string; mins: number; columnId: string | null; top: number; note: string | null; money: string | null } | null>(null);
+    // Resizing: the visit's end follows the grip, snapped to the interval; nothing is saved until the page confirms.
+    const [resize, setResize] = useState<{ id: string; endMin: number; note: string | null; money: string | null } | null>(null);
+    const resizeRef = useRef<any>(null);
     const dragRef = useRef<any>(null);
     const swipeRef = useRef<{ x: number; y: number } | null>(null);
     const displayedColumns = useMemo(() => {
@@ -308,6 +322,33 @@ export const DayTimeline = ({
     }, [itemsByColumn, safeColumns, services, PX_PER_MIN]);
 
     const stackedIds = useMemo(() => { const out = new Set<string>(); positionedItemsByColumn.forEach((list) => list.forEach((it: any) => { if (it.layout?.stacked) out.add(it.id); })); return out; }, [positionedItemsByColumn]);
+
+    // ── Moving and resizing (board PL-04) ──────────────────────────────────────────────────────────────────────────────
+    const SLOT = Math.max(5, Math.min(60, Number(slotMinutes) || 15));   // (the page reads it with lib/planner-drag slotOf)
+    const dayZero = () => setHours(startOfDay(date), START_HOUR).getTime();
+    // A proposed start, in minutes from the top of the grid, snapped to the interval on the clock.
+    const snapStart = (rawMin: number) => snapTo(rawMin, START_HOUR, SLOT);
+    // What's in the way of [fromMs, toMs) in a column: another visit or a block, or the provider's hours.
+    const inTheWay = (columnId: string, fromMs: number, toMs: number, selfId: string): string | null =>
+        whatsInTheWay((positionedItemsByColumn.get(columnId) || []) as any[], safeColumns.find((c: any) => c.id === columnId), date, fromMs, toMs, selfId);
+    // What a move or a new length does to the visit's profit (the owner's money layer only).
+    const profitChange = (a: any, change: { staffId?: string; minutes?: number }): string | null => {
+        if (!moneyLayer) return null;
+        const svc = (services || []).find((x: any) => x.id === a.serviceId); const addOns = (a.addOnIds || []).map((id: string) => (services || []).find((x: any) => x.id === id)).filter(Boolean);
+        const st = (id: string) => (allStaff || []).find((m: any) => m.id === id);
+        const before = visitEconomics({ appointment: a, service: svc, addOns, staffMember: st(a.staffId), inventory, tenant, canSeePay });
+        const after = visitEconomics({ appointment: { ...a, ...(change.staffId ? { staffId: change.staffId } : {}), ...(change.minutes ? { durationMinutes: change.minutes, customLength: true } : {}) }, service: svc, addOns, staffMember: st(change.staffId || a.staffId), inventory, tenant, canSeePay });
+        if (before.renter || after.renter || before.contribution === null || after.contribution === null || Math.round(before.contribution) === Math.round(after.contribution)) return null;
+        return `Profit ${signed(before.contribution)} to ${signed(after.contribution)}`;
+    };
+    // Near an edge while dragging, the day scrolls on its own.
+    const edgeScroll = (e: React.DragEvent) => {
+        const box = scrollContainerRef.current; if (!box || !dragRef.current) return; const r = box.getBoundingClientRect(); const edge = 56;
+        const dy = e.clientY < r.top + edge ? -14 : e.clientY > r.bottom - edge ? 14 : 0; const dx = e.clientX < r.left + edge ? -14 : e.clientX > r.right - edge ? 14 : 0;
+        if (dx || dy) box.scrollBy(dx, dy);
+    };
+    // Resizing with the grip: Escape puts it back.
+    useEffect(() => { if (!resize) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { resizeRef.current = null; setResize(null); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [resize]);
 
     // Arrow keys move between visits on a card: up and down through a column by time, left and right to the nearest
     // one in the next column with any. Enter opens it, as before.
@@ -509,7 +550,7 @@ export const DayTimeline = ({
         return merged.every(([y1]) => y1 >= 46) ? merged : null;
     };
 
-    const renderAppointment = (item: any) => {
+    const renderAppointment = (item: any, columnId?: string) => {
         if (item.layout?.stacked) return null;
         const dayStart = setHours(startOfDay(date), START_HOUR);
         const startTime = safeDate(item.startTime);
@@ -566,7 +607,26 @@ export const DayTimeline = ({
         const MIN_CARD_PX = 44;
         const pushedBy = delayView?.pushed.get(item.id); const shiftPx = pushedBy && pushedBy.min >= 1 ? pushedBy.min * PX_PER_MIN : 0;
         const bookedTop = minsFromTop * PX_PER_MIN; const top = bookedTop + shiftPx;
-        const height = Math.max(MIN_CARD_PX, totalDuration * PX_PER_MIN);
+        const resizing = resize && resize.id === item.id && !item.isSecondary ? resize : null;
+        const startMin = differenceInMinutes(startTime, dayStart);
+        const height = Math.max(MIN_CARD_PX, (resizing ? resizing.endMin - startMin + padBefore + padAfter : totalDuration) * PX_PER_MIN);
+        const movable = !!onMoveAppointment && !item.isSecondary && !['completed', 'cancelled', 'declined', 'servicing', 'no_show', 'expired'].includes(String(item.status));
+        const sizable = movable && !!onResizeAppointment && !isMobile && !item.bookedEndTime && !isWalkIn && !(pushedBy && pushedBy.min >= 1);
+        const endMinNow = differenceInMinutes(endTime, dayStart);
+        // The end follows the grip, snapped to the interval; never shorter than one interval.
+        const endFromPointer = (el: HTMLElement, clientY: number) => {
+            const colTop = (el.parentElement as HTMLElement).getBoundingClientRect().top - top;
+            return snapEnd((clientY - colTop) / PX_PER_MIN - padAfter, startMin, START_HOUR, SLOT);
+        };
+        const sizeTo = (endMin: number) => {
+            const r0 = resizeRef.current; if (!r0) return;
+            const from = startTime.getTime(), to = dayZero() + endMin * 60000;
+            setResize({ id: item.id, endMin, note: inTheWay(r0.columnId, from, to, item.id), money: profitChange(item, { minutes: endMin - startMin }) });
+        };
+        const sizeDone = (save: boolean) => {
+            const r0 = resizeRef.current; resizeRef.current = null; const r = resize; setResize(null);
+            if (save && r0 && r && r.id === item.id && r.endMin !== r0.origEndMin) onResizeAppointment?.(item, new Date(dayZero() + r.endMin * 60000));
+        };
         // A first-column card is full width with notches where the second column sits; half width when a notch would cut
         // its name rows, and plain full width when nothing sits beside it after all.
         const notches = notchesOf(item, top, height);
@@ -595,14 +655,16 @@ export const DayTimeline = ({
                 key={`${item.id}-${item.isSecondary ? 'sec' : 'pri'}`}
                 data-apt-id={item.id}
                 className={cn(
-                    "absolute pr-1 z-10 overflow-hidden rounded-xl transition-[top] duration-700 ease-out",
+                    "group absolute pr-1 z-10 overflow-hidden rounded-xl transition-[top] duration-700 ease-out",
                     item.isSecondary && "opacity-80",
                     // Drawn inside the card (an outline sits above it), so a notched card's cut-out never hides it.
                     focusId === item.id && "z-20 outline outline-4 -outline-offset-4 outline-primary/60",
                     focusGroup && (partyKeyOf(item) === focusGroup ? "z-20 outline outline-[3px] -outline-offset-[3px] outline-[color:var(--vs-ink)]" : "opacity-35 motion-safe:transition-opacity"),
+                    drag?.id === item.id && "opacity-40",
+                    resizing && "z-[25] overflow-visible",
                 )}
                 style={notched ? { ...style, clipPath: `polygon(0 0, 100% 0, ${notches!.map(([y1, y2]) => `100% ${y1}px, calc(50% - 3px) ${y1}px, calc(50% - 3px) ${y2}px, 100% ${y2}px`).join(', ')}, 100% 100%, 0 100%)` } : style}
-                draggable={!!onMoveAppointment && !['completed', 'cancelled', 'declined', 'servicing'].includes(String(item.status))} onDragStart={(e) => { const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); dragRef.current = { id: item.id, appointment: item, grabOffset: e.clientY - rect.top }; try { e.dataTransfer.setData('text/plain', item.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* fine */ } }} onDragEnd={() => { dragRef.current = null; setDrag(null); }}
+                draggable={movable && !resizing} onDragStart={(e) => { if (resizeRef.current) { e.preventDefault(); return; } const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); dragRef.current = { id: item.id, appointment: item, grabOffset: e.clientY - rect.top, padBeforePx: padBefore * PX_PER_MIN, lenMin: Math.max(SLOT, differenceInMinutes(endTime, startTime)) }; try { e.dataTransfer.setData('text/plain', item.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* fine */ } }} onDragEnd={() => { dragRef.current = null; setDrag(null); }}
             >
                 <AppointmentCard
                     appointment={item} client={client} service={service} style={{ height: '100%'}} heightPx={height} isPhone={isMobile} party={group} notched={notched} narrowFromPx={notched ? Math.min(...notches!.map((n) => n[0])) : undefined} keepClear={keepClear.length ? keepClear : undefined}
@@ -618,7 +680,28 @@ export const DayTimeline = ({
                     allServices={services}
                     onResolveIssue={onResolveIssue} canResolveIssues={canResolveIssues}
                     resources={resources} transactions={allTransactions}
+                    onChangeLength={movable && onChangeLength && !item.bookedEndTime && !isWalkIn && !(pushedBy && pushedBy.min >= 1) ? onChangeLength : undefined} onDuplicate={!item.isSecondary && onDuplicate ? onDuplicate : undefined}
                 />
+                {sizable && (() => { const endMin = resizing ? resizing.endMin : endMinNow; const len = endMin - startMin; const endsAt = format(new Date(dayZero() + endMin * 60000), 'h:mm a');
+                    return <>
+                    {resizing && <div aria-hidden className="pointer-events-none absolute bottom-5 left-1 z-[4] max-w-[calc(100%-0.5rem)] rounded-lg px-2 py-1 text-[12.5px] shadow-none" style={{ background: 'var(--vs-card)', color: 'var(--vs-ink)', border: `1.5px solid ${resizing.note ? 'var(--vs-late)' : 'var(--accent)'}` }}>
+                        <span className="block font-semibold tabular-nums">Ends {endsAt}, {len} minutes</span>
+                        {resizing.note && <span className="block font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{resizing.note}</span>}
+                        {resizing.money && <span className="block" style={{ color: 'var(--vs-muted-strong)' }}>{resizing.money}</span>}
+                    </div>}
+                    <div role="slider" tabIndex={0} aria-label={`Length of ${String(item.clientName || 'this').split(' ')[0]}’s visit`} aria-valuemin={SLOT} aria-valuemax={24 * 60} aria-valuenow={len} aria-valuetext={`${len} minutes, ends ${endsAt}`}
+                        className="group/grip absolute inset-x-0 bottom-0 z-[3] flex h-4 cursor-ns-resize touch-none items-end justify-center pb-1 outline-none [@media(pointer:coarse)]:hidden"
+                        onPointerDown={(e) => { if (e.button !== 0 || e.pointerType === 'touch') return; e.preventDefault(); e.stopPropagation(); try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* fine */ } resizeRef.current = { id: item.id, columnId: columnId || item.staffId, origEndMin: endMinNow }; sizeTo(endMinNow); }}
+                        onPointerMove={(e) => { if (resizeRef.current?.id !== item.id) return; sizeTo(endFromPointer(e.currentTarget as HTMLElement, e.clientY)); }}
+                        onPointerUp={() => { if (resizeRef.current?.id === item.id) sizeDone(true); }} onPointerCancel={() => sizeDone(false)}
+                        onClick={(e) => e.stopPropagation()} onBlur={() => { if (resizeRef.current?.id === item.id) sizeDone(false); }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); if (!resizeRef.current) resizeRef.current = { id: item.id, columnId: columnId || item.staffId, origEndMin: endMinNow };
+                                sizeTo(Math.max(startMin + SLOT, Math.min(24 * 60 - START_HOUR * 60, endMin + (e.key === 'ArrowDown' ? SLOT : -SLOT)))); }
+                            else if (e.key === 'Enter' && resizeRef.current) { e.preventDefault(); e.stopPropagation(); sizeDone(true); }
+                            else if (e.key === 'Escape' && resizeRef.current) { e.preventDefault(); e.stopPropagation(); sizeDone(false); } }}>
+                        <span aria-hidden className="h-1 w-8 rounded-full opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/grip:opacity-100" style={{ background: 'var(--vs-muted-strong)' }} />
+                    </div></>; })()}
             </div>
             </React.Fragment>
         );
@@ -847,8 +930,13 @@ export const DayTimeline = ({
                     ))}
                     {displayedColumns.map((column, colIndex: number) => (
                         <div key={column.id} data-col-index={colIndex} className="relative border-r border-border"
-                             onDragOver={(e) => { if (!dragRef.current || !onMoveAppointment) return; e.preventDefault(); const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top - (dragRef.current.grabOffset || 0); const mins = Math.max(0, Math.round((y / PX_PER_MIN) / 5) * 5); setDrag({ id: dragRef.current.id, mins, columnId: column.id, top: mins * PX_PER_MIN }); }}
-                             onDrop={(e) => { if (!dragRef.current || !onMoveAppointment || !drag) return; e.preventDefault(); const start = setHours(startOfDay(date), START_HOUR); const when = new Date(start.getTime() + drag.mins * 60000); onMoveAppointment(dragRef.current.appointment, column.id, format(when, 'HH:mm')); dragRef.current = null; setDrag(null); }}>
+                             onDragOver={(e) => { if (!dragRef.current || !onMoveAppointment) return; e.preventDefault(); const d0 = dragRef.current; const rect = e.currentTarget.getBoundingClientRect();
+                                 edgeScroll(e); const mins = snapStart(rawStartMin(e.clientY, rect.top, d0.grabOffset || 0, d0.padBeforePx || 0, PX_PER_MIN));
+                                 if (drag && drag.id === d0.id && drag.mins === mins && drag.columnId === column.id) return;
+                                 const from = dayZero() + mins * 60000; const to = from + d0.lenMin * 60000;
+                                 setDrag({ id: d0.id, mins, columnId: column.id, top: mins * PX_PER_MIN, note: inTheWay(column.id, from, to, d0.id), money: 'role' in column && column.id !== d0.appointment.staffId ? profitChange(d0.appointment, { staffId: column.id }) : null }); }}
+                             onDrop={(e) => { if (!dragRef.current || !onMoveAppointment || !drag || !drag.columnId) return; e.preventDefault(); const when = new Date(dayZero() + drag.mins * 60000);
+                                 onMoveAppointment(dragRef.current.appointment, drag.columnId, format(when, 'HH:mm')); dragRef.current = null; setDrag(null); }}>
                             {(() => { const h = hoursFor(column); if (!h) return null; const s0 = START_HOUR * 60, e0 = END_HOUR * 60; const dim = 'absolute left-0 right-0 z-[1] pointer-events-none bg-stone-900/[0.04]';
                                 return <>{h.start > s0 && <div className={dim} style={{ top: 0, height: `${(h.start - s0) * PX_PER_MIN}px` }} />}{h.end < e0 && <div className={dim} style={{ top: `${(h.end - s0) * PX_PER_MIN}px`, height: `${(e0 - h.end) * PX_PER_MIN}px` }} />}</>; })()}
                             {onBookAt && 'role' in column && (() => { const h = hoursFor(column); if (!h) return null; const s0 = START_HOUR * 60;
@@ -861,8 +949,14 @@ export const DayTimeline = ({
                                         <span className="flex gap-2">{onBlockAt && <button type="button" onClick={() => onBlockAt(column.id, when, b - a)} className="font-semibold underline-offset-2 hover:underline" aria-label={`Block ${b - a} minutes at ${format(when, 'h:mm a')}`}>Block</button>}
                                         <button type="button" onClick={() => onBookAt(column.id, when)} className="font-semibold" style={{ color: 'var(--accent)' }} aria-label={`${b - a} minute gap at ${format(when, 'h:mm a')}, book here`}>Book here</button></span>
                                     </div>); }); })()}
-                            {drag && drag.columnId === column.id && (() => { const a = dragRef.current?.appointment; const len = a ? Math.max(15, differenceInMinutes(safeDate(a.endTime), safeDate(a.startTime))) : 30;
-                                return <div className="absolute left-1 right-1 z-[30] rounded-lg border-2 border-dashed px-2 py-1 text-[12px] font-semibold pointer-events-none" style={{ top: `${drag.top}px`, height: `${len * PX_PER_MIN}px`, borderColor: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, transparent)', color: 'var(--accent)' }}>{format(new Date(setHours(startOfDay(date), START_HOUR).getTime() + drag.mins * 60000), 'h:mm a')}</div>; })()}
+                            {drag && drag.columnId === column.id && (() => { const a = dragRef.current?.appointment; const len = dragRef.current?.lenMin || 30; const from = new Date(dayZero() + drag.mins * 60000);
+                                const other = !!a && 'role' in column && column.id !== a.staffId;
+                                return <div className="absolute left-1 right-1 z-[30] rounded-lg border-2 border-dashed px-2 py-1 text-[12.5px] pointer-events-none" style={{ top: `${drag.top}px`, height: `${Math.max(36, len * PX_PER_MIN)}px`, borderColor: drag.note ? 'var(--vs-late)' : 'var(--accent)', background: 'var(--vs-card)', color: 'var(--vs-ink)' }}>
+                                    <span className="block font-semibold tabular-nums">{format(from, 'h:mm')} to {format(addMinutes(from, len), 'h:mm a')}, {len} minutes{other ? `, with ${String(column.name || 'them').split(' ')[0]}` : ''}</span>
+                                    {drag.note && <span className="block font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{drag.note}</span>}
+                                    {drag.money && <span className="block" style={{ color: 'var(--vs-muted-strong)' }}>{drag.money}</span>}
+                                </div>; })()}
+                            {pendingMove && pendingMove.columnId === column.id && isSameDay(new Date(pendingMove.startMs), date) && <div className="pointer-events-none absolute left-1 right-1 z-[29] flex items-start justify-between gap-2 rounded-lg border-2 border-dashed px-2 py-1 text-[12.5px] font-semibold" style={{ top: `${((pendingMove.startMs - dayZero()) / 60000) * PX_PER_MIN}px`, height: `${Math.max(48, pendingMove.lenMin * PX_PER_MIN)}px`, borderColor: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, var(--vs-card))', color: 'var(--vs-ink)' }}><span className="min-w-0 truncate pt-0.5">{pendingMove.label}</span>{onUndoMove && !pendingMove.saving && <button type="button" onClick={onUndoMove} className="pointer-events-auto -mr-1 -mt-0.5 min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)', color: 'var(--vs-ink)' }}>Undo</button>}</div>}
                             {hours.map(hour => (
                                 <div key={hour} className="border-b border-border" style={{ height: `${PX_PER_HOUR}px` }}>
                                     <div className="h-1/2 border-b border-dashed border-border/50" />
@@ -897,7 +991,7 @@ export const DayTimeline = ({
                                     if (item.type === 'tour' || item.type === 'reservation') return renderBooking(item);
                                     return renderEvent(item);
                                 }
-                                return <React.Fragment key={`${item.id}-w`}>{renderAppointment(item)}{renderStack(item)}</React.Fragment>;
+                                return <React.Fragment key={`${item.id}-w`}>{renderAppointment(item, column.id)}{renderStack(item)}</React.Fragment>;
                             })}
                         </div>
                     ))}

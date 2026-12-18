@@ -23,7 +23,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { format, parseISO, addMinutes } from 'date-fns';
 import {
   Clock, Trash2, CheckCircle2, FileText, Calendar, Link as LinkIcon, MapPin, Car, Square, Sparkles, AlertTriangle,
-  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, TrendingUp, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users,
+  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, TrendingUp, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users, Copy,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -102,6 +102,8 @@ export function AppointmentCard({
   narrowFromPx,      // from how far down the card (in pixels, from its top) that right half is taken
   keepClear,         // [from, to] pixels down the card where a stack is pinned at its right side
   onShowGroup,       // () — light up everyone booked with them on the planner (when they're in a group)
+  onChangeLength,    // (visit) — a new length without dragging the end (board PL-04)
+  onDuplicate,       // (visit) — book the same again, for them or someone with them
   expectedStartMs,   // live new start when a visit before it is running over (from the planner's delay chain)
 }: any) {
   const { staff, inventory, consentForms } = useInventory();
@@ -441,6 +443,8 @@ export function AppointmentCard({
               {appointment.status === 'servicing' && <DropdownMenuItem onSelect={() => onFinishService(appointment)} className={menuItem}><Square className="mr-2 h-3.5 w-3.5" /> Finished</DropdownMenuItem>}
               {appointment.status === 'ready_for_checkout' && <DropdownMenuItem onSelect={() => onCompleteClick(appointment)} className={menuItem}><CreditCard className="mr-2 h-3.5 w-3.5" /> Take payment</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => onReschedule(appointment)} className={menuItem}><Undo2 className="mr-2 h-3.5 w-3.5" /> Move to another time</DropdownMenuItem>
+              {typeof onChangeLength === 'function' && <DropdownMenuItem onSelect={() => onChangeLength(appointment)} className={menuItem}><Timer className="mr-2 h-3.5 w-3.5" /> Change the length</DropdownMenuItem>}
+              {typeof onDuplicate === 'function' && <DropdownMenuItem onSelect={() => onDuplicate(appointment)} className={menuItem}><Copy className="mr-2 h-3.5 w-3.5" /> Duplicate for someone</DropdownMenuItem>}
               {appointment.checkInToken && <DropdownMenuItem onSelect={handleCopyCheckInLink} className={menuItem}><LinkIcon className="mr-2 h-3.5 w-3.5" /> Copy the visit link</DropdownMenuItem>}
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => onDelete(appointment.id)} className={cn(menuItem, 'text-destructive')}><Trash2 className="mr-2 h-3.5 w-3.5" /> Delete</DropdownMenuItem>
