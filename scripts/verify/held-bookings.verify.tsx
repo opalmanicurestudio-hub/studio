@@ -58,7 +58,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /fetch\('\/api\/appointments\/desk-deposit'/.test(hb) && /action === 'waive' \? \{ reason: why\.trim\(\) \} : \{\}/.test(hb) && /min-h-\[44px\]/.test(hb) && !/shadow-|font-black|uppercase|\{\/\*/.test(hb));
   check('the visit sheet shows it for a booking waiting on its deposit, and the planner card says how it’s held',
     /\{appointment\.status === 'pending_payment' && <HeldBooking /.test(src('src/components/planner/AppointmentDetailsSheet.tsx')) && /isManager=\{isManagerRole\(selectedTenant, String\(roleId \|\| role \|\| ''\)\.toLowerCase\(\)\) \|\|/.test(src('src/components/planner/AppointmentDetailsSheet.tsx'))
-    && /if \(appointment\.status === 'pending_payment'\) \{ const h = heldOf\(appointment, selectedTenant, client, Date\.now\(\)\); if \(h\) return \{ text: h\.cardText, color: AMBER \}; \}/.test(src('src/components/planner/AppointmentCard.tsx')));
+    && /if \(tone === 'owed'\) \{ const h = heldOf\(appointment, selectedTenant, client, nowMs\); return \{ Icon: Hourglass, text: h \? h\.cardText :/.test(src('src/components/planner/AppointmentCard.tsx')));
   const dd = src('src/app/api/appointments/desk-deposit/route.ts');
   check('nothing is sent, charged or confirmed onto a time someone else booked after the hold ran out; money already taken is still recorded',
     /if \(\['link', 'charge', 'waive'\]\.includes\(action\) && ap\.depositStatus !== 'paid'\) \{/.test(dd) && /if \(holdRanOut\(ap, tenant, Date\.now\(\)\) && await timeTaken\(/.test(dd) && /Someone else booked this time after the hold ran out\. Book them another time\./.test(dd)

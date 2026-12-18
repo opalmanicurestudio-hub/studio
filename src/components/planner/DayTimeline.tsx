@@ -6,12 +6,15 @@ import { type Transaction, type BillInstance } from '@/lib/financial-data';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { AppointmentCard } from '@/components/planner/AppointmentCard';
+import { clashesOf, fixFirst } from '@/lib/visit-overlap';
+import { visitTone, TONE } from '@/lib/visit-state';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { delayChain, delaySettings } from '@/lib/delay';
 import { EventCard } from '@/components/planner/EventCard';
 import { FamilyPlanBlock } from '@/components/planner/FamilyPlanCard';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Building, HardHat, Lock, Users, Landmark, Briefcase, Eye, DollarSign, Link2, ChevronsUpDown, Phone, MessageSquare } from 'lucide-react';
+import { Building, HardHat, Lock, Landmark, Briefcase, Eye, DollarSign, ChevronsUpDown, Phone, MessageSquare } from 'lucide-react';
 
 // Live elapsed timer for a checked-in reservation — ticks itself so only the
 // timer re-renders, not the whole timeline. Turns red + "OVER" past booked end.
@@ -230,7 +233,9 @@ export const DayTimeline = ({
                     if (!placed) { cols.push([item]); item.layout.col = cols.length - 1; }
                 }
                 cluster.forEach(item => { item.layout.cols = cols.length; });
+                clusters.push({ items: cluster, cols });
             }
+            const clusters: { items: any[]; cols: any[][] }[] = [];
 
             let lastEventEnd: Date | null = null;
             let currentCluster: any[] = [];
@@ -248,10 +253,55 @@ export const DayTimeline = ({
                 lastEventEnd = new Date(Math.max(lastEventEnd?.getTime() || 0, end.getTime()));
             }
             if (currentCluster.length > 0) positionCluster(currentCluster);
-            map.set(columnId, layoutInfo.map(item => ({ ...item, layout: { width: `${100 / item.layout.cols}%`, left: `${(100 / item.layout.cols) * item.layout.col}%` } })));
+            // Overlapping visits (design canvas VS-01): two side by side share the width only for the minutes they overlap,
+            // so the first keeps its full width with a notch where the second sits. Never more than two on show at once:
+            // the longest visits stay on show, and any that would make a third go into a stack ("+2") pinned at the side
+            // where they start, that opens the list. Nothing else is hidden, and rows keep clear of the stack.
+            const msOf = (v: any) => safeDate(v).getTime();
+            const endOf = (it: any) => { const e = msOf(it.endTime); return Number.isFinite(e) ? e : msOf(it.startTime) + 3600000; };
+            const visualTop = (it: any) => { const sv = (services || []).find((x: any) => x.id === it.serviceId); const walk = it.isWalkIn === true || it.source === 'walk-in';
+                return msOf(it.startTime) - (walk ? 0 : Number(sv?.padBefore) || 0) * 60000; };
+            const isVisit = (it: any) => !it.itemType || it.itemType === 'appointment';
+            const overlaps = (x: any, y: any) => msOf(x.startTime) < endOf(y) && msOf(y.startTime) < endOf(x);
+            const assign = (list: any[]) => { const cols: any[][] = [];
+                for (const it of list.slice().sort((x, y) => msOf(x.startTime) - msOf(y.startTime))) {
+                    const i = cols.findIndex((col) => !col.some((o) => overlaps(o, it)));
+                    if (i >= 0) cols[i].push(it); else cols.push([it]);
+                }
+                return cols; };
+            // Most at once among a set, checked at each start (where the count can rise).
+            const peak = (list: any[]) => Math.max(0, ...list.map((x) => list.filter((y) => msOf(y.startTime) <= msOf(x.startTime) && endOf(y) > msOf(x.startTime)).length));
+            for (const c of clusters) {
+                if (c.cols.length < 2 || !c.items.every(isVisit)) continue;
+                const shown: any[] = []; const over: any[] = [];
+                if (c.cols.length >= 3) {
+                    const byLength = c.items.slice().sort((x: any, y: any) => (endOf(y) - msOf(y.startTime)) - (endOf(x) - msOf(x.startTime)) || msOf(x.startTime) - msOf(y.startTime));
+                    for (const it of byLength) (peak([...shown, it]) <= 2 ? shown : over).push(it);
+                } else shown.push(...c.items);
+                // The hidden ones, a stack for each run of them that overlap one another (or start too close below the last
+                // stack for a second button to fit), at the first one's start.
+                const stacks: { items: any[]; at: Date; topMs: number }[] = [];
+                for (const it of over.slice().sort((x, y) => msOf(x.startTime) - msOf(y.startTime))) {
+                    const last = stacks[stacks.length - 1];
+                    if (last && (last.items.some((o) => overlaps(o, it)) || (visualTop(it) - last.topMs) / 60000 * PX_PER_MIN < 48)) last.items.push(it);
+                    else stacks.push({ items: [it], at: safeDate(it.startTime), topMs: visualTop(it) });
+                    it.layout.stacked = true;
+                }
+                const vcols = assign(shown);
+                for (const it of vcols[1] || []) { it.layout.cols = 2; it.layout.col = 1; it.layout.runStacks = stacks; }
+                // The first column keeps its full width with a notch wherever the second column (or a stack) sits. The
+                // notches are worked out where the cards are drawn (a visit pushed back by a running-over one moves down).
+                for (const it of vcols[0]) { it.layout.cols = 1; it.layout.col = 0; it.layout.notchWith = { items: vcols[1] || [] }; it.layout.runStacks = stacks; }
+                if (stacks.length) vcols[0][0].layout.stacks = stacks;
+            }
+            map.set(columnId, layoutInfo.map(item => ({ ...item, layout: item.layout.stacked ? { width: '0%', left: '0%', stacked: true }
+                : item.layout.notchWith ? { width: '100%', half: '50%', left: '0%', notchWith: item.layout.notchWith, stacks: item.layout.stacks || null, runStacks: item.layout.runStacks || [] }
+                : { width: `${100 / item.layout.cols}%`, left: `${(100 / item.layout.cols) * item.layout.col}%`, runStacks: item.layout.runStacks || [] } })));
         }
         return map;
-    }, [itemsByColumn, safeColumns]);
+    }, [itemsByColumn, safeColumns, services, PX_PER_MIN]);
+
+    const stackedIds = useMemo(() => { const out = new Set<string>(); positionedItemsByColumn.forEach((list) => list.forEach((it: any) => { if (it.layout?.stacked) out.add(it.id); })); return out; }, [positionedItemsByColumn]);
 
     const renderBill = (item: any) => {
         const dayStart = setHours(startOfDay(date), START_HOUR);
@@ -310,7 +360,7 @@ export const DayTimeline = ({
         // Order within a visit is chronological, so "2 of 3" means the second
         // thing that happens — not the second row Firestore handed back.
         const byId = new Map(all.map((it) => [it.id, it]));
-        const out = new Map<string, { kind: 'party' | 'chain'; position: number; total: number; label: string }>();
+        const out = new Map<string, { kind: 'party' | 'chain'; position: number; total: number; label: string; names: string[] }>();
         for (const g of groups.values()) {
             if (g.ids.length < 2) continue;
             const ordered = [...g.ids].sort((a, b) => {
@@ -318,11 +368,14 @@ export const DayTimeline = ({
                 const bv = safeDate(byId.get(b)?.startTime).getTime();
                 return av - bv;
             });
+            // Each person's name, so a party's cards show their faces side by side.
+            const names = ordered.map((id) => { const it = byId.get(id); return String(it?.clientName || (clients || []).find((c: any) => c.id === it?.clientId)?.name || 'Guest'); });
             ordered.forEach((id, i) => {
                 out.set(id, {
                     kind: g.kind,
                     position: i + 1,
                     total: ordered.length,
+                    names,
                     label: g.kind === 'party'
                         ? `Party of ${ordered.length}, guest ${i + 1}`
                         : `One visit, stop ${i + 1} of ${ordered.length}`,
@@ -330,7 +383,7 @@ export const DayTimeline = ({
             });
         }
         return out;
-    }, [itemsByColumn]);
+    }, [itemsByColumn, clients]);
 
     // Running behind, live: a visit in service that is over stretches past its booked end, and every visit it pushes
     // back is drawn at its new expected start (with a faint outline where it was booked). Booking times are not changed.
@@ -348,7 +401,87 @@ export const DayTimeline = ({
         return { late, pushed };
     }, [date, itemsByColumn, services, tenant, liveNow]);
 
+    // Real double bookings on each person's day (lib/visit-overlap): both visits need hands at the same time. A visit inside
+    // another's processing time was planned and stays quiet.
+    const clashById = useMemo(() => {
+        const out = new Map<string, { fromMs: number; toMs: number; other: any; first: boolean }>();
+        // By provider, across every column: in the rooms or chairs view a provider's visits sit in different columns, and
+        // two clients in one room during one's processing time aren't a double booking.
+        const byStaff = new Map<string, any[]>(); const seen = new Set<string>();
+        for (const column of safeColumns) for (const it of (itemsByColumn?.get(column.id) || []) as any[]) {
+            if (!(!it.itemType || it.itemType === 'appointment') || !it.startTime || !it.endTime || it.isSecondary || seen.has(it.id)) continue;
+            seen.add(it.id); const k = String(it.staffId || `column-${column.id}`); byStaff.set(k, [...(byStaff.get(k) || []), it]);
+        }
+        for (const visits of Array.from(byStaff.values())) {
+            for (const c of clashesOf(visits, (a: any) => (services || []).find((x: any) => x.id === a.serviceId))) {
+                const x = visits.find((v: any) => v.id === c.a), y = visits.find((v: any) => v.id === c.b);
+                const xTop = safeDate(x.startTime).getTime(), yTop = safeDate(y.startTime).getTime();
+                out.set(c.a, { fromMs: c.fromMs, toMs: c.toMs, other: y, first: xTop <= yTop });
+                out.set(c.b, { fromMs: c.fromMs, toMs: c.toMs, other: x, first: yTop < xTop });
+            }
+        }
+        return out;
+    }, [itemsByColumn, safeColumns, services]);
+
+    // More than two at once: a stack in the gutter where the hidden ones start, that opens the list of them, each a row
+    // that opens its visit. A found visit inside it lights the stack.
+    const renderStack = (item: any) => {
+        const stacks = item.layout?.stacks; if (!stacks?.length) return null;
+        return stacks.map((st: any) => {
+        const top = stackTopPx(st);
+        const label = `+${st.items.length}`;
+        const found = !!focusId && st.items.some((v: any) => v.id === focusId);
+        return (
+            <Popover key={`${item.id}-stack-${st.topMs}`}>
+                <PopoverTrigger asChild>
+                    <button type="button" data-stack-of={st.items.map((v: any) => v.id).join(' ')} aria-label={`${st.items.length} more ${st.items.length === 1 ? 'visit' : 'visits'} from ${format(st.at, 'h:mm a')}. Open the list.`}
+                        className={cn("absolute z-[12] flex h-11 min-w-11 items-center justify-center rounded-xl border px-2 text-[14px] font-semibold tabular-nums active:scale-95 transition-transform", found && "outline outline-4 outline-primary/60")}
+                        style={{ top: `${top}px`, right: 4, background: 'var(--vs-card)', borderColor: 'var(--vs-line-strong)', color: 'var(--vs-ink)' }}>
+                        {label}
+                    </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-72 rounded-2xl p-1.5">
+                    <p className="px-2.5 pb-1 pt-1.5 text-[13px] font-semibold">Also on from {format(st.at, 'h:mm')}</p>
+                    {st.items.map((v: any) => { const cl = (clients || []).find((c: any) => c.id === v.clientId); const sv = (services || []).find((x: any) => x.id === v.serviceId); const edge = TONE[visitTone(v)].edge;
+                        return (
+                            <button key={v.id} type="button" onClick={() => onViewDetails?.(v)} className="flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-secondary">
+                                <span aria-hidden className="h-8 w-1.5 shrink-0 rounded-full" style={{ background: edge }} />
+                                <span className="min-w-0 flex-1"><span className="block truncate text-[14px] font-semibold">{cl?.name || v.clientName || 'Guest'}</span>
+                                    <span className="block truncate text-[12.5px] text-muted-foreground">{sv?.name || v.serviceName || 'Service'}, {format(safeDate(v.startTime), 'h:mm')} to {format(safeDate(v.endTime), 'h:mm a')}</span></span>
+                            </button>); })}
+                </PopoverContent>
+            </Popover>); });
+    };
+
+    // Where a visit's card is drawn, in pixels down the grid: its setup band on top (not for a walk-in, whose pads are
+    // inside its times), moved down while a running-over visit pushes it back.
+    const boxOf = (it: any) => {
+        const dayStart = setHours(startOfDay(date), START_HOUR);
+        const sv = (services || []).find((x: any) => x.id === it.serviceId);
+        const walk = it.isWalkIn === true || it.source === 'walk-in' || String(it.id || '').startsWith('apt-walkin-');
+        const pb = walk ? 0 : Number(sv?.padBefore) || 0, pa = walk ? 0 : Number(sv?.padAfter) || 0;
+        const st = safeDate(it.startTime), en = safeDate(it.endTime);
+        const pushed = delayView?.pushed.get(it.id); const shift = pushed && pushed.min >= 1 ? pushed.min * PX_PER_MIN : 0;
+        const top = differenceInMinutes(subMinutes(st, pb), dayStart) * PX_PER_MIN + shift;
+        return { top, height: Math.max(44, Math.max(10, differenceInMinutes(en, st) + pb + pa) * PX_PER_MIN) };
+    };
+    // The notches in a first-column card where the second column sits, from where each is drawn; merged
+    // where they touch. Null when its own name rows would be cut (it then keeps to half the width).
+    const STACK_PX = 44;
+    const stackTopPx = (st: any) => Math.max(0, differenceInMinutes(new Date(st.topMs), setHours(startOfDay(date), START_HOUR)) * PX_PER_MIN);
+    const notchesOf = (item: any, top: number, height: number): [number, number][] | null => {
+        const nw = item.layout?.notchWith; if (!nw) return null;
+        const spans: [number, number][] = (nw.items || []).map((o: any) => { const b = boxOf(o); return [b.top - top, b.top + b.height - top] as [number, number]; });
+        for (const st of item.layout.runStacks || []) { const t = stackTopPx(st) - top; spans.push([t, t + STACK_PX]); }
+        const inside = spans.map(([a, b]) => [Math.max(0, a), Math.min(height, b)] as [number, number]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+        const merged: [number, number][] = [];
+        for (const sp of inside) { const last = merged[merged.length - 1]; if (last && sp[0] <= last[1] + 4) last[1] = Math.max(last[1], sp[1]); else merged.push([sp[0], sp[1]]); }
+        if (!merged.length) return [];
+        return merged.every(([y1]) => y1 >= 46) ? merged : null;
+    };
+
     const renderAppointment = (item: any) => {
+        if (item.layout?.stacked) return null;
         const dayStart = setHours(startOfDay(date), START_HOUR);
         const startTime = safeDate(item.startTime);
         const endTime = safeDate(item.endTime);
@@ -405,18 +538,29 @@ export const DayTimeline = ({
         const pushedBy = delayView?.pushed.get(item.id); const shiftPx = pushedBy && pushedBy.min >= 1 ? pushedBy.min * PX_PER_MIN : 0;
         const bookedTop = minsFromTop * PX_PER_MIN; const top = bookedTop + shiftPx;
         const height = Math.max(MIN_CARD_PX, totalDuration * PX_PER_MIN);
-        const style = { top: `${top}px`, height: `${height}px`, width: `calc(${item.layout.width} - 0.25rem)`, left: item.layout.left };
-       
+        // A first-column card is full width with notches where the second column sits; half width when a notch would cut
+        // its name rows, and plain full width when nothing sits beside it after all.
+        const notches = notchesOf(item, top, height);
+        const lay = item.layout.notchWith ? (notches === null ? { width: item.layout.half, left: '0%' } : { width: item.layout.width, left: '0%' }) : item.layout;
+        const style = { top: `${top}px`, height: `${height}px`, width: `calc(${lay.width} - 0.25rem)`, left: lay.left };
+        const notched = !!notches && notches.length > 0;
+        // In the second column, the rows a stack is pinned beside keep clear of it.
+        const keepClear: [number, number][] = item.layout.notchWith ? [] : (item.layout.runStacks || []).map((st: any) => [stackTopPx(st) - top, stackTopPx(st) - top + STACK_PX] as [number, number]).filter(([a, b]: [number, number]) => b > 0 && a < height);
+
         const group = visitIndex.get(item.id);
 
+        const clash = clashById.get(item.id) || null;
+        // Drawn by the earlier of the two, or by this one when the earlier is tucked in a stack.
+        const clashTop = clash && (clash.first || stackedIds.has(clash.other?.id)) ? differenceInMinutes(new Date(clash.fromMs), dayStart) * PX_PER_MIN : null;
         const lateBy = delayView?.late.get(item.id);
         const overPx = lateBy ? Math.max(0, (lateBy.endMs - endTime.getTime()) / 60000) * PX_PER_MIN : 0;
         const overTop = top + height - padAfter * PX_PER_MIN;
         return (
             <React.Fragment key={`${item.id}-${item.isSecondary ? 'sec' : 'pri'}-f`}>
-            {shiftPx > 0 && <div aria-hidden className="pointer-events-none absolute z-[4] rounded-xl" style={{ top: `${bookedTop}px`, height: `${height}px`, width: `calc(${item.layout.width} - 0.25rem)`, left: item.layout.left, border: '1.5px dashed color-mix(in srgb, #b42318 45%, transparent)', background: 'color-mix(in srgb, #b42318 4%, transparent)' }}>
+            {shiftPx > 0 && <div aria-hidden className="pointer-events-none absolute z-[4] rounded-xl" style={{ top: `${bookedTop}px`, height: `${height}px`, width: `calc(${notched ? item.layout.half : lay.width} - 0.25rem)`, left: lay.left, border: '1.5px dashed color-mix(in srgb, #b42318 45%, transparent)', background: 'color-mix(in srgb, #b42318 4%, transparent)' }}>
                 {shiftPx >= 18 && <span className="absolute left-2 top-0.5 text-[11px] font-[600]" style={{ color: 'var(--bad-ink)' }}>Booked {format(startTime, 'h:mm')}</span>}</div>}
-            {overPx > 2 && <div aria-hidden className="pointer-events-none absolute z-[11] flex items-end rounded-b-xl px-2 pb-1" style={{ top: `${overTop}px`, height: `${overPx}px`, width: `calc(${item.layout.width} - 0.25rem)`, left: item.layout.left, background: 'repeating-linear-gradient(-45deg, color-mix(in srgb, #b42318 22%, transparent) 0 5px, color-mix(in srgb, #b42318 8%, transparent) 5px 10px)', borderLeft: '3px solid #b42318' }}>
+            {clashTop !== null && <div aria-hidden className="pointer-events-none absolute left-0 right-1 z-[13] h-0.5 rounded-full" style={{ top: `${clashTop}px`, background: 'var(--vs-late)' }} />}
+            {overPx > 2 && <div aria-hidden className="pointer-events-none absolute z-[11] flex items-end rounded-b-xl px-2 pb-1" style={{ top: `${overTop}px`, height: `${overPx}px`, width: `calc(${notched ? item.layout.half : lay.width} - 0.25rem)`, left: lay.left, background: 'repeating-linear-gradient(-45deg, color-mix(in srgb, #b42318 22%, transparent) 0 5px, color-mix(in srgb, #b42318 8%, transparent) 5px 10px)', borderLeft: '3px solid #b42318' }}>
                 {overPx > 14 && <span className="rounded-full bg-card/90 px-1.5 text-[11px] font-[700] tabular-nums" style={{ color: 'var(--bad-ink)' }}>{mins(lateBy!.min)} over, done about {format(new Date(lateBy!.endMs), 'h:mm')}</span>}</div>}
             <div
                 key={`${item.id}-${item.isSecondary ? 'sec' : 'pri'}`}
@@ -424,29 +568,15 @@ export const DayTimeline = ({
                 className={cn(
                     "absolute pr-1 z-10 overflow-hidden rounded-xl transition-[top] duration-700 ease-out",
                     item.isSecondary && "opacity-80",
-                    focusId === item.id && "ring-4 ring-primary/60 z-20",
+                    // Drawn inside the card (an outline sits above it), so a notched card's cut-out never hides it.
+                    focusId === item.id && "z-20 outline outline-4 -outline-offset-4 outline-primary/60",
                 )}
-                style={style}
+                style={notched ? { ...style, clipPath: `polygon(0 0, 100% 0, ${notches!.map(([y1, y2]) => `100% ${y1}px, calc(50% - 3px) ${y1}px, calc(50% - 3px) ${y2}px, 100% ${y2}px`).join(', ')}, 100% 100%, 0 100%)` } : style}
                 draggable={!!onMoveAppointment && !['completed', 'cancelled', 'declined', 'servicing'].includes(String(item.status))} onDragStart={(e) => { const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); dragRef.current = { id: item.id, appointment: item, grabOffset: e.clientY - rect.top }; try { e.dataTransfer.setData('text/plain', item.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* fine */ } }} onDragEnd={() => { dragRef.current = null; setDrag(null); }}
             >
-                {group && height > 44 && (
-                    <div
-                        title={group.label}
-                        className={cn(
-                            'absolute -top-1 left-1 z-20 pointer-events-none inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[12px] sm:text-[12px] font-semibold  text-white shadow-sm max-w-[calc(100%-0.75rem)]',
-                            'bg-foreground/80',
-                        )}
-                    >
-                        {group.kind === 'party' ? <Users className="w-2 h-2 shrink-0" /> : <Link2 className="w-2 h-2 shrink-0" />}
-                        <span className="truncate">
-                            {group.kind === 'party'
-                                ? `Party ${group.position}/${group.total}`
-                                : `Visit ${group.position}/${group.total}`}
-                        </span>
-                    </div>
-                )}
                 <AppointmentCard
-                    appointment={item} client={client} service={service} style={{ height: '100%'}} heightPx={height} expectedStartMs={pushedBy && pushedBy.min >= 1 ? pushedBy.expectedMs : undefined}
+                    appointment={item} client={client} service={service} style={{ height: '100%'}} heightPx={height} isPhone={isMobile} party={group} notched={notched} narrowFromPx={notched ? Math.min(...notches!.map((n) => n[0])) : undefined} keepClear={keepClear.length ? keepClear : undefined}
+                    clash={clash ? { fromMs: clash.fromMs, toMs: clash.toMs, onFix: () => onViewDetails?.(fixFirst(item, clash.other)) } : null} expectedStartMs={pushedBy && pushedBy.min >= 1 ? pushedBy.expectedMs : undefined}
                     edgeColor={colourBy === 'provider' ? PROVIDER_COLOURS[Math.max(0, safeColumns.findIndex((c: any) => c.id === item.staffId)) % PROVIDER_COLOURS.length] : undefined}
                     onUpdateStatus={onUpdateStatus} onDelete={onDeleteAppointment}
                     onCompleteClick={onCompleteClick} onPrintReceipt={onPrintReceipt} onPrintTicket={onPrintTicket}
@@ -541,7 +671,7 @@ export const DayTimeline = ({
 
     useEffect(() => {
         if (!focusId || !scrollContainerRef.current) return;
-        const el = scrollContainerRef.current.querySelector(`[data-apt-id="${focusId}"]`) as HTMLElement | null;
+        const el = (scrollContainerRef.current.querySelector(`[data-apt-id="${focusId}"]`) || scrollContainerRef.current.querySelector(`[data-stack-of~="${focusId}"]`)) as HTMLElement | null;
         if (!el) return;
         const top = el.offsetTop - (scrollContainerRef.current.clientHeight / 3);
         scrollContainerRef.current.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
@@ -722,7 +852,7 @@ export const DayTimeline = ({
                                     if (item.type === 'tour' || item.type === 'reservation') return renderBooking(item);
                                     return renderEvent(item);
                                 }
-                                return renderAppointment(item);
+                                return <React.Fragment key={`${item.id}-w`}>{renderAppointment(item)}{renderStack(item)}</React.Fragment>;
                             })}
                         </div>
                     ))}

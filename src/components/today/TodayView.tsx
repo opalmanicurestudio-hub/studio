@@ -6,6 +6,7 @@
 // For a team (design board J): the front desk's quick actions with counts, and the day by provider, a lane each, with a
 // panel for the visit tapped. Every button is one of three kinds (lib/today-items): a link; one with six seconds to
 // undo before it happens; or one that shows exactly what it will send and asks first.
+import { REQUEST_STRIPES } from '@/lib/visit-state';
 import * as React from 'react';
 import Link from 'next/link';
 import { missingFacts, whyItMatters } from '@/lib/send-first';
@@ -445,20 +446,24 @@ export function QuickList({ title, rows, empty, onClose, run }: { title: string;
 }
 
 const LEGEND: { label: string; style: React.CSSProperties }[] = [
-  { label: 'Done', style: { background: '#f0f0f2', borderColor: '#f0f0f2' } },
-  { label: 'In progress', style: { background: '#fff', borderColor: ink, borderWidth: 2 } },
-  { label: 'Here', style: { background: '#fff', borderColor: line, boxShadow: `inset 4px 0 0 ${green}` } },
-  { label: 'Late', style: { background: amberSoft, borderColor: '#f6e3cf' } },
+  { label: 'Done', style: { background: 'var(--vs-soft)', borderColor: 'var(--vs-soft)' } },
+  { label: 'In progress', style: { background: 'var(--vs-live)', borderColor: 'var(--vs-live)' } },
+  { label: 'Here', style: { background: 'var(--vs-here-bg)', borderColor: 'var(--vs-here-line)', boxShadow: 'inset 4px 0 0 var(--vs-here)' } },
+  { label: 'Late', style: { background: 'var(--vs-late-bg)', borderColor: 'var(--vs-late-line)', boxShadow: 'inset 4px 0 0 var(--vs-late)' } },
+  { label: 'Ready to pay', style: { background: 'var(--vs-pay-bg)', borderColor: 'var(--vs-pay-line)', boxShadow: 'inset 4px 0 0 var(--vs-pay)' } },
   { label: 'Not confirmed', style: { background: '#fff', borderColor: '#9a9ca1', borderStyle: 'dashed' } },
   { label: 'Open', style: { background: 'repeating-linear-gradient(135deg,#f5f5f7 0 6px,#ececee 6px 12px)', borderColor: '#c9cbd1', borderStyle: 'dashed' } },
-  { label: 'Request', style: { background: amberSoft, borderColor: '#9a9ca1', borderStyle: 'dashed' } },
-  { label: 'No-show', style: { background: `linear-gradient(${muted},${muted}) center/70% 1px no-repeat, #f0f0f2`, borderColor: '#f0f0f2' } },
+  { label: 'Request', style: { background: REQUEST_STRIPES, borderColor: 'var(--vs-muted)', borderStyle: 'dashed' } },
+  { label: 'No-show', style: { background: 'linear-gradient(var(--vs-muted),var(--vs-muted)) center/70% 1px no-repeat, var(--vs-soft)', borderColor: 'var(--vs-soft)' } },
 ];
 function blockStyle(b: LaneBlock, on: boolean): React.CSSProperties {
-  const base: React.CSSProperties = b.state === 'done' || b.state === 'noshow' ? { background: '#f0f0f2', borderColor: '#f0f0f2', color: muted }
-    : b.state === 'now' ? { background: '#fff', borderColor: ink, borderWidth: 2 }
-    : b.state === 'here' ? { background: '#fff', borderColor: line, boxShadow: `inset 4px 0 0 ${green}` }
-    : b.state === 'late' || b.state === 'request' ? { background: amberSoft, borderColor: '#f6e3cf' }
+  const base: React.CSSProperties = b.state === 'done' || b.state === 'noshow' ? { background: 'var(--vs-soft)', borderColor: 'var(--vs-soft)', color: 'var(--vs-muted-strong)' }
+    // The same looks as the planner's cards (lib/visit-state, canvas VS-01).
+    : b.state === 'now' ? { background: 'var(--vs-live)', borderColor: 'var(--vs-live)', color: 'var(--vs-on-live)' }
+    : b.state === 'here' ? { background: 'var(--vs-here-bg)', borderColor: 'var(--vs-here-line)', boxShadow: 'inset 4px 0 0 var(--vs-here)' }
+    : b.state === 'late' ? { background: 'var(--vs-late-bg)', borderColor: 'var(--vs-late-line)', boxShadow: 'inset 4px 0 0 var(--vs-late)' }
+    : b.state === 'ready' ? { background: 'var(--vs-pay-bg)', borderColor: 'var(--vs-pay-line)', boxShadow: 'inset 4px 0 0 var(--vs-pay)' }
+    : b.state === 'request' ? { background: REQUEST_STRIPES, borderColor: 'var(--vs-muted)' }
     : b.state === 'open' ? { background: 'repeating-linear-gradient(135deg,#f5f5f7 0 6px,#ececee 6px 12px)', borderColor: '#c9cbd1', color: muted }
     : { background: '#fff', borderColor: line };
   return { ...base, ...(b.dashed ? { borderStyle: 'dashed', borderColor: b.state === 'open' ? '#c9cbd1' : '#9a9ca1' } : {}), ...(on ? { outline: `3px solid ${ink}`, outlineOffset: 1, zIndex: 2 } : {}) };
@@ -509,9 +514,9 @@ export function ProviderLanes({ lanes, sel, onPick, children }: { lanes: Lanes; 
                     <button key={b.id} type="button" data-block={b.id} aria-pressed={on} onClick={() => onPick(on ? null : b.id)}
                       aria-label={`${b.state === 'open' ? `An opening with ${l.name.split(/\s+/)[0]}` : `${b.name}${b.service ? `, ${b.service}` : ''}`}, ${timeOf(b.start)} to ${timeOf(b.end)}. ${b.line}.`}
                       className="absolute bottom-1 top-1 flex flex-col justify-center overflow-hidden rounded-[11px] border px-2 text-left" style={{ left: `${b.left}%`, width: `calc(${b.width}% - 3px)`, minWidth: 44, ...blockStyle(b, on) }}>
-                      <span className="block truncate text-[13px] font-semibold" style={{ color: b.state === 'done' || b.state === 'noshow' || b.state === 'open' ? muted : ink, textDecoration: b.state === 'noshow' ? 'line-through' : undefined }}>{b.name}</span>
-                      <span className="block truncate text-[12px]" style={{ color: toneColor(b.tone) }}>{b.line}</span>
-                      {b.state === 'now' && <span aria-hidden className="absolute bottom-0 left-0 h-[3px]" style={{ width: `${Math.round(b.progress * 100)}%`, background: ink }} />}
+                      <span className="block truncate text-[13px] font-semibold" style={{ color: b.state === 'open' ? muted : b.state === 'done' || b.state === 'noshow' ? 'var(--vs-muted-strong)' : b.state === 'now' ? 'var(--vs-on-live)' : 'var(--vs-ink)', textDecoration: b.state === 'noshow' ? 'line-through' : undefined }}>{b.name}</span>
+                      <span className="block truncate text-[12px]" style={{ color: b.state === 'now' ? 'var(--vs-on-live-soft)' : b.state === 'open' ? muted : b.tone === 'warn' ? 'var(--vs-late-ink)' : b.tone === 'good' ? 'var(--vs-here-ink)' : b.tone === 'ink' ? 'var(--vs-ink)' : 'var(--vs-muted-strong)' }}>{b.line}</span>
+                      {b.state === 'now' && <span aria-hidden className="absolute bottom-0 left-0 h-[3px]" style={{ width: `${Math.round(b.progress * 100)}%`, background: 'var(--vs-on-live)' }} />}
                     </button>);
                 })}
               </div>))}

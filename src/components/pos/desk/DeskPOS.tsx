@@ -1,4 +1,5 @@
 'use client';
+import { visitTone, type VisitTone } from '@/lib/visit-state';
 import { staffAuthHeader } from '@/lib/staff-fetch';
 // src/components/pos/desk/DeskPOS.tsx — THE NEW FRONT DESK.
 //
@@ -569,8 +570,13 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
     ]; };
   const Face = ({ sid, size = 22 }: { sid: string | null; size?: number }) => { const s0 = staffOf(sid); if (!s0) return <span className="inline-flex shrink-0 items-center justify-center rounded-full text-[10px]" style={{ width: size, height: size, background: 'var(--soft)', color: 'var(--muted)' }}>?</span>;
     return s0.avatarUrl || s0.photoUrl ? <img src={s0.avatarUrl || s0.photoUrl} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} /> : <span className="inline-flex shrink-0 items-center justify-center rounded-full text-[10px] font-semibold" style={{ width: size, height: size, background: 'var(--soft)' }}>{String(s0.name || '?').charAt(0)}</span>; };
+  // The guest's card in the same look as the planner's (lib/visit-state, canvas VS-01): a booked visit by its own state; a
+  // walk-in by where they are in the line (waiting is here, called is in progress once started, then ready to pay).
+  const toneFor = (g: Guest): VisitTone => g.appt && !(g.kind === 'walkin' && (g.stage === 'arriving' || g.stage === 'waiting'))
+    ? visitTone(g.appt, now.getTime())
+    : g.stage === 'service' ? 'live' : g.stage === 'ready' ? 'pay' : g.stage === 'done' ? 'done' : awayNow(g) ? 'booked' : 'here';
   const card = (g: Guest, compact = false, hideTime = false) => { const tm = timerFor(g); const fl = flagsFor(g); return (
-    <GuestCard key={g.key} id={g.key} compact={compact} name={g.name} onOpen={() => open(g)}
+    <GuestCard key={g.key} id={g.key} compact={compact} name={g.name} onOpen={() => open(g)} tone={toneFor(g)}
       line={<span className="inline-flex max-w-full items-center gap-1.5"><Face sid={g.staffId} size={18} /><span className="truncate">{g.service}{g.staffName ? ` · ${String(g.staffName).split(' ')[0]}` : g.kind === 'walkin' ? ' · anyone' : ''}</span></span>}
       time={tm ? tm.text : (!hideTime && g.at ? format(g.at, 'h:mm a') : undefined)} timeTone={tm?.tone}
       progress={g.stage === 'service' && startedAt(g) ? (now.getTime() - startedAt(g)!.getTime()) / 60000 / Math.max(1, minsOf(g)) : null}

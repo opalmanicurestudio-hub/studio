@@ -1,4 +1,5 @@
 'use client';
+import { visitTone, TONE_WORD } from '@/lib/visit-state';
 import { useTenantOptional } from '@/context/TenantContext';
 import { useInventoryOptional } from '@/context/InventoryContext';
 // src/components/planner/AgendaView.tsx — THE DAY AS ONE LIST. Every visit in time order with the provider, the client,
@@ -16,7 +17,7 @@ export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 export const duration = (n: number) => { const h = Math.floor(n / 60), m = n % 60; return h ? `${h} hour${h === 1 ? '' : 's'}${m ? ` ${mins(m)}` : ''}` : mins(m); };
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
-export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In progress', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Cancelled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
+export const STATE_WORD: Record<string, string> = { confirmed: 'Booked', requested: 'Requested', servicing: 'In progress', ready_for_checkout: 'Ready to pay', completed: 'Done', cancelled: 'Canceled', declined: 'Declined', deposit_pending: 'Deposit due', pending_payment: 'Deposit unpaid' };
 export const STATE_COLOR: Record<string, string> = { completed: 'var(--ok, #15803d)', servicing: 'var(--accent)', ready_for_checkout: 'var(--ok, #15803d)', confirmed: 'var(--accent)', requested: 'hsl(var(--muted-foreground))', deposit_pending: 'var(--warn, #b45309)', pending_payment: 'var(--warn, #b45309)', cancelled: '#a8a29e', declined: '#a8a29e' };
 /** A clock that re-renders every `ms`, for live timers and "N minutes over". */
 export function useNow(ms = 1000) { const [, set] = React.useState(0); React.useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); return new Date(); }
@@ -51,9 +52,15 @@ export function stateOf(a: any, service: any): { word: string; color: string; ov
   if (a.status === 'servicing' && a.actualStartTime) { const booked = (Number(service?.duration) || 0) + 0; over = booked > 0 ? Math.max(0, differenceInMinutes(new Date(), safe(a.actualStartTime)) - booked) : 0; }
   if (over > 0) return { word: `${over} minute${over === 1 ? '' : 's'} over`, color: 'var(--warn, #b45309)', over };
   if (a.status === 'requested' || a.approvalStatus === 'pending') return { word: 'Needs an answer', color: 'var(--warn, #b45309)', over: 0 };
-  if (a.status === 'confirmed' && a.checkInStatus === 'arrived') return { word: 'Here, waiting', color: 'var(--accent)', over: 0 };
-  if (a.status === 'confirmed' && a.checkInStatus === 'running_late') return { word: 'Running late', color: 'var(--warn, #b45309)', over: 0 };
-  return { word: STATE_WORD[a.status] || a.status, color: STATE_COLOR[a.status] || 'hsl(var(--muted-foreground))', over: 0 };
+  // The rest in the same color as the visit's card (lib/visit-state, canvas VS-01): here green, late warm, on the way and
+  // ready to pay blue, in progress ink.
+  const tone = visitTone(a); const color = TONE_WORD[tone];
+  if (tone === 'here') return { word: 'Here', color, over: 0 };
+  // The same words as the card: past an hour (or on a past day) it's not that they're late, they didn't check in.
+  if (tone === 'late') { const since = Date.now() - Math.max(safe(a.startTime).getTime(), Date.parse(String(a.expectedStartAt || '')) || 0);
+    return { word: a.checkInStatus === 'running_late' ? 'Running late' : since >= 3600000 ? 'Not checked in' : 'Not here yet', color, over: 0 }; }
+  if (tone === 'way') return { word: 'On the way', color, over: 0 };
+  return { word: STATE_WORD[a.status] || a.status, color: tone === 'booked' ? STATE_COLOR[a.status] || color : color, over: 0 };
 }
 
 /** The day's rows in time order: visits (not canceled or declined), open stretches of 20 minutes or more inside each

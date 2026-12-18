@@ -1,88 +1,76 @@
 'use client';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// FIX #1 (previous pass): the earlier version had
-//   <profitStyles[profitTier].Icon className="..." />
-// which is invalid JSX — you cannot use a member/index expression directly
-// as a JSX tag. JSX tag names must be either a plain identifier (capitalized
-// for components) or a simple dotted identifier chain (e.g. <Foo.Bar />),
-// not an arbitrary expression with a bracket index in it. The fix: extract
-// the icon component into a local variable first (capitalized, since it
-// holds a component reference), then use that variable as the tag. Search
-// "FIX #1:" to find that spot.
+// src/components/planner/AppointmentCard.tsx — A VISIT ON THE PLANNER'S DAY (design canvas VS-01, "The state is the
+// card"). The visit's state carries the whole card (lib/visit-state): dark while it's in progress, green once they're
+// here, warm when they're late, blue when it's ready to pay, a blue edge while they're on the way, striped while it's a
+// request. The client's photo or initials and their name lead, then the service and the time; a group shows as faces.
+// One chip says what's happening, one more says the thing that needs you, and one button for what comes next shows only
+// when there's room for the whole of it. There's no "…" on the card: tap it for everything, or press and hold (right-
+// click, or the menu key) for the quick menu. Setup and cleanup stay on the clock as labeled bands above and below.
 //
-// FIX #2 (this pass): the runtime crash
-//   ReferenceError: Cannot access '_' before initialization
-// was caused by the `estimatedArrival` useMemo listing itself
-// (`estimatedArrival`) inside its own dependency array — a temporal-dead-zone
-// reference to a `const` before that `const`'s initializer has finished
-// running. Removed the self-reference from the deps array. Search "FIX #2:"
-// to find that spot.
-// ─────────────────────────────────────────────────────────────────────────────
+// A card must render even when its service is gone: `service` is looked up by id and can come back undefined for a
+// visit whose service was renamed or deleted, so every read of it is guarded and the visit's own length is the fallback.
 
 import { hourlyRate } from '@/lib/product-cost';
 import { needsConfirm } from '@/lib/confirm-ask';
 import { visitClock, startedAt } from '@/lib/visit-clock';
 import { formsToSign } from '@/lib/visit-requests';
 import { StepRibbon, useStepStatus } from '@/components/planner/StepTimeline';
-import { extraMinutesFor } from '@/lib/client-timing';
 import { opsStatus } from '@/lib/appointment-ops';
-import React, { useState, useMemo, useEffect } from 'react';
-import { format, differenceInMinutes, parseISO, differenceInSeconds, addMinutes } from 'date-fns';
+import { visitTone, toneStyle, TONE, TONE_WORD, TINTED, initialsOf, type VisitTone } from '@/lib/visit-state';
+import { timeSpan } from '@/components/planner/PlannerRows';
+import { useNow } from '@/components/planner/AgendaView';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { format, parseISO, addMinutes } from 'date-fns';
 import {
-  Award,
-  MoreHorizontal,
-  Clock,
-  Trash2,
-  CheckCircle,
-  FileText,
-  Calendar,
-  Users,
-  Cake,
-  Link as LinkIcon,
-  MapPin,
-  Car,
-  Square,
-  Sparkles,
-  Repeat,
-  AlertTriangle,
-  Undo2,
-  Scale,
-  FileImage,
-  ShieldAlert,
-  TrendingDown,
-  TrendingUp,
-  Minus, Gift, Camera } from 'lucide-react';
-import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+  Clock, Trash2, CheckCircle2, FileText, Calendar, Link as LinkIcon, MapPin, Car, Square, Sparkles, AlertTriangle,
+  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake,
+} from 'lucide-react';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn, safeNumber } from '@/lib/utils';
 import { isAwaitingApproval, approvalChannel, holdReasonLabel, acceptConsequenceLabel, isDeadAppointment, canRaiseIssue } from '@/lib/booking-approval';
-import { type Appointment, type Client, type Service, Staff } from '@/lib/data';
+import { type Staff } from '@/lib/data';
 import { appointmentReadiness } from '@/lib/appointment-requirements';
 import { useInventory } from '@/context/InventoryContext';
-import { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from '../ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { computeServiceProfitability, classifyProfitability, type ProfitabilityTier } from '@/lib/service-cost';
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { useTenant } from '@/context/TenantContext';
 import { heldOf } from '@/lib/held-booking';
+
 const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
+const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || '';
 
 const safeDate = (val: any): Date => {
-    if (!val) return new Date();
-    if (val instanceof Date) return val;
-    if (typeof val?.toDate === 'function') return val.toDate();
-    if (typeof val === 'string') return parseISO(val);
-    return new Date(val);
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  if (typeof val?.toDate === 'function') return val.toDate();
+  if (typeof val === 'string') return parseISO(val);
+  return new Date(val);
 };
+
+/** A face: the photo when there is one, else the initials, on the card's own colors. */
+function Face({ name, url, size, live }: { name: string; url?: string | null; size: number; live: boolean }) {
+  return (
+    <Avatar className="shrink-0 rounded-full" style={{ width: size, height: size, boxShadow: `0 0 0 2px ${live ? 'var(--vs-live)' : 'var(--vs-card)'}` }}>
+      {url ? <AvatarImage src={url} alt="" className="object-cover" /> : null}
+      <AvatarFallback className="rounded-full font-semibold" style={{ fontSize: Math.max(10, Math.round(size * 0.38)), background: live ? 'rgb(255 255 255 / 0.16)' : 'var(--vs-soft)', color: live ? 'var(--vs-on-live)' : 'var(--vs-ink)' }}>
+        {initialsOf(name)}
+      </AvatarFallback>
+    </Avatar>);
+}
+
+/** A labeled band for the time before or after the visit (setup, cleanup), striped so the day shows when you're busy. */
+function Band({ label, heightPct, px, top }: { label: string; heightPct: number; px: number; top: boolean }) {
+  return (
+    <div aria-hidden className={cn('flex items-center overflow-hidden px-2', top ? 'rounded-t-xl' : 'rounded-b-xl')}
+      style={{ height: `${heightPct}%`, background: 'repeating-linear-gradient(-45deg, var(--vs-soft) 0 5px, var(--vs-hatch) 5px 7px)' }}>
+      {px >= 16 && <span className="truncate text-[11px] font-semibold leading-none" style={{ color: 'var(--vs-muted-strong)' }}>{label}</span>}
+    </div>);
+}
 
 export function AppointmentCard({
   edgeColor,
@@ -90,8 +78,6 @@ export function AppointmentCard({
   client,
   service,
   allServices,
-  style,
-  onUpdateStatus,
   onDelete,
   onCompleteClick,
   onEdit,
@@ -107,31 +93,42 @@ export function AppointmentCard({
   canDeclineDirectly,
   canResolveIssues,
   heightPx,
+  isPhone,
+  party,             // { kind: 'party' | 'chain', position, total, names[] } when the visit is part of a group or a multi-stop visit
+  clash,             // { fromMs, toMs, onFix } when another visit needs the same hands at the same time (lib/visit-overlap)
+  notched,           // the right half is taken by a visit beside it for part of the time: keep the button on the left
+  narrowFromPx,      // from how far down the card (in pixels, from its top) that right half is taken
+  keepClear,         // [from, to] pixels down the card where a stack is pinned at its right side
   expectedStartMs,   // live new start when a visit before it is running over (from the planner's delay chain)
 }: any) {
   const { staff, inventory, consentForms } = useInventory();
   const { selectedTenant } = useTenant();
   const { toast } = useToast();
   const { showProfitability } = useProfitabilityVisibility();
-  const [elapsedTime, setElapsedTime] = useState<string | null>(null);
-  const [isRunningOver, setIsRunningOver] = useState(false); const [overMinutes, setOverMinutes] = useState(0);
+  const nowDate = useNow(30000); const nowMs = nowDate.getTime();
+  const [clock, setClock] = useState<{ over: number; left: number | null } | null>(null);
   const [confirmingDecline, setConfirmingDecline] = useState(false);
   const [decisionBusy, setDecisionBusy] = useState(false);
   const [settledStatus, setSettledStatus] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const press = useRef<{ timer: any; x: number; y: number; fired: boolean } | null>(null);
+  // The press that opened the menu (a right-click, or a finger held down) ends over the menu: that release mustn't choose
+  // an item. Cleared by the next press inside the menu.
+  const openedByPress = useRef(false);
 
   useEffect(() => {
     let timer: NodeJS.Timeout | undefined;
     if (appointment.status === 'servicing' && startedAt(appointment)) {
       // The one live clock (lib/visit-clock): service + add-ons + the client's usual extra time + any step extra.
-      const updateTimer = () => {
-        const c = visitClock(appointment, service, allServices || []); if (!c) return;
-        setElapsedTime(c.label); setOverMinutes(c.overMinutes); setIsRunningOver(c.over);
-      };
-      updateTimer();
-      timer = setInterval(updateTimer, 1000);
-    }
+      const update = () => { const c = visitClock(appointment, service, allServices || []); if (c) setClock({ over: c.overMinutes, left: c.leftMinutes }); };
+      update();
+      timer = setInterval(update, 15000);
+    } else setClock(null);
     return () => { if (timer) clearInterval(timer); };
-  }, [appointment.status, appointment.actualStartTime, service?.duration]);
+  }, [appointment.status, appointment.actualStartTime, service?.duration]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => { if (press.current?.timer) clearTimeout(press.current.timer); }, []);
 
   const isBirthdayToday = useMemo(() => {
     if (!client?.birthday) return false;
@@ -141,105 +138,36 @@ export function AppointmentCard({
   }, [client?.birthday]);
 
   const profitTier: ProfitabilityTier | null = useMemo(() => {
-    if (!showProfitability) return null;
-    if (appointment.status === 'cancelled') return null;
+    if (!showProfitability || appointment.status === 'cancelled') return null;
     const assignedStaff = (staff || []).find((s: Staff) => s.id === appointment.staffId);
     const price = service?.price || 0;
     if (price <= 0) return null;
-    const result = computeServiceProfitability(
-      service,
-      appointment,
-      assignedStaff,
-      inventory || [],
-      hourlyRate(selectedTenant),
-      price
-    );
-    return classifyProfitability(result.marginPct);
-  }, [showProfitability, appointment, service, staff, inventory, selectedTenant?.tmhr]);
+    return classifyProfitability(computeServiceProfitability(service, appointment, assignedStaff, inventory || [], hourlyRate(selectedTenant), price).marginPct);
+  }, [showProfitability, appointment, service, staff, inventory, selectedTenant?.tmhr]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /**
-   * THE NUMBER AN OWNER IS ACTUALLY LOOKING FOR.
-   *
-   * Round 6 stripped the ticket value off the card along with the badge
-   * rainbow, which was right for a provider — appointment acceptance should
-   * not become a bidding system — and wrong for whoever is reading the day to
-   * see how it is going. The rule is not "hide money", it is "money follows
-   * authority": the same useProfitabilityVisibility flag that already gates
-   * the margin now also gates the ticket. Someone who cannot decline does not
-   * need the number to make a decision; someone running the shop does.
-   */
+  // The ticket follows authority: whoever may see the margin sees the visit's price (useProfitabilityVisibility).
   const ticket = useMemo(() => {
-    if (!showProfitability) return null;
-    if (isDeadAppointment(appointment)) return null;
+    if (!showProfitability || isDeadAppointment(appointment)) return null;
     const base = Number(service?.price || 0);
-    const addOns = (appointment.addOnIds || [])
-      .map((id: string) => (allServices || []).find((s: any) => s.id === id))
-      .reduce((sum: number, s: any) => sum + Number(s?.price || 0), 0);
+    const addOns = (appointment.addOnIds || []).map((id: string) => (allServices || []).find((s: any) => s.id === id)).reduce((sum: number, s: any) => sum + Number(s?.price || 0), 0);
     const total = base + addOns;
     return total > 0 ? total : null;
   }, [showProfitability, appointment, service, allServices]);
 
-  const profitStyles: Record<ProfitabilityTier, { edgeClass: string; badgeClass: string; Icon: any; label: string }> = {
-    healthy: { edgeClass: '', badgeClass: '', Icon: TrendingUp, label: 'Healthy' },
-    thin: { edgeClass: 'border-l-4 border-l-foreground/25', badgeClass: '', Icon: Minus, label: 'Thin' },
-    negative: { edgeClass: 'border-l-4 border-l-destructive', badgeClass: '', Icon: TrendingDown, label: 'Below cost' },
-  };
-
-  // FIX #1: pull the icon component reference out into its own variable BEFORE
-  // the JSX return, rather than indexing into profitStyles[...] inline
-  // inside the tag position. `ProfitIcon` is a plain capitalized identifier,
-  // which is valid as a JSX tag; `profitStyles[profitTier].Icon` used
-  // directly as `<profitStyles[profitTier].Icon />` is not.
-  const ProfitIcon = profitTier ? profitStyles[profitTier].Icon : null;
-
-  const handleCopyCheckInLink = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleCopyCheckInLink = () => {
     if (appointment.checkInToken) {
       navigator.clipboard.writeText(`${window.location.origin}/check-in/${appointment.checkInToken}`);
-      toast({ title: "Link Copied" });
+      toast({ title: 'Visit link copied' });
     }
   };
 
-  const statusDisplay: Record<string, { text: string; className: string; bgClassName: string; dotColor: string }> = {
-    /* THE LEFT EDGE HAS TO CARRY A STATE OR IT CARRIES NOTHING.
-     *
-     * Round 6 collapsed every status to an ink hairline, which was right when
-     * the card was outlined all round — the border was structure, not signal.
-     * Round 24 turned the left border into a 3px accent, and an accent that is
-     * the same neutral for every state is just a thicker line. So the EDGE now
-     * carries the status and the rest of the border stays quiet:
-     *
-     *   primary   this is agreed and happening (confirmed, live)
-     *   amber     money is owed
-     *   emerald   ready to take payment
-     *   ink       nothing is required of you (finished, cancelled)
-     *   dashed    nobody has answered it yet
-     *
-     * Five meanings, four hues, scannable down a column at arm's length. */
-    confirmed: { text: 'Booked', className: 'border-border border-l-primary text-foreground bg-card', bgClassName: 'bg-card', dotColor: 'bg-primary' },
-    servicing: { text: 'In progress', className: 'border-primary/30 border-l-primary ring-2 sm:ring-4 ring-primary/10 text-primary bg-primary/[0.04]', bgClassName: 'bg-primary/5', dotColor: 'bg-primary' },
-    completed: { text: 'Finished', className: 'border-border border-l-foreground/25 text-muted-foreground bg-muted/30', bgClassName: 'bg-muted/30', dotColor: 'bg-emerald-600' },
-    cancelled: { text: 'Cancelled', className: 'border-border border-l-foreground/20 text-muted-foreground bg-muted/20 grayscale opacity-70', bgClassName: 'bg-muted/20', dotColor: 'bg-foreground/30' },
-    deposit_pending: { text: 'Deposit due', className: 'border-amber-600/25 border-l-amber-600 text-amber-900 bg-amber-500/[0.05]', bgClassName: 'bg-amber-500/5', dotColor: 'bg-amber-600' },
-    ready_for_checkout: { text: 'Ready to pay', className: 'border-emerald-600/25 border-l-emerald-600 text-emerald-900 bg-emerald-500/[0.05]', bgClassName: 'bg-emerald-500/5', dotColor: 'bg-emerald-600' },
-    pending_payment: { text: 'Deposit unpaid', className: 'border-amber-600/25 border-l-amber-600 text-amber-900 bg-amber-500/[0.05]', bgClassName: 'bg-amber-500/5', dotColor: 'bg-amber-600' },
-    declined: { text: 'Declined', className: 'border-border border-l-foreground/20 text-muted-foreground bg-muted/20 grayscale opacity-70', bgClassName: 'bg-muted/20', dotColor: 'bg-foreground/30' },
-    requested: { text: 'Requested', className: 'border-dashed border-primary/30 border-l-primary/70 text-foreground bg-primary/[0.03]', bgClassName: 'bg-primary/5', dotColor: 'bg-primary/60' },
-  };
-
-  useEffect(() => {
-    if (settledStatus && appointment.status === settledStatus) setSettledStatus(null);
-  }, [appointment.status, settledStatus]);
+  useEffect(() => { if (settledStatus && appointment.status === settledStatus) setSettledStatus(null); }, [appointment.status, settledStatus]);
 
   const settled = !!settledStatus;
   const awaitingDecision = !settled && isAwaitingApproval(appointment);
   const decisionChannel = approvalChannel(appointment);
-  const canDecide = awaitingDecision
-    && typeof onApproveRequest === 'function'
-    && typeof onDeclineRequest === 'function';
-  /* Someone who may not decline is not told "no" — they are given the path
-   * that actually solves it. The server enforces the same rule; this only
-   * decides which word appears on the button. */
+  const canDecide = awaitingDecision && typeof onApproveRequest === 'function' && typeof onDeclineRequest === 'function';
+  // Someone who may not decline is given the path that solves it instead; the server enforces the same rule.
   const declinesDirectly = canDeclineDirectly !== false;
   const canReport = typeof onReportIssue === 'function' && canRaiseIssue(appointment);
   const openIssue = appointment.issue && appointment.issue.status === 'open' ? appointment.issue : null;
@@ -248,149 +176,116 @@ export function AppointmentCard({
   const acceptConsequence = awaitingDecision ? acceptConsequenceLabel(appointment, client) : null;
 
   const effectiveStatus = settledStatus || appointment.status;
-  const cardStatus = isDeadAppointment({ ...appointment, status: effectiveStatus }) && effectiveStatus !== 'declined'
-    ? 'cancelled'
-    : awaitingDecision
-      ? 'requested'
-      : effectiveStatus;
-  const currentStatus = statusDisplay[cardStatus];
+  const tone: VisitTone = awaitingDecision ? 'request' : visitTone({ ...appointment, status: effectiveStatus }, nowMs, { expectedStartMs: Number(expectedStartMs) || undefined });
+  const T = TONE[tone]; const live = tone === 'live';
 
-  // FIX #2: removed the self-reference to `estimatedArrival` from this memo's
-  // own dependency array. The previous array was:
-  //   [appointment.checkInStatus, appointment.lateTimeMinutes, appointment.status, estimatedArrival]
-  // `estimatedArrival` cannot be read inside the array that determines its own
-  // value — at the moment this array is evaluated, the `const estimatedArrival`
-  // binding exists (hoisted) but is still in the temporal dead zone, since its
-  // initializer (this very useMemo call) hasn't returned yet. Referencing it
-  // here throws "Cannot access 'estimatedArrival' before initialization",
-  // which is exactly what the minified stack trace ("Cannot access '_' before
-  // initialization") was reporting.
-  // Estimated arrival: the time they told us (running late), or — on their way
-  // and sharing their trip — now + their rough travel time (if it's fresh).
+  // Estimated arrival: the time they told us (running late), or — on their way and sharing their trip — now + their
+  // rough travel time (if it's fresh).
   const a0: any = appointment;
   const tripFresh = !!a0.clientTrip?.at && Date.now() - Date.parse(a0.clientTrip.at) < 10 * 60000 && Number(a0.clientTrip?.etaMin) > 0;
-  const estimatedArrival = useMemo(() => {
-      if (appointment.checkInStatus === 'running_late') {
-          if (a0.etaAt) return format(safeDate(a0.etaAt), 'h:mm a');
-          if (appointment.lateTimeMinutes) return format(addMinutes(safeDate(appointment.startTime), appointment.lateTimeMinutes), 'h:mm a');
-      }
-      if (appointment.checkInStatus === 'on_my_way' && tripFresh) return format(addMinutes(new Date(), Number(a0.clientTrip.etaMin)), 'h:mm a');
-      return null;
-  }, [appointment.checkInStatus, appointment.lateTimeMinutes, appointment.startTime, a0.etaAt, tripFresh, a0.clientTrip?.etaMin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const estimatedArrival = (() => {
+    if (appointment.checkInStatus === 'running_late') {
+      if (a0.etaAt) return format(safeDate(a0.etaAt), 'h:mm');
+      if (appointment.lateTimeMinutes) return format(addMinutes(safeDate(appointment.startTime), appointment.lateTimeMinutes), 'h:mm');
+    }
+    if (appointment.checkInStatus === 'on_my_way' && tripFresh) return format(addMinutes(nowDate, Number(a0.clientTrip.etaMin)), 'h:mm');
+    return null;
+  })();
 
   const hasDeferredFee = safeNumber(appointment.checkoutState?.additionalCharge) > 0;
-  const reqFiles = appointment.requirementFiles || [];
-  const hasInspiration = !!appointment.inspirationPhotoUrl || reqFiles.some((rf: any) => (rf.files || []).length > 0);
   const reqReadiness = appointment.requirements ? appointmentReadiness(appointment.requirements) : null;
   const setupPending = appointment.completionStatus === 'pending' || (reqReadiness ? reqReadiness.confirmationBlocking > 0 : false);
   const awaitingReview = (reqReadiness?.awaitingReview || 0) > 0;
-
-  // Soft pills (step-ribbon card): tone by meaning, never shouting.
-  const CHIP_TONES: Record<string, string> = {
-    alert: 'bg-[#FBEAE8] text-[#B42318]',
-    live: 'bg-foreground text-background',
-    good: 'bg-[#e8f3ec] text-[#1f7a4d]',
-    info: 'bg-[#f5f5f7] text-[#6d7075]',
-  };
-  // The card's header words: what is happening with this visit right now, in one short phrase.
   const stepStatus = useStepStatus(service, appointment);
-  const startMs0 = safeDate(appointment.startTime).getTime(); const expMs0 = Number(expectedStartMs) || Date.parse(String((appointment as any).expectedStartAt || '')) || 0;
-  const startedYet = appointment.status === 'servicing' || !!(appointment as any).actualStartTime || ['completed', 'ready_for_checkout'].includes(String(appointment.status));
+  const startMs0 = safeDate(appointment.startTime).getTime(); const expMs0 = Number(expectedStartMs) || Date.parse(String(a0.expectedStartAt || '')) || 0;
+  const startedYet = appointment.status === 'servicing' || !!a0.actualStartTime || ['completed', 'ready_for_checkout'].includes(String(appointment.status));
   const pushedMin = !startedYet && expMs0 > startMs0 + 60000 ? Math.round((expMs0 - startMs0) / 60000) : 0;
 
-  const totalPadding = (service?.padBefore || 0) + (service?.padAfter || 0);
-  /* ── A CARD MUST RENDER EVEN WHEN ITS SERVICE IS GONE ──────────────────
-   * `service` is looked up by id from the current service list, so it comes
-   * back undefined for any appointment whose service was renamed, deleted, or
-   * written by a path that did not stamp a matching serviceId. Every
-   * dereference below then threw DURING RENDER — and a card that throws takes
-   * the timeline with it, which is felt as taps doing nothing at all.
-   *
-   * The appointment itself always carries enough to draw a card. Falling back
-   * to its own duration keeps the row honest instead of blank. */
+  const padBefore = Number(service?.padBefore) || 0, padAfter = Number(service?.padAfter) || 0;
   const safeDuration = Number(service?.duration ?? appointment.durationMinutes ?? 60) || 60;
-  const totalDuration = safeDuration + totalPadding;
+  const totalDuration = safeDuration + padBefore + padAfter;
 
-  const isMember = !!(client?.activeMembershipId || client?.subscription);
-  const hasPackage = (client?.activePackages?.length || 0) > 0;
-
-  const chips = useMemo(() => {
-    const out: Array<{ key: string; tone: string; Icon: any; label: string }> = [];
-    const push = (key: string, tone: string, Icon: any, label: string) => out.push({ key, tone, Icon, label });
-
-    if (appointment.isEscalated) push('esc', 'alert', ShieldAlert, 'Manager');
-    if (appointment.issue && appointment.issue.status === 'open') push('issue', 'alert', AlertTriangle, 'Issue');
-    if (appointment.status !== 'servicing' && appointment.status !== 'completed') {
-      const ops = opsStatus(appointment, new Date());
-      if (ops.status === 'eta_overdue' || ops.status === 'decision_needed' || ops.status === 'arrived_payment_required') push('ops', 'alert', AlertTriangle, ops.label);
-      else if ((appointment as any).studioAskedToMove) push('asked-move', 'alert', Clock, 'Asked to reschedule');
-      else if (appointment.checkInStatus === 'running_late') push('late', 'alert', Clock, estimatedArrival ? `Late, about ${estimatedArrival}` : `${mins(Number(appointment.lateTimeMinutes) || 0)} late`);
-      if (appointment.checkInStatus === 'arrived') push('here', 'good', MapPin, 'Here');
-      if (appointment.checkInStatus === 'on_my_way') push('otw', 'info', Car, tripFresh ? `On the way, about ${mins(a0.clientTrip.etaMin)}` : 'On the way');
+  // The one chip for what's happening: in words, with its icon.
+  const stateChip: { Icon: any; text: string } | null = (() => {
+    if (tone === 'live') {
+      if (stepStatus) return { Icon: stepStatus.free ? Coffee : stepStatus.tone === 'red' ? AlertTriangle : Timer, text: stepStatus.text };
+      if (clock && clock.over > 0) return { Icon: AlertTriangle, text: `${mins(clock.over)} over` };
+      return { Icon: Timer, text: clock && clock.left != null ? `In progress, ${mins(clock.left)} left` : 'In progress' };
     }
-    if (setupPending) push('prep', 'alert', AlertTriangle, 'Prep');
-    if (profitTier === 'negative') push('cost', 'alert', TrendingDown, 'Below cost');
-    if (appointment.status === 'servicing') push('live', 'live', Sparkles, overMinutes > 0 ? `${mins(overMinutes)} over` : 'In progress');
-    // Pushed back by a visit running behind (the delay check records when it is now expected to start).
-    { const ax: any = appointment; const exp = Date.parse(String(ax.expectedStartAt || '')) || 0, st0 = Date.parse(String(ax.startTime || '')) || 0;
-      if (exp > st0 + 60000 && !['servicing', 'completed', 'cancelled', 'no_show', 'declined'].includes(String(appointment.status)) && !ax.actualStartTime) push('behind', 'alert', Clock, `Starts about ${mins(Math.round((exp - st0) / 60000))} late${ax.delayTold?.at ? ', told' : ''}`); }
-    // What the desk needs to know at a glance — first visit, a form still to sign, add-ons, a group, a renter's client.
-    const a1: any = appointment; const c1: any = client || {};
-    if (a1.fixBrief || a1.isRedo) push('fix', a1.fixBrief?.safety ? 'alert' : 'info', Sparkles, a1.fixBrief?.handover ? 'Fix, read the case' : 'Free fix');
-    if (c1.id && (c1.totalVisits === 0 || c1.visitCount === 0 || c1.isNew === true || (Array.isArray(c1.visitHistory) && c1.visitHistory.length === 0))) push('first', 'info', Sparkles, 'First visit');
-    { const ex = Number(a1.clientExtraMinutes) || extraMinutesFor(c1, a1.serviceId); if (ex > 0) push('usual-time', 'info', Sparkles, `Usually ${mins(ex)} longer`); }
-    if (formsToSign(a1, service, c1, consentForms, selectedTenant).length && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) push('form', 'alert', FileImage, 'Form to sign');
-    if (a1.bookedVia === 'assistant') push('assistant', 'info', Sparkles, 'Booked by an assistant');
-    // Not heard from yet, and the visit is within two days (lib/confirm-ask).
-    { const t0 = Date.parse(String(a1.startTime || '')) || 0; if (needsConfirm(a1) && t0 > Date.now() && t0 - Date.now() < 48 * 3600000) push('unconfirmed', 'info', Clock, 'Not confirmed'); }
-    if (Array.isArray(a1.addOnIds) && a1.addOnIds.length) push('addons', 'info', Sparkles, a1.addOnIds.length === 1 ? '+1 add-on' : `+${a1.addOnIds.length} add-ons`);
-    if ((Number(a1.partySize) || 0) > 1 || a1.groupId) push('group', 'info', Repeat, a1.partySize ? `Group of ${a1.partySize}` : 'Group');
-    if (a1.renterStaffId || a1.renterServiceName || a1.isRenterBooking) push('renter', 'info', Award, 'Collected for renter');
-    if (c1.lastVisitNote || c1.nextVisitNote || a1.noteFromLastTime) push('note', 'info', FileImage, 'Note from last time');
-    if (awaitingReview) push('rev', 'info', FileImage, 'Review');
-    if (hasDeferredFee) push('fee', 'info', Scale, 'Fee');
-    if (isMember) push('mem', 'info', Award, 'Member');
-    if (hasPackage) push('pkg', 'info', Repeat, 'Package');
-    if (Number(c1.giftBalanceCents) > 0 && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) push('gift', 'info', Gift, `Gift card $${(Number(c1.giftBalanceCents) / 100).toFixed(0)}`);
-    if (hasInspiration) push('ref', 'info', FileImage, 'Photo');
-    if (appointment.isSecondary) push('part', 'info', Sparkles, 'Part');
-    if (appointment.isWalkIn) push('walk', 'info', Users, 'Walk-in');
-    if (a1.contentVisit?.campaignId) push('content', 'info', Camera, 'Content visit');
-    if (isBirthdayToday) push('bday', 'info', Cake, 'Birthday');
-    return out;
-  }, [appointment, client, service, setupPending, profitTier, awaitingReview, hasDeferredFee, isMember, hasPackage, hasInspiration, isBirthdayToday, estimatedArrival, tripFresh, overMinutes]);
-
-
-  const head: { text: string; color: string } = (() => {
-    const RED = '#B42318', INK = '#16171a', GREEN = '#1f7a4d', BLUE = '#164A86', MUTED = '#6d7075', AMBER = '#b45309';
-    if (pushedMin > 0) return { text: `Starts +${pushedMin}`, color: RED };
-    if (appointment.status === 'servicing') return stepStatus ? { text: stepStatus.text, color: stepStatus.tone === 'red' ? AMBER : INK } : isRunningOver ? { text: `${mins(overMinutes)} over`, color: AMBER } : { text: elapsedTime ? `In progress, ${elapsedTime}` : 'In progress', color: INK };
-    if (appointment.checkInStatus === 'arrived') return { text: 'Here', color: GREEN };
-    if (appointment.checkInStatus === 'running_late') return { text: estimatedArrival ? `Late, about ${estimatedArrival}` : 'Running late', color: RED };
-    if (appointment.checkInStatus === 'on_my_way') return { text: estimatedArrival ? `On the way, about ${estimatedArrival}` : 'On the way', color: BLUE };
-    if (appointment.status === 'ready_for_checkout') return { text: 'Ready to pay', color: BLUE };
-    // Held, not confirmed yet (lib/held-booking, RX-01 S3b): while they pay, the hold ran out, or the deposit is due.
-    if (appointment.status === 'pending_payment') { const h = heldOf(appointment, selectedTenant, client, Date.now()); if (h) return { text: h.cardText, color: AMBER }; }
-    return { text: currentStatus?.text || '', color: MUTED };
+    if (tone === 'here') return { Icon: CheckCircle2, text: 'Here' };
+    if (tone === 'late') {
+      if (appointment.checkInStatus === 'running_late') return { Icon: Clock, text: estimatedArrival ? `About ${estimatedArrival}` : 'Running late' };
+      const late = Math.max(1, Math.round((nowMs - Math.max(startMs0, expMs0 > startMs0 + 60000 ? expMs0 : 0)) / 60000));
+      return { Icon: Clock, text: late >= 60 ? 'Not checked in' : `${mins(late)} late` };
+    }
+    if (tone === 'way') return { Icon: Car, text: estimatedArrival ? `On the way, about ${estimatedArrival}` : 'On the way' };
+    if (tone === 'pay') return { Icon: CreditCard, text: 'Ready to pay' };
+    if (tone === 'request') return { Icon: Inbox, text: decisionChannel === 'request' ? 'Request' : 'Waiting on a yes' };
+    if (tone === 'owed') { const h = heldOf(appointment, selectedTenant, client, nowMs); return { Icon: Hourglass, text: h ? h.cardText : effectiveStatus === 'deposit_pending' ? 'Deposit due' : 'Deposit unpaid' }; }
+    if (tone === 'done') return { Icon: CheckCircle2, text: effectiveStatus === 'cancelled' ? 'Canceled' : effectiveStatus === 'no_show' ? 'No-show' : effectiveStatus === 'declined' ? 'Declined' : 'Done' };
+    if (pushedMin > 0) return { Icon: Clock, text: `Now about ${format(new Date(expMs0), 'h:mm')}` };
+    return { Icon: Calendar, text: 'Booked' };
   })();
-  const headKeys = new Set(['live', 'behind', 'late', 'here', 'otw']);   // already said in the header
+
+  // The one thing that needs you (the most pressing first), else one thing worth knowing at a glance.
+  const needs = useMemo(() => {
+    const a1: any = appointment; const c1: any = client || {};
+    const alert: { Icon: any; text: string }[] = []; const info: { Icon: any; text: string }[] = [];
+    if (clash) alert.push({ Icon: AlertTriangle, text: `Double booked, ${format(new Date(clash.fromMs), 'h:mm')} to ${format(new Date(clash.toMs), 'h:mm')}` });
+    if (appointment.isEscalated) alert.push({ Icon: ShieldAlert, text: 'Manager' });
+    if (openIssue) alert.push({ Icon: AlertTriangle, text: openIssue.label || 'A problem' });
+    if (!['servicing', 'completed'].includes(String(appointment.status))) {
+      const ops = opsStatus(appointment, new Date());
+      if (ops.status === 'eta_overdue' || ops.status === 'decision_needed' || ops.status === 'arrived_payment_required') alert.push({ Icon: AlertTriangle, text: ops.label });
+      else if (a1.studioAskedToMove) alert.push({ Icon: Clock, text: 'Asked to reschedule' });
+    }
+    if (formsToSign(a1, service, c1, consentForms, selectedTenant).length && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) alert.push({ Icon: FileImage, text: 'Form to sign' });
+    if (setupPending) alert.push({ Icon: AlertTriangle, text: 'Prep' });
+    if (profitTier === 'negative') alert.push({ Icon: TrendingDown, text: 'Below cost' });
+    if (awaitingReview) alert.push({ Icon: FileImage, text: 'Review' });
+    if (hasDeferredFee) alert.push({ Icon: Scale, text: 'Fee' });
+    { const t0 = startMs0; if (needsConfirm(a1) && t0 > nowMs && t0 - nowMs < 48 * 3600000) alert.push({ Icon: Clock, text: 'Not confirmed' }); }
+    if (a1.fixBrief || a1.isRedo) (a1.fixBrief?.safety ? alert : info).push({ Icon: Sparkles, text: a1.fixBrief?.handover ? 'Fix, read the case' : 'Free fix' });
+    if (c1.id && (c1.totalVisits === 0 || c1.visitCount === 0 || c1.isNew === true || (Array.isArray(c1.visitHistory) && c1.visitHistory.length === 0))) info.push({ Icon: Sparkles, text: 'First visit' });
+    if (isBirthdayToday) info.push({ Icon: Cake, text: 'Birthday' });
+    if (c1.lastVisitNote || c1.nextVisitNote || a1.noteFromLastTime) info.push({ Icon: FileImage, text: 'Note from last time' });
+    if (Number(c1.giftBalanceCents) > 0 && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) info.push({ Icon: Gift, text: `Gift card $${(Number(c1.giftBalanceCents) / 100).toFixed(0)}` });
+    return { alert: alert[0] || null, info: info[0] || null };
+  }, [appointment, client, service, consentForms, selectedTenant, setupPending, profitTier, awaitingReview, hasDeferredFee, isBirthdayToday, openIssue, nowMs, startMs0, clash?.fromMs, clash?.toMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const involvedStaff = useMemo(() => {
     const ids = new Set<string>();
     if (appointment.staffId) ids.add(appointment.staffId);
-    const overrides = appointment.checkoutState?.serviceStaffOverrides || {};
-    Object.values(overrides).forEach((sid: any) => { if (sid && typeof sid === 'string') ids.add(sid); });
-    return staff.filter((s: Staff) => ids.has(s.id));
+    Object.values(appointment.checkoutState?.serviceStaffOverrides || {}).forEach((sid: any) => { if (sid && typeof sid === 'string') ids.add(sid); });
+    return (staff || []).filter((s: Staff) => ids.has(s.id));
   }, [appointment, staff]);
 
-  const measuredHeight = Number(heightPx);
-  const tier = !Number.isFinite(measuredHeight) || measuredHeight >= 104
-    ? 'full'
-    : measuredHeight < 56
-      ? 'compact'
-      : 'medium';
+  // Room on the card: the body is the card less its setup and cleanup bands.
+  const measured = Number(heightPx);
+  const bodyPx = Number.isFinite(measured) ? measured * (safeDuration / Math.max(1, totalDuration)) : 200;
+  const tier = bodyPx < 56 ? 'compact' : bodyPx < 100 ? 'medium' : 'full';
+  // What fits, top down: the name row, the service, the chips, the time, the steps, then the button (only when the whole
+  // of it fits: 44 points on a phone, 32 on a computer). Nothing is squeezed on top of anything else.
+  // Heights: padding and border 18, the name row 28, a text row 18, the steps 10, the chips 24, the button 44 on a phone
+  // and 32 on a computer, and 4 between rows.
+  let left = bodyPx - 18 - 28;
+  const take = (h: number, want = true) => { if (want && left >= h + 4) { left -= h + 4; return true; } return false; };
+  const fitService = take(18);
+  const fitChips = fitService && take(24);
+  const fitTime = fitChips && take(18);
+  const fitRibbon = fitTime && take(10);
+  const fitHold = fitRibbon && take(18, !!(holdReason || acceptConsequence));
+  const fits = { service: fitService, chips: fitChips, time: fitTime, ribbon: fitRibbon, hold: fitHold };
 
-  const chipCap = tier === 'full' ? 2 : 1;   // calmer cards: the header says what's happening; a chip or two says why
+  // Rows that reach the stretch where a visit sits beside this one keep to the left half, so nothing is cut off.
+  const padBeforePx = Number.isFinite(measured) ? measured * (padBefore / Math.max(1, totalDuration)) : 0;
+  const narrowAt = notched && Number.isFinite(Number(narrowFromPx)) ? Number(narrowFromPx) - padBeforePx : null;
+  // Rows beside a stack pinned at the side of the day keep clear of it.
+  const clear: [number, number][] = ((keepClear || []) as [number, number][]).map(([a, b]) => [a - padBeforePx, b - padBeforePx]);
+  const besideStack = (top: number, h: number) => clear.some(([a, b]) => top < b && top + h > a);
+  let rowY = 9;
+  const row = (h: number, on = true): React.CSSProperties | undefined => { if (!on) return undefined; const top = rowY; rowY += h + 4;
+    return narrowAt !== null && top + h > narrowAt ? { maxWidth: 'calc(50% - 10px)' } : besideStack(top, h) ? { maxWidth: 'calc(100% - 52px)' } : undefined; };
 
   const openDetails = () => onViewDetails(appointment);
 
@@ -398,230 +293,170 @@ export function AppointmentCard({
     if (decisionBusy) return;
     setDecisionBusy(true);
     try {
-      const res = kind === 'approve'
-        ? await onApproveRequest(appointment)
-        : await onDeclineRequest(appointment);
-      if (res && res.ok) {
-        setSettledStatus(res.nextStatus || (kind === 'approve' ? 'confirmed' : 'declined'));
-      } else if (res && res.alreadyStatus) {
-        setSettledStatus(String(res.alreadyStatus));
-      }
+      const res = kind === 'approve' ? await onApproveRequest(appointment) : await onDeclineRequest(appointment);
+      if (res && res.ok) setSettledStatus(res.nextStatus || (kind === 'approve' ? 'confirmed' : 'declined'));
+      else if (res && res.alreadyStatus) setSettledStatus(String(res.alreadyStatus));
     } finally {
       setDecisionBusy(false);
       setConfirmingDecline(false);
     }
   };
 
+  // Press and hold on a touch screen opens the quick menu; moving the finger lets the planner scroll instead.
+  const pressDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch') return;
+    const p = { timer: null as any, x: e.clientX, y: e.clientY, fired: false };
+    p.timer = setTimeout(() => { p.fired = true; openedByPress.current = true; setMenuOpen(true); }, 500);
+    press.current = p;
+  };
+  const pressMove = (e: React.PointerEvent) => { const p = press.current; if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) { clearTimeout(p.timer); press.current = null; } };
+  const pressEnd = () => { const p = press.current; if (p && !p.fired) { clearTimeout(p.timer); press.current = null; } };
+
+  const name = client?.name || appointment.clientName || 'Guest';
+  const photo = client?.avatarUrl || client?.photoUrl || null;
+  const isParty = party?.kind === 'party' && Array.isArray(party?.names) && party.names.length > 1;
+  const others: string[] = isParty ? party.names.filter((n: string, i: number) => i !== (Number(party.position) || 1) - 1) : [];
+  const shownStart = pushedMin > 0 ? new Date(expMs0) : safeDate(appointment.startTime);
+  const shownEnd = addMinutes(shownStart, safeDuration);
+  const serviceLine = `${service?.name || appointment.serviceName || 'Service'}${isParty ? `, a group of ${party.total}` : party?.kind === 'chain' ? `, part ${party.position} of ${party.total}` : ''}`;
+  const timeLine = `${timeSpan(shownStart, shownEnd)}${ticket !== null && !live ? `, $${ticket.toFixed(0)}` : ''}`;
+  const tinted = TINTED.has(tone);
+  const chipStyle = (kind: 'state' | 'alert' | 'info'): React.CSSProperties => live
+    ? { background: 'rgb(255 255 255 / 0.14)', color: 'var(--vs-on-live)' }
+    : kind === 'alert' ? { background: tinted ? 'var(--vs-card)' : 'color-mix(in srgb, var(--vs-late) 14%, transparent)', color: 'var(--vs-late-ink)' }
+    : kind === 'info' ? { background: tinted ? 'var(--vs-card)' : 'var(--vs-soft)', color: 'var(--vs-muted-strong)' }
+    : { background: tinted ? 'var(--vs-card)' : `color-mix(in srgb, ${TONE_WORD[tone]} 14%, transparent)`, color: TONE_WORD[tone] };
+  const chip = (c: { Icon: any; text: string }, kind: 'state' | 'alert' | 'info', pop = false) => { const I = c.Icon; return (
+    <span key={`${kind}-${c.text}`} className="inline-flex h-6 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-[12px] font-semibold" style={chipStyle(kind)}>
+      <I className={cn('h-3 w-3 shrink-0', pop && 'vs-pop')} aria-hidden="true" /><span className="truncate">{c.text}</span>
+    </span>); };
+  const buttonStyle: React.CSSProperties = live ? { background: 'var(--vs-on-live)', color: 'var(--vs-live)' } : { background: 'var(--vs-ink)', color: 'var(--vs-card)' };
+  const btnClass = 'h-11 sm:h-8 shrink-0 rounded-full px-4 text-[13.5px] font-semibold active:scale-95 transition-transform disabled:opacity-60';
+  const outlineClass = 'h-11 sm:h-8 shrink-0 rounded-full border px-4 text-[13.5px] font-semibold active:scale-95 transition-transform disabled:opacity-60';
+
+  // The one button for what comes next.
+  const nextButton: React.ReactNode = (() => {
+    const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
+    if (canDecide && confirmingDecline) return (
+      <span className="flex items-center gap-1.5">
+        <span className="text-[12.5px] font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{decisionChannel === 'request' ? 'Tell them no?' : 'Release it?'}</span>
+        <button type="button" disabled={decisionBusy} aria-label={`Confirm declining ${name}`} className={btnClass} style={{ background: 'var(--bad-ink)', color: 'var(--vs-card)' }} onClick={stop(() => { void runDecision('decline'); })}>Yes</button>
+        <button type="button" aria-label="Keep the request" className={outlineClass} style={{ borderColor: T.line }} onClick={stop(() => setConfirmingDecline(false))}>Keep</button>
+      </span>);
+    if (canDecide) return (
+      <span className="flex items-center gap-1.5">
+        <button type="button" disabled={decisionBusy} aria-label={`Accept the request from ${name}`} className={btnClass} style={buttonStyle} onClick={stop(() => { void runDecision('approve'); })}>Accept</button>
+        {declinesDirectly
+          ? <button type="button" disabled={decisionBusy} aria-label={`Decline the request from ${name}`} className={outlineClass} style={{ borderColor: T.line }} onClick={stop(() => setConfirmingDecline(true))}>Decline</button>
+          : canReport ? <button type="button" disabled={decisionBusy} aria-label={`Report an issue with ${name}'s booking`} className={outlineClass} style={{ borderColor: T.line }} onClick={stop(() => onReportIssue(appointment))}>Report</button> : null}
+      </span>);
+    if (appointment.status === 'servicing' && onFinishService) return <button type="button" aria-label={`${name} is finished`} className={btnClass} style={buttonStyle} onClick={stop(() => onFinishService(appointment))}>Finished</button>;
+    if (clash && typeof clash.onFix === 'function') return <button type="button" aria-label={`Fix the double booking with ${name}`} className={btnClass} style={{ background: 'var(--vs-late)', color: 'var(--vs-card)' }} onClick={stop(() => clash.onFix())}>Fix</button>;
+    if (canResolve) return <button type="button" aria-label={`Resolve the issue on ${name}'s booking`} className={btnClass} style={{ background: 'var(--vs-late)', color: 'var(--vs-card)' }} onClick={stop(() => onResolveIssue(appointment))}>Resolve</button>;
+    if (appointment.status === 'ready_for_checkout' && onCompleteClick) return <button type="button" aria-label={`Take payment for ${name}`} className={btnClass} style={buttonStyle} onClick={stop(() => onCompleteClick(appointment))}>{ticket !== null ? `Pay $${ticket.toFixed(0)}` : 'Pay'}</button>;
+    if (appointment.status === 'confirmed' && appointment.checkInStatus === 'arrived' && onStartService) return <button type="button" aria-label={`Start ${name}'s service`} className={btnClass} style={buttonStyle} onClick={stop(() => onStartService(appointment))}>Start</button>;
+    return null;
+  })();
+
+  const menuItem = 'min-h-11 text-[14px] font-medium';
+  const S0 = toneStyle(tone);
+  // A double booking puts an amber edge all round the card, on top of its state.
+  const S = clash ? { ...S0, boxShadow: `${S0.boxShadow === 'none' ? '' : `${S0.boxShadow}, `}inset 0 0 0 2px var(--vs-late)` } : S0;
+
   return (
-    <div className="flex flex-col h-full w-full group">
-      {(service?.padBefore ?? 0) > 0 && <div style={{ height: `${((service?.padBefore ?? 0) / totalDuration) * 100}%` }} className="bg-muted/10 rounded-t-xl bg-[repeating-linear-gradient(-45deg,transparent,transparent_4px,rgba(0,0,0,0.05)_4px,rgba(0,0,0,0.05)_5px)]" />}
-      <div style={{ height: `${(safeDuration / totalDuration) * 100}%` }} className="flex-1 min-h-0 overflow-hidden">
-        <Card 
+    <div className="group flex h-full w-full flex-col">
+      {padBefore > 0 && <Band top label={`Setup, ${mins(padBefore)}${first(name) ? `, before ${first(name)}` : ''}`} heightPct={(padBefore / totalDuration) * 100} px={Number.isFinite(measured) ? measured * (padBefore / totalDuration) : 0} />}
+      <div style={{ height: `${(safeDuration / totalDuration) * 100}%` }} className="min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={cardRef}
           className={cn(
-            'px-2 py-1.5 sm:px-3 sm:py-2.5 border w-full h-full flex flex-col gap-1 sm:gap-1.5 transition-shadow duration-300 relative rounded-[14px] overflow-hidden bg-card border-border shadow-none hover:shadow-[0_8px_22px_-14px_rgba(22,23,26,0.35)]',
-            (isRunningOver || appointment.isEscalated) && 'border-[#f2d3b0]',
-            pushedMin > 0 && 'border-dashed border-[#D9A39C]',
-            ['completed', 'cancelled', 'no_show', 'declined'].includes(String(appointment.status)) && 'opacity-70',
-            awaitingDecision && 'bg-[repeating-linear-gradient(-45deg,transparent,transparent_5px,rgba(22,23,26,0.06)_5px,rgba(22,23,26,0.06)_7px)]',
-            profitTier && profitStyles[profitTier].edgeClass
+            'relative flex h-full w-full select-none flex-col gap-1 overflow-hidden rounded-[14px] border px-2 py-1.5 outline-none transition-[background-color,box-shadow] duration-500 sm:px-3 sm:py-2 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px]',
+            live ? 'focus-visible:outline-[color:var(--vs-on-live)]' : 'focus-visible:outline-[color:var(--vs-pay)]',
           )}
+          style={{ ...S, WebkitTouchCallout: 'none' } as React.CSSProperties}
           role="button"
           tabIndex={0}
-          // "colour by provider" (planner view settings) shows as a dot by the time
-          aria-label={`Open details for ${client.name}`}
-          onClick={openDetails}
-          onKeyDown={(e: any) => {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetails(); }
-          }}
+          aria-label={`${name}, ${service?.name || appointment.serviceName || 'a visit'}, ${timeSpan(shownStart, shownEnd)}${stateChip ? `, ${stateChip.text}` : ''}. Open the visit; press and hold, or use the menu key, for quick actions.`}
+          aria-haspopup="menu"
+          onClick={() => { if (press.current?.fired) { press.current = null; return; } press.current = null; openDetails(); }}
+          onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetails(); } }}
+          onContextMenu={(e) => { e.preventDefault(); openedByPress.current = e.button === 2 || e.ctrlKey || press.current?.fired === true; setMenuOpen(true); }}
+          onPointerDown={pressDown} onPointerMove={pressMove} onPointerUp={pressEnd} onPointerCancel={pressEnd} onPointerLeave={pressEnd}
         >
-          {tier !== 'compact' && (
-            <div className="flex min-w-0 items-center gap-2 text-[11px] sm:text-[12px] font-[500] tabular-nums leading-none text-muted-foreground">
-              <span className="flex shrink-0 items-center gap-1.5">{edgeColor && <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: edgeColor }} />}{pushedMin > 0 ? <><s className="text-[#6d7075]">{format(safeDate(appointment.startTime), 'h:mm')}</s><span className="text-[#B42318]">~{format(new Date(expMs0), 'h:mm')}</span></> : format(safeDate(appointment.startTime), 'h:mm')}</span>
-              <span className="min-w-0 flex-1 truncate text-center" style={{ color: head.color }}>{head.text}</span>
-              <span className="shrink-0">{format(addMinutes(pushedMin > 0 ? new Date(expMs0) : safeDate(appointment.startTime), safeDuration), 'h:mm')}</span>
-            </div>)}
-          <StepRibbon service={service} appointment={appointment} height={tier === 'compact' ? 4 : 8} pushedMin={pushedMin} />
-          <div className="flex items-start justify-between gap-1.5 sm:gap-2 min-w-0">
-            <div className="min-w-0 flex-1 text-left">
-                <div className={cn(
-                    "items-center gap-1 mb-0.5 sm:mb-1",
-                    tier === 'compact' ? "hidden" : "flex flex-nowrap overflow-hidden",
-                )}>
-                    {chips.filter((c) => !headKeys.has(c.key)).slice(0, chipCap).map(chip => {
-                      const ChipIcon = chip.Icon;
-                      return (
-                        <span
-                          key={chip.key}
-                          className={cn(
-                            "inline-flex shrink-0 items-center gap-1 rounded-full px-2 h-5 text-[11px] sm:text-[12px] font-[600] ",
-                            CHIP_TONES[chip.tone] || CHIP_TONES.info,
-                            chip.key === 'live' && 'animate-pulse',
-                          )}
-                        >
-                          <ChipIcon className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                          {chip.label}
-                        </span>
-                      );
-                    })}
-                    {chips.filter((c) => !headKeys.has(c.key)).length > chipCap && (
-                      <span className="inline-flex shrink-0 items-center rounded-full px-2 h-5 text-[11px] sm:text-[12px] font-[600] bg-[#f5f5f7] text-[#6d7075]">
-                        +{chips.filter((c) => !headKeys.has(c.key)).length - chipCap}
-                      </span>
-                    )}
-                </div>
-                <div className="flex items-baseline gap-2 mb-1">
-                  {tier === 'compact' && <span className={cn("shrink-0 tabular-nums font-[700] leading-none text-[11px] sm:text-[12px]", appointment.status === 'servicing' ? (isRunningOver ? 'text-amber-700' : 'text-primary') : 'text-muted-foreground')}>
-                    {appointment.status === 'servicing' && elapsedTime ? elapsedTime : format(safeDate(appointment.startTime), 'h:mm')}
-                  </span>}
-                  <p className="font-[600] tracking-[-0.01em] text-[14px] sm:text-[15px] text-foreground truncate leading-none flex-1 min-w-0">{client.name}</p>
-                  {ticket !== null && tier !== 'compact' && appointment.status !== 'servicing' && (
-                    <span className={cn(
-                      'shrink-0 tabular-nums font-semibold tracking-tight leading-none text-[12px] sm:text-[13px]',
-                      profitTier === 'negative' ? 'text-destructive' : 'text-foreground',
-                    )}>
-                      ${ticket.toFixed(0)}
-                    </span>
-                  )}
-                </div>
-                {tier !== 'compact' && (
-                  <p className="text-[12px] sm:text-[13px] font-[500] text-muted-foreground truncate leading-snug">{service?.name || appointment.serviceName || 'Service'}</p>
-                )}
-                {holdReason && tier === 'full' && (
-                  <p className="text-[12px] font-bold text-foreground/70 truncate">{holdReason}</p>
-                )}
-                {openIssue && tier !== 'compact' && (
-                  <p className="text-[12px] font-bold text-destructive truncate">{openIssue.label}</p>
-                )}
-                {acceptConsequence && tier === 'full' && (
-                  <p className="text-[12px] font-bold text-muted-foreground truncate">{acceptConsequence}</p>
-                )}
-            </div>
-            <div className="flex flex-col items-end gap-1 shrink-0">
-                <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="Appointment actions"
-                    aria-label={`Actions for ${client.name}`}
-                    className="h-11 w-11 sm:h-8 sm:w-8 rounded-full bg-card/70 border hover:bg-card active:scale-95 font-semibold"
-                    onClick={e => e.stopPropagation()}
-                    onKeyDown={e => e.stopPropagation()}
-                  >
-                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="cf-settings cf-legacy min-w-[13rem] rounded-2xl border p-1">
-                    {!canDecide && canReport && (
-                      <>
-                        <DropdownMenuItem onSelect={() => { onReportIssue(appointment); }} className="min-h-11 text-[14px] font-medium"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
-                    {canResolve && (
-                      <>
-                        <DropdownMenuItem onSelect={() => { onResolveIssue(appointment); }} className="min-h-11 text-[14px] font-medium text-amber-700"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Resolve the problem</DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
-                    {canDecide && (
-                      <>
-                        <DropdownMenuItem disabled={decisionBusy} onSelect={() => { void runDecision('approve'); }} className="min-h-11 text-[14px] font-medium"><CheckCircle className="mr-2 h-3.5 w-3.5" /> Accept the request</DropdownMenuItem>
-                        {declinesDirectly
-                          ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => { setConfirmingDecline(true); }} className="min-h-11 text-[14px] font-medium text-destructive"><ShieldAlert className="mr-2 h-3.5 w-3.5" /> Decline the request</DropdownMenuItem>
-                          : canReport
-                            ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => { onReportIssue(appointment); }} className="min-h-11 text-[14px] font-medium"><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem>
-                            : null}
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
-                    <DropdownMenuItem onSelect={() => { openDetails(); }} className="min-h-11 text-[14px] font-medium"><FileText className="mr-2 h-3.5 w-3.5" /> Open the visit</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { onEdit(appointment); }} className="min-h-11 text-[14px] font-medium"><Calendar className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>
-                    {typeof onPrintTicket === 'function' && (
-                      <DropdownMenuItem onSelect={() => { onPrintTicket(appointment); }} className="min-h-11 text-[14px] font-medium"><FileText className="mr-2 h-3.5 w-3.5" /> Print the ticket</DropdownMenuItem>
-                    )}
-                    {typeof onStartService === 'function' && !['servicing', 'ready_for_checkout', 'completed', 'cancelled', 'no_show', 'declined', 'requested'].includes(String(appointment.status)) && (
-                      <DropdownMenuItem onSelect={() => { onStartService(appointment); }} className="min-h-11 text-[14px] font-medium"><Clock className="mr-2 h-3.5 w-3.5" /> Start</DropdownMenuItem>
-                    )}
-                    <DropdownMenuSeparator />
-                    {appointment.status === 'servicing' && <DropdownMenuItem onSelect={() => { onFinishService(appointment); }} className="min-h-11 text-[14px] font-medium"><Square className="mr-2 h-3.5 w-3.5" /> Finished</DropdownMenuItem>}
-                    {appointment.status === 'ready_for_checkout' && <DropdownMenuItem onSelect={() => { onCompleteClick(appointment); }} className="min-h-11 text-[14px] font-medium"><CheckCircle className="mr-2 h-3.5 w-3.5" /> Take payment</DropdownMenuItem>}
-                    <DropdownMenuItem onSelect={() => { onReschedule(appointment); }} className="min-h-11 text-[14px] font-medium"><Undo2 className="mr-2 h-3.5 w-3.5" /> Move to another time</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { handleCopyCheckInLink({ stopPropagation: () => {} } as any); }} className="min-h-11 text-[14px] font-medium"><LinkIcon className="mr-2 h-3.5 w-3.5" /> Copy the visit link</DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => { onDelete(appointment.id); }} className="min-h-11 text-[14px] font-medium text-destructive"><Trash2 className="mr-2 h-3.5 w-3.5" /> Delete</DropdownMenuItem>
-                </DropdownMenuContent>
-                </DropdownMenu>
-                
-                {involvedStaff.length > 1 && (
-                    <div className="flex -space-x-3 overflow-hidden">
-                        {involvedStaff.map(s => (
-                            <TooltipProvider key={s.id}>
-                                <Tooltip>
-                                    <TooltipTrigger asChild>
-                                        <Avatar className="h-4 w-4 sm:h-5 sm:w-5 border border-background shadow-sm">
-                                            <AvatarImage src={s.avatarUrl} className="object-cover" />
-                                            <AvatarFallback className="text-[12px] sm:text-[12px] font-semibold">{(s.name || 'S')[0]}</AvatarFallback>
-                                        </Avatar>
-                                    </TooltipTrigger>
-                                    <TooltipContent className="rounded-xl border font-semibold text-[12px]">{s.name}</TooltipContent>
-                                </Tooltip>
-                            </TooltipProvider>
-                        ))}
-                    </div>
-                )}
-            </div>
-          </div>
+          <DropdownMenu open={menuOpen} onOpenChange={(o) => { setMenuOpen(o); if (!o) { press.current = null; openedByPress.current = false; } }} modal={false}>
+            <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none absolute right-2 top-2 h-px w-px overflow-hidden whitespace-nowrap text-[0px]" tabIndex={-1}>Quick actions for {name}</span></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="cf-settings cf-legacy min-w-[13rem] rounded-2xl border p-1"
+              onPointerDownCapture={() => { openedByPress.current = false; }}
+              onPointerUpCapture={(e) => { if (openedByPress.current) { openedByPress.current = false; e.preventDefault(); } }}
+              onClick={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); cardRef.current?.focus(); }}>
+              {canDecide && <>
+                <DropdownMenuItem disabled={decisionBusy} onSelect={() => { void runDecision('approve'); }} className={menuItem}><CheckCircle2 className="mr-2 h-3.5 w-3.5" /> Accept the request</DropdownMenuItem>
+                {declinesDirectly
+                  ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => setConfirmingDecline(true)} className={cn(menuItem, 'text-destructive')}><ShieldAlert className="mr-2 h-3.5 w-3.5" /> Decline the request</DropdownMenuItem>
+                  : canReport ? <DropdownMenuItem disabled={decisionBusy} onSelect={() => onReportIssue(appointment)} className={menuItem}><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem> : null}
+                <DropdownMenuSeparator />
+              </>}
+              {!canDecide && canReport && <><DropdownMenuItem onSelect={() => onReportIssue(appointment)} className={menuItem}><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem><DropdownMenuSeparator /></>}
+              {canResolve && <><DropdownMenuItem onSelect={() => onResolveIssue(appointment)} className={cn(menuItem, 'text-amber-700')}><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Resolve the problem</DropdownMenuItem><DropdownMenuSeparator /></>}
+              <DropdownMenuItem onSelect={openDetails} className={menuItem}><FileText className="mr-2 h-3.5 w-3.5" /> Open the visit</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onEdit(appointment)} className={menuItem}><Calendar className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>
+              {typeof onPrintTicket === 'function' && <DropdownMenuItem onSelect={() => onPrintTicket(appointment)} className={menuItem}><FileText className="mr-2 h-3.5 w-3.5" /> Print the ticket</DropdownMenuItem>}
+              {typeof onStartService === 'function' && !['servicing', 'ready_for_checkout', 'completed', 'cancelled', 'no_show', 'declined', 'requested'].includes(String(appointment.status)) && (
+                <DropdownMenuItem onSelect={() => onStartService(appointment)} className={menuItem}><Clock className="mr-2 h-3.5 w-3.5" /> Start</DropdownMenuItem>)}
+              <DropdownMenuSeparator />
+              {appointment.status === 'servicing' && <DropdownMenuItem onSelect={() => onFinishService(appointment)} className={menuItem}><Square className="mr-2 h-3.5 w-3.5" /> Finished</DropdownMenuItem>}
+              {appointment.status === 'ready_for_checkout' && <DropdownMenuItem onSelect={() => onCompleteClick(appointment)} className={menuItem}><CreditCard className="mr-2 h-3.5 w-3.5" /> Take payment</DropdownMenuItem>}
+              <DropdownMenuItem onSelect={() => onReschedule(appointment)} className={menuItem}><Undo2 className="mr-2 h-3.5 w-3.5" /> Move to another time</DropdownMenuItem>
+              {appointment.checkInToken && <DropdownMenuItem onSelect={handleCopyCheckInLink} className={menuItem}><LinkIcon className="mr-2 h-3.5 w-3.5" /> Copy the visit link</DropdownMenuItem>}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => onDelete(appointment.id)} className={cn(menuItem, 'text-destructive')}><Trash2 className="mr-2 h-3.5 w-3.5" /> Delete</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
-          {appointment.status === 'servicing' && elapsedTime && tier === 'full' && !stepStatus && (
-            <div className="flex-1 flex items-center justify-center py-0.5">
-                <p className={cn("text-lg sm:text-xl font-[800] tabular-nums leading-none", isRunningOver ? "text-[#B42318]" : "text-foreground")}>{elapsedTime}</p>
+          {tier === 'compact' ? (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Face name={name} url={photo} size={20} live={live} />
+              <p className="min-w-0 flex-1 truncate text-[13.5px] font-semibold leading-none">{name}</p>
+              <span className="shrink-0 text-[12px] font-semibold tabular-nums leading-none" style={{ color: tone === 'booked' ? T.soft : TONE_WORD[tone] === 'var(--vs-ink)' ? T.soft : TONE_WORD[tone] }}>
+                {stateChip && tone !== 'booked' ? stateChip.text : format(shownStart, 'h:mm')}
+              </span>
             </div>
-          )}
-
-          <div className="mt-auto pt-1 sm:pt-2 flex items-center justify-between">
-            <div className={cn("flex items-center gap-1.5 sm:gap-1.5", tier !== 'compact' && 'invisible')}>
-                <div className={cn("w-1.5 h-1.5 rounded-full shadow-sm", currentStatus?.dotColor)} />
-                <p className="text-[12px] font-semibold text-muted-foreground text-left">
-                    {(appointment.checkInStatus === 'running_late' || appointment.checkInStatus === 'on_my_way') && estimatedArrival
-                        ? `Est ${estimatedArrival}`
-                        : currentStatus?.text || ''
-                    }
-                </p>
+          ) : (<>
+            <div className="flex min-w-0 shrink-0 items-center gap-2" style={row(28)}>
+              {isParty ? (
+                <span className="flex shrink-0 -space-x-2">
+                  <Face name={name} url={photo} size={tier === 'full' ? 28 : 24} live={live} />
+                  {others.slice(0, 2).map((n, i) => <Face key={`${n}-${i}`} name={n} size={tier === 'full' ? 28 : 24} live={live} />)}
+                </span>
+              ) : <Face name={name} url={photo} size={tier === 'full' ? 28 : 24} live={live} />}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                {edgeColor && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: edgeColor }} />}
+                <span className="min-w-0 truncate text-[15px] font-semibold leading-tight tracking-[-0.01em] sm:text-[16px]">{name}</span>
+              </span>
+              {involvedStaff.length > 1 && tier === 'full' && (
+                <span className="flex shrink-0 -space-x-1.5" aria-label={`With ${involvedStaff.map((s: Staff) => first(s.name)).join(' and ')}`}>
+                  {involvedStaff.slice(0, 3).map((s: Staff) => <Face key={s.id} name={s.name} url={s.avatarUrl} size={18} live={live} />)}
+                </span>)}
             </div>
-            {canResolve && !canDecide && tier !== 'compact' && (
-                <Button size="xs" aria-label={`Resolve the issue on ${client.name}'s booking`} className="min-h-11 sm:min-h-8 px-2 bg-[#b45309] text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onResolveIssue(appointment); }}>Resolve</Button>
-            )}
-            {canDecide && tier !== 'compact' && !confirmingDecline && (
-                <div className="flex items-center gap-1">
-                    <Button size="xs" disabled={decisionBusy} aria-label={`Accept the request from ${client.name}`} className="min-h-11 sm:min-h-8 px-4 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); runDecision('approve'); }}>Accept</Button>
-                    {declinesDirectly
-                      ? <Button size="xs" variant="outline" disabled={decisionBusy} aria-label={`Decline the request from ${client.name}`} className="min-h-11 sm:min-h-8 px-4 border font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); setConfirmingDecline(true); }}>Decline</Button>
-                      : canReport
-                        ? <Button size="xs" variant="outline" disabled={decisionBusy} aria-label={`Report an issue with ${client.name}'s booking`} className="min-h-11 sm:min-h-8 px-4 border font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onReportIssue(appointment); }}>Report</Button>
-                        : null}
-                </div>
-            )}
-            {canDecide && confirmingDecline && (
-                <div className="flex items-center gap-1">
-                    <span className="text-[12px] font-semibold text-destructive">{decisionChannel === 'request' ? 'Tell them no?' : 'Release it?'}</span>
-                    <Button size="xs" disabled={decisionBusy} aria-label={`Confirm declining ${client.name}`} className="min-h-11 sm:min-h-8 px-2 bg-destructive text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); runDecision('decline'); }}>Yes</Button>
-                    <Button size="xs" variant="outline" aria-label="Keep the request" className="min-h-11 sm:min-h-8 px-2 border font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); setConfirmingDecline(false); }}>Keep</Button>
-                </div>
-            )}
-            {tier !== 'compact' && !canDecide && !canResolve && appointment.status === 'confirmed' && appointment.checkInStatus === 'arrived' && onStartService && (
-                <Button size="xs" aria-label={`Start ${client.name}'s service`} className="min-h-11 sm:min-h-8 px-3 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onStartService(appointment); }}>Start</Button>
-            )}
-            {tier !== 'compact' && appointment.status === 'servicing' && onFinishService && (
-                <Button size="xs" aria-label={`${client.name} is finished`} className="min-h-11 sm:min-h-8 px-3 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onFinishService(appointment); }}>Finished</Button>
-            )}
-            {appointment.status === 'ready_for_checkout' && (
-                <Button size="xs" aria-label={`Take payment for ${client.name}`} className="min-h-11 sm:min-h-8 px-2.5 bg-primary text-white border-none font-semibold text-[13.5px] rounded-full active:scale-95" onClick={e => { e.stopPropagation(); onCompleteClick(appointment); }}>Pay</Button>
-            )}
-          </div>
-        </Card>
+            {fits.service && <p className="shrink-0 truncate text-[12.5px] font-medium leading-snug sm:text-[13px]" style={{ color: T.soft, ...row(18) }}>
+              {fits.time ? serviceLine : `${serviceLine}, ${format(shownStart, 'h:mm')}`}
+            </p>}
+            {fits.time && <p className="shrink-0 truncate text-[12.5px] font-medium tabular-nums leading-snug sm:text-[13px]" style={{ color: T.soft, ...row(18) }}>
+              {pushedMin > 0 && <s className="mr-1">{format(safeDate(appointment.startTime), 'h:mm')}</s>}{timeLine}
+            </p>}
+            {fits.ribbon && <div className="shrink-0 py-0.5" style={row(10)}><StepRibbon service={service} appointment={appointment} height={6} pushedMin={pushedMin} ink={live ? 'var(--vs-on-live)' : 'var(--vs-ink)'} /></div>}
+            {fits.hold && (holdReason || acceptConsequence) && <p className="shrink-0 truncate text-[12px] font-semibold leading-[18px]" style={{ color: T.soft, ...row(18) }}>{holdReason || acceptConsequence}</p>}
+            {fits.chips && <div className="flex h-6 min-w-0 shrink-0 flex-wrap items-center gap-1 overflow-hidden" style={row(24)}>
+              {clash && needs.alert ? <>{chip(needs.alert, 'alert')}{stateChip && chip(stateChip, 'state', tone === 'here')}</> : <>
+                {stateChip && chip(stateChip, 'state', tone === 'here')}
+                {fits.time && (needs.alert ? chip(needs.alert, 'alert') : needs.info ? chip(needs.info, 'info') : null)}
+              </>}
+            </div>}
+            {nextButton && take(isPhone ? 44 : 32, fits.ribbon) && <div className={cn('mt-auto flex shrink-0', notched || besideStack(bodyPx - 9 - (isPhone ? 44 : 32), isPhone ? 44 : 32) ? 'justify-start' : 'justify-end')} style={narrowAt !== null && narrowAt < bodyPx ? { maxWidth: 'calc(50% - 10px)' } : undefined}>{nextButton}</div>}
+          </>)}
+        </div>
       </div>
-      {(service?.padAfter ?? 0) > 0 && <div style={{ height: `${((service?.padAfter ?? 0) / totalDuration) * 100}%` }} className="bg-muted/10 rounded-b-xl bg-[repeating-linear-gradient(-45deg,transparent,transparent_4px,rgba(0,0,0,0.05)_4px,rgba(0,0,0,0.05)_5px)]" />}
+      {padAfter > 0 && <Band top={false} label={`Cleanup, ${mins(padAfter)}`} heightPct={(padAfter / totalDuration) * 100} px={Number.isFinite(measured) ? measured * (padAfter / totalDuration) : 0} />}
     </div>
   );
 }

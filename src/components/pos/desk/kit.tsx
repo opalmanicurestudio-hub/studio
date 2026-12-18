@@ -8,11 +8,12 @@
 // (booking page colour) when set. Motion is quiet (rings fill, live dots ping,
 // rows rise into place) and turns off for "reduce motion".
 
-import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { readThemePref, resolveTheme, setThemePref, type ThemePref } from '@/lib/app-theme';
 import { lifted } from '@/lib/studio-page';
+import { toneStyle, type VisitTone } from '@/lib/visit-state';
 
 /** The business color for the desk's buttons and focus rings, set on a wrapper: as it is on white, and on the black look
  *  lightened with dark text on it, so it never sinks into the black. DESK_CSS picks the one for the look (no hook, so
@@ -25,8 +26,9 @@ export function deskAccent(accent: string | null | undefined): Record<string, st
 
 export const DESK_CSS = `
 .desk{--accent:var(--biz-accent,#16171a);--accent-ink:var(--biz-ink,#fff);--surface:var(--card);--surface-soft:var(--soft);--paper:#fff;--panel:#fff;--ink:#16171a;--muted:#6d7075;--cf-muted:#6d7075;--line:#ececee;--card:#fff;--soft:#f5f5f7;--warn:#a15c07;--ok:#1f7a4d;--danger:#b42318;--shade:0 1px 2px rgba(16,17,20,.04),0 8px 24px -16px rgba(16,17,20,.18);
+  --vs-card:var(--card);--vs-ink:var(--ink);--vs-muted:var(--muted);--vs-muted-strong:#5a5d63;--vs-here-ink:#17643e;--vs-late-ink:#93450a;--vs-soft:var(--soft);--vs-line:var(--line);--vs-line-strong:#d5d6d9;--vs-hatch:#e6e6ea;--vs-live:#16171a;--vs-on-live:#fff;--vs-on-live-soft:rgb(255 255 255 / .74);--vs-here:#1f7a4d;--vs-here-bg:#eaf6ef;--vs-here-line:#cfe9da;--vs-late:#b45309;--vs-late-bg:#fff7ed;--vs-late-line:#f6e3cf;--vs-pay:#3d5a99;--vs-pay-bg:#eef2fa;--vs-pay-line:#d9e1f2;
   background:var(--paper);color:var(--ink);font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;color-scheme:light}
-[data-desk-theme=dark].desk,[data-desk-theme=dark] .desk{--accent:var(--biz-accent-dark,#7fd1a5);--accent-ink:var(--biz-ink-dark,#000);--paper:#000;--panel:#0c0c0e;--ink:#f5f5f7;--muted:#9a9ca3;--cf-muted:#9a9ca3;--line:#222226;--card:#0c0c0e;--soft:#18181b;--warn:#f0b35a;--ok:#7fd1a5;--danger:#ff8a80;--shade:0 0 0 1px #1c1c20;color-scheme:dark}
+[data-desk-theme=dark].desk,[data-desk-theme=dark] .desk{--accent:var(--biz-accent-dark,#7fd1a5);--accent-ink:var(--biz-ink-dark,#000);--paper:#000;--panel:#0c0c0e;--ink:#f5f5f7;--muted:#9a9ca3;--cf-muted:#9a9ca3;--line:#222226;--card:#0c0c0e;--soft:#18181b;--warn:#f0b35a;--ok:#7fd1a5;--danger:#ff8a80;--shade:0 0 0 1px #1c1c20;color-scheme:dark;--vs-muted-strong:#b3b6bd;--vs-here-ink:#7fd1a4;--vs-late-ink:#f2b36b;--vs-line-strong:#4a4d54;--vs-hatch:#2b2d32;--vs-live:#2c2e34;--vs-on-live:#f3f3f5;--vs-on-live-soft:rgb(243 243 245 / .74);--vs-here:#7fd1a4;--vs-here-bg:#173324;--vs-here-line:#24503a;--vs-late:#f2b36b;--vs-late-bg:#3a2a14;--vs-late-line:#5a4220;--vs-pay:#a9bce6;--vs-pay-bg:#1d2740;--vs-pay-line:#2e3b5c}
 .desk :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 @keyframes desk-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes desk-ping{0%{transform:scale(1);opacity:.5}80%,100%{transform:scale(2.6);opacity:0}}
@@ -244,18 +246,30 @@ export function Pill({ children, tone = 'soft' }: { children: ReactNode; tone?: 
   return <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold" style={s}>{children}</span>;
 }
 
+/** A guest card in a visit's state: the shared look, with the card's own text colors set to read on it (in progress
+ *  is dark, so its ink, muted and soft turn light inside the card). */
+function deskTone(tone: VisitTone): CSSProperties {
+  const s: any = { ...toneStyle(tone), borderWidth: 1 };
+  // In progress is dark in both themes, so everything drawn on it takes the light colors: text, grays, the status colors
+  // (amber, green) and the accent (its progress bar and pills).
+  if (tone === 'live') Object.assign(s, { '--ink': 'var(--vs-on-live)', '--muted': 'var(--vs-on-live-soft)', '--soft': 'rgb(255 255 255 / .14)', '--line': 'rgb(255 255 255 / .2)',
+    '--warn': '#f2b36b', '--ok': '#7fd1a4', '--accent': 'var(--vs-on-live)', '--accent-ink': 'var(--vs-live)' });
+  return s;
+}
+
 /** A guest, anywhere in the POS. Calm by design: name + time on top, provider
  *  and service below, a thin progress bar while in service, at most two flags
  *  (+N reveals the rest), one action. Glides to its new place (layoutId). */
-export function GuestCard({ id, name, line, time, timeTone, progress, flags = [], badge, action, onOpen, compact, meta }: {
+export function GuestCard({ id, name, line, time, timeTone, progress, flags = [], badge, action, onOpen, compact, meta, tone }: {
   id: string; name: string; line?: ReactNode; time?: ReactNode; timeTone?: 'warn'; progress?: number | null;
+  /** Where the visit stands, in the same look as the planner's card (lib/visit-state): dark in progress, green here, … */ tone?: VisitTone;
   flags?: { label: string; tone?: 'soft' | 'warn' | 'ok' | 'accent' }[]; badge?: ReactNode; action?: ReactNode; onOpen?: () => void; compact?: boolean; meta?: ReactNode;
 }) {
   const [allFlags, setAllFlags] = useState(false);
   const shown = allFlags ? flags : flags.slice(0, 2);
   return (
     <motion.article layout layoutId={`guest-${id}`} transition={{ type: 'spring', stiffness: 420, damping: 38 }}
-      className={`relative rounded-2xl ${compact ? 'p-3' : 'p-3.5'}`} style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
+      className={`relative rounded-2xl border ${compact ? 'p-3' : 'p-3.5'}`} style={tone ? deskTone(tone) : { background: 'var(--card)', border: '1px solid var(--line)' }}>
       <div className="flex items-start justify-between gap-2">
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left" aria-label={`Open ${name}`}>
           <span className="flex items-baseline justify-between gap-2">
