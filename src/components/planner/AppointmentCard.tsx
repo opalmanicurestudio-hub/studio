@@ -105,6 +105,10 @@ export function AppointmentCard({
   onChangeLength,    // (visit) — a new length without dragging the end (board PL-04)
   onDuplicate,       // (visit) — book the same again, for them or someone with them
   onPickUp,          // () — lift it to move by touch or keyboard: drag it, or tap a time and someone (board PL-04)
+  holdToMove,        // the planner's day grid: pressing and holding lifts the card to move it (the grid does that), so a
+                     // finger held down here doesn't open the menu; letting go without moving opens it (menuSignal)
+  menuSignal,        // a number that changes when the grid asks for the quick menu (a hold let go without moving)
+  lifted,            // held down and ready to move: shown raised
   expectedStartMs,   // live new start when a visit before it is running over (from the planner's delay chain)
 }: any) {
   const { staff, inventory, consentForms } = useInventory();
@@ -317,13 +321,15 @@ export function AppointmentCard({
 
   // Press and hold on a touch screen opens the quick menu; moving the finger lets the planner scroll instead.
   const pressDown = (e: React.PointerEvent) => {
-    if (e.pointerType !== 'touch') return;
+    if (e.pointerType !== 'touch' || holdToMove) return;
     const p = { timer: null as any, x: e.clientX, y: e.clientY, fired: false };
     p.timer = setTimeout(() => { p.fired = true; openedByPress.current = true; setMenuOpen(true); }, 500);
     press.current = p;
   };
   const pressMove = (e: React.PointerEvent) => { const p = press.current; if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) { clearTimeout(p.timer); press.current = null; } };
   const pressEnd = () => { const p = press.current; if (p && !p.fired) { clearTimeout(p.timer); press.current = null; } };
+  // The grid asks for the menu: a hold let go without moving (the release is already over, so nothing under it is chosen).
+  useEffect(() => { if (menuSignal) setMenuOpen(true); }, [menuSignal]);
 
   const name = client?.name || appointment.clientName || 'Guest';
   const photo = client?.avatarUrl || client?.photoUrl || null;
@@ -411,7 +417,7 @@ export function AppointmentCard({
             'relative flex h-full w-full select-none flex-col gap-1 overflow-hidden rounded-[14px] border px-2 py-1.5 outline-none transition-[background-color,box-shadow] duration-500 sm:px-3 sm:py-2 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px]',
             live ? 'focus-visible:outline-[color:var(--vs-on-live)]' : 'focus-visible:outline-[color:var(--vs-pay)]',
           )}
-          style={{ ...S, WebkitTouchCallout: 'none' } as React.CSSProperties}
+          style={{ ...S, WebkitTouchCallout: 'none', ...(lifted ? { transform: 'scale(1.02)', boxShadow: '0 0 0 2px var(--vs-ink)', transition: 'transform 120ms ease-out' } : {}) } as React.CSSProperties}
           role="button"
           tabIndex={0}
           aria-label={`${name}, ${service?.name || appointment.serviceName || 'a visit'}, ${timeSpan(shownStart, shownEnd)}${stateChip ? `, ${stateChip.text}` : ''}. Open the visit; press and hold, or use the menu key, for quick actions.`}

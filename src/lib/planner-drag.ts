@@ -17,6 +17,15 @@ export function snapStart(rawMin: number, startHour: number, slot: number): numb
   return Math.max(0, Math.round(abs / slot) * slot - startHour * 60);
 }
 
+/** The time slot under the pointer, in minutes from the top of the grid: the slot it's inside, on the clock's interval
+ *  (pointing anywhere in the 3:00 slot proposes 3:00, wherever the card was grabbed), kept on the grid with room for
+ *  the visit's length below it. */
+export function slotUnder(rawMin: number, startHour: number, slot: number, lenMin = 0, gridMin = 24 * 60 - startHour * 60): number {
+  const abs = Math.floor((startHour * 60 + rawMin) / slot) * slot - startHour * 60;
+  const last = Math.floor((startHour * 60 + Math.max(0, gridMin - lenMin)) / slot) * slot - startHour * 60;
+  return Math.max(0, Math.min(Math.max(0, last), abs));
+}
+
 /** Where the pointer puts the visit's own start: the card's top is its setup band, so that band is added back. */
 export function rawStartMin(pointerY: number, columnTop: number, grabOffset: number, padBeforePx: number, pxPerMin: number): number {
   return (pointerY - columnTop - grabOffset + padBeforePx) / pxPerMin;

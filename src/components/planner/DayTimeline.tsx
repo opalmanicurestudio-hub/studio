@@ -10,7 +10,7 @@ import { clashesOf, fixFirst } from '@/lib/visit-overlap';
 import { visitTone, TONE } from '@/lib/visit-state';
 import { partyKeyOf } from '@/lib/visit-together';
 import { visitEconomics, signed } from '@/lib/visit-economics';
-import { snapStart as snapTo, rawStartMin, snapEnd, whatsInTheWay } from '@/lib/planner-drag';
+import { snapEnd, slotUnder, whatsInTheWay } from '@/lib/planner-drag';
 import { weekFor } from '@/lib/time-off';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { delayChain, delaySettings } from '@/lib/delay';
@@ -111,6 +111,7 @@ export const DayTimeline = ({
     allStaff,
     mobileSelectedColumnId,
     onMobileColumnChange,
+    mobileAll,         // a phone showing everyone: each team member's column side by side, scrolling sideways
     onBookAt,        // (columnId, Date) — "Book here" on a gap
     onBlockAt,       // (columnId, Date, minutes) — "Block" on a gap
     onMoveAppointment,   // (appointment, columnId, 'HH:mm') — a card dropped on a new time; the page checks with the server first
@@ -198,9 +199,12 @@ export const DayTimeline = ({
     const swipeRef = useRef<{ x: number; y: number } | null>(null);
     const displayedColumns = useMemo(() => {
         if (!isMobile) return safeColumns;
+        // Everyone on a phone: the team side by side (two at a time, the rest a sideways scroll away), so a visit can be
+        // pressed and moved straight across to someone else.
+        if (mobileAll) { const team = safeColumns.filter((c: any) => 'role' in c); if (team.length > 1) return team; }
         const selected = safeColumns.find((c:any) => c.id === mobileSelectedColumnId);
         return selected ? [selected] : (safeColumns.length > 0 ? [safeColumns[0]] : []);
-    }, [isMobile, safeColumns, mobileSelectedColumnId]);
+    }, [isMobile, safeColumns, mobileSelectedColumnId, mobileAll]);
 
     const positionedItemsByColumn = useMemo(() => {
         const map = new Map<string, any[]>();
@@ -327,8 +331,9 @@ export const DayTimeline = ({
     // ── Moving and resizing (board PL-04) ──────────────────────────────────────────────────────────────────────────────
     const SLOT = Math.max(5, Math.min(60, Number(slotMinutes) || 15));   // (the page reads it with lib/planner-drag slotOf)
     const dayZero = () => setHours(startOfDay(date), START_HOUR).getTime();
-    // A proposed start, in minutes from the top of the grid, snapped to the interval on the clock.
-    const snapStart = (rawMin: number) => snapTo(rawMin, START_HOUR, SLOT);
+    // A proposed start, in minutes from the top of the grid: the slot under the pointer, on the clock's interval, with
+    // room for the visit below it.
+    const snapStart = (rawMin: number, lenMin = dragRef.current?.lenMin || SLOT) => slotUnder(rawMin, START_HOUR, SLOT, lenMin, (END_HOUR - START_HOUR) * 60);
     // What's in the way of [fromMs, toMs) in a column: another visit or a block, or the provider's hours.
     const inTheWay = (columnId: string, fromMs: number, toMs: number, selfId: string): string | null =>
         whatsInTheWay((positionedItemsByColumn.get(columnId) || []) as any[], safeColumns.find((c: any) => c.id === columnId), date, fromMs, toMs, selfId);
@@ -341,12 +346,6 @@ export const DayTimeline = ({
         const after = visitEconomics({ appointment: { ...a, ...(change.staffId ? { staffId: change.staffId } : {}), ...(change.minutes ? { durationMinutes: change.minutes, customLength: true } : {}) }, service: svc, addOns, staffMember: st(change.staffId || a.staffId), inventory, tenant, canSeePay });
         if (before.renter || after.renter || before.contribution === null || after.contribution === null || Math.round(before.contribution) === Math.round(after.contribution)) return null;
         return `Profit ${signed(before.contribution)} to ${signed(after.contribution)}`;
-    };
-    // Near an edge while dragging, the day scrolls on its own.
-    const edgeScroll = (e: { clientX: number; clientY: number }) => {
-        const box = scrollContainerRef.current; if (!box || !dragRef.current) return; const r = box.getBoundingClientRect(); const edge = 56;
-        const dy = e.clientY < r.top + edge ? -14 : e.clientY > r.bottom - edge ? 14 : 0; const dx = e.clientX < r.left + edge ? -14 : e.clientX > r.right - edge ? 14 : 0;
-        if (dx || dy) box.scrollBy(dx, dy);
     };
     // Where the visit would go: the proposal the preview shows (and the one a drop or "Move here" uses).
     const propose = (columnId: string, mins: number) => {
@@ -362,9 +361,25 @@ export const DayTimeline = ({
     // Enter and Escape do the same from a keyboard.
     const [carry, setCarry] = useState<{ id: string } | null>(null);
     const carryRef = useRef<{ grab: number; edgeTimer: any; edgeSide: number } | null>(null);
-    const faces = safeColumns.filter((c: any) => 'role' in c);
-    const showColumn = (columnId: string) => { if (isMobile && onMobileColumnChange && columnId !== mobileSelectedColumnId) onMobileColumnChange(columnId); };
-    const carryTo = (columnId: string, mins?: number) => { const d = dragNow.current; if (!dragRef.current) return; propose(columnId, mins ?? (d ? d.mins : 0)); showColumn(columnId); };
+    const faces = safeColumns.filter((c: any) => 'role' in c && !(c.isRenter === true || c.role === 'renter'));
+    // Where a visit can be moved: a team member's column (a new time, or someone new), or a room's (a new time, keeping
+    // its provider). A renter's book is their own: their visit moves only within it, and nobody else's moves into it.
+    const canTake = (col: any, a: any): boolean => {
+        if (!col || 'isBusiness' in col) return false;
+        const renterCol = col.isRenter === true || col.role === 'renter';
+        const own = (allStaff || []).find((m: any) => m.id === a?.staffId); const renterVisit = !!own && (own.isRenter === true || own.role === 'renter');
+        // A room's column changes only the time: the rooms the visit already uses (another room isn't a move made here).
+        const roomOk = !('role' in col) && ((Array.isArray(a?.requiredResourceIds) && a.requiredResourceIds.includes(col.id)) || a?.resourceId === col.id || dragRef.current?.from?.columnId === col.id);
+        if (!('role' in col)) return roomOk;
+        if (renterVisit) return col.id === a?.staffId;
+        return !renterCol;
+    };
+    const sideBySide = isMobile && displayedColumns.length > 1;
+    const showColumn = (columnId: string) => {
+        if (sideBySide) { const i = displayedColumns.findIndex((c: any) => c.id === columnId); const el = colEls.current[i]; const box = scrollContainerRef.current;
+            if (el && box) { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(); if (r.left < b.left + 40 || r.right > b.right) box.scrollBy({ left: r.left - b.left - 40, behavior: 'smooth' }); } return; }
+        if (isMobile && onMobileColumnChange && columnId !== mobileSelectedColumnId) onMobileColumnChange(columnId); };
+    const carryTo = (columnId: string, mins?: number) => { const d = dragNow.current; if (!dragRef.current || !canTake(safeColumns.find((c: any) => c.id === columnId), dragRef.current.appointment)) return; propose(columnId, mins ?? (d ? d.mins : 0)); showColumn(columnId); };
     const pickUp = (item: any, columnId: string) => {
         const st = safeDate(item.startTime), en = safeDate(item.endTime);
         // (Its own start, exactly: nothing has moved until a new time is chosen.)
@@ -400,12 +415,12 @@ export const DayTimeline = ({
         if (under.some((el) => el.closest?.('[data-carry-bar]'))) return;   // over the bar: the time stays
         // On a phone, held at the screen's edge: the next person over, one at a time.
         const side = e.clientX < 24 ? -1 : typeof window !== 'undefined' && e.clientX > window.innerWidth - 24 ? 1 : 0;
-        if (isMobile && side !== c.edgeSide) { if (c.edgeTimer) clearTimeout(c.edgeTimer); c.edgeSide = side; c.edgeTimer = side ? setTimeout(() => {
+        if (isMobile && !sideBySide && side !== c.edgeSide) { if (c.edgeTimer) clearTimeout(c.edgeTimer); c.edgeSide = side; c.edgeTimer = side ? setTimeout(() => {
             const i = faces.findIndex((f: any) => f.id === (dragRef.current && dragNow.current ? dragNow.current.columnId : '')); const next = faces[i + side];
             if (next) carryTo(next.id); if (carryRef.current) { carryRef.current.edgeSide = 0; carryRef.current.edgeTimer = null; } }, 550) : null; }
-        edgeScroll(e);
-        const col = columnAt(e.clientX, e.clientY); if (!col) return;
-        const mins = snapStart((e.clientY - col.el.getBoundingClientRect().top - c.grab) / PX_PER_MIN);
+        lastPt.current = { x: e.clientX, y: e.clientY };
+        const col = columnAt(e.clientX, e.clientY); if (!col || !canTake(displayedColumns.find((c: any) => c.id === col.id), dragRef.current?.appointment)) return;
+        const mins = snapStart((e.clientY - col.el.getBoundingClientRect().top) / PX_PER_MIN);
         if (mins !== drag.mins || col.id !== drag.columnId) propose(col.id, mins);
     };
     useEffect(() => {
@@ -427,17 +442,134 @@ export const DayTimeline = ({
     const colEls = useRef<(HTMLElement | null)[]>([]);
     const grabCarried = (e: React.PointerEvent) => {
         if (e.button !== 0) return; e.preventDefault(); e.stopPropagation();
-        carryRef.current = { grab: e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top, edgeTimer: null, edgeSide: 0 };
+        carryRef.current = { grab: 0, edgeTimer: null, edgeSide: 0 }; lastPt.current = { x: e.clientX, y: e.clientY }; setScrolling(true);
         const move = (ev: PointerEvent) => carryMoveRef.current(ev as any);
-        const up = () => { const c = carryRef.current; if (c?.edgeTimer) clearTimeout(c.edgeTimer); carryRef.current = null; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); unhook.current = null; };
+        const up = () => { const c = carryRef.current; if (c?.edgeTimer) clearTimeout(c.edgeTimer); carryRef.current = null; lastPt.current = null; setScrolling(false); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); unhook.current = null; };
         unhook.current?.(); unhook.current = up;
         window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     };
     // (Leaving the planner mid-drag lets go of the finger too.)
     const unhook = useRef<(() => void) | null>(null);
     useEffect(() => () => { unhook.current?.(); }, []);
-    const [finePointer, setFinePointer] = useState(false);
-    useEffect(() => { try { setFinePointer(!!window.matchMedia?.('(pointer: fine)').matches); } catch { /* keep off */ } }, []);
+
+    // ── Press and move (the planner brief, moving a visit) ─────────────────────────────────────────────────────────────
+    // A mouse moves a visit once it's pressed and moved a few pixels (a plain click still opens it). A finger holds it
+    // for a moment first (moving straight away scrolls the day, as always); let go without moving and its quick menu
+    // opens. While it moves, the preview sits on the time slot under the pointer, whoever's column it's in, with the
+    // new time, its length, who it'd be with and anything in the way; the visit itself stays where it was, faded, until
+    // it's let go. Letting go asks the page to move it to exactly what the preview showed (the same check, review and
+    // Undo as everywhere). Escape, or a call or a second finger taking over, puts it back.
+    const HOLD_MS_TOUCH = 350, MOVE_PX = 6, TOUCH_SLOP = 8;
+    const [live, setLive] = useState<{ id: string; touch: boolean } | null>(null);
+    const [lifted, setLifted] = useState<string | null>(null);
+    const [menuAsk, setMenuAsk] = useState<{ id: string; n: number } | null>(null);
+    const [scrolling, setScrolling] = useState(false);   // (the edge-scrolling loop runs while something moves)
+    const lastPt = useRef<{ x: number; y: number } | null>(null);
+    const pressRef = useRef<{ item: any; columnId: string; x: number; y: number; touch: boolean; armed: boolean; timer: any; off: () => void } | null>(null);
+    const swallowClick = useRef(false);
+    const liveStart = (item: any, columnId: string, touch: boolean) => {
+        const st = safeDate(item.startTime), en = safeDate(item.endTime);
+        const mins0 = Math.max(0, differenceInMinutes(st, setHours(startOfDay(date), START_HOUR)));
+        dragRef.current = { id: item.id, appointment: item, lenMin: Math.max(SLOT, differenceInMinutes(en, st)), live: true, from: { columnId, mins: mins0 } };
+        swallowClick.current = true; setLifted(null); setLive({ id: item.id, touch }); setScrolling(true); propose(columnId, mins0);
+        try { if (typeof document !== 'undefined') { document.body.style.userSelect = 'none'; if (!touch) document.body.style.cursor = 'grabbing'; } } catch { /* fine */ }
+    };
+    // Where the pointer is: the slot under it, in the column under it (a team member's), or a face in the phone bar.
+    const liveAt = (x: number, y: number) => {
+        lastPt.current = { x, y }; const d0 = dragRef.current; const d = dragNow.current; if (!d0 || !d0.live) return;
+        const under = typeof document !== 'undefined' && document.elementsFromPoint ? (document.elementsFromPoint(x, y) as HTMLElement[]) : [];
+        const face = under.map((el) => el.closest?.('[data-carry-face]') as HTMLElement | null).find(Boolean);
+        // (Switching the person shown would take away the card the finger is on, and with it the finger's moves: the
+        // chosen person is kept, and shown once it's let go.)
+        const choose = (id: string) => { if (!canTake(safeColumns.find((c: any) => c.id === id), d0.appointment)) return; if (!sideBySide && isMobile) { d0.faceLock = id; propose(id, dragNow.current ? dragNow.current.mins : 0); } else carryTo(id); };
+        if (face) { const id = String(face.dataset.carryFace); if (!d || id !== d.columnId) choose(id); return; }
+        if (under.some((el) => el.closest?.('[data-carry-bar]'))) return;
+        const c = carryRef.current || (carryRef.current = { grab: 0, edgeTimer: null, edgeSide: 0 });
+        const side = x < 24 ? -1 : typeof window !== 'undefined' && x > window.innerWidth - 24 ? 1 : 0;
+        if (isMobile && !sideBySide && side !== c.edgeSide) { if (c.edgeTimer) clearTimeout(c.edgeTimer); c.edgeSide = side; c.edgeTimer = side ? setTimeout(() => {
+            const i = faces.findIndex((f: any) => f.id === (dragNow.current ? dragNow.current.columnId : '')); const next = faces[i + side];
+            if (next) choose(next.id); if (carryRef.current) { carryRef.current.edgeSide = 0; carryRef.current.edgeTimer = null; } }, 550) : null; }
+        const col = columnAt(x, y); if (!col) return;
+        // A phone showing one person: the face chosen below keeps the visit with them while the finger picks the time.
+        const target = !sideBySide && isMobile && d0.faceLock ? d0.faceLock : col.id;
+        if (target === col.id && !canTake(displayedColumns.find((c: any) => c.id === col.id), d0.appointment)) return;
+        const mins = snapStart((y - col.el.getBoundingClientRect().top) / PX_PER_MIN, d0.lenMin);
+        if (!d || mins !== d.mins || target !== d.columnId) propose(target, mins);
+    };
+    const liveAtRef = useRef(liveAt); liveAtRef.current = liveAt;
+    const pressOff = () => { const p = pressRef.current; if (!p) return; clearTimeout(p.timer); p.off(); pressRef.current = null; };
+    // Let go (drop) or put back.
+    const liveEnd = (drop: boolean) => {
+        const d0 = dragRef.current; const d = dragNow.current; pressOff();
+        const c = carryRef.current; if (c?.edgeTimer) clearTimeout(c.edgeTimer); carryRef.current = null;
+        lastPt.current = null; setLive(null); setLifted(null); setScrolling(false);
+        try { if (typeof document !== 'undefined') { document.body.style.userSelect = ''; document.body.style.cursor = ''; } } catch { /* fine */ }
+        if (drop && d0?.live && d && d.columnId && onMoveAppointment && !(d0.from && d0.from.columnId === d.columnId && d0.from.mins === d.mins)) {
+            onMoveAppointment(d0.appointment, d.columnId, format(new Date(dayZero() + d.mins * 60000), 'HH:mm'));
+            if (d0.faceLock) showColumn(d0.faceLock); }
+        if (d0?.live) { dragRef.current = null; setDrag(null); }
+        setTimeout(() => { swallowClick.current = false; }, 0);
+    };
+    const liveEndRef = useRef(liveEnd); liveEndRef.current = liveEnd;
+    const pressStart = (e: React.PointerEvent, item: any, columnId: string) => {
+        if (!onMoveAppointment || carry || live || resizeRef.current || pressRef.current) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const t = e.target as HTMLElement | null;
+        if (t?.closest?.('button, a, input, select, textarea, [role="menuitem"], [role="menu"], [data-resize-grip], [data-no-drag]')) return;
+        const touch = e.pointerType === 'touch'; const x0 = e.clientX, y0 = e.clientY;
+        const move = (ev: PointerEvent) => { const p = pressRef.current; if (!p || touch) return;
+            if (!dragRef.current?.live) { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > MOVE_PX) liveStart(p.item, p.columnId, false); else return; }
+            liveAtRef.current(ev.clientX, ev.clientY); };
+        const up = () => { if (touch) return; if (dragRef.current?.live) liveEndRef.current(true); else pressOff(); };
+        const cancel = () => { if (dragRef.current?.live) liveEndRef.current(false); else { pressOff(); setLifted(null); } };
+        const tmove = (ev: TouchEvent) => { const p = pressRef.current; const f = ev.touches[0]; if (!p || !f) return;
+            if (ev.touches.length > 1) { cancel(); return; }
+            if (!p.armed) { if (Math.hypot(f.clientX - x0, f.clientY - y0) > TOUCH_SLOP) pressOff(); return; }   // (a scroll)
+            if (ev.cancelable) ev.preventDefault();
+            if (!dragRef.current?.live) { if (Math.hypot(f.clientX - x0, f.clientY - y0) > MOVE_PX) liveStart(p.item, p.columnId, true); else return; }
+            liveAtRef.current(f.clientX, f.clientY); };
+        const tend = (ev: TouchEvent) => { const p = pressRef.current; if (!p) return;
+            // (A hold isn't a tap: no click or focus follows it, so the menu it opens stays open.)
+            if ((p.armed || dragRef.current?.live) && ev.cancelable) ev.preventDefault();
+            if (dragRef.current?.live) { liveEndRef.current(true); return; }
+            if (p.armed) { swallowClick.current = true; setLifted(null); setMenuAsk((m) => ({ id: p.item.id, n: (m?.n || 0) + 1 })); setTimeout(() => { swallowClick.current = false; setMenuAsk(null); }, 400); }
+            pressOff(); };
+        const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && dragRef.current?.live) { ev.preventDefault(); ev.stopPropagation(); liveEndRef.current(false); } };
+        const ctx = (ev: MouseEvent) => { if (pressRef.current?.armed || dragRef.current?.live) ev.preventDefault(); };
+        const off = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel);
+            window.removeEventListener('touchmove', tmove); window.removeEventListener('touchend', tend); window.removeEventListener('touchcancel', cancel);
+            window.removeEventListener('keydown', key, true); window.removeEventListener('contextmenu', ctx, true); };
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cancel);
+        if (touch) { window.addEventListener('touchmove', tmove, { passive: false }); window.addEventListener('touchend', tend, { passive: false }); window.addEventListener('touchcancel', cancel); }
+        window.addEventListener('keydown', key, true); window.addEventListener('contextmenu', ctx, true);
+        const timer = touch ? setTimeout(() => { const p = pressRef.current; if (!p) return; p.armed = true; setLifted(item.id);
+            try { (navigator as any).vibrate?.(12); } catch { /* fine */ } }, HOLD_MS_TOUCH) : null;
+        pressRef.current = { item, columnId, x: x0, y: y0, touch, armed: false, timer, off };
+    };
+    // (Leaving the planner, or another day shown, mid-move puts it back.)
+    useEffect(() => () => { const p = pressRef.current; if (p) { clearTimeout(p.timer); p.off(); }
+        try { document.body.style.userSelect = ''; document.body.style.cursor = ''; } catch { /* fine */ } }, []);
+    // (A phone only lets a touch stop the page scrolling if a listener that can was there before the touch began: this
+    // one does nothing itself, so the hold above can keep the day still while a visit moves.)
+    useEffect(() => { if (!onMoveAppointment || typeof window === 'undefined') return; const none = () => {};
+        window.addEventListener('touchmove', none, { passive: false }); return () => window.removeEventListener('touchmove', none); }, [!!onMoveAppointment]);   // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (dragRef.current?.live) liveEnd(false); else pressOff(); }, [date.getTime()]);   // eslint-disable-line react-hooks/exhaustive-deps
+    // Near the edge of the day while something moves, the day scrolls by itself, and the preview stays on the slot under
+    // the pointer as it does.
+    useEffect(() => {
+        if (!scrolling) return; let raf = 0;
+        const tick = () => { const p = lastPt.current; const box = scrollContainerRef.current;
+            if (p && box) { const r = box.getBoundingClientRect(); const bar = typeof document !== 'undefined' ? document.querySelector('[data-carry-bar]') as HTMLElement | null : null;
+                const bottom = Math.min(r.bottom, bar ? bar.getBoundingClientRect().top : r.bottom); const edge = 56;
+                const speed = (inside: number) => Math.min(22, Math.ceil(((edge - inside) / edge) * 16));
+                // (Over the phone's bar below the day, it stays put: that's for choosing someone.)
+                const dy = p.y < r.top + edge ? -speed(p.y - r.top) : p.y > bottom - edge && !(bar && p.y > bottom) ? speed(bottom - p.y) : 0;
+                const gut = isMobile ? 40 : 64; const dx = isMobile && !sideBySide ? 0 : p.x < r.left + edge + gut && p.x > r.left ? -speed(p.x - r.left - gut) : p.x > r.right - edge ? speed(r.right - p.x) : 0;
+                if (dx || dy) { const t0 = box.scrollTop, l0 = box.scrollLeft; box.scrollBy(dx, dy);
+                    if (box.scrollTop !== t0 || box.scrollLeft !== l0) { if (dragRef.current?.live) liveAtRef.current(p.x, p.y); else if (carryRef.current) carryMoveRef.current({ clientX: p.x, clientY: p.y }); } } }
+            raf = requestAnimationFrame(tick); };
+        raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf);
+    }, [scrolling]);   // eslint-disable-line react-hooks/exhaustive-deps
     // Resizing with the grip: Escape puts it back.
     useEffect(() => { if (!resize) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { resizeRef.current = null; setResize(null); } }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [resize]);
 
@@ -751,11 +883,14 @@ export const DayTimeline = ({
                     // Drawn inside the card (an outline sits above it), so a notched card's cut-out never hides it.
                     focusId === item.id && "z-20 outline outline-4 -outline-offset-4 outline-primary/60",
                     focusGroup && (partyKeyOf(item) === focusGroup ? "z-20 outline outline-[3px] -outline-offset-[3px] outline-[color:var(--vs-ink)]" : "opacity-35 motion-safe:transition-opacity"),
-                    drag?.id === item.id && "opacity-40",
+                    // (Where it was, while it moves: faded, outlined.)
+                    drag?.id === item.id && "opacity-40 outline-dashed outline-2 -outline-offset-2 outline-[color:var(--vs-ink)]",
                     resizing && "z-[25] overflow-visible",
                 )}
                 style={notched ? { ...style, clipPath: `polygon(0 0, 100% 0, ${notches!.map(([y1, y2]) => `100% ${y1}px, calc(50% - 3px) ${y1}px, calc(50% - 3px) ${y2}px, 100% ${y2}px`).join(', ')}, 100% 100%, 0 100%)` } : style}
-                draggable={movable && !resizing && finePointer && !carry} onDragStart={(e) => { if (resizeRef.current) { e.preventDefault(); return; } const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); dragRef.current = { id: item.id, appointment: item, grabOffset: e.clientY - rect.top, padBeforePx: padBefore * PX_PER_MIN, lenMin: Math.max(SLOT, differenceInMinutes(endTime, startTime)) }; try { e.dataTransfer.setData('text/plain', item.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* fine */ } }} onDragEnd={() => { dragRef.current = null; setDrag(null); }}
+                onPointerDown={movable && !resizing ? (e) => pressStart(e, item, columnId || item.staffId) : undefined}
+                onClickCapture={(e) => { if (swallowClick.current) { e.preventDefault(); e.stopPropagation(); } }}
+                onDragStart={(e) => e.preventDefault()}
             >
                 <AppointmentCard
                     appointment={item} client={client} service={service} style={{ height: '100%'}} heightPx={height} isPhone={isMobile} party={group} notched={notched} narrowFromPx={notched ? Math.min(...notches!.map((n) => n[0])) : undefined} keepClear={keepClear.length ? keepClear : undefined}
@@ -773,6 +908,7 @@ export const DayTimeline = ({
                     resources={resources} transactions={allTransactions}
                     onChangeLength={movable && onChangeLength && !item.bookedEndTime && !isWalkIn && !(pushedBy && pushedBy.min >= 1) ? onChangeLength : undefined} onDuplicate={!item.isSecondary && onDuplicate ? onDuplicate : undefined}
                     onPickUp={movable && !carry ? () => pickUp(item, columnId || item.staffId) : undefined}
+                    holdToMove={movable && !!onMoveAppointment} menuSignal={menuAsk && menuAsk.id === item.id ? menuAsk.n : 0} lifted={lifted === item.id}
                 />
                 {sizable && (() => { const endMin = resizing ? resizing.endMin : endMinNow; const len = endMin - startMin; const endsAt = format(new Date(dayZero() + endMin * 60000), 'h:mm a');
                     return <>
@@ -782,6 +918,7 @@ export const DayTimeline = ({
                         {resizing.money && <span className="block" style={{ color: 'var(--vs-muted-strong)' }}>{resizing.money}</span>}
                     </div>}
                     <div role="slider" tabIndex={0} aria-label={`Length of ${String(item.clientName || 'this').split(' ')[0]}’s visit`} aria-valuemin={SLOT} aria-valuemax={24 * 60} aria-valuenow={len} aria-valuetext={`${len} minutes, ends ${endsAt}`}
+                        data-resize-grip
                         className="group/grip absolute inset-x-0 bottom-0 z-[3] flex h-4 cursor-ns-resize touch-none items-end justify-center pb-1 outline-none [@media(pointer:coarse)]:hidden"
                         onPointerDown={(e) => { if (e.button !== 0 || e.pointerType === 'touch') return; e.preventDefault(); e.stopPropagation(); try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* fine */ } resizeRef.current = { id: item.id, columnId: columnId || item.staffId, origEndMin: endMinNow }; sizeTo(endMinNow); }}
                         onPointerMove={(e) => { if (resizeRef.current?.id !== item.id) return; sizeTo(endFromPointer(e.currentTarget as HTMLElement, e.clientY)); }}
@@ -903,7 +1040,7 @@ export const DayTimeline = ({
         }
     }, [spotDay, displayedColumns.length, START_HOUR, PX_PER_MIN, placeAgain]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const gridStyle = { gridTemplateColumns: `repeat(${displayedColumns.length}, minmax(${isMobile ? '0' : '280px'}, 1fr))` };
+    const gridStyle = { gridTemplateColumns: `repeat(${displayedColumns.length}, minmax(${isMobile ? (displayedColumns.length > 1 ? '44vw' : '0') : '280px'}, 1fr))` };
 
     // A GROUP, JOINED: one soft band behind a party's (or a multi-provider visit's) cards, from its first column to its
     // last and over the time they share, so it reads as one booking instead of strangers in separate columns.
@@ -942,13 +1079,13 @@ export const DayTimeline = ({
     }
 
     return (
-        <div className="flex-1 relative overflow-auto" ref={scrollContainerRef} data-planner-grid style={carry ? { paddingBottom: 280 } : undefined}
+        <div className={cn("flex-1 relative overflow-auto", live && "[&_[data-apt-id]]:pointer-events-none")} ref={scrollContainerRef} data-planner-grid style={carry || (live && isMobile && !sideBySide) ? { paddingBottom: 280 } : undefined}
              onScroll={onPlace ? (e) => { const t = e.currentTarget; if (!userMoved.current) return; onPlace({ date: spotDay, min: START_HOUR * 60 + t.scrollTop / PX_PER_MIN, left: t.scrollLeft }); } : undefined}
              onWheel={moved} onPointerDown={moved}
              onKeyDown={(e) => { moved(); arrowBetweenVisits(e); }}
              // Phone: swipe left / right to move between providers (one column at a time).
              onTouchStart={(e) => { moved(); if (!isMobile) return; const t = e.touches[0]; swipeRef.current = { x: t.clientX, y: t.clientY }; }}
-             onTouchEnd={(e) => { if (!isMobile || carry || !swipeRef.current || !onMobileColumnChange || safeColumns.length < 2) return; const t = e.changedTouches[0]; const dx = t.clientX - swipeRef.current.x, dy = t.clientY - swipeRef.current.y; swipeRef.current = null;
+             onTouchEnd={(e) => { if (!isMobile || sideBySide || carry || live || !swipeRef.current || !onMobileColumnChange || safeColumns.length < 2) return; const t = e.changedTouches[0]; const dx = t.clientX - swipeRef.current.x, dy = t.clientY - swipeRef.current.y; swipeRef.current = null;
                if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return; const i = Math.max(0, safeColumns.findIndex((c: any) => c.id === (displayedColumns[0] as any)?.id)); const j = dx < 0 ? Math.min(safeColumns.length - 1, i + 1) : Math.max(0, i - 1); if (j !== i) onMobileColumnChange(safeColumns[j].id); }}>
             <div className="grid grid-cols-[auto,1fr] min-w-max md:min-w-full">
                 <button
@@ -968,7 +1105,12 @@ export const DayTimeline = ({
                 <div className="sticky top-0 z-20 grid col-start-2 bg-background/80 backdrop-blur-md" style={gridStyle}>
                     {displayedColumns.map(column => (
                         <div key={column.id} className="p-2 sm:p-3 h-12 sm:h-16 border-b border-r text-center flex items-center justify-center">
-                            {isMobile ? (
+                            {sideBySide ? (
+                                <button type="button" onClick={() => onMobileColumnChange?.(column.id)} aria-label={`Show just ${column.name || 'this person'}`} className="flex h-full min-h-11 w-full items-center justify-center gap-1.5">
+                                    <Avatar className="h-7 w-7"><AvatarImage src={(column as Staff).avatarUrl} /><AvatarFallback className="text-[12px] font-semibold bg-primary/10 text-primary">{(column.name || '?').charAt(0)}</AvatarFallback></Avatar>
+                                    <span className="truncate text-[13px] font-semibold">{String(column.name || 'Team member').split(' ')[0]}</span>
+                                </button>
+                            ) : isMobile ? (
                                 <Select value={mobileSelectedColumnId} onValueChange={onMobileColumnChange}>
                                     <SelectTrigger aria-label="Choose which column to show" className="border-none h-full p-0 focus:ring-0 w-full bg-transparent">
                                         <div className="flex items-center justify-center gap-1.5 h-full w-full">
@@ -1021,13 +1163,7 @@ export const DayTimeline = ({
                         </div>
                     ))}
                     {displayedColumns.map((column, colIndex: number) => (
-                        <div key={column.id} data-col-index={colIndex} ref={(el) => { colEls.current[colIndex] = el; }} className="relative border-r border-border"
-                             onDragOver={(e) => { if (!dragRef.current || !onMoveAppointment) return; e.preventDefault(); const d0 = dragRef.current; const rect = e.currentTarget.getBoundingClientRect();
-                                 edgeScroll(e); const mins = snapStart(rawStartMin(e.clientY, rect.top, d0.grabOffset || 0, d0.padBeforePx || 0, PX_PER_MIN));
-                                 if (drag && drag.id === d0.id && drag.mins === mins && drag.columnId === column.id) return;
-                                 propose(column.id, mins); }}
-                             onDrop={(e) => { if (!dragRef.current || !onMoveAppointment || !drag || !drag.columnId) return; e.preventDefault(); const when = new Date(dayZero() + drag.mins * 60000);
-                                 onMoveAppointment(dragRef.current.appointment, drag.columnId, format(when, 'HH:mm')); dragRef.current = null; setDrag(null); }}>
+                        <div key={column.id} data-col-index={colIndex} ref={(el) => { colEls.current[colIndex] = el; }} className="relative border-r border-border">
                             {(() => { const h = hoursFor(column); if (!h) return null; const s0 = START_HOUR * 60, e0 = END_HOUR * 60; const dim = 'absolute left-0 right-0 z-[1] pointer-events-none bg-stone-900/[0.04]';
                                 return <>{h.start > s0 && <div className={dim} style={{ top: 0, height: `${(h.start - s0) * PX_PER_MIN}px` }} />}{h.end < e0 && <div className={dim} style={{ top: `${(h.end - s0) * PX_PER_MIN}px`, height: `${(e0 - h.end) * PX_PER_MIN}px` }} />}</>; })()}
                             {onBookAt && 'role' in column && (() => { const h = hoursFor(column); if (!h) return null; const s0 = START_HOUR * 60;
@@ -1041,13 +1177,18 @@ export const DayTimeline = ({
                                         <button type="button" onClick={() => onBookAt(column.id, when)} className="font-semibold" style={{ color: 'var(--accent)' }} aria-label={`${b - a} minute gap at ${format(when, 'h:mm a')}, book here`}>Book here</button></span>
                                     </div>); }); })()}
                             {carry && <div aria-hidden className="absolute inset-0 z-[28] cursor-copy" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); carryTo(column.id, snapStart((e.clientY - r.top) / PX_PER_MIN)); }} />}
-                            {drag && !carry && drag.columnId === column.id && (() => { const a = dragRef.current?.appointment; const len = dragRef.current?.lenMin || 30; const from = new Date(dayZero() + drag.mins * 60000);
-                                const other = !!a && 'role' in column && column.id !== a.staffId;
-                                return <div className="absolute left-1 right-1 z-[30] rounded-lg border-2 border-dashed px-2 py-1 text-[12.5px] pointer-events-none" style={{ top: `${drag.top}px`, height: `${Math.max(36, len * PX_PER_MIN)}px`, borderColor: drag.note ? 'var(--vs-late)' : 'var(--accent)', background: 'var(--vs-card)', color: 'var(--vs-ink)' }}>
-                                    <span className="block font-semibold tabular-nums">{format(from, 'h:mm')} to {format(addMinutes(from, len), 'h:mm a')}, {len} minutes{other ? `, with ${String(column.name || 'them').split(' ')[0]}` : ''}</span>
-                                    {drag.note && <span className="block font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{drag.note}</span>}
-                                    {drag.money && <span className="block" style={{ color: 'var(--vs-muted-strong)' }}>{drag.money}</span>}
-                                </div>; })()}
+                            {drag && !carry && (drag.columnId === column.id || (!!live && isMobile && !sideBySide && displayedColumns.length === 1)) && (() => { const a = dragRef.current?.appointment; const len = dragRef.current?.lenMin || 30; const from = new Date(dayZero() + drag.mins * 60000);
+                                const toCol: any = safeColumns.find((c: any) => c.id === drag.columnId) || column;
+                                const other = !!a && 'role' in toCol && toCol.id !== a.staffId; const svc = (services || []).find((x: any) => x.id === a?.serviceId);
+                                const words = `${format(from, 'h:mm')} to ${format(addMinutes(from, len), 'h:mm a')}, ${len} minutes${other ? `, with ${String(toCol.name || 'them').split(' ')[0]}` : ''}`;
+                                return <>
+                                    <div aria-hidden className="pointer-events-none absolute left-0 right-0 z-[29]" style={{ top: `${drag.top}px`, height: `${Math.max(4, SLOT * PX_PER_MIN)}px`, background: `color-mix(in srgb, ${drag.note ? 'var(--vs-late)' : 'var(--vs-ink)'} 8%, transparent)`, borderTop: `2px solid ${drag.note ? 'var(--vs-late)' : 'var(--vs-ink)'}` }} />
+                                    <div role="status" aria-live="polite" className="pointer-events-none absolute left-1 right-1 z-[30] overflow-hidden rounded-[14px] border-2 px-2.5 py-1.5 text-[12.5px]" style={{ top: `${drag.top}px`, height: `${Math.max(48, len * PX_PER_MIN)}px`, borderColor: drag.note ? 'var(--vs-late)' : 'var(--vs-ink)', background: 'var(--vs-card)', color: 'var(--vs-ink)' }}>
+                                        <span className="block truncate text-[13.5px] font-semibold">{String(a?.clientName || 'Visit')}{svc?.name ? <span className="font-normal" style={{ color: 'var(--vs-muted-strong)' }}>, {svc.name}</span> : null}</span>
+                                        <span className="block font-semibold tabular-nums">{words}</span>
+                                        {drag.note ? <span className="block font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{drag.note}</span> : <span className="block" style={{ color: 'var(--vs-muted-strong)' }}>Nothing in the way</span>}
+                                        {drag.money && <span className="block" style={{ color: 'var(--vs-muted-strong)' }}>{drag.money}</span>}
+                                    </div></>; })()}
                             {pendingMove && pendingMove.columnId === column.id && isSameDay(new Date(pendingMove.startMs), date) && <div className="pointer-events-none absolute left-1 right-1 z-[29] flex items-start justify-between gap-2 rounded-lg border-2 border-dashed px-2 py-1 text-[12.5px] font-semibold" style={{ top: `${((pendingMove.startMs - dayZero()) / 60000) * PX_PER_MIN}px`, height: `${Math.max(48, pendingMove.lenMin * PX_PER_MIN)}px`, borderColor: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 8%, var(--vs-card))', color: 'var(--vs-ink)' }}><span className="min-w-0 truncate pt-0.5">{pendingMove.label}</span>{onUndoMove && !pendingMove.saving && <button type="button" onClick={onUndoMove} className="pointer-events-auto -mr-1 -mt-0.5 min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)', color: 'var(--vs-ink)' }}>Undo</button>}</div>}
                             {hours.map(hour => (
                                 <div key={hour} className="border-b border-border" style={{ height: `${PX_PER_HOUR}px` }}>
@@ -1128,6 +1269,22 @@ export const DayTimeline = ({
                         <div className="flex gap-2">
                             <button type="button" disabled={same} onClick={moveHere} className="h-11 flex-1 rounded-full text-[15px] font-semibold disabled:opacity-40" style={{ background: 'var(--vs-ink)', color: 'var(--vs-card)' }}>Move here</button>
                             <button type="button" onClick={dropCarry} className="h-11 rounded-full px-5 text-[15px] font-semibold" style={{ background: 'var(--vs-soft)', color: 'var(--vs-ink)' }}>Cancel</button>
+                        </div>
+                    </div>
+                </div>; })()}
+            {live && isMobile && !sideBySide && faces.length > 1 && drag && dragRef.current && (() => { const a = dragRef.current.appointment; const len = dragRef.current.lenMin || 30; const from = new Date(dayZero() + drag.mins * 60000);
+                const first = String(a?.clientName || 'This visit').split(' ')[0]; const col: any = safeColumns.find((c: any) => c.id === drag.columnId); const other = !!col && 'role' in col && col.id !== a?.staffId;
+                return <div data-carry-bar aria-hidden className="pointer-events-auto fixed inset-x-0 bottom-0 z-[45] border-t px-4 pt-3" style={{ background: 'var(--vs-card)', borderColor: 'var(--vs-line)', color: 'var(--vs-ink)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+                    <div className="mx-auto max-w-2xl space-y-2">
+                        <p className="text-[15px] font-semibold tabular-nums">{first}: {format(from, 'h:mm')} to {format(addMinutes(from, len), 'h:mm a')}{other ? `, with ${String(col.name || 'them').split(' ')[0]}` : ''}</p>
+                        {drag.note ? <p className="text-[14px] font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{drag.note}</p>
+                            : <p className="text-[13.5px]" style={{ color: 'var(--vs-muted-strong)' }}>Let go to move it. Slide onto someone to move it to them.</p>}
+                        <div className="-mx-1 flex gap-1 overflow-x-hidden pb-1">
+                            {faces.map((f: any) => { const on = f.id === drag.columnId; const nm = String(f.name || 'Team member');
+                                return <div key={f.id} data-carry-face={f.id} className="flex min-w-[60px] shrink-0 flex-col items-center gap-1 rounded-xl px-1 py-1">
+                                    <Avatar className="h-11 w-11" style={{ outline: on ? '2.5px solid var(--vs-ink)' : 'none', outlineOffset: 2 }}><AvatarImage src={f.avatarUrl} alt="" /><AvatarFallback className="text-[14px] font-semibold">{nm.split(' ').map((w) => w[0]).join('').slice(0, 2)}</AvatarFallback></Avatar>
+                                    <span className={cn('max-w-[64px] truncate text-[12px]', on && 'font-semibold')}>{nm.split(' ')[0]}</span>
+                                </div>; })}
                         </div>
                     </div>
                 </div>; })()}

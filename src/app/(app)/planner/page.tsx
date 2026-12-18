@@ -491,11 +491,20 @@ function PlannerPageContent() {
       toast(!all.length ? { title: 'Nobody else needed to be told', description: 'There are no more visits booked after this one today.' }
         : { title: `${told.length} client${told.length === 1 ? '' : 's'} told you’re running about ${minutes} minutes behind`, description: `Each one can keep their appointment, or reschedule or cancel at no charge from their visit link.${notTold.length ? ` ${notTold.map((a: any) => String(a.clientName || 'One client').split(' ')[0]).join(', ')} couldn’t be messaged, so please let them know another way.` : ''}`, ...(notTold.length ? { variant: 'destructive' as const } : {}) });
   };
+  // What a move or a new length snaps to (the planner brief, configurable snapping): this person's choice on this
+  // device, else the business's booking interval.
+  const snapKey = `cf_planner_snap_${currentUser?.uid || 'me'}`;
+  const readSnap = (k: string): number | null => { try { const n = Number(localStorage.getItem(k)); return [5, 10, 15, 20, 30, 60].includes(n) ? n : null; } catch { return null; } };
+  const [snapPref, setSnapPref] = useState<number | null>(() => readSnap(snapKey));
+  useEffect(() => { setSnapPref(readSnap(snapKey)); }, [snapKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Board density, remembered on this device.
   const [density, setDensity] = useState<'roomy' | 'compact'>(() => { try { return (localStorage.getItem('cf_planner_density') as any) || 'roomy'; } catch { return 'roomy'; } });
   // A card dropped on a new time: ask the server (hours, clashes, the client's say) before it lands; managers may move anyway.
   // A move that needs a look first (board PL-04): a reason it won't work, or a new provider, a fee or a policy to confirm.
   const [moveAsk, setMoveAsk] = useState<{ appointment: any; staffId: string; time: string; reason: string | null; lines?: string[]; fee?: number; drag?: boolean; dateStr?: string } | null>(null);
+  // Moving anyway past what's in the way (a manager): why, in their words, kept with the move.
+  const [overrideWhy, setOverrideWhy] = useState('');
+  useEffect(() => { setOverrideWhy(''); }, [moveAsk]);
   // Moving one person in a group: just them, or everyone (each checked by the engine; anyone who can't move is named).
   const [groupMoveAsk, setGroupMoveAsk] = useState<{ appointment: any; staffId: string; time: string; others: any[] } | null>(null);
   const moveGroup = async (lead: any, staffId: string, time: string, others: any[]) => {
@@ -511,7 +520,7 @@ function PlannerPageContent() {
   };
   // One save at a time per visit, so a second drop or tap can't send it twice.
   const movingIds = useRef<Set<string>>(new Set());
-  const moveAppointment = async (appointment: any, staffId: string, time: string, override = false, how: { drag?: boolean; reviewed?: boolean; byStudio?: boolean; dateStr?: string } = {}) => {
+  const moveAppointment = async (appointment: any, staffId: string, time: string, override = false, how: { drag?: boolean; reviewed?: boolean; byStudio?: boolean; dateStr?: string; why?: string } = {}) => {
     if (!tenantId) return; const dateStr = how.dateStr || format(currentDate, 'yyyy-MM-dd');
     const who0 = String(appointment.clientName || 'The client').split(' ')[0];
     if (movingIds.current.has(appointment.id)) { toast({ title: `Still saving ${who0}’s last change. One moment.` }); return; }
@@ -524,7 +533,7 @@ function PlannerPageContent() {
         // A new provider, a fee or a policy note is confirmed first; a plain drag waits a few seconds with Undo.
         if (lines.length > 1 || c.feeDue > 0) { setMoveAsk({ appointment, staffId, time, reason: null, lines, fee: Number(c.feeDue) || 0, drag: how.drag, dateStr }); return; }
         if (how.drag) { holdMove(appointment, staffId, time, dateStr, Number(c.duration) || 0); return; } }
-      const m: any = await call({ action: 'move', override, overrideReason: override ? 'Moved on the planner' : undefined, ...(how.byStudio ? { initiatedBy: 'studio', applyFee: false } : {}) });
+      const m: any = await call({ action: 'move', override, overrideReason: override ? (how.why || 'Moved on the planner') : undefined, ...(how.byStudio ? { initiatedBy: 'studio', applyFee: false } : {}) });
       const who = String(appointment.clientName || 'The client').split(' ')[0]; const at = format(new Date(`${dateStr}T${time}:00`), 'h:mm a');
       // Part of a group, moved alone by someone who can't move the others: the rest stayed where they were, said in the same toast.
       const gid = (appointment as any).groupId; const left = !!gid && !can('bookings.manage') && (appointments || []).some((x: any) => x.groupId === gid && x.id !== appointment.id && !['cancelled', 'declined', 'completed'].includes(String(x.status)));
@@ -1808,22 +1817,25 @@ function PlannerPageContent() {
             <button type="button" onClick={() => setGroupMoveAsk(null)} className="h-11 rounded-full px-4 text-[14px]" style={{ color: 'var(--muted)' }}>Cancel</button></div>
         </div></div>}
       {moveAsk && (() => { const m = moveAsk; const who = String(m.appointment.clientName || 'them').split(' ')[0]; const close = () => setMoveAsk(null);
-        const go = (o: { override?: boolean; byStudio?: boolean }) => { close(); void moveAppointment(m.appointment, m.staffId, m.time, !!o.override, { reviewed: true, byStudio: o.byStudio, dateStr: m.dateStr }); };
+        const go = (o: { override?: boolean; byStudio?: boolean }) => { close(); void moveAppointment(m.appointment, m.staffId, m.time, !!o.override, { reviewed: true, byStudio: o.byStudio, dateStr: m.dateStr, why: o.override ? overrideWhy.trim() : undefined }); };
+        const mayOverride = !!m.reason && String(role) !== 'staff';
         const btn = 'h-11 rounded-full px-5 text-[14px] font-semibold';
         return <div role="dialog" aria-modal="true" aria-label={m.reason ? 'That time won’t work' : `Move ${who}?`} className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.35)' }} onClick={close} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
                 <div className="w-full max-w-sm space-y-3 rounded-3xl p-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
                   <p className="text-[17px] font-semibold">{m.reason ? 'That time won’t work' : `Move ${who}?`}</p>
                   {m.reason && <p className="text-[14px]" style={{ color: 'var(--muted)' }}>{m.reason}</p>}
                   {!!m.lines?.length && <ul className="space-y-1 text-[14px]">{m.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+                  {mayOverride && <label className="block space-y-1 text-[14px]"><span className="font-semibold">Moving it anyway? Say why</span>
+                    <input value={overrideWhy} onChange={(e) => setOverrideWhy(e.target.value.slice(0, 200))} placeholder="Kept with the move and in the activity log" className="h-11 w-full rounded-xl border px-3 text-[15px]" style={{ borderColor: 'var(--line)', background: 'var(--paper)' }} /></label>}
                   <div className="flex flex-wrap gap-2">
-                    {m.reason ? String(role) !== 'staff' && <button type="button" onClick={() => go({ override: true })} className={btn} style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Move anyway</button>
+                    {m.reason ? mayOverride && <button type="button" disabled={overrideWhy.trim().length < 3} onClick={() => go({ override: true })} className={`${btn} disabled:opacity-40`} style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Move anyway</button>
                       : m.fee ? <><button type="button" autoFocus onClick={() => go({ byStudio: true })} className={btn} style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>We moved it, no fee</button>
                           <button type="button" onClick={() => go({})} className={btn} style={{ background: 'var(--soft)' }}>They asked, add the ${m.fee.toFixed(2)} fee</button></>
                       : <button type="button" autoFocus onClick={() => go({})} className={btn} style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Move</button>}
                     <button type="button" onClick={close} className={btn} style={{ background: 'var(--soft)' }}>Keep where it was</button></div>
                 </div></div>; })()}
       {lengthAsk && (() => { const L = lengthAsk; const a = L.appointment; const who = String(a.clientName || 'them').split(' ')[0]; const st = safeDate(a.startTime);
-        const step = slotOf(publicScheduleProfile, selectedTenant);
+        const step = snapPref || slotOf(publicScheduleProfile, selectedTenant);
         const end = new Date(st.getTime() + L.minutes * 60000); const was = lengthOf(a); const clash = lengthClash(a, end.getTime()); const money = lengthMoney(a, L.minutes);
         const blocked = !!clash && String(role) === 'staff'; const close = () => { if (!lengthBusy) setLengthAsk(null); };
         const setMin = (n: number) => setLengthAsk({ appointment: a, minutes: Math.max(step, Math.min(12 * 60, n)) });
@@ -1868,7 +1880,7 @@ function PlannerPageContent() {
         <PhoneHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} appointments={shownAppointments} staff={phoneProviders} events={studioEventsRaw || []} onFindTime={() => setFindOpen(true)}
           visits={dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status)) && (agendaProvider === 'all' || providersOf(a).includes(agendaProvider))).length}
           booked={can('money.view') && dayPulse ? dayPulse.booked : null}
-          providers={phoneProviders} provider={phoneView === 'grid' && agendaProvider === 'all' && phoneProviders.some((st: any) => st.id === mobileSelectedColumnId) ? mobileSelectedColumnId : agendaProvider}
+          providers={phoneProviders} provider={agendaProvider}
           onProvider={(id: string) => { setAgendaProvider(id); if (id !== 'all' && columns.some((c: any) => c.id === id)) setMobileSelectedColumnId(id); }}
           strip={phoneDayView} bell={<PhoneBell />}
           week={coverView ? <WeekToCover v={coverView} onOpen={() => setIsKpiSheetOpen(true)} /> : null} dayNotes={coverView ? coverView.days : null}
@@ -1893,6 +1905,9 @@ function PlannerPageContent() {
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? `, ${billInstancesWithDefinitions.length}` : ''}`, openBills] as [string, () => void]] : []),
           ['Find a time', () => setFindOpen(true)], ['Family', () => openFamily()], ['Classes and events', () => router.push('/events')], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
           ...moneyToggle,
+          (() => { const base = slotOf(publicScheduleProfile, selectedTenant); const now = snapPref || base; const steps = Array.from(new Set([5, 10, 15, 30, base])).sort((x, y) => x - y);
+            const next = steps[(steps.indexOf(now) + 1) % steps.length];
+            return [`Moves snap to ${now} minutes, change to ${next}`, () => { setSnapPref(next === base ? null : next); try { if (next === base) localStorage.removeItem(snapKey); else localStorage.setItem(snapKey, String(next)); } catch { /* fine */ } }] as [string, () => void]; })(),
           [density === 'compact' ? 'Roomy cards' : 'Compact cards', () => setDensity((d) => { const n = d === 'compact' ? 'roomy' : 'compact'; try { localStorage.setItem('cf_planner_density', n); } catch { /* fine */ } return n; })],
         ]}
         onFindTime={() => setFindOpen(true)}
@@ -1952,7 +1967,7 @@ function PlannerPageContent() {
             const others = a.groupId ? (appointments || []).filter((x: any) => x.groupId === a.groupId && x.id !== a.id && !['cancelled', 'declined', 'completed'].includes(String(x.status))) : [];
             if (others.length && can('bookings.manage')) setGroupMoveAsk({ appointment: a, staffId: sid, time, others });
             else void moveAppointment(a, sid, time, false, { drag: true }); }}
-          slotMinutes={slotOf(publicScheduleProfile, selectedTenant)}
+          slotMinutes={snapPref || slotOf(publicScheduleProfile, selectedTenant)}
           pendingMove={pendingMove} moneyLayer={!!layerOn} inventory={inventory || []} canSeePay={['owner', 'admin', 'manager'].includes(String(role)) || can('money.payroll')}
           onResizeAppointment={(a: any, end: Date) => setLengthAsk({ appointment: a, minutes: Math.max(5, Math.round((end.getTime() - safeDate(a.startTime).getTime()) / 60000)) })}
           onChangeLength={(a: any) => setLengthAsk({ appointment: a, minutes: lengthOf(a) })}
@@ -1962,7 +1977,7 @@ function PlannerPageContent() {
             openBook('one', { date: startOfDay(st), time: format(en, 'HH:mm'), serviceId: a.serviceId, addOnIds: a.addOnIdsBeforePrep ?? a.addOnIds ?? [], staffId: a.staffId, ...(g ? { joinGroup: g } : {}) }); }}
           onUndoMove={undoHeld}
           showColumnHeader={activeView === 'resources' || activeView === 'booths'} isMobile={isMobile || false} activeView={activeView}
-          allStaff={allStaff || []} mobileSelectedColumnId={mobileSelectedColumnId} onMobileColumnChange={onMobileColumnChange}
+          allStaff={allStaff || []} mobileSelectedColumnId={mobileSelectedColumnId} onMobileColumnChange={onMobileColumnChange} mobileAll={isMobile && agendaProvider === 'all'}
           onCompleteClick={a => router.push(`/pos?checkout_id=${a.id}`)} onUpdateStatus={handleUpdateStatus}
           onDeleteAppointment={id => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))}
           onPrintReceipt={() => {}} onPrintTicket={handlePrintTicket}

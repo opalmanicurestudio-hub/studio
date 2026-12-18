@@ -131,6 +131,8 @@ export async function POST(req: NextRequest) {
   const { FieldValue } = await import('firebase-admin/firestore');
   const batch = db.batch();
   const auditId = `resched_${appointmentId}_${Date.now()}`;
+  // Moved anyway: why, in the manager's words (kept with the move and in the audit log).
+  const why = reason && typeof b.overrideReason === 'string' ? b.overrideReason.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
   batch.set(aRef, {
     startTime: start.toISOString(), endTime: end.toISOString(), staffId, ...(who?.name ? { staffName: who.name } : {}), ...NEW_TIME,   // (a new time: an old late start and its quick messages are done with)
     rescheduledFromTime: appt.startTime, ...(byStudio ? {} : { rescheduleCount: FieldValue.increment(1) }), originalStartTime: chainAfterMove(appt, { byStudio }).originalStartTime, rescheduledBy: byStudio ? 'studio' : 'client_request',
@@ -138,7 +140,7 @@ export async function POST(req: NextRequest) {
     studioAskedToMove: false, lateReply: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lastRescheduledAt: nowIso, lastRescheduledBy: actor.uid || actor.name || 'staff',
     ...(['requested', 'pending_payment', 'cancelled'].includes(appt.status) ? {} : { status: 'confirmed' }), checkInStatus: 'pending',
     ...(applyFee ? { rescheduleFeeApplied: fee } : {}),
-    rescheduleAuditTrail: FieldValue.arrayUnion({ id: auditId, fromTime: appt.startTime, toTime: start.toISOString(), at: nowIso, byId: actor.uid || null, byName: actor.name || null, feeApplied: applyFee ? fee : 0, ...(reason ? { overrode: reason } : {}) }),
+    rescheduleAuditTrail: FieldValue.arrayUnion({ id: auditId, fromTime: appt.startTime, toTime: start.toISOString(), at: nowIso, byId: actor.uid || null, byName: actor.name || null, feeApplied: applyFee ? fee : 0, ...(reason ? { overrode: reason, ...(why ? { why } : {}) } : {}) }),
   }, { merge: true });
   if (appt.checkInToken) batch.set(db.doc(`appointmentCheckIns/${appt.checkInToken}`), { studioAskedToMove: false, lateReply: null, startTime: start.toISOString(), endTime: end.toISOString(), staffId, ...NEW_TIME_PAGE }, { merge: true });
   if (appt.clientId) batch.set(db.doc(`${T}/clients/${appt.clientId}`), { ...(byStudio ? {} : { rescheduleCount: FieldValue.increment(1) }), ...(applyFee ? { outstandingBalance: FieldValue.increment(fee), unpaidFees: FieldValue.arrayUnion({ feeId: auditId, appointmentId, appointmentDate: nowIso, feeAmount: fee, reason: 'reschedule_fee' }) } : {}) }, { merge: true });
@@ -147,7 +149,7 @@ export async function POST(req: NextRequest) {
   const whenOld = new Date(appt.startTime).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
   const whenNew = start.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
   await logAuditAdmin(db, tenantId, { action: 'appointment.reschedule', targetType: 'appointment', targetId: appointmentId,
-    summary: `Moved ${appt.clientName || 'the appointment'} from ${whenOld} to ${whenNew}${staffId !== appt.staffId && who?.name ? `, now with ${who.name}` : ''}.${applyFee ? ` A $${fee.toFixed(2)} reschedule fee applies.` : ''}${reason ? ` Moved anyway by a manager: ${String(reason).replace(/[.!]+$/, '')}.` : ''}${rule.staffNote ? ` ${String(rule.staffNote).replace(/[.!]+$/, '')}.` : ''}${byStudio ? ' This was our change, so it doesn’t count against the client.' : ''}`,
+    summary: `Moved ${appt.clientName || 'the appointment'} from ${whenOld} to ${whenNew}${staffId !== appt.staffId && who?.name ? `, now with ${who.name}` : ''}.${applyFee ? ` A $${fee.toFixed(2)} reschedule fee applies.` : ''}${reason ? ` Moved anyway by a manager: ${String(reason).replace(/[.!]+$/, '')}.` : ''}${reason && why ? ` Why: ${why.replace(/[.!]+$/, '')}.` : ''}${rule.staffNote ? ` ${String(rule.staffNote).replace(/[.!]+$/, '')}.` : ''}${byStudio ? ' This was our change, so it doesn’t count against the client.' : ''}`,
     before: { startTime: appt.startTime, staffId: appt.staffId }, after: { startTime: start.toISOString(), staffId },
     actor: { type: 'user', id: actor.uid, name: actor.name, role: actor.role, via: 'planner' } }).catch(() => {});
 
