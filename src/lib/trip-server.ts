@@ -44,11 +44,36 @@ export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: t
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 6000);
   try {
     const r = await (o.fetcher || fetch)(url, { signal: ctl.signal, cache: 'no-store' } as any);
-    if (!r.ok) return null;
+    // (Why the map service said no goes to the server's log, never the key: a refused key, no road between them…)
+    if (!r.ok) { console.warn('[trip] the map service refused a route', r.status, String((await r.text().catch(() => '')) || '').replace(/access_token=[^&\s"]+/g, '').slice(0, 160)); return null; }
     const j: any = await r.json(); const rt = j?.code === 'Ok' ? j.routes?.[0] : null;
+    if (!rt) console.warn('[trip] no route', String(j?.code || ''), String(j?.message || '').slice(0, 120));
     if (!rt || !Number.isFinite(Number(rt.duration)) || !Number.isFinite(Number(rt.distance))) return null;
     return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: String(rt.geometry || '').slice(0, 6000) };
   } catch { return null; } finally { clearTimeout(timer); }
+}
+
+/* ─── Is the map service working? (for the owner: why travel times may be missing) ───────────────────────────────── */
+
+let health: { at: number; v: { on: boolean; why: string | null } } | null = null;
+/** Whether travel times can be worked out, and if not, why, in words an owner can act on. Asked of the map service at
+ *  most every 10 minutes (one short route between two fixed points). */
+export async function mapsHealth(o: { fetcher?: typeof fetch; now?: number } = {}): Promise<{ on: boolean; why: string | null }> {
+  const now = o.now ?? Date.now();
+  if (!hasRouteKey()) return { on: false, why: 'No map key is set up, so travel times and map pictures are off. Add the map service key (MAPBOX_TOKEN) in your hosting settings, then redeploy.' };
+  if (health && now - health.at < 10 * 60000 && !o.fetcher) return health.v;
+  const token = String(process.env.MAPBOX_TOKEN || '').trim();
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 6000); let v: { on: boolean; why: string | null };
+  try {
+    const r = await (o.fetcher || fetch)(`https://api.mapbox.com/directions/v5/mapbox/driving/-73.98500,40.75800;-73.97700,40.76400?overview=false&access_token=${encodeURIComponent(token)}`, { signal: ctl.signal, cache: 'no-store' } as any);
+    v = r.ok ? { on: true, why: null }
+      : r.status === 401 ? { on: false, why: 'The map service turned down the map key (MAPBOX_TOKEN): it isn’t valid. Copy it again from your map account into your hosting settings, then redeploy.' }
+      : r.status === 403 ? { on: false, why: 'The map service turned down the map key (MAPBOX_TOKEN): it’s limited to certain web addresses. The server’s key needs no web-address limit (that’s only for the public one).' }
+      : r.status === 429 ? { on: false, why: 'The map service is getting too many requests right now. Travel times come back on their own.' }
+      : { on: false, why: `The map service didn’t answer properly (${r.status}). Travel times come back once it does.` };
+  } catch { v = { on: false, why: 'The map service didn’t answer in time. Travel times come back once it does.' }; } finally { clearTimeout(timer); }
+  health = { at: now, v };
+  return v;
 }
 
 /* ─── The map picture's key (only the phone sharing gets it; it runs out) ─────────────────────────────────────────── */

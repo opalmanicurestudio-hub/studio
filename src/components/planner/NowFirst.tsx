@@ -21,7 +21,8 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
   onStart: (a: any) => void; onFinish: (a: any) => void; onToDesk: (a: any) => void; onRunningLate?: (next: any) => void; onOpen: (a: any) => void; onBook: () => void;
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;
-  const formDefs = useInventoryOptional()?.consentForms;
+  const inv = useInventoryOptional(); const formDefs = inv?.consentForms;
+  const everyone: any[] = (inv as any)?.staff || staff || [];   // the whole team (renters too), for whose visit it is
   const [showDone, setShowDone] = React.useState(false); const [declining, setDeclining] = React.useState<string | null>(null);
   useNow(1000);   // the live timer
   const mine = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || providersOf(a).includes(providerFilter))).sort((x, y) => safe(x.startTime).getTime() - safe(y.startTime).getTime());
@@ -76,7 +77,7 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
           const tone = now.status === 'servicing' ? (st.over > 0 ? 'bg-[#7a3e09]' : 'bg-[#16171a] dark:bg-[#24262b]') : 'bg-[#1f4d36]';
           const solid = 'bg-[#fff] text-[#16171a]';
           const when = started ? `${format(started, 'h:mm')} to about ${format(new Date(started.getTime() + bookedMin * 60000), 'h:mm a')}` : `Booked ${format(safe(now.startTime), 'h:mm a')}`;
-          const marks = visitMarks(now, clients.find((c) => c.id === now.clientId), svc(now), tenantNow, formDefs).filter((m) => !/Needs an answer|^Here$/.test(m.label)).slice(0, 3);
+          const marks = visitMarks(now, clients.find((c) => c.id === now.clientId), svc(now), tenantNow, formDefs, everyone.find((x: any) => x.id === now.staffId)).filter((m) => !/Needs an answer|^Here$/.test(m.label)).slice(0, 3);
           const main = 'h-[50px] rounded-full px-3.5 text-[15px] font-semibold';
           const chip = (t: string) => <span key={t} className="rounded-full px-[9px] py-[3px] text-[12px] font-semibold" style={{ background: 'rgba(255,255,255,.12)' }}>{t}</span>;
           return (

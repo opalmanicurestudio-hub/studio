@@ -74,6 +74,9 @@ import { DeskFollowUp } from './DeskFollowUp';
 import { DeskCancel } from './DeskCancel';
 import { DeskPayGate } from './DeskPayGate';
 import { OpsBoard, opsAttentionCount } from '@/components/ops/OpsBoard';
+import { Arrivals } from './Arrivals';
+import { arrivalOf } from '@/lib/arrivals';
+import { isRenterVisit } from '@/lib/visit-economics';
 import { OverrunPanel } from '@/components/ops/OverrunPanel';
 import { placeOf, skipsCheckIn } from '@/lib/service-place';
 import { usePendingCallbacks, overdueCallbacks } from '@/components/ops/CallbackQueue';
@@ -163,7 +166,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Now, and Coming up: the next 8 days of visits checked before they happen (Before the visit), with how many need a
   // decision (design board L). /pos?tab=coming opens it, as the old Before the visit page and its notes do.
   const books = takesBookings(e.selectedTenant);
-  const [deskTab, setDeskTab] = useState<'now' | 'coming'>('now');
+  const [deskTab, setDeskTab] = useState<'now' | 'coming' | 'arrivals'>('now');
   const btv = useBeforeTheVisit(books);   // read only where the tab shows (a business that takes bookings)
   useEffect(() => { try { const q = new URLSearchParams(window.location.search); if (q.get('tab') === 'coming') { setDeskTab('coming'); q.delete('tab'); const rest = q.toString(); window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`); } } catch { /* Now */ } }, []);
   // Opened from Today's quick actions: /pos?open=walkin adds a walk-in, /pos?open=pay takes a payment.
@@ -706,7 +709,12 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   const lineOn = paneNow === 'all' || paneNow === 'line', needsOn = paneNow === 'all' || paneNow === 'needs';
   // (Needs you's cards are counted even while its place isn't on screen, on the Turns tab or under Coming up: one
   // copy of it at a time, hidden there, so the tab's number stays live.)
-  const nyPlaced = paneNow !== 'turns' && !(lineOn && mode === 'desk' && books && deskTab === 'coming');
+  // Who's on the way right now (shared trip, told us, running late), for the Arrivals tab's name. Renters' visits are theirs.
+  // Only for whoever sees every visit (the list itself shows a provider just their own).
+  const seesAllVisits = typeof e.can === 'function' ? !!e.can('bookings.all') : true;
+  const arrivingN = useMemo(() => !seesAllVisits ? 0 : todaysAppts.filter((a: any) => !isRenterVisit(a, (e.staff || []).find((m: any) => m.id === a.staffId))
+    && ['on_the_way', 'told', 'late', 'early'].includes(arrivalOf(a, now.getTime(), () => '').state)).length, [todaysAppts, now, seesAllVisits, e.staff]);
+  const nyPlaced = paneNow !== 'turns' && !(lineOn && mode === 'desk' && books && (deskTab === 'coming' || deskTab === 'arrivals'));
   const progressOf = (g: Guest) => { const s0 = startedAt(g); return s0 ? (now.getTime() - s0.getTime()) / 60000 / Math.max(1, minsOf(g)) : 0; };
   const setTaking = (s: any, v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'staff', s.id), { acceptingWalkIns: v }); };
   const setKioskTaking = (v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId), { walkInKiosk: { ...(tenant?.walkInKiosk || {}), enabled: v } }); };
@@ -1040,8 +1048,9 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
         {paneNow === 'turns' && <TurnsRail full tenantId={e.tenantId} isMgr={isMgr} team={railTeam} onTaking={(id, v) => setTaking({ id }, v)} kiosk={{ shown: kioskOn, taking: kioskTaking, onChange: setKioskTaking }}
           onFullSheet={openTurns} onOpenVisit={(id) => openVisit(id)} onState={setRailState} />}
         {paneNow !== 'turns' && <>
-        {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up']]} /></div>}
-        {lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
+        {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up'], ['arrivals', arrivingN ? `Arrivals, ${arrivingN}` : 'Arrivals']]} /></div>}
+        {lineOn && mode === 'desk' && books && deskTab === 'arrivals' ? <Arrivals tenantId={e.tenantId} tz={tz} onOpenVisit={(id: string) => openVisit(id)} />
+        : lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
         {needsOn && <WalkInMoments items={momentItems} now={now.getTime()} onCallAgain={callAgain} onTakeNext={takeNext} onLeft={markLeft} onOpen={(k) => setSel(k)} />}
         {needsOn && mayTiming && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} tenant={tenant} mayEdit={mayEdit} accent={accent} />}
         {lineOn && <HereNow rows={mode === 'desk' && shown === 'day' ? hereNow.filter((r) => r.kind === 'door') : hereNow} onOpenVisit={(id: string) => openVisit(id)} onOpenPickups={() => { setPickupScan(null); setPickupOpen(true); }}

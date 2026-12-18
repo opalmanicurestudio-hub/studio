@@ -50,7 +50,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
     && /details: \(id\) => \{ setTurnsOpen\(false\); actRef\.current\.details\(id\); \}, bookNext: \(id, c, sv\) => \{ setTurnsOpen\(false\); actRef\.current\.bookNext\(id, c, sv\); \}/.test(pos)
     && /finish: \(id\) => \{ setTurnsOpen\(false\); return actRef\.current\.finish\(id\); \}/.test(pos) && /const routeScan = \(code: string\) => \{\n    setTurnsOpen\(false\);/.test(pos));
   check('the Needs you number stays live on every tab, and leaves out cards a teammate is on',
-    /const nyPlaced = paneNow !== 'turns' && !\(lineOn && mode === 'desk' && books && deskTab === 'coming'\);/.test(pos) && /\{tabsOn && !nyPlaced && <div hidden><DeskNeedsYou openAttention=\{openAttention\} onCount=\{setNeedsN\} \/><\/div>\}/.test(pos)
+    /const nyPlaced = paneNow !== 'turns' && !\(lineOn && mode === 'desk' && books && \(deskTab === 'coming' \|\| deskTab === 'arrivals'\)\);/.test(pos) && /\{tabsOn && !nyPlaced && <div hidden><DeskNeedsYou openAttention=\{openAttention\} onCount=\{setNeedsN\} \/><\/div>\}/.test(pos)
     && /const mine = items\.filter\(\(x\) => !ny\.marksCtx\?\.theirs\(x\.id\)\)\.length;\n  React\.useEffect\(\(\) => \{ onCount\?\.\(mine\); \}, \[mine, onCount\]\);/.test(src('src/components/pos/desk/DeskNeedsYou.tsx')));
   check('the overlay gives focus back when it closes, and its edges follow the app’s colors',
     /const back = document\.activeElement as HTMLElement \| null; box\.current\?\.focus\(\);\n    return \(\) => \{ if \(back && document\.contains\(back\)\) back\.focus\(\); \};/.test(ov) && /className="cf-settings absolute inset-0/.test(ov));

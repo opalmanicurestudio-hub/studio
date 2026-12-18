@@ -26,7 +26,7 @@ const shown = (p: string) => src(p).split('\n').filter((l) => !/^\s*(\/\/|\*|\/\
   console.log('Words every planner screen shares');
   check('the visit’s state says In progress and how many minutes over', /servicing: 'In progress'/.test(files.agenda) && /`\$\{over\} minute\$\{over === 1 \? '' : 's'\} over`/.test(files.agenda) && !/In service/.test(files.agenda + files.card));
   check('…a request just needs an answer, with no dash', /return \{ word: 'Needs an answer'/.test(files.agenda) && !/Request — needs/.test(files.agenda));
-  check('…marks read in full: usually longer, minutes late, on the way', /`Usually \$\{mins\(ex\)\} longer`/.test(files.agenda) && /`\$\{mins\(a\.lateTimeMinutes\)\} late`/.test(files.agenda) && /`On the way, about \$\{mins\(a\.clientTrip\.etaMin\)\}`/.test(files.agenda));
+  check('…marks read in full: usually longer, minutes late, on the way', /`Usually \$\{mins\(ex\)\} longer`/.test(files.agenda) && /`\$\{mins\(a\.lateTimeMinutes\)\} late`/.test(files.agenda) && /arrivalCardText\(r, /.test(files.agenda));
   check('…“1 minute”, never “1 minutes”', /export const mins = \(n: number\) => `\$\{n\} minute\$\{n === 1 \? '' : 's'\}`/.test(files.agenda) && ['card', 'grid', 'steps'].every((k) => /const mins = \(n: number\) =>/.test((files as any)[k])));
 
   console.log('Today on a phone');

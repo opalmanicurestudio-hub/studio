@@ -2487,7 +2487,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const SheetBody = (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="space-y-5 p-4 md:p-6 pb-6">
-        <VisitNext appointment={appointment} client={client} service={service} staff={staff || []} allAppointments={allAppointments || []} allServices={allServices || []}
+        <VisitNext tenantId={tenantId} appointment={appointment} client={client} service={service} staff={staff || []} allAppointments={allAppointments || []} allServices={allServices || []}
           visitsBefore={visitsBefore} prefersName={allClientVisits.length > 1 ? ((staff || []).find((x: any) => x.id === preferredStaffId)?.name || null) : null} action={nextAction} holdText={holdLine} flags={visitFlags} />
         {togetherOthers.length > 0 || companionsOf(appointment) > 0 ? Together
           : <TidyRow id="together" label="Who’s with them" summary={`Just ${togetherFirst}`} open={!!openRows.together} onToggle={() => toggleRow('together')}>{Together}</TidyRow>}

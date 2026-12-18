@@ -17,6 +17,8 @@ import { formsToSign } from '@/lib/visit-requests';
 import { StepRibbon, useStepStatus } from '@/components/planner/StepTimeline';
 import { opsStatus } from '@/lib/appointment-ops';
 import { visitTone, toneStyle, TONE, TONE_WORD, TINTED, initialsOf, type VisitTone } from '@/lib/visit-state';
+import { arrivalOf, arrivalCardText, arrivalDetails, onTrip } from '@/lib/arrivals';
+import { isRenterVisit } from '@/lib/visit-economics';
 import { timeSpan } from '@/components/planner/PlannerRows';
 import { useNow } from '@/components/planner/AgendaView';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
@@ -195,17 +197,22 @@ export function AppointmentCard({
   const tone: VisitTone = awaitingDecision ? 'request' : visitTone({ ...appointment, status: effectiveStatus }, nowMs, { expectedStartMs: Number(expectedStartMs) || undefined });
   const T = TONE[tone]; const live = tone === 'live';
 
-  // Estimated arrival: the time they told us (running late), or — on their way and sharing their trip — now + their
-  // rough travel time (if it's fresh).
+  // Estimated arrival (lib/arrivals, the same reading as the front desk's arrivals): the time they told us (running
+  // late), or their trip (a shared location by road, a spot they marked, what they told us). An estimate, never the
+  // booked time.
   const a0: any = appointment;
-  const tripFresh = !!a0.clientTrip?.at && Date.now() - Date.parse(a0.clientTrip.at) < 10 * 60000 && Number(a0.clientTrip?.etaMin) > 0;
+  const hmOf = (v: number) => format(new Date(v), 'h:mm');
+  const arr = arrivalOf(appointment, nowMs, hmOf);
+  // A renter's guest's trip is the renter's business (the front desk's arrivals leave it out too).
+  const tripShown = onTrip(arr) && !(isRenterVisit(appointment, (staff || []).find((m: any) => m.id === appointment.staffId)) && role !== 'renter');
+  const arrText = tripShown ? arrivalCardText(arr, hmOf) : null;
+  const arrHint = tripShown ? arrivalDetails(arr, safeDate(appointment.startTime).getTime(), nowMs, hmOf).join('. ') : undefined;
   const estimatedArrival = (() => {
     if (appointment.checkInStatus === 'running_late') {
       if (a0.etaAt) return format(safeDate(a0.etaAt), 'h:mm');
       if (appointment.lateTimeMinutes) return format(addMinutes(safeDate(appointment.startTime), appointment.lateTimeMinutes), 'h:mm');
     }
-    if (appointment.checkInStatus === 'on_my_way' && tripFresh) return format(addMinutes(nowDate, Number(a0.clientTrip.etaMin)), 'h:mm');
-    return null;
+    return tripShown && arr.etaMs !== null ? hmOf(arr.etaMs) : null;
   })();
 
   const hasDeferredFee = safeNumber(appointment.checkoutState?.additionalCharge) > 0;
@@ -222,13 +229,15 @@ export function AppointmentCard({
   const totalDuration = safeDuration + padBefore + padAfter;
 
   // The one chip for what's happening: in words, with its icon.
-  const stateChip: { Icon: any; text: string } | null = (() => {
+  const stateChip: { Icon: any; text: string; hint?: string } | null = (() => {
     if (tone === 'live') {
       if (stepStatus) return { Icon: stepStatus.free ? Coffee : stepStatus.tone === 'red' ? AlertTriangle : Timer, text: stepStatus.text };
       if (clock && clock.over > 0) return { Icon: AlertTriangle, text: `${mins(clock.over)} over` };
       return { Icon: Timer, text: clock && clock.left != null ? `In progress, ${mins(clock.left)} left` : 'In progress' };
     }
     if (tone === 'here') return { Icon: CheckCircle2, text: 'Here' };
+    // On their way (sharing their trip, or told us), whatever the tap said: the trip says more.
+    if (arrText && (tone === 'way' || tone === 'late' || tone === 'booked')) return { Icon: Car, text: arrText, hint: arrHint };
     if (tone === 'late') {
       if (appointment.checkInStatus === 'running_late') return { Icon: Clock, text: estimatedArrival ? `About ${estimatedArrival}` : 'Running late' };
       const late = Math.max(1, Math.round((nowMs - Math.max(startMs0, expMs0 > startMs0 + 60000 ? expMs0 : 0)) / 60000));
@@ -353,8 +362,8 @@ export function AppointmentCard({
     : kind === 'alert' ? { background: tinted ? 'var(--vs-card)' : 'color-mix(in srgb, var(--vs-late) 14%, transparent)', color: 'var(--vs-late-ink)' }
     : kind === 'info' ? { background: tinted ? 'var(--vs-card)' : 'var(--vs-soft)', color: 'var(--vs-muted-strong)' }
     : { background: tinted ? 'var(--vs-card)' : `color-mix(in srgb, ${TONE_WORD[tone]} 14%, transparent)`, color: TONE_WORD[tone] };
-  const chip = (c: { Icon: any; text: string }, kind: 'state' | 'alert' | 'info', pop = false) => { const I = c.Icon; return (
-    <span key={`${kind}-${c.text}`} className="inline-flex h-6 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-[12px] font-semibold" style={chipStyle(kind)}>
+  const chip = (c: { Icon: any; text: string; hint?: string }, kind: 'state' | 'alert' | 'info', pop = false) => { const I = c.Icon; return (
+    <span key={`${kind}-${c.text}`} title={c.hint} className="inline-flex h-6 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-[12px] font-semibold" style={chipStyle(kind)}>
       <I className={cn('h-3 w-3 shrink-0', pop && 'vs-pop')} aria-hidden="true" /><span className="truncate">{c.text}</span>
     </span>); };
   const buttonStyle: React.CSSProperties = live ? { background: 'var(--vs-on-live)', color: 'var(--vs-live)' } : { background: 'var(--vs-ink)', color: 'var(--vs-card)' };

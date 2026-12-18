@@ -154,3 +154,17 @@ export function pixelOf(center: TripPoint, zoom: number, w: number, h: number, p
 }
 /** The picking map's sizes and zoom levels. */
 export const PICK = { w: 600, h: 400, zoom: 12, min: 9, max: 15 };
+
+/** The center and zoom that fit every spot on a `w`×`h` picture with `pad` pixels to spare (no closer than `maxZoom`). */
+export function fitView(points: TripPoint[], w: number, h: number, pad = 48, maxZoom = 15): { center: TripPoint; zoom: number } {
+  const ok = points.filter(okPoint);
+  if (!ok.length) return { center: { lat: 0, lng: 0 }, zoom: 2 };
+  const xs = ok.map((p) => worldX(p.lng, 0)), ys = ok.map((p) => worldY(p.lat, 0));
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  let zoom = maxZoom;
+  for (let z = maxZoom; z >= 1; z--) { const k = 2 ** z; if ((x1 - x0) * k <= w - 2 * pad && (y1 - y0) * k <= h - 2 * pad) { zoom = z; break; } zoom = z; }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; const size = TILE;
+  const lng = (cx / size) * 360 - 180; const n = Math.PI - (2 * Math.PI * cy) / size;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return { center: { lat: Math.round(lat * 1e5) / 1e5, lng: Math.round(lng * 1e5) / 1e5 }, zoom };
+}

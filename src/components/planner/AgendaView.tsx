@@ -13,6 +13,8 @@ import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
 import { weekFor } from '@/lib/time-off';
 import { providersOf } from '@/lib/visit-watch';
+import { arrivalOf, arrivalCardText, onTrip } from '@/lib/arrivals';
+import { isRenterVisit } from '@/lib/visit-economics';
 /** "1 minute", "5 minutes". */
 export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 /** "45 minutes", "1 hour", "3 hours 20 minutes". */
@@ -26,7 +28,7 @@ export function useNow(ms = 1000) { const [, set] = React.useState(0); React.use
 /** "12:04" elapsed since the visit started (hours shown past 60 minutes). */
 export function elapsedLabel(a: any): string | null { const s = a?.status === 'servicing' ? startedAt(a) : 0; return s ? clockLabel((Date.now() - s) / 1000) : null; }
 /** The marks every view shows — the same list as the board's cards, from the visit's own data. */
-export function visitMarks(a: any, client: any, service: any, tenant?: any, forms?: any[]): { label: string; tone: 'alert' | 'good' | 'info' }[] {
+export function visitMarks(a: any, client: any, service: any, tenant?: any, forms?: any[], staffMember?: any): { label: string; tone: 'alert' | 'good' | 'info' }[] {
   const out: { label: string; tone: 'alert' | 'good' | 'info' }[] = []; const c = client || {};
   if (a.status === 'requested' || a.approvalStatus === 'pending') out.push({ label: 'Needs an answer', tone: 'alert' });
   if (a.groupId) out.push({ label: a.groupSize ? `Group of ${a.groupSize}` : 'Group', tone: 'info' });
@@ -34,8 +36,11 @@ export function visitMarks(a: any, client: any, service: any, tenant?: any, form
   { const ex = Number(a.clientExtraMinutes) || extraMinutesFor(c, a.serviceId); if (ex > 0) out.push({ label: `Usually ${mins(ex)} longer`, tone: 'info' }); }
   if (a.isEscalated) out.push({ label: 'Manager', tone: 'alert' });
   if (a.issue && a.issue.status === 'open') out.push({ label: 'Issue', tone: 'alert' });
-  if (a.checkInStatus === 'running_late') out.push({ label: a.lateTimeMinutes ? `${mins(a.lateTimeMinutes)} late` : 'Running late', tone: 'alert' });
-  if (a.checkInStatus === 'on_my_way') out.push({ label: a.clientTrip?.etaMin ? `On the way, about ${mins(a.clientTrip.etaMin)}` : 'On the way', tone: 'info' });
+  // On the way: their trip (lib/arrivals, the same reading as the front desk's arrivals) says more than the tap did.
+  { const r = arrivalOf(a, Date.now(), (v) => format(new Date(v), 'h:mm')); const w = onTrip(r) && !isRenterVisit(a, staffMember) ? arrivalCardText(r, (v) => format(new Date(v), 'h:mm')) : null;
+    if (w) out.push({ label: w, tone: r.state === 'late' ? 'alert' : 'info' });
+    else if (a.checkInStatus === 'running_late') out.push({ label: a.lateTimeMinutes ? `${mins(a.lateTimeMinutes)} late` : 'Running late', tone: 'alert' });
+    else if (a.checkInStatus === 'on_my_way') out.push({ label: 'On the way', tone: 'info' }); }
   if (a.checkInStatus === 'arrived' && a.status !== 'servicing') out.push({ label: 'Here', tone: 'good' });
   { const n = !['completed', 'cancelled', 'declined'].includes(String(a.status)) ? formsToSign(a, service, c, forms, tenant).length : 0; if (n) out.push({ label: n === 1 ? 'Form to sign' : `${n} forms to sign`, tone: 'alert' }); }
   { const t0 = Date.parse(String(a.startTime || '')) || 0; if (needsConfirm(a) && t0 > Date.now() && t0 - Date.now() < 48 * 3600000) out.push({ label: 'Not confirmed', tone: 'info' }); }
@@ -100,7 +105,8 @@ export function AgendaView({ date, appointments, clients, services, staff, selec
   hideProviders?: boolean;   // on a phone the planner's header has the bar of people
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;   // the business's forms rules (lib/forms), when there's an app context
-  const formDefs = useInventoryOptional()?.consentForms;   // the forms themselves, so a change of wording or a deleted form counts
+  const inv = useInventoryOptional(); const formDefs = inv?.consentForms;   // the forms themselves, so a change of wording or a deleted form counts
+  const everyone: any[] = (inv as any)?.staff || staff;   // the whole team (renters too), for whose visit it is
   const rows: any[] = useDayRows({ date, appointments, staff, providerFilter, extras, withGaps: !!onBookAt });
   useNow(15000);   // keeps "N min over" and timers current
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -131,7 +137,7 @@ export function AgendaView({ date, appointments, clients, services, staff, selec
                 <span style={muted}>{format(r.at, 'h:mm')}</span><span className="h-9 w-1.5 rounded-full" style={{ background: st.color }} />
                 <span className="min-w-0 truncate">{providerFilter === 'all' && prov && <span className="mr-2 inline-block h-6 w-6 rounded-full text-center text-[11px] font-semibold leading-6 text-white" style={{ background: 'var(--accent)' }} aria-label={prov.name}>{String(prov.name || '?').charAt(0)}</span>}<b>{client?.name || a.clientName || 'Client'}</b>, {service?.name || a.serviceName || 'Service'}{service?.duration ? `, ${service.duration} minutes` : ''}</span>
                 <span className="flex flex-col items-end gap-0.5"><span className="whitespace-nowrap text-[13px] font-semibold" style={{ color: st.color }}>{st.word}{elapsedLabel(a) && !st.over ? `, ${elapsedLabel(a)}` : ''}</span>
-                  {(() => { const mk = visitMarks(a, client, service, tenantNow, formDefs).filter((m) => !/Needs an answer/.test(m.label)).slice(0, 3); return mk.length ? <span className="flex gap-1">{mk.map((m) => <span key={m.label} className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: `color-mix(in srgb, ${MARK_COLOR[m.tone]} 12%, transparent)`, color: MARK_COLOR[m.tone] }}>{m.label}</span>)}</span> : null; })()}</span>
+                  {(() => { const mk = visitMarks(a, client, service, tenantNow, formDefs, everyone.find((x: any) => x.id === a.staffId)).filter((m) => !/Needs an answer/.test(m.label)).slice(0, 3); return mk.length ? <span className="flex gap-1">{mk.map((m) => <span key={m.label} className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: `color-mix(in srgb, ${MARK_COLOR[m.tone]} 12%, transparent)`, color: MARK_COLOR[m.tone] }}>{m.label}</span>)}</span> : null; })()}</span>
               </div>); })()}
           </React.Fragment>); })}
       </div>

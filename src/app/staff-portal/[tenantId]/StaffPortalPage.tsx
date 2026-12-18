@@ -182,6 +182,7 @@ import { PortalBriefing } from '@/components/staff-portal/PortalBriefing';
 import { rulesOf, SKIP_REASONS } from '@/lib/turns';
 import { WALKIN_OPEN, WALKIN_WORKING, WALKIN_STARTED, NEED_MINUTE_MIN, atWorkToday, awayOf, callReplyOf, isWorkingWalkIn, lineOrder, nextOrder, offerOf } from '@/lib/walkin-line';
 import { turnsPost, useTurnStanding } from '@/components/turns/useTurnStanding';
+import { arrivalOf, onTrip } from '@/lib/arrivals';
 
 // A renter's sign-in: the same test the portal's sign-in uses (api/portal/auth), so a renter's screens match what their
 // sign-in may read (the renter view of the business, not the team's record). That includes someone made a renter from
@@ -1236,7 +1237,7 @@ function DayTimeline({
                         {apt.checkInStatus === 'arrived'      && <span className="shrink-0 text-[11px] font-semibold bg-green-500 text-white rounded-md px-1 py-0.5">HERE</span>}
                         {apt.studioAskedToMove && <span className="shrink-0 text-[11px] font-semibold bg-amber-500 text-white rounded-md px-1 py-0.5">Resched.</span>}
                         {!apt.studioAskedToMove && apt.checkInStatus === 'running_late' && <span className="shrink-0 text-[11px] font-semibold bg-amber-500 text-white rounded-md px-1 py-0.5 animate-pulse">{apt.etaAt ? `Late ~${new Date(apt.etaAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(' ', '')}` : `+${apt.lateTimeMinutes}M`}</span>}
-                        {apt.checkInStatus === 'on_my_way'    && <span className="shrink-0 text-[11px] font-semibold bg-blue-500 text-white rounded-md px-1 py-0.5">{apt.clientTrip?.etaMin && apt.clientTrip?.at && Date.now() - Date.parse(apt.clientTrip.at) < 600000 ? `En route ~${apt.clientTrip.etaMin}m` : 'En route'}</span>}
+                        {apt.checkInStatus === 'on_my_way'    && <span className="shrink-0 text-[11px] font-semibold bg-blue-500 text-white rounded-md px-1 py-0.5">{(() => { const r = arrivalOf(apt, Date.now(), (v) => format(biz(new Date(v)), 'h:mm')); return onTrip(r) && r.etaMs !== null ? `About ${format(biz(new Date(r.etaMs)), 'h:mm')}` : 'En route'; })()}</span>}
                       </div>
                       <p className="text-[12px] font-bold text-muted-foreground pl-3 truncate">
                         {format(biz(start), 'h:mm a')} · {apt.clientName?.split(' ')[0] || 'Guest'}

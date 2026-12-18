@@ -15,11 +15,40 @@ import { useStepStatus } from '@/components/planner/StepTimeline';
 import { timeSpan } from '@/components/planner/PlannerRows';
 import { useNow } from '@/components/planner/AgendaView';
 import { companionsOf } from '@/lib/visit-together';
+import { arrivalOf, arrivalCardText, arrivalDetails, onTrip } from '@/lib/arrivals';
+import { isRenterVisit } from '@/lib/visit-economics';
+import { getAuth } from 'firebase/auth';
 
 const ms = (v: any) => { const n = v?.toDate ? v.toDate().getTime() : typeof v === 'object' && v && 'seconds' in v ? Number(v.seconds) * 1000 : Date.parse(String(v || '')); return Number.isFinite(n) ? n : 0; };
 const first = (n: any) => String(n || '').trim().split(/\s+/)[0] || '';
 const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 const hm = (t: number) => format(new Date(t), 'h:mm');
+
+/** The map of their trip: the business and where they are (only while they share it; the server draws it and checks the
+ *  person asking may see this visit). Drawn again when a new reading comes in. */
+function useTripPicture(tenantId: string | undefined, id: string | undefined, at: number | null): string | null {
+  const [url, setUrl] = React.useState<string | null>(null);
+  const held = React.useRef<string | null>(null);
+  const show = (u: string | null) => { if (held.current && held.current !== u) URL.revokeObjectURL(held.current); held.current = u; setUrl(u); };
+  const key = tenantId && id && at ? Math.floor(at / 60000) : 0;
+  // Another visit, or no trip: nothing until its own picture comes (never someone else's map under this name).
+  React.useEffect(() => { show(null); }, [tenantId, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (!key) { show(null); return; }
+    let gone = false;
+    (async () => {
+      const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
+      const r = await fetch('/api/desk/arrivals', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, picture: true, id }) }).catch(() => null);
+      if (gone) return;
+      if (!r?.ok) { show(null); return; }
+      const blob = await r.blob(); if (gone) return;
+      show(URL.createObjectURL(blob));
+    })();
+    return () => { gone = true; };
+  }, [tenantId, id, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => () => { if (held.current) URL.revokeObjectURL(held.current); held.current = null; }, []);
+  return url;
+}
 
 export type NextAction = { label: string; onClick?: () => void; href?: string; disabled?: boolean; why?: string } | null;
 
@@ -38,8 +67,9 @@ function Ring({ done, label, color }: { done: number; label: string; color: stri
     </span>);
 }
 
-export function VisitNext({ appointment, client, service, staff, allAppointments, allServices = [], visitsBefore, prefersName, action, holdText, flags = [], button = false }: {
+export function VisitNext({ appointment, client, service, staff, allAppointments, allServices = [], visitsBefore, prefersName, action, holdText, flags = [], button = false, tenantId }: {
   appointment: any; client: any; service: any; staff: any[]; allAppointments: any[];
+  /** For the map of their trip (api/desk/arrivals draws it; only for a visit the person asking may see). */ tenantId?: string;
   /** Every service, so add-ons booked with the visit count toward its length. */ allServices?: any[];
   /** Draw the next step here (where the page has no bar of its own for it). */ button?: boolean;
   /** Finished visits before this one, and the provider they see most (only when they've been more than once). */ visitsBefore: number; prefersName?: string | null;
@@ -77,6 +107,10 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
   })();
 
   const clock = live ? visitClock(appointment, service, allServices || []) : null;
+  const arr = arrivalOf(appointment, now, hm);
+  const tripText = onTrip(arr) && !isRenterVisit(appointment, prov) ? arrivalCardText(arr, hm) : null;   // (a renter's guest's trip is the renter's)
+  const tripLines = tripText ? arrivalDetails(arr, start, now, hm) : [];
+  const mapPic = useTripPicture(tripText && (arr.source === 'device' || arr.source === 'pin') ? tenantId : undefined, appointment?.id, arr.lastAt);
   const status: { Icon: any; title: string; sub: string } = (() => {
     const ci = String(appointment?.checkInStatus || '');
     if (tone === 'live') {
@@ -89,14 +123,16 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
       const who = provFirst ? (provBusyUntil ? ` ${provFirst} is with someone until about ${hm(provBusyUntil)}.` : ` ${provFirst} is free now.`) : '';
       return { Icon: CheckCircle2, title: action?.label === 'Start' && !action.disabled ? 'Here, ready to start' : 'Here', sub: `${at ? `Checked in at ${hm(at)}.` : 'Checked in.'}${who}` };
     }
+    // On their way with their trip (lib/arrivals, the same reading as the front desk's arrivals): when, against the
+    // booked time, how far, and how we know. An estimate, never the booked time.
+    if (tripText && (tone === 'way' || tone === 'late' || tone === 'booked')) return { Icon: Car, title: tripText, sub: '' };
     if (tone === 'late') {
       if (ci === 'running_late') { const eta = ms(appointment?.etaAt) || (Number(appointment?.lateTimeMinutes) ? start + Number(appointment.lateTimeMinutes) * 60000 : 0);
         return { Icon: Clock, title: eta ? `Running late, about ${hm(eta)}` : 'Running late', sub: `Booked for ${hm(start)}.` }; }
       const late = Math.max(1, Math.round((now - Math.max(start, ms(appointment?.expectedStartAt))) / 60000));
       return { Icon: Clock, title: 'Not here yet', sub: `${late >= 60 ? 'Booked' : `${mins(late)} late, booked`} for ${hm(start)}.` };
     }
-    if (tone === 'way') { const tr = appointment?.clientTrip; const fresh = tr?.at && now - Date.parse(tr.at) < 10 * 60000 && Number(tr?.etaMin) > 0;
-      return { Icon: Car, title: fresh ? `On the way, about ${hm(now + Number(tr.etaMin) * 60000)}` : 'On the way', sub: `Booked for ${hm(start)}.` }; }
+    if (tone === 'way') return { Icon: Car, title: 'On the way', sub: `Booked for ${hm(start)}.` };
     if (tone === 'pay') return { Icon: CreditCard, title: 'Ready to pay', sub: 'Finished. Their total is ready at checkout.' };
     if (tone === 'request') return { Icon: Inbox, title: 'A request', sub: holdText || 'Waiting for your answer. Nothing is booked until you say yes.' };
     if (tone === 'owed') return { Icon: Hourglass, title: holdText || 'Waiting on the deposit', sub: `Booked for ${format(new Date(start), 'EEE, MMM d')} at ${hm(start)}.` };
@@ -141,9 +177,12 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
         <div className="min-w-0">
           <p className="text-[17px] font-semibold leading-snug" style={{ color: wordColor }}>{status.title}</p>
           {status.sub && <p className="text-[14px] leading-snug" style={{ color: T.soft }}>{status.sub}</p>}
+          {tripLines.map((l) => <p key={l} className="text-[14px] leading-snug" style={{ color: T.soft }}>{l}</p>)}
           {live && nextUp && <p className="text-[14px] leading-snug" style={{ color: T.soft }}>Next: {nextUp.name || 'someone'} at {hm(nextUp.at)}.</p>}
         </div>
       </div>
+
+      {mapPic && <img src={mapPic} alt={first(name) ? `Map of ${first(name)}’s trip to you` : 'Map of their trip to you'} className="w-full rounded-2xl" style={{ aspectRatio: '640 / 400', border: '1px solid var(--vs-line)' }} />}
 
       <div className="space-y-0.5 text-[14px]">
         <p className="font-semibold">{service?.name || appointment?.serviceName || 'Service'}, {new Date(start).toDateString() === new Date(now).toDateString() ? '' : `${format(new Date(start), 'EEE, MMM d')}, `}{timeSpan(new Date(start), new Date(end))}{provFirst ? `, with ${provFirst}` : ''}</p>

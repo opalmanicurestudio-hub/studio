@@ -20,7 +20,7 @@ const quick = read('src/components/visit/QuickActions.tsx');
 
 console.log('What’s next');
 const body = sheet.slice(sheet.indexOf('<VisitNext '));
-check('the page opens on the what’s-next panel, before anything else', /<VisitNext appointment=\{appointment\}/.test(sheet) && body.indexOf('<VisitNext ') < body.indexOf('<TidyRow id="service"'));
+check('the page opens on the what’s-next panel, before anything else', /<VisitNext tenantId=\{tenantId\} appointment=\{appointment\}/.test(sheet) && body.indexOf('<VisitNext ') < body.indexOf('<TidyRow id="service"'));
 check('in the visit’s own look, from the same place as its card', /const tone: VisitTone = visitTone\(appointment, now\);/.test(next) && /const S = toneStyle\(tone\);/.test(next));
 check('who: photo or initials, the name, and the facts that change how you greet them', /\{photo \? <img src=\{photo\}/.test(next) && /initialsOf\(name\)/.test(next) && /'Member'/.test(next) && /'First visit'/.test(next) && /prefers \$\{first\(prefersName\)\}/.test(next));
 check('…and the flags the desk must not miss: banned, an open dispute, store credit', /label: 'Banned', tone: 'warn'/.test(sheet) && /label: 'Open dispute', tone: 'warn'/.test(sheet) && /store credit`, tone: 'ok'/.test(sheet) && /flags\.map\(\(f\) =>/.test(next));

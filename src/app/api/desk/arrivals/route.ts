@@ -1,0 +1,37 @@
+// src/app/api/desk/arrivals/route.ts — TODAY'S ARRIVALS FOR THE FRONT DESK (lib/arrivals-server decides what the person
+// asking may see, and only that is sent).
+//   POST { tenantId }               → the list, the map's layout (when any guest is on it), and the map service's state
+//   POST { tenantId, picture: true } → the map picture itself (drawn by the map service from the server)
+//   POST { tenantId, picture: true, id } → just that guest and the business (the visit's own page)
+import { NextRequest, NextResponse } from 'next/server';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { requestActor } from '@/lib/request-actor';
+import { arrivalsFor, arrivalsPictureUrl } from '@/lib/arrivals-server';
+
+export const dynamic = 'force-dynamic';
+
+export async function POST(req: NextRequest) {
+  const b: any = await req.json().catch(() => ({})); const tenantId = String(b.tenantId || '');
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(tenantId)) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
+  const db = getAdminDb(); const w = await requestActor(db, req.headers.get('authorization'), tenantId);
+  if (!w.ok) return NextResponse.json({ ok: false, error: w.error }, { status: w.status });
+  try {
+    if (b.picture === true) {
+      const only = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : undefined;
+      const url = await arrivalsPictureUrl(db, tenantId, w.actor, Date.now(), only);
+      if (!url) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+      const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 8000);
+      try {
+        const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' } as any);
+        if (!r.ok) { console.warn('[desk/arrivals] map refused', r.status); return new NextResponse(null, { status: 502, headers: { 'Cache-Control': 'no-store' } }); }
+        return new NextResponse(await r.arrayBuffer(), { status: 200, headers: { 'Content-Type': r.headers.get('content-type') || 'image/png', 'Cache-Control': 'private, no-store' } });
+      } finally { clearTimeout(timer); }
+    }
+    // A guest's spot stays on the server: the screen gets where to put the marker on the picture (x, y), not the place.
+    const ans = await arrivalsFor(db, tenantId, w.actor);
+    return NextResponse.json({ ...ans, rows: ans.rows.map(({ point, ...r }) => r) }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (e: any) {
+    console.error('[desk/arrivals]', e?.message || e);
+    return NextResponse.json({ ok: false, error: 'Arrivals couldn’t be loaded just now.' }, { status: 500 });
+  }
+}
