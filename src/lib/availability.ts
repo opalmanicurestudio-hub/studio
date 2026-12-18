@@ -751,7 +751,7 @@ export function isBlockingEvent(evt: any, allowed: string[]): boolean {
 }
 
 /** Supports both the `staffId` and the `staffIds[]` shapes used in this app. */
-function eventAppliesTo(evt: any, staffId: string): boolean {
+export function eventAppliesTo(evt: any, staffId: string): boolean {
   const ids = evt?.staffIds;
   if (Array.isArray(ids)) {
     if (ids.length === 0) return true;

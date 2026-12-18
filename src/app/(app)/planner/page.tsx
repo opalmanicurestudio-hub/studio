@@ -75,6 +75,12 @@ import { useInventory } from '@/context/InventoryContext';
 import { nanoid } from 'nanoid';
 import { type Transaction, type BillDefinition } from '@/lib/financial-data';
 import { DebugErrorBoundary } from '@/components/shared/DebugErrorBoundary';
+import { ProHead, ProPanel } from '@/components/planner/ProInsights';
+import { useTurnStanding } from '@/components/turns/useTurnStanding';
+import { rulesOf as turnRulesOf } from '@/lib/turns';
+import { moduleEnabled as proModuleOn } from '@/lib/modules';
+import { isSoloTeam as proSolo } from '@/lib/solo';
+import { CalendarPlus as ProBook, Search as ProFind, ListOrdered as ProTurns, Hourglass as ProWait, Eye as ProJust, Clock3 as ProOpening } from 'lucide-react';
 import { approveBooking, denyBooking, raiseIssue, resolveIssue, isAwaitingApproval, isDeadAppointment, type IssueOutcome } from '@/lib/booking-approval';
 import { findCoverageOptions } from '@/lib/appointment-coverage';
 import { ResolveIssueSheet } from '@/components/planner/ResolveIssueSheet';
@@ -695,6 +701,31 @@ function PlannerPageContent() {
     const busy = new Set((appointments || []).filter((a: any) => { try { return isSameDay(safeDate(a.startTime), currentDate) && !['cancelled', 'declined'].includes(String(a.status)); } catch { return false; } }).map((a: any) => a.staffId));
     return (staff || []).filter((st: any) => (st.role !== 'renter' && onTeam(st)) || busy.has(st.id));
   }, [staff, appointments, currentDate]);
+
+  // A team member's numbers from their name on the planner (the planner brief, "Professional KPI dashboard"): a preview on
+  // hover, their numbers in a drawer (a sheet on a phone) without leaving the day; switch people inside it. What each
+  // person may see is decided by the server (api/planner/pro). Turns show beside each name while the business uses them.
+  const [proFor, setProFor] = useState<string | null>(null);
+  const seeEveryone = String(role) === 'owner' || can('bookings.all');
+  const turnsShown = !!selectedTenant && turnRulesOf((selectedTenant as any).turns).on && proModuleOn(selectedTenant, 'kiosk') && !proSolo(staff || []);
+  const turnRanks = useTurnStanding(tenantId, turnsShown && (seeEveryone || !!myId));
+  const proTeam = useMemo(() => (staffColumns || []).filter((st: any) => seeEveryone || st.id === myId), [staffColumns, seeEveryone, myId]);
+  const proHead = (column: any, o: { compact: boolean; sub: React.ReactNode }) => (
+    <ProHead column={column} tenantId={String(tenantId || '')} date={format(currentDate, 'yyyy-MM-dd')} uid={currentUser?.uid || null} rank={turnsShown ? turnRanks?.[column.id] || null : null}
+      onOpen={seeEveryone || column.id === myId ? setProFor : null} onTurns={() => router.push('/turns')} sub={o.sub} compact={o.compact} mobile={!!isMobile} />);
+  const proActions = (id: string, d: any) => {
+    const mayBook = can('bookings.manage') || (id === myId && can('bookings.own'));
+    const book = (when: Date) => { setProFor(null); setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId: id }); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); };
+    const opening = d?.schedule?.opening ? new Date(d.schedule.opening.at) : null;
+    return [
+      ...(mayBook ? [{ label: 'Book for them', icon: ProBook, onClick: () => book(currentDate) }] : []),
+      ...(mayBook && opening ? [{ label: `Book ${format(opening, 'h:mm a')}`, icon: ProOpening, onClick: () => book(opening) }] : []),
+      { label: 'Find a time', icon: ProFind, onClick: () => { setProFor(null); setFindOpen(true); } },
+      ...(can('bookings.manage') ? [{ label: 'Waiting list', icon: ProWait, onClick: () => { setProFor(null); setIsWaitlistSheetOpen(true); } }] : []),
+      ...(d?.scope?.turns ? [{ label: 'Turn chart', icon: ProTurns, onClick: () => router.push('/turns') }] : []),
+      ...(isMobile && columns.some((c: any) => c.id === id) ? [{ label: 'Show just them', icon: ProJust, onClick: () => { setProFor(null); onMobileColumnChange(id); } }] : []),
+    ];
+  };
 
   // Family plans (canvas PL-09): the signed-in person's own, from their own account, drawn in green in their column.
   // Their team sees only the "Away" block a held plan puts on the calendar; they see the plan itself instead.
@@ -1979,7 +2010,7 @@ function PlannerPageContent() {
             openBook('one', { date: startOfDay(st), time: format(en, 'HH:mm'), serviceId: a.serviceId, addOnIds: a.addOnIdsBeforePrep ?? a.addOnIds ?? [], staffId: a.staffId, ...(g ? { joinGroup: g } : {}) }); }}
           onUndoMove={undoHeld}
           showColumnHeader={activeView === 'resources' || activeView === 'booths'} isMobile={isMobile || false} activeView={activeView}
-          allStaff={allStaff || []} mobileSelectedColumnId={mobileSelectedColumnId} onMobileColumnChange={onMobileColumnChange} mobileAll={isMobile && agendaProvider === 'all'}
+          allStaff={allStaff || []} mobileSelectedColumnId={mobileSelectedColumnId} onMobileColumnChange={onMobileColumnChange} mobileAll={isMobile && agendaProvider === 'all'} proHead={proHead}
           onCompleteClick={a => router.push(`/pos?checkout_id=${a.id}`)} onUpdateStatus={handleUpdateStatus}
           onDeleteAppointment={id => deleteDocumentNonBlocking(doc(firestore!, 'tenants', tenantId!, 'appointments', id))}
           onPrintReceipt={() => {}} onPrintTicket={handlePrintTicket}
@@ -2004,6 +2035,7 @@ function PlannerPageContent() {
         </div>}
       </main>
       {visitPage && <DebugErrorBoundary>{visitDetails(true)}</DebugErrorBoundary>}
+      {proFor && tenantId && <DebugErrorBoundary><ProPanel staffId={proFor} team={proTeam} tenantId={String(tenantId)} date={format(currentDate, 'yyyy-MM-dd')} uid={currentUser?.uid || null} onSwitch={setProFor} onClose={() => setProFor(null)} actions={proActions} /></DebugErrorBoundary>}
       {tidyFor && tenantId && <TidySheet tenantId={tenantId} staffId={tidyFor.staffId} date={tidyFor.date} onClose={() => setTidyFor(null)} />}
       {unconfOpen && tenantId && <UnconfirmedSheet tenantId={tenantId} visits={unconfirmedTomorrow} staff={allStaff || []} onClose={() => setUnconfOpen(false)} onOpenVisit={(a: any) => { setUnconfOpen(false); setSelectedAppointment(a); setIsDetailsOpen(true); }} />}
       {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={(v) => { if (v === 'now') setCurrentDate(startOfDay(new Date())); choosePhoneView(v === 'grid' && phoneView !== 'grid' && phoneView !== 'list' ? phoneDayPick : v); }} onToday={isToday(currentDate)} onBook={() => openBook()} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}

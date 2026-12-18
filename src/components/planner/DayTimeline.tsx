@@ -112,6 +112,7 @@ export const DayTimeline = ({
     mobileSelectedColumnId,
     onMobileColumnChange,
     mobileAll,         // a phone showing everyone: each team member's column side by side, scrolling sideways
+    proHead,           // (column, { compact, sub }) — a team member's name in their header, opening their numbers (ProInsights)
     onBookAt,        // (columnId, Date) — "Book here" on a gap
     onBlockAt,       // (columnId, Date, minutes) — "Block" on a gap
     onMoveAppointment,   // (appointment, columnId, 'HH:mm') — a card dropped on a new time; the page checks with the server first
@@ -1105,14 +1106,16 @@ export const DayTimeline = ({
                 <div className="sticky top-0 z-20 grid col-start-2 bg-background/80 backdrop-blur-md" style={gridStyle}>
                     {displayedColumns.map(column => (
                         <div key={column.id} className="p-2 sm:p-3 h-12 sm:h-16 border-b border-r text-center flex items-center justify-center">
-                            {sideBySide ? (
+                            {sideBySide && proHead && 'role' in column ? proHead(column, { compact: true, sub: null }) : sideBySide ? (
                                 <button type="button" onClick={() => onMobileColumnChange?.(column.id)} aria-label={`Show just ${column.name || 'this person'}`} className="flex h-full min-h-11 w-full items-center justify-center gap-1.5">
                                     <Avatar className="h-7 w-7"><AvatarImage src={(column as Staff).avatarUrl} /><AvatarFallback className="text-[12px] font-semibold bg-primary/10 text-primary">{(column.name || '?').charAt(0)}</AvatarFallback></Avatar>
                                     <span className="truncate text-[13px] font-semibold">{String(column.name || 'Team member').split(' ')[0]}</span>
                                 </button>
                             ) : isMobile ? (
+                                <div className="flex h-full w-full items-center justify-center gap-1">
+                                {proHead && 'role' in column && proHead(column, { compact: false, sub: null })}
                                 <Select value={mobileSelectedColumnId} onValueChange={onMobileColumnChange}>
-                                    <SelectTrigger aria-label="Choose which column to show" className="border-none h-full p-0 focus:ring-0 w-full bg-transparent">
+                                    <SelectTrigger aria-label="Choose which column to show" className={cn("border-none h-full p-0 focus:ring-0 bg-transparent", proHead && 'role' in column ? "w-11 shrink-0 justify-center [&>div]:hidden" : "w-full")}>
                                         <div className="flex items-center justify-center gap-1.5 h-full w-full">
                                             <SelectValue />
                                         </div>
@@ -1128,8 +1131,12 @@ export const DayTimeline = ({
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                </div>
                             ) : (
                                 <div className="flex items-center justify-center gap-3 h-full">
+                                    {proHead && 'role' in column ? proHead(column, { compact: false, sub: (() => { const its = (positionedItemsByColumn.get(column.id) || []).filter((it: any) => it.itemType !== 'bill' && it.itemType !== 'block' && it.itemType !== 'event'); const live = its.find((it: any) => it.status === 'servicing');
+                                        const over = live?.actualStartTime ? Math.max(0, differenceInMinutes(new Date(), safeDate(live.actualStartTime)) - (Number(services?.find((sv: any) => sv.id === live.serviceId)?.duration) || 0)) : 0;
+                                        return <span className="text-[12px] font-normal" style={{ color: over > 0 ? 'var(--warn, #b45309)' : 'hsl(var(--muted-foreground))' }}>{its.length} visit{its.length === 1 ? '' : 's'}{over > 0 ? `, ${mins(over)} behind` : live ? ', on time' : ''}</span>; })() }) : <>
                                     {'isBusiness' in column ? (
                                         <Briefcase className="w-5 h-5 text-primary" />
                                     ) : 'role' in column ? (
@@ -1144,6 +1151,7 @@ export const DayTimeline = ({
                                     {'role' in column && (() => { const its = (positionedItemsByColumn.get(column.id) || []).filter((it: any) => it.itemType !== 'bill' && it.itemType !== 'block' && it.itemType !== 'event'); const live = its.find((it: any) => it.status === 'servicing');
                                         const over = live?.actualStartTime ? Math.max(0, differenceInMinutes(new Date(), safeDate(live.actualStartTime)) - (Number(services?.find((sv: any) => sv.id === live.serviceId)?.duration) || 0)) : 0;
                                         return <p className="text-[12px] truncate" style={{ color: over > 0 ? 'var(--warn, #b45309)' : 'hsl(var(--muted-foreground))' }}>{its.length} visit{its.length === 1 ? '' : 's'}{over > 0 ? `, ${mins(over)} behind` : live ? ', on time' : ''}</p>; })()}
+                                    </>}
                                 </div>
                             )}
                         </div>
