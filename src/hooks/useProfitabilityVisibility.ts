@@ -33,11 +33,22 @@ import { useFirebase, setDocumentNonBlocking } from '@/firebase';
 import { useTenant } from '@/context/TenantContext';
 import { useUser } from '@/firebase';
 
+// The planner's money layer (board PL-09): allowed for the owner and for anyone the owner lets see money ("Sees money",
+// above); each of them switches it on or off for themselves on this device, without touching the owner's choice. Until
+// they do, it follows that choice (the owner's own starts off: it's optional).
+const LAYER_EVENT = 'cf-money-layer';
+const layerKey = (uid: string) => `cf_money_layer_${uid}`;
+const readLayer = (uid?: string | null): 'on' | 'off' | null => { if (!uid) return null; try { const v = localStorage.getItem(layerKey(uid)); return v === 'on' || v === 'off' ? v : null; } catch { return null; } };
+
 export function useProfitabilityVisibility() {
   const { firestore } = useFirebase();
   const { user } = useUser();
-  const { selectedTenant } = useTenant();
+  const { selectedTenant, role } = useTenant() as any;
   const tenantId = selectedTenant?.id;
+  const [layerPref, setLayerPref] = useState<'on' | 'off' | null>(() => readLayer(user?.uid));
+  useEffect(() => { setLayerPref(readLayer(user?.uid));
+    const h = () => setLayerPref(readLayer(user?.uid)); window.addEventListener(LAYER_EVENT, h); window.addEventListener('storage', h);
+    return () => { window.removeEventListener(LAYER_EVENT, h); window.removeEventListener('storage', h); }; }, [user?.uid]);
 
   const [showProfitability, setShowProfitabilityState] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -86,5 +97,12 @@ export function useProfitabilityVisibility() {
     [firestore, tenantId, user?.uid]
   );
 
-  return { showProfitability, setShowProfitability, isLoading };
+  const canLayer = role === 'owner' || showProfitability;
+  const layerOn = canLayer && (layerPref ? layerPref === 'on' : showProfitability);
+  const setLayerOn = useCallback((on: boolean) => {
+    if (!user?.uid) return; try { localStorage.setItem(layerKey(user.uid), on ? 'on' : 'off'); } catch { /* fine */ }
+    setLayerPref(on ? 'on' : 'off'); window.dispatchEvent(new Event(LAYER_EVENT));
+  }, [user?.uid]);
+
+  return { showProfitability, setShowProfitability, isLoading, layerOn, canLayer, setLayerOn };
 }

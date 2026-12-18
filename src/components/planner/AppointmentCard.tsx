@@ -11,7 +11,6 @@
 // A card must render even when its service is gone: `service` is looked up by id and can come back undefined for a
 // visit whose service was renamed or deleted, so every read of it is guarded and the visit's own length is the fallback.
 
-import { hourlyRate } from '@/lib/product-cost';
 import { needsConfirm } from '@/lib/confirm-ask';
 import { visitClock, startedAt, expectedMinutes } from '@/lib/visit-clock';
 import { formsToSign } from '@/lib/visit-requests';
@@ -24,7 +23,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { format, parseISO, addMinutes } from 'date-fns';
 import {
   Clock, Trash2, CheckCircle2, FileText, Calendar, Link as LinkIcon, MapPin, Car, Square, Sparkles, AlertTriangle,
-  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users,
+  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, TrendingUp, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -36,7 +35,7 @@ import { appointmentReadiness } from '@/lib/appointment-requirements';
 import { useInventory } from '@/context/InventoryContext';
 import { useToast } from '@/hooks/use-toast';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
-import { computeServiceProfitability, classifyProfitability, type ProfitabilityTier } from '@/lib/service-cost';
+import { visitEconomics, signed, pctText, moneyText, bookedPriceOf, STATUS_WORD, type Economics } from '@/lib/visit-economics';
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { useTenant } from '@/context/TenantContext';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -106,9 +105,9 @@ export function AppointmentCard({
   expectedStartMs,   // live new start when a visit before it is running over (from the planner's delay chain)
 }: any) {
   const { staff, inventory, consentForms } = useInventory();
-  const { selectedTenant } = useTenant();
+  const { selectedTenant, role, can } = useTenant() as any;
   const { toast } = useToast();
-  const { showProfitability } = useProfitabilityVisibility();
+  const { layerOn: showProfitability } = useProfitabilityVisibility();
   const nowDate = useNow(30000); const nowMs = nowDate.getTime();
   const [clock, setClock] = useState<{ over: number; left: number | null } | null>(null);
   const [confirmingDecline, setConfirmingDecline] = useState(false);
@@ -144,22 +143,23 @@ export function AppointmentCard({
     return birth.getDate() === today.getDate() && birth.getMonth() === today.getMonth();
   }, [client?.birthday]);
 
-  const profitTier: ProfitabilityTier | null = useMemo(() => {
-    if (!showProfitability || appointment.status === 'cancelled') return null;
-    const assignedStaff = (staff || []).find((s: Staff) => s.id === appointment.staffId);
-    const price = service?.price || 0;
-    if (price <= 0) return null;
-    return classifyProfitability(computeServiceProfitability(service, appointment, assignedStaff, inventory || [], hourlyRate(selectedTenant), price).marginPct);
-  }, [showProfitability, appointment, service, staff, inventory, selectedTenant?.tmhr]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // The ticket follows authority: whoever may see the margin sees the visit's price (useProfitabilityVisibility).
-  const ticket = useMemo(() => {
+  // The owner's money layer (board PL-09, lib/visit-economics): the visit's contribution and margin, with where each number
+  // came from; unknowns are pending, never a guessed profit. A renter's booking keeps its numbers to itself.
+  const econ: Economics | null = useMemo(() => {
     if (!showProfitability || isDeadAppointment(appointment)) return null;
-    const base = Number(service?.price || 0);
-    const addOns = (appointment.addOnIds || []).map((id: string) => (allServices || []).find((s: any) => s.id === id)).reduce((sum: number, s: any) => sum + Number(s?.price || 0), 0);
-    const total = base + addOns;
+    const assignedStaff = (staff || []).find((s: Staff) => s.id === appointment.staffId);
+    const addOns = ((appointment as any).addOnIds || []).map((id: string) => (allServices || []).find((x: any) => x.id === id)).filter(Boolean);
+    return visitEconomics({ appointment, service, addOns, staffMember: assignedStaff, inventory: inventory || [], tenant: selectedTenant, canSeePay: ['owner', 'admin', 'manager'].includes(String(role)) || can('money.payroll') });
+  }, [showProfitability, appointment, service, staff, inventory, allServices, selectedTenant, role, can]);
+  const renterVisit = !!econ?.renter;
+
+  // The ticket follows authority: whoever may see the margin sees the visit's price (useProfitabilityVisibility); never a renter's.
+  const ticket = useMemo(() => {
+    if (!showProfitability || isDeadAppointment(appointment) || renterVisit) return null;
+    // The visit's own price for its service (else the service's), and its add-ons: the same price its profit is worked from.
+    const total = bookedPriceOf(appointment, allServices || []);
     return total > 0 ? total : null;
-  }, [showProfitability, appointment, service, allServices]);
+  }, [showProfitability, appointment, service, allServices, renterVisit]);
 
   const handleCopyCheckInLink = () => {
     if (appointment.checkInToken) {
@@ -248,7 +248,7 @@ export function AppointmentCard({
     }
     if (formsToSign(a1, service, c1, consentForms, selectedTenant).length && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) alert.push({ Icon: FileImage, text: 'Form to sign' });
     if (setupPending) alert.push({ Icon: AlertTriangle, text: 'Prep' });
-    if (profitTier === 'negative') alert.push({ Icon: TrendingDown, text: 'Below cost' });
+    if (econ && !econ.renter && econ.status === 'loss') alert.push({ Icon: TrendingDown, text: `A loss, ${signed(econ.contribution)}` });
     if (awaitingReview) alert.push({ Icon: FileImage, text: 'Review' });
     if (hasDeferredFee) alert.push({ Icon: Scale, text: 'Fee' });
     { const t0 = startMs0; if (needsConfirm(a1) && t0 > nowMs && t0 - nowMs < 48 * 3600000) alert.push({ Icon: Clock, text: 'Not confirmed' }); }
@@ -259,7 +259,7 @@ export function AppointmentCard({
     if (c1.lastVisitNote || c1.nextVisitNote || a1.noteFromLastTime) info.push({ Icon: FileImage, text: 'Note from last time' });
     if (Number(c1.giftBalanceCents) > 0 && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) info.push({ Icon: Gift, text: `Gift card $${(Number(c1.giftBalanceCents) / 100).toFixed(0)}` });
     return { alert: alert[0] || null, info: info[0] || null, all: [...alert, ...info].map((x) => x.text) };
-  }, [appointment, client, service, consentForms, selectedTenant, setupPending, profitTier, awaitingReview, hasDeferredFee, isBirthdayToday, openIssue, nowMs, startMs0, clash?.fromMs, clash?.toMs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [appointment, client, service, consentForms, selectedTenant, setupPending, econ, awaitingReview, hasDeferredFee, isBirthdayToday, openIssue, nowMs, startMs0, clash?.fromMs, clash?.toMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const involvedStaff = useMemo(() => {
     const ids = new Set<string>();
@@ -331,6 +331,11 @@ export function AppointmentCard({
   const shownEnd = addMinutes(shownStart, wholeMin);
   const serviceLine = `${service?.name || appointment.serviceName || 'Service'}${isParty ? `, a group of ${party.total}` : party?.kind === 'chain' ? `, part ${party.position} of ${party.total}` : ''}`;
   const timeLine = `${timeSpan(shownStart, shownEnd)}${ticket !== null && !live ? `, $${ticket.toFixed(0)}` : ''}`;
+  const moneyChip: { Icon: any; text: string; color: string } | null = !econ ? null
+    : econ.renter ? { Icon: Users, text: 'Renter’s booking', color: 'var(--vs-muted-strong)' }
+    : econ.contribution === null ? { Icon: TrendingDown, text: 'Profit pending', color: 'var(--vs-muted-strong)' }
+    : { Icon: econ.contribution < 0 ? TrendingDown : TrendingUp, text: `${signed(econ.contribution)}, ${pctText(econ.marginPct)}`,
+        color: econ.status === 'on_target' ? 'var(--vs-here-ink)' : econ.status === 'loss' || econ.status === 'cost_review' ? 'var(--vs-late-ink)' : 'var(--vs-muted-strong)' };
   const tinted = TINTED.has(tone);
   const chipStyle = (kind: 'state' | 'alert' | 'info'): React.CSSProperties => live
     ? { background: 'rgb(255 255 255 / 0.14)', color: 'var(--vs-on-live)' }
@@ -377,6 +382,9 @@ export function AppointmentCard({
     ...(involvedStaff.length ? [`With ${andList(involvedStaff.map((x: Staff) => first(x.name)))}`] : []),
     ...(holdReason || acceptConsequence ? [String(holdReason || acceptConsequence)] : []),
     ...needs.all,
+    ...(econ ? [econ.renter ? 'A renter’s own booking: their money is theirs'
+      : econ.contribution === null ? `Profit pending: ${econ.pending.join(', ').toLowerCase()}`
+      : `Profit about ${moneyText(econ.contribution)} (${pctText(econ.marginPct)}), ${STATUS_WORD[econ.status].toLowerCase()}${econ.review.length ? `. ${econ.review[0]}` : ''}`] : []),
   ].filter((l, i, arr) => l && arr.indexOf(l) === i);
 
   const menuItem = 'min-h-11 text-[14px] font-medium';
@@ -475,7 +483,7 @@ export function AppointmentCard({
             {fits.chips && <div className="flex h-6 min-w-0 shrink-0 flex-wrap items-center gap-1 overflow-hidden" style={row(24)}>
               {clash && needs.alert ? <>{chip(needs.alert, 'alert')}{stateChip && chip(stateChip, 'state', tone === 'here')}</> : <>
                 {stateChip && chip(stateChip, 'state', tone === 'here')}
-                {fits.time && (needs.alert ? chip(needs.alert, 'alert') : needs.info ? chip(needs.info, 'info') : null)}
+                {fits.time && (needs.alert ? chip(needs.alert, 'alert') : moneyChip ? <span key="money" className="inline-flex h-6 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-[12px] font-semibold tabular-nums" style={{ ...chipStyle('info'), color: live ? 'var(--vs-on-live)' : moneyChip.color }}><moneyChip.Icon className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{moneyChip.text}</span></span> : needs.info ? chip(needs.info, 'info') : null)}
               </>}
             </div>}
             {nextButton && take(isPhone ? 44 : 32, fits.ribbon) && <div className={cn('mt-auto flex shrink-0', notched || besideStack(bodyPx - 9 - (isPhone ? 44 : 32), isPhone ? 44 : 32) ? 'justify-start' : 'justify-end')} style={narrowAt !== null && narrowAt < bodyPx ? { maxWidth: 'calc(50% - 10px)' } : undefined}>{nextButton}</div>}

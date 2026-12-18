@@ -7,6 +7,7 @@ import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentsInRange, useAppointmentById } from '@/hooks/use-appointments';
 import { shownFor, readPlace, placeDay, keepSpot, PLACE_KEY, type PlannerPlace, type Spot } from '@/lib/planner-place';
 import { partyKeyOf, togetherWith, joinGroupFor, type JoinGroup } from '@/lib/visit-together';
+import { dayAvs, bookedPriceOf, isRenterVisit } from '@/lib/visit-economics';
 import { useClient, useClientsByIds } from '@/hooks/use-clients';
 import { writePartHandoff } from '@/lib/part-handoff';
 import { startBlocker } from '@/lib/visit-requests';
@@ -988,17 +989,24 @@ function PlannerPageContent() {
     return map;
   }, [currentDate, appointments, shownAppointments, columns, activeView, showCancelled, plannerLeasesRaw, billInstances, billDefinitions, events, studioEventsToday, toursToday, interviewsToday, rentItemsToday, reservationsToday, maintenanceToday, staffBlocksRaw, lifePlans, lifePeople, myStaffId, currentUser?.uid, tenantId]);
 
-  const { showProfitability } = useProfitabilityVisibility();
+  const { layerOn, canLayer, setLayerOn } = useProfitabilityVisibility();
+  // The owner's money layer (board PL-09): for the owner and anyone the owner lets see money (Team, "Sees money"), each
+  // switching it for themselves from More (it never changes the owner's choice). Off, or for anyone else, no money shows
+  // anywhere on the planner and nothing else moves.
+  const moneyLayer = !!layerOn;
+  const moneyToggle: [string, () => void][] = canLayer ? [[layerOn ? 'Hide visit profit' : 'Show visit profit', () => setLayerOn(!layerOn)]] : [];
+
 
   /* TODAY, not this week. The weekly sheet answers "how is the week going";
    * somebody staring at a day wants "is this day worth what it looks like",
    * and should not have to open anything to find out. Same visibility flag as
    * the ticket on the card — money follows authority, consistently. */
   const dayPulse = useMemo(() => {
-    if (!showProfitability) return null;
+    if (!layerOn) return null;
     const dayStart = startOfDay(currentDate);
+    // (A renter's booking is theirs: never in the business's day total.)
     const live = (appointments || []).filter(a =>
-      isSameDay(safeDate(a.startTime), dayStart) && !isDeadAppointment(a));
+      isSameDay(safeDate(a.startTime), dayStart) && !isDeadAppointment(a) && !isRenterVisit(a, (allStaff || []).find((x: any) => x.id === (a as any).staffId)));
     if (live.length === 0) return null;
 
     let booked = 0;
@@ -1007,11 +1015,7 @@ function PlannerPageContent() {
 
     live.forEach((a: any) => {
       const svc = (services || []).find((s: any) => s.id === a.serviceId);
-      const addOns = (a.addOnIds || [])
-        .map((id: string) => (services || []).find((s: any) => s.id === id))
-        .filter(Boolean);
-      const price = Number(svc?.price || 0)
-        + addOns.reduce((sum: number, s: any) => sum + Number(s?.price || 0), 0);
+      const price = bookedPriceOf(a, services || []);
       booked += price;
 
       const start = safeDate(a.startTime);
@@ -1036,12 +1040,15 @@ function PlannerPageContent() {
     const availableMinutes = providerCount * 8 * 60;
 
     return { booked, net, bookedMinutes, availableMinutes };
-  }, [showProfitability, appointments, services, allStaff, inventory, selectedTenant, currentDate, columns]);
+  }, [layerOn, appointments, services, allStaff, inventory, selectedTenant, currentDate, columns]);
 
   // The planner's money records: this week and last (for "last week at this point"), not the whole history.
   const txWeekKey = startOfWeek(currentDate).getTime();
   const [txFrom, txTo] = useMemo(() => [new Date(txWeekKey - 7 * 864e5), new Date(txWeekKey + 7 * 864e5)], [txWeekKey]);
   const { transactions } = useTransactionsInRange(txFrom, txTo);
+  // The day's average visit spend: booked, and taken at checkout, each with what it's out of (lib/visit-economics).
+  const avs = useMemo(() => (moneyLayer ? dayAvs(dayAppointments.filter((a: any) => agendaProvider === 'all' || providersOf(a).includes(agendaProvider)),
+    (a: any) => bookedPriceOf(a, services || []), transactions || [], (a: any) => isRenterVisit(a, (allStaff || []).find((x: any) => x.id === a.staffId))) : null), [moneyLayer, dayAppointments, agendaProvider, services, transactions, allStaff]);
 
   // "This week" (lib/week-numbers): taken, still booked, goal, last week at this point, and the week's share of the bills.
   const weekNums = useMemo(() => {
@@ -1761,6 +1768,7 @@ function PlannerPageContent() {
         moreItems={[
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], [`Bills due${billInstancesWithDefinitions.length ? `, ${billInstancesWithDefinitions.length}` : ''}`, openBills] as [string, () => void]] : []),
           ['Find a time', () => setFindOpen(true)], ['Family', () => openFamily()], ['Classes and events', () => router.push('/events')], ['Waiting list', () => setIsWaitlistSheetOpen(true)], ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })], ['Scan check-in code', () => setIsScannerOpen(true)], ['View settings', () => setPrefsOpen(true)],
+          ...moneyToggle,
           [density === 'compact' ? 'Roomy cards' : 'Compact cards', () => setDensity((d) => { const n = d === 'compact' ? 'roomy' : 'compact'; try { localStorage.setItem('cf_planner_density', n); } catch { /* fine */ } return n; })],
         ]}
         onFindTime={() => setFindOpen(true)}
@@ -1776,14 +1784,18 @@ function PlannerPageContent() {
             </div></>}
           </span>}</>} />}
       <main className="flex-1 flex flex-col min-h-0 bg-muted/50" style={isMobile ? { paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', display: visitPage ? 'none' : undefined } : undefined}>
+        {avs && avs.booked.visits > 0 && (isMobile ? ['now', 'grid', 'list'].includes(phoneView) : ['board', 'agenda'].includes(plannerView)) && <div className="flex shrink-0 flex-wrap items-baseline gap-x-4 gap-y-0.5 border-b px-4 py-1.5 text-[13.5px]" style={{ borderColor: 'var(--line)', background: 'var(--surface)' }}>
+          <span>{isToday(currentDate) ? 'Today' : format(currentDate, 'EEE, MMM d')}: <span className="font-semibold tabular-nums">${Math.round(avs.booked.avg || 0)}</span> average visit booked, across {avs.booked.visits} visit{avs.booked.visits === 1 ? '' : 's'}{agendaProvider !== 'all' ? ` with ${String((allStaff || []).find((x: any) => x.id === agendaProvider)?.name || 'them').split(' ')[0]}` : ''}</span>
+          <span style={{ color: 'var(--muted)' }}>{avs.takenAtCheckout.visits ? <><span className="font-semibold tabular-nums" style={{ color: 'var(--ink)' }}>${Math.round(avs.takenAtCheckout.avg || 0)}</span> taken at checkout, across {avs.takenAtCheckout.visits}</> : 'Nothing checked out yet'}{avs.stillToCheckOut ? `; ${avs.stillToCheckOut} still to check out` : avs.takenAtCheckout.visits ? '; all checked out' : ''}</span>
+        </div>}
         {isMobile && phoneView === 'now' && <NowFirst appointments={dayAppointments} clients={clients || []} services={services || []} staff={viewTeam} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
           onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={can('messages.timing') ? (nx: any) => setLateAsk(nx) : undefined} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onBook={() => openBook()}
           onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline} bare
           onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
         {(isMobile ? phoneView === 'month' : plannerView === 'month') && <MonthView date={currentDate} appointments={shownAppointments} services={services || []} staff={viewTeam} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
-          showMoney={!!showProfitability} goal={(d: Date) => goalForDate(selectedTenant, d)} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
+          showMoney={!!layerOn} goal={(d: Date) => goalForDate(selectedTenant, d)} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
         {(isMobile ? phoneView === 'week' : plannerView === 'week') && <WeekView date={currentDate} appointments={shownAppointments} clients={clients || []} services={services || []} staff={viewTeam} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
-          isMobile={isMobile} showMoney={!!showProfitability} provider={agendaProvider} onWeek={(d: Date) => setCurrentDate(d)} onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
+          isMobile={isMobile} showMoney={!!layerOn} provider={agendaProvider} onWeek={(d: Date) => setCurrentDate(d)} onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
         {isMobile && phoneView === 'list' && <DayList date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={viewTeam}
           providerFilter={agendaProvider} extras={dayExtras} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }}
           onOpenExtra={(x: any) => { if (x.itemType === 'life') setFamilyPlan(x); else if (x.itemType === 'event' && x.source !== 'family_calendar') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
@@ -1854,6 +1866,7 @@ function PlannerPageContent() {
           ['Family', () => openFamily()],
           ['Scan check-in', () => setIsScannerOpen(true)],
           ['Tidy a day', () => setTidyFor({ staffId: 'me', date: format(currentDate, 'yyyy-MM-dd') })],
+          ...moneyToggle,
           ['Classes and events', () => router.push('/events')],
           ...(can('money.view') ? [['This week', () => setIsKpiSheetOpen(true)] as [string, () => void], ...(billInstancesWithDefinitions.length ? [[`Bills due, ${billInstancesWithDefinitions.length}`, openBills] as [string, () => void]] : [])] : []),
           ['Month', () => choosePhoneView('month')],

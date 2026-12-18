@@ -73,7 +73,7 @@ const shown = (p: string) => src(p).split('\n').filter((l) => !/^\s*(\/\/|\*|\/\
   console.log('The week on a phone');
   check('a list of days in one card, each opening its day', /import \{ DayRow, plannerCard \} from '@\/components\/planner\/PlannerRows'/.test(ranges) && /<DayRow /.test(ranges) && /onOpen=\{\(\) => onOpenDay\(c\.d\)\}/.test(ranges));
   check('…closed days say so; a line for today, events, who’s off, and how full', /'Closed'/.test(ranges) && /is off`\)/.test(ranges) && /'Nearly full'/.test(ranges));
-  check('…money only for people who see it', /showMoney=\{!!showProfitability\}/.test(page));
+  check('…money only for people who see it', /showMoney=\{!!layerOn\}/.test(page));
   check('…“3 open times”: an hour or more, person by person, or “Full” and “Nearly full”', /`\$\{opens\} open time\$\{opens === 1 \? '' : 's'\}`/.test(ranges) && /info\.full >= 0\.95 \? 'Full'/.test(ranges));
   {
     const { openTimes } = await import('../../src/components/planner/PlannerHeader');

@@ -51,6 +51,9 @@ import { heldOf } from '@/lib/held-booking';
 import { VisitNext, type NextAction } from '@/components/planner/VisitNext';
 import { MessageTracks, messagesLine } from '@/components/visit/MessageTracks';
 import { TogetherBlock } from '@/components/visit/TogetherBlock';
+import { VisitEconomics } from '@/components/visit/VisitEconomics';
+import { visitEconomics, guestAvs, offVisit, isRenterVisit } from '@/lib/visit-economics';
+import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { togetherWith, linkPatches, unlinkPatches, clampCompanions, companionsOf } from '@/lib/visit-together';
 import { PrivateImg, resolvePrivateUrl, openPrivateFile } from '@/components/shared/private-file';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
@@ -1693,6 +1696,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   useNow(open && initialAppointment?.status === 'servicing' ? 1000 : 60000);   // the header's live timer
   // The rest of the visit opens in place as tidy rows (design canvas VS-01), in place of tabs; all closed for each visit.
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  const { layerOn: showProfitability } = useProfitabilityVisibility();
   useEffect(() => { setOpenRows({}); }, [initialAppointment?.id]);
   // Health information mode (private information): the visit shows allergy and medical notes, intake files and form status, so opening it is
   // recorded (who, when, which client). Only when there is something of that kind to see.
@@ -2623,6 +2627,10 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     ...(client.hasOpenDispute ? [{ label: 'Open dispute', tone: 'warn' as const }] : []),
     ...(Number(totalStoreCreditAvailable) > 0 ? [{ label: `$${Number(totalStoreCreditAvailable).toFixed(2).replace(/\.00$/, '')} store credit`, tone: 'ok' as const }] : []),
   ];
+  // The owner's money layer (board PL-09): this visit's numbers, for whoever the owner lets see money, with it on.
+  const econ = showProfitability && !offVisit(appointment)
+    ? visitEconomics({ appointment, service, addOns: currentAddOns, staffMember: (staff || []).find((x: any) => x.id === appointment.staffId), inventory: inventory || [], tenant: selectedTenant, canSeePay: ['owner', 'admin', 'manager'].includes(String(role)) || can('money.payroll') }) : null;
+
   // Who's here together (lib/visit-together): the group's own fields and the count coming along, nothing else.
   const writeTogether = async (ps: { id: string; patch: Record<string, any> }[], said: string) => {
     if (!firestore || !tenantId || !ps.length) return; setTogetherBusy(true);
@@ -3135,6 +3143,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </div>
           </TidyRow>
           <TidyRow id="money" label="Money and the ticket" summary={moneySummary} open={!!openRows.money} onToggle={() => toggleRow('money')}>
+            {econ && <VisitEconomics econ={econ} guest={guestAvs(allClientVisits.filter((x: any) => x.clientId === client?.id && !isRenterVisit(x, (staff || []).find((m: any) => m.id === x.staffId))))}
+              first={String(client?.name || appointment?.clientName || '').split(' ')[0] || 'This client'} canSetUp={['owner', 'admin', 'manager'].includes(String(role))} providerName={(staff || []).find((x: any) => x.id === appointment.staffId)?.name} />}
             {SummaryCard}
         <div className="space-y-5">
         {tenantId && appointment?.id && openRows.money && <VisitCharges tenantId={tenantId} appointmentId={String(appointment.id)} />}

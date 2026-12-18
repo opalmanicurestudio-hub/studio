@@ -58,7 +58,12 @@ check('house style: no capitals for labels, no dots between words, curly apostro
 
 console.log('Hooks before the early returns');
 { const after = sheet.slice(sheet.indexOf('  if (!mounted || !open) return null;'), sheet.indexOf('\nexport ', sheet.indexOf('  if (!mounted || !open) return null;')) > 0 ? sheet.indexOf('\nexport ', sheet.indexOf('  if (!mounted || !open) return null;')) : undefined);
-  const hooks = (after.match(/^  (?:const|let) [^=]+= (?:React\.)?use[A-Z]\w*\(/gm) || []).concat(after.match(/^  (?:React\.)?use(?:Effect|LayoutEffect|State|Memo|Ref|Callback)\(/gm) || []);
+  const hooks: string[] = [...(after.match(/^  (?:const|let) [^=]+= (?:React\.)?use[A-Z]\w*(?:<[^(]*>)?\(/gm) || []), ...(after.match(/^  (?:React\.)?use[A-Z]\w*(?:<[^(]*>)?\(/gm) || [])];
+  // (The patterns catch a typed hook too, and a bare call to any hook: they're tried on a copy with one moved below the returns.)
+  const probe = sheet.replace('  if (!mounted || !open) return null;', '  if (!mounted || !open) return null;\n  const [x, setX] = useState<Record<string, boolean>>({});\n  useNow(30000);');
+  const probeAfter = probe.slice(probe.indexOf('  if (!mounted || !open) return null;'));
+  const caught = (probeAfter.match(/^  (?:const|let) [^=]+= (?:React\.)?use[A-Z]\w*(?:<[^(]*>)?\(/gm) || []).length + (probeAfter.match(/^  (?:React\.)?use[A-Z]\w*(?:<[^(]*>)?\(/gm) || []).length;
+  check('…and the check itself would catch a typed hook and a bare one', caught >= 2);
   check('no hook in the visit sheet runs after its early returns (opening a visit would crash: React error 310)', sheet.includes('  if (!mounted || !open) return null;') && hooks.length === 0, hooks); }
 
 console.log(failures ? `\n${failures} failed` : '\nAll passed');
