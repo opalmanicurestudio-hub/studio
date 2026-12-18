@@ -46,12 +46,15 @@ import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } fro
 import { opensFirstFor } from '@/lib/send-first';
 import { OpenFirst } from '@/components/messages/OpenFirst';
 import { OpenFirstSheet } from '@/components/messages/OpenFirstSheet';
-import { isAwaitingApproval } from '@/lib/booking-approval';
+import { isAwaitingApproval, holdReasonLabel } from '@/lib/booking-approval';
+import { heldOf } from '@/lib/held-booking';
+import { VisitNext, type NextAction } from '@/components/planner/VisitNext';
+import { MessageTracks, messagesLine } from '@/components/visit/MessageTracks';
 import { PrivateImg, resolvePrivateUrl, openPrivateFile } from '@/components/shared/private-file';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { format, differenceInMinutes, parseISO, differenceInSeconds, formatDistanceToNow } from 'date-fns';
 import {
-  Award, DollarSign, Clock, FileText, Edit, Trash2, Mail, Phone,
+  DollarSign, Clock, FileText, Edit, Trash2, Mail, Phone,
   User as UserIcon, Play, Square, Link as LinkIcon, MapPin, PlusCircle,
   ShieldCheck, Ban, Wallet, ShieldAlert, Sparkles, Loader, Users,
   AlertTriangle, Undo2, FileSignature, CheckCircle2, ArrowRight, MessageSquare,
@@ -61,7 +64,7 @@ import {
   Calendar, Camera, UserX, Globe, Receipt, Send, Bell, Copy, Check,
   Printer, StickyNote, TrendingUp, Gift, ChevronRight, Star, ExternalLink,
   PenLine, ImagePlus, Expand, X, Hash, Info, BadgePercent, ArrowUpRight,
-  BarChart2, Repeat2, UserCheck, Clock3, Activity, ChevronLeft, Download,
+  BarChart2, Repeat2, UserCheck, Clock3, Activity, ChevronLeft, ChevronDown, Download,
   Lock, ListChecks, MessageSquareText, CalendarX, BellRing, Rewind, Hourglass, DoorOpen,
 } from 'lucide-react';
 import { resolvePolicy } from '@/lib/booking-policies';
@@ -108,7 +111,6 @@ import NextImage from 'next/image';
 import { ImageMarkupDialog } from '../shared/ImageMarkupDialog';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { computeDepositCents } from '@/lib/deposit-policy';
-import { StoreCreditBadge } from '@/components/StoreCreditBadge';
 import { StoreCreditSection } from '@/components/appointments/StoreCreditSection';
 import { useStoreCredit } from '@/hooks/useStoreCredit';
 import { useDepositCredit } from '@/hooks/useDepositCredit';
@@ -1642,6 +1644,20 @@ function LateBanner({ appointment, tenantId, onCancel, onDone, othersTake = true
   );
 }
 
+/** One tidy row of the visit (design canvas VS-01): its name, a one-line summary on the right, and what it holds, opened
+ *  in place when tapped. Every row can be open at once. */
+function TidyRow({ id, label, summary, open, onToggle, children }: { id: string; label: string; summary?: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <section className="overflow-hidden rounded-[20px] border" style={{ borderColor: 'var(--line)', background: 'var(--card)' }}>
+      <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={`visit-row-${id}`} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left">
+        <span className="min-w-0 flex-1 text-[15.5px] font-semibold">{label}</span>
+        {summary && <span className="min-w-0 max-w-[55%] truncate text-right text-[13.5px]" style={{ color: 'var(--muted)' }}>{summary}</span>}
+        <ChevronDown className={cn('h-4 w-4 shrink-0 motion-safe:transition-transform', open && 'rotate-180')} aria-hidden="true" />
+      </button>
+      {open && <div id={`visit-row-${id}`} className="space-y-5 border-t px-4 pb-4 pt-4" style={{ borderColor: 'var(--line)' }}>{children}</div>}
+    </section>);
+}
+
 export const AppointmentDetailsSheet: React.FC<any> = ({
   open, onOpenChange, appointment: initialAppointment, client, service, tmhr,
   transactions: _transactionsFromParent, onStartService, onFinishService, onEdit, onDelete, onCancel,
@@ -1668,10 +1684,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const tenantId = selectedTenant?.id;
   const othersTake = othersCanTake(shapeOf(selectedTenant, staff || null));   // lib/business-shape: never "someone else" for one person
   const lateOthers = offerCanReach(shapeOf(selectedTenant, staff || null), selectedTenant, staff || null);   // what the desk's Running late can offer
-  // THE VISIT — one screen in five tabs (the sheet and the visit ticket, merged). Opens on Now; resets per visit.
+  // THE VISIT — one screen: what's next on top, then tidy rows that open in place (the sheet and the visit ticket, merged).
   useNow(open && initialAppointment?.status === 'servicing' ? 1000 : 60000);   // the header's live timer
-  const [visitTab, setVisitTab] = useState<'now' | 'client' | 'service' | 'money' | 'history'>('now');
-  useEffect(() => { setVisitTab('now'); }, [initialAppointment?.id]);
+  // The rest of the visit opens in place as tidy rows (design canvas VS-01), in place of tabs; all closed for each visit.
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  useEffect(() => { setOpenRows({}); }, [initialAppointment?.id]);
   // Health information mode (private information): the visit shows allergy and medical notes, intake files and form status, so opening it is
   // recorded (who, when, which client). Only when there is something of that kind to see.
   useEffect(() => {
@@ -1988,7 +2005,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     return { requiredForms, pendingForms, healthPendingForms, otherPendingForms, allCertified: pendingForms.length === 0, allFormsWithStatus };
   }, [service, consentForms, signedConsents, appointment?.signedForms, (appointment as any)?.requiredFormIds, (appointment as any)?.formsWaived, client, selectedTenant]);
 
-  const { availableCredits, totalAvailable: totalStoreCreditAvailable } = useStoreCredit(client);
+  const { totalAvailable: totalStoreCreditAvailable } = useStoreCredit(client);
   const { hasDeposit: hasLiveDeposit, isLoadingDeposit: isLoadingLiveDeposit } = useDepositCredit(appointment?.clientId, client?.email, tenantId, true, appointment?.id);
   const cardSecured = !!(appointment?.cardOnFileSecured || hasRealCard(client));
   const depositOwedCents = safeNumber(appointment?.depositAmountCents);
@@ -2500,11 +2517,6 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const SourceIcon = appointment.source === 'online' ? Globe : appointment.isWalkIn || appointment.source === 'walk-in' ? MapPin : Edit;
   const sourceLabel = appointment.source === 'online' ? 'Online' : appointment.isWalkIn || appointment.source === 'walk-in' ? 'Walk-in' : 'Manual';
 
-  const statusLabel: Record<string, string> = {
-    confirmed: 'Confirmed', deposit_pending: 'Waiting for the deposit', ready_for_checkout: 'Ready to pay',
-    servicing: 'In progress', completed: 'Completed', cancelled: 'Cancelled',
-  };
-
   // Preferred staff detection — guarded against the loading state so a slow
   // (or previously broken) history fetch can't render a false "first time"
   // claim for a client who's actually been in many times before.
@@ -2529,22 +2541,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         <div className="flex items-center gap-1.5 flex-wrap">
           <Link href={`/clients/${client.id}`} className="hover:underline">
             <h2 className="truncate text-[22px] font-light leading-tight" style={{ color: 'var(--ink)' }}>{client.name}</h2>
-            {elapsedLabel(appointment) && <span className="ml-auto shrink-0 text-[22px] font-light tabular-nums" style={{ color: stateOf(appointment, service).over ? 'var(--warn, #b45309)' : 'var(--ink)' }} aria-label="Time so far">{elapsedLabel(appointment)}</span>}
           </Link>
-          {client.activeMembershipId && <Badge className="h-[16px] px-1.5 rounded-full font-semibold text-[12px] bg-indigo-600 text-white border-none shrink-0"><Award className="w-2 h-2 mr-0.5" />Member</Badge>}
-          {client.status === 'banned' && <Badge className="h-[16px] px-1.5 rounded-full font-semibold text-[12px] bg-foreground text-background border-none shrink-0"><Ban className="w-2 h-2 mr-0.5" />Banned</Badge>}
-          {client.hasOpenDispute && <Badge className="h-[16px] px-1.5 rounded-full font-semibold text-[12px] bg-purple-600 text-white border-none shrink-0"><AlertTriangle className="w-2 h-2 mr-0.5" />Dispute</Badge>}
-          <StoreCreditBadge credits={Array.isArray(availableCredits) ? availableCredits : []} totalAvailable={totalStoreCreditAvailable} />
         </div>
-        {(() => { const prov = (staff || []).find((x: any) => x.id === appointment.staffId); const st = stateOf(appointment, service);
-          const visits = (allAppointments || []).filter((x: any) => x.clientId === appointment.clientId && x.status === 'completed' && x.id !== appointment.id).length;
-          let when = ''; try { const s0 = new Date(appointment.startTime?.toDate ? appointment.startTime.toDate() : appointment.startTime); const e0 = new Date(appointment.endTime?.toDate ? appointment.endTime.toDate() : appointment.endTime);
-            when = `${format(s0, (s0.getHours() < 12) === (e0.getHours() < 12) ? 'EEE, MMM d, h:mm' : 'EEE, MMM d, h:mm a')} to ${format(e0, 'h:mm a')}`; } catch { /* fine */ }
-          const chip = (t: string, c?: string) => <span key={t} className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={c ? { background: `color-mix(in srgb, ${c} 12%, transparent)`, color: c } : { background: 'var(--soft)', color: 'var(--ink)' }}>{t}</span>;
-          return (<>
-            <p className="mt-1 truncate text-[13px]" style={{ color: 'var(--muted)' }}>{service?.name || appointment.serviceName || 'Service'}{when ? `, ${when}` : ''}{prov ? `, with ${prov.name}` : ''}</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">{chip(st.word, st.color)}{visits === 0 ? chip('First visit', 'var(--accent)') : chip(`${visits} visit${visits === 1 ? '' : 's'} before`)}{Array.isArray(appointment.addOnIds) && appointment.addOnIds.length > 0 && chip(`+${appointment.addOnIds.length} add-on${appointment.addOnIds.length === 1 ? '' : 's'}`)}</div>
-          </>); })()}
         <div className="flex items-center gap-2 mt-0.5 flex-wrap">
           {client.phone && (
             <span className="flex items-center gap-1 shrink-0">
@@ -2571,15 +2569,6 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           </button>
         </div>
       </div>
-      <Badge variant="outline" className={cn(
-        'h-6 px-2 rounded-full font-semibold text-[12px]  border shrink-0',
-        isCancelled ? 'border-destructive/30 text-destructive bg-destructive/5'
-        : isCompleted ? 'border-green-300 text-green-700 bg-green-50'
-        : canFinish ? 'border-primary/30 text-primary bg-primary/5'
-        : 'border-muted text-muted-foreground'
-      )}>
-        {statusLabel[appointment.status] || appointment.status}
-      </Badge>
     </div>
   );
 
@@ -2607,12 +2596,34 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         <span className="shrink-0" style={{ color: 'var(--muted)' }}>{k}</span><span className="min-w-0 text-right font-semibold" style={tone ? { color: tone } : undefined}>{v}</span></div>)}
     </div>);
 
+  // ── What's next, and the tidy rows' summaries (design canvas VS-01) ───────────
+  const toggleRow = (k: string) => setOpenRows((o) => ({ ...o, [k]: !o[k] }));
+  const visitsBefore = (allAppointments || []).filter((x: any) => x.clientId === appointment.clientId && x.status === 'completed' && x.id !== appointment.id).length;
+  const holdLine = isAwaitingApproval(appointment) ? holdReasonLabel(appointment) : appointment.status === 'pending_payment' ? (heldOf(appointment, selectedTenant, client, Date.now())?.cardText || null) : null;
+  const panelStartWhy = complianceInfo.healthPendingForms.length > 0 ? 'The intake form is needed before starting.' : depositActuallyMissing ? 'The deposit is needed before starting.' : 'Forms are still to be signed before starting.';
+  const nextAction: NextAction = canStart ? { label: 'Start', onClick: () => onStartService(appointment.id), disabled: startDisabled, why: panelStartWhy }
+    : canFinish ? { label: 'Finished', onClick: () => onFinishService(appointment) }
+    : appointment.status === 'ready_for_checkout' && can('checkout.take') ? { label: 'Take payment', href: `/pos?checkout_id=${encodeURIComponent(String(appointment.id))}` }
+    : null;
+  const priceNow = Number(financialData?.revenue) || 0;
+  const moneySummary = [priceNow > 0 && !isCancelled ? `$${priceNow.toFixed(2).replace(/\.00$/, '')}` : null, `ticket ${ticketId}`].filter(Boolean).join(', ');
+  const formulaNow = (appointment as any)?.formula || (appointment as any)?.checkoutState?.formula;
+  const serviceSummary = [service?.name || appointment.serviceName || 'Service', formulaNow ? 'formula' : null, (appointment.addOnIds || []).length ? `${appointment.addOnIds.length} add-on${appointment.addOnIds.length === 1 ? '' : 's'}` : null].filter(Boolean).join(', ');
+  // What the desk must not miss about this client, under their name: banned, an open dispute, store credit to use.
+  const visitFlags: { label: string; tone: 'warn' | 'ok' }[] = [
+    ...(client.status === 'banned' ? [{ label: 'Banned', tone: 'warn' as const }] : []),
+    ...(client.hasOpenDispute ? [{ label: 'Open dispute', tone: 'warn' as const }] : []),
+    ...(Number(totalStoreCreditAvailable) > 0 ? [{ label: `$${Number(totalStoreCreditAvailable).toFixed(2).replace(/\.00$/, '')} store credit`, tone: 'ok' as const }] : []),
+  ];
+  const messagesSummary = messagesLine(messages, String(client?.name || appointment?.clientName || 'them').split(' ')[0]);
+
   // ── Sheet body ─────────────────────────────────────────────────────────────
   const SheetBody = (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="space-y-5 p-4 md:p-6 pb-6">
-        <div hidden={visitTab !== 'now'} className="space-y-5">
-        {asPage && SummaryCard}
+        <VisitNext appointment={appointment} client={client} service={service} staff={staff || []} allAppointments={allAppointments || []} allServices={allServices || []}
+          visitsBefore={visitsBefore} prefersName={allClientVisits.length > 1 ? ((staff || []).find((x: any) => x.id === preferredStaffId)?.name || null) : null} action={nextAction} holdText={holdLine} flags={visitFlags} />
+        <div className="space-y-5">
         {klairSettings(selectedTenant).on && !['cancelled', 'declined'].includes(String(appointment?.status || '')) && (
           <button type="button" onClick={() => { onOpenChange(false); openKlair({ appointmentId: appointment.id, clientName: client?.name || appointment.clientName || 'this client' }); }}
             className="flex h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-[14.5px]" style={{ background: '#000', color: '#e6e7ea' }}>
@@ -2667,7 +2678,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             ...(!['cancelled', 'declined'].includes(st) && mayMessage ? [{ key: 'send', label: `Send ${first} something`, icon: Send, kind: 'talk' as const, onClick: () => setSendOpen(true) }] : []),
             ...(live && onCancel && mayManage ? [{ key: 'cancel', label: 'Cancel the visit', icon: CalendarX, kind: 'cancel' as const, onClick: () => { onOpenChange(false); onCancel(appointment.id, !!appointment.isWalkIn); } }] : []),
           ];
-          return <QuickActions tiles={tiles}>
+          return <QuickActions row tiles={tiles}>
             {quickLate && <div className="space-y-2 rounded-[18px] border border-border p-3">
               <p className="text-[14px] font-semibold">About how far behind?</p>
               <div className="flex flex-wrap gap-2">{[5, 10, 15, 20, 30].map((m) => <button key={m} type="button" onClick={() => { setQuickLate(false); void runningLate(m); }}
@@ -2699,7 +2710,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </div>}
 
         </div>
-        <div hidden={visitTab !== 'now'} className="space-y-5">
+        <div className="space-y-5">
         {appointment.status === 'servicing' && <div className="space-y-2">
           <ChairCard appointment={appointment} service={service} allServices={allServices || []} client={client} onAddOn={() => setAddOnOpen(true)} />
           {othersTake && <button type="button" onClick={() => setIsHandoffOpen(true)} className="inline-flex min-h-11 items-center text-[13.5px] font-semibold underline underline-offset-4">Hand off to someone else</button>}
@@ -2744,10 +2755,10 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             </div>); })()}
 
         </div>
-        <div hidden={visitTab !== 'now'} className="space-y-5">
+        <div className="space-y-5">
 
         </div>
-        <div hidden={visitTab !== 'now'} className="space-y-5">
+        <div className="space-y-5">
         {safeNumber(appointment.rescheduleCount) > 0 && (
           <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[12px] font-bold text-blue-700">
             <RefreshCw className="w-3 h-3 shrink-0" />
@@ -2758,223 +2769,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         )}
 
         </div>
-        <div hidden={visitTab !== 'client'} className="space-y-5">
-        <div className="space-y-3">
-          <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-            <Activity className="w-3 h-3" /> Client Intelligence
-          </h3>
-          <ClientStatsBar client={client} recentVisits={recentVisits} allVisits={allClientVisits} isLoading={isLoadingClientHistory} />
-          {(isPreferredStaff || isFirstTimeWithStaff) && (
-            <div className={cn('flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-[12px] font-bold', isPreferredStaff ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-amber-50 border-amber-200 text-amber-700')}>
-              {isPreferredStaff ? <><Star className="w-3 h-3 shrink-0" /> Preferred artist — {allClientVisits.filter((a: any) => a.staffId === mainStaffId).length} visits together</> : <><UserCheck className="w-3 h-3 shrink-0" /> First time with {mainStaffMember?.name || 'this artist'}</>}
-            </div>
-          )}
-          {client.referralSource && (
-            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-muted/5 border border-transparent text-[12px] font-bold text-muted-foreground">
-              <ArrowUpRight className="w-3 h-3 shrink-0 opacity-50" /> Referred via {client.referralSource}
-            </div>
-          )}
-        </div>
-
-        </div>
-        <div hidden={visitTab !== 'service'} className="space-y-5">
-        <ThisVisitFormula appointment={appointment} onClear={() => writeFormula(null)} />
-        {appointment?.status === 'completed' && tenantId && <ProductsUsed tenantId={tenantId} visitId={String(appointment.id)} className="rounded-2xl p-4" style={{ background: 'var(--card)', border: '1px solid var(--line)' }} />}
-        <Card className="rounded-[1.5rem] border bg-muted/5 shadow-inner overflow-hidden">
-          <CardContent className="p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[12px] font-semibold text-foreground/80 tracking-tight">
-                <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
-                {fmtDT(appointment.startTime, 'EEE, MMM d · h:mm a')}
-                {appointment.rescheduledFromTime && (
-                  <span className="text-[12px] font-bold text-muted-foreground line-through opacity-50">
-                    {format(safeDate(appointment.rescheduledFromTime), 'MMM d, h:mm a')}
-                  </span>
-                )}
-              </div>
-              <span className="flex items-center gap-1 text-[12px] font-semibold text-muted-foreground opacity-60 shrink-0">
-                <SourceIcon className="w-3 h-3" /> {sourceLabel}
-              </span>
-            </div>
-
-            {providers.length > 1 && (
-              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200">
-                <Users className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <span className="text-[12px] font-semibold text-indigo-700 shrink-0">Multi-Provider:</span>
-                  {providers.map((p) => (
-                    <span key={p.staffId} className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-card border border-indigo-200">
-                      <Avatar className="h-3.5 w-3.5">
-                        <AvatarImage src={p.staffMember?.avatarUrl} className="object-cover" />
-                        <AvatarFallback className="text-[6px] font-semibold bg-primary/10 text-primary">
-                          {(p.staffMember?.name || 'S')[0]}
-                        </AvatarFallback>
-                      </Avatar>
-                      <span className="text-[12px] font-semibold text-indigo-700">
-                        {p.staffMember?.name || 'Staff'}
-                        {p.isMain ? ' (Lead)' : p.services.some(sv => sv.isConcurrent) ? ' (Concurrent)' : ''}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-between items-start gap-4">
-              <div className="space-y-1 min-w-0 flex-1">
-                <p className="font-semibold text-base tracking-tight text-foreground truncate leading-tight">{service.name}</p>
-                <div className="flex items-center gap-2 text-[12px] font-bold text-muted-foreground">
-                  <Clock className="w-2.5 h-2.5" /> {service.duration}m
-                  {(appointment.addOnIds || []).length > 0 && <span className="opacity-60">· {(appointment.addOnIds || []).length} add-on{(appointment.addOnIds || []).length !== 1 ? 's' : ''}</span>}
-                </div>
-                <div className="flex items-center gap-2 pt-1.5 mt-1 border-t border-dashed border-primary/10">
-                  <Avatar className="h-5 w-5 border shadow-sm">
-                    <AvatarImage src={mainStaffMember?.avatarUrl} className="object-cover" />
-                    <AvatarFallback className="text-[12px] font-semibold bg-primary/10 text-primary">{(mainStaffMember?.name || 'S')[0]}</AvatarFallback>
-                  </Avatar>
-                  <span className="text-[12px] font-semibold text-primary truncate">{mainStaffMember?.name || 'Unassigned'}</span>
-                </div>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="text-2xl font-semibold text-primary font-mono">${(financialData?.revenue ?? 0).toFixed(2)}</p>
-                {financialData?.vsAverage !== null && financialData?.vsAverage !== undefined && (
-                  <p className={cn('text-[12px] font-semibold ', financialData.vsAverage >= 0 ? 'text-green-600' : 'text-amber-600')}>
-                    {financialData.vsAverage >= 0 ? '↑' : '↓'} {Math.abs(financialData.vsAverage).toFixed(0)}% vs avg
-                  </p>
-                )}
-              </div>
-            </div>
-            {(appointment.addOnIds || []).length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-dashed">
-                {(appointment.addOnIds || []).map((id: string) => {
-                  const s = (allServices || []).find((svc) => svc.id === id);
-                  if (!s) return null;
-                  const assignedStaffId = appointment.checkoutState?.serviceStaffOverrides?.[id];
-                  const isDifferentProvider = !!assignedStaffId && assignedStaffId !== appointment.staffId;
-                  const isConcurrent = (appointment.checkoutState?.concurrentServiceIds || []).includes(id);
-                  const assignedStaffMember = isDifferentProvider ? (staff || []).find((st: any) => st.id === assignedStaffId) : null;
-                  return (
-                    <div key={id} className="flex items-center justify-between text-[12px] font-bold text-muted-foreground bg-card p-2 rounded-lg border border-muted/20">
-                      <span className="truncate flex items-center gap-2 min-w-0">
-                        <Sparkles className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{s.name}</span>
-                        {isDifferentProvider && (
-                          <span className="flex items-center gap-1 shrink-0 text-primary/70 normal-case">
-                            <Avatar className="h-3.5 w-3.5 border shrink-0">
-                              <AvatarImage src={assignedStaffMember?.avatarUrl} className="object-cover" />
-                              <AvatarFallback className="text-[6px] font-semibold bg-primary/10 text-primary">
-                                {(assignedStaffMember?.name || 'S')[0]}
-                              </AvatarFallback>
-                            </Avatar>
-                            {assignedStaffMember?.name || 'Staff'}
-                            {isConcurrent && <span className="text-[12px] font-semibold px-1 rounded bg-indigo-100 text-indigo-700 shrink-0">CONCURRENT</span>}
-                          </span>
-                        )}
-                      </span>
-                      <span className="shrink-0 text-primary font-mono">${(s.price ?? 0).toFixed(2)}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {appointment.promoCode && (
-              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
-                <BadgePercent className="w-3 h-3 text-amber-600 shrink-0" />
-                <span className="text-[12px] font-semibold text-amber-700">Promo: {appointment.promoCode}</span>
-              </div>
-            )}
-            {!isCancelled && (
-              <Button variant="ghost" size="sm" onClick={() => setIsAddAndConfigureOpen(true)} className="min-h-11 px-2 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5 w-fit">
-                <PlusCircle className="w-3 h-3 mr-1" /> Add a part
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-
-        </div>
-        <div hidden={visitTab !== 'money'} className="space-y-5">
-        {tenantId && appointment?.id && visitTab === 'money' && <VisitCharges tenantId={tenantId} appointmentId={String(appointment.id)} />}
-        {!isCancelled && !isCompleted && (
-          <div className="space-y-3">
-            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-              <DollarSign className="w-3 h-3" /> Financial Summary
-            </h3>
-            <div className="rounded-2xl border bg-card shadow-inner divide-y divide-dashed divide-muted/30 px-4">
-              <RequirementRow
-                icon={<Wallet className="w-3.5 h-3.5" />} label="Deposit"
-                status={appointment.depositStatus === 'paid' ? 'good' : depositOwedCents > 0 ? 'bad' : 'neutral'}
-                value={appointment.depositStatus === 'paid' ? `Paid $${(depositOwedCents / 100).toFixed(2)}` : depositOwedCents > 0 ? `Due $${(depositOwedCents / 100).toFixed(2)}` : '—'}
-                action={canCollectDepositNow && (
-                  <Button size="sm" onClick={handleCollectDepositNow} disabled={isCollectingDeposit}
-                    className="min-h-11 px-2.5 rounded-full text-[13.5px] font-semibold">
-                    {isCollectingDeposit ? <Loader className="w-3 h-3 animate-spin" /> : <><CreditCard className="w-3 h-3 mr-1" />Collect</>}
-                  </Button>
-                )}
-              />
-              <RequirementRow icon={<ShieldCheck className="w-3.5 h-3.5" />} label="Card on File" status={cardSecured ? 'good' : 'neutral'} value={cardSecured ? 'Secured' : 'Not on file'} />
-              {outstandingBalance > 0 && (
-                <RequirementRow icon={<AlertTriangle className="w-3.5 h-3.5" />} label="Outstanding Balance" status="bad" value={`$${outstandingBalance.toFixed(2)}`} />
-              )}
-              {adjustmentCharge > 0 && (
-                <RequirementRow icon={<Scale className="w-3.5 h-3.5" />} label="Adjustment Fee" status="warn" value={`$${adjustmentCharge.toFixed(2)} at checkout`} />
-              )}
-              {isOwnerOrAdminUser && financialData && financialData.breakEven > 0 && (
-                <RequirementRow
-                  icon={<TrendingUp className="w-3.5 h-3.5" />} label="Margin"
-                  status={financialData.profit > 0 ? 'good' : financialData.profit === 0 ? 'warn' : 'bad'}
-                  value={`$${financialData.profit.toFixed(2)} (${financialData.revenue > 0 ? ((financialData.profit / financialData.revenue) * 100).toFixed(0) : 0}%)`}
-                />
-              )}
-              <div className="py-2">
-                <StoreCreditSection client={client} />
-              </div>
-            </div>
-            {canCollectDepositNow && (
-              <p className="text-[12px] font-bold text-muted-foreground tracking-tight opacity-60 leading-relaxed pl-1">
-                Card on file but no deposit was collected — charge it now instead of waiting on a link.
-              </p>
-            )}
-          </div>
-        )}
-
-        </div>
-        <div hidden={visitTab !== 'client'} className="space-y-5">
-        <div className="space-y-2">
-          <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-            <StickyNote className="w-3 h-3" /> Notes
-          </h3>
-          <AppointmentNotesPanel
-            appointment={appointment} tenantId={tenantId!} firestore={firestore}
-            currentUser={currentUser} staff={staff || []}
-          />
-        </div>
-
-        </div>
-        <div hidden={visitTab !== 'client'} className="space-y-5">
-        {isCompleted && (
-          <div className="space-y-2">
-            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-              <Camera className="w-3 h-3" /> After Photos
-            </h3>
-            <AfterPhotoPanel appointment={appointment} tenantId={tenantId!} firestore={firestore} />
-          </div>
-        )}
-
-        </div>
-        <div hidden={visitTab !== 'service'} className="space-y-5">
-        {isCompleted && (
-          <div className="space-y-2">
-            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-              <HeartPulse className="w-3 h-3" /> Visit Outcome
-            </h3>
-            <VisitOutcomePanel
-              appointment={appointment} tenantId={tenantId!} firestore={firestore} currentUser={currentUser}
-            />
-          </div>
-        )}
-
-        </div>
-        <div hidden={visitTab !== 'now'} className="space-y-5">
+        <div className="space-y-5">
         <div className="space-y-3">
           <BeforeVisit tenantId={tenantId!} tenant={selectedTenant} appointment={appointment} client={client}
             services={[service, ...(((appointment as any)?.addOnIds || []) as string[]).map((id) => (allServices || []).find((x: any) => x.id === id))]}
@@ -3137,7 +2932,274 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </div>
 
         </div>
-        <div hidden={visitTab !== 'client'} className="space-y-5">
+        <div className="space-y-5">
+        <div className="space-y-3">
+          {appointment.isEscalated ? (
+            <div className="flex flex-col gap-4 rounded-[22px] border p-5" style={{ borderColor: 'color-mix(in srgb, var(--warn) 30%, transparent)', background: 'var(--warn-soft)' }}>
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <Label className="flex items-center gap-2 text-[15px] font-semibold" style={{ color: 'var(--warn-ink)' }}><ShieldAlert className="h-4 w-4" /> Reported to a manager</Label>
+                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>A manager has been told and will follow up.</p>
+                </div>
+              </div>
+              {isOwnerOrAdminUser && (
+                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-4 border-t pt-4" style={{ borderColor: 'color-mix(in srgb, var(--warn) 25%, transparent)' }}>
+                  <div className="space-y-2">
+                    <Label className="ml-1 text-[13px] font-semibold">What was done</Label>
+                    <Textarea value={resolutionNote} onChange={e => setResolutionNote(e.target.value)} placeholder="For example: offered a free fix next week, and she accepted." className="min-h-[80px] rounded-xl" />
+                  </div>
+                  <Button onClick={handleResolveEscalation} disabled={isResolving || !resolutionNote.trim()} className="h-12 w-full rounded-full text-[14px] font-semibold">
+                    {isResolving ? <Loader className="animate-spin" /> : 'Mark it resolved'}
+                  </Button>
+                </motion.div>
+              )}
+            </div>
+          ) : (
+            <>
+              {appointment.resolutionNotes && (
+                <div className="rounded-xl border border-muted/30 bg-muted/5 p-3.5 space-y-1">
+                  <p className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Resolved
+                    {appointment.resolvedAt && `, ${format(safeDate(appointment.resolvedAt), 'MMM d, h:mm a')}`}
+                    {appointment.resolvedBy && ` · ${staffName(appointment.resolvedBy, staff)}`}
+                  </p>
+                  <p className="text-[12px] font-medium text-foreground/80 leading-relaxed">{appointment.resolutionNotes}</p>
+                </div>
+              )}
+              <button onClick={handleEscalate} disabled={isEscalating} className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all" style={{ borderColor: 'color-mix(in srgb, var(--warn) 30%, transparent)', background: 'var(--warn-soft)' }}>
+                <span className="flex items-center gap-2.5 text-[14px] font-semibold" style={{ color: 'var(--warn-ink)' }}><ShieldAlert className="h-4 w-4" /> Report a problem to a manager</span>
+                {isEscalating ? <Loader className="h-4 w-4 animate-spin" style={{ color: 'var(--warn-ink)' }} /> : <ArrowRight className="h-4 w-4" style={{ color: 'var(--warn-ink)' }} />}
+              </button>
+            </>
+          )}
+        </div>
+
+        </div>
+        <div className="space-y-2.5" aria-label="More about this visit">
+          <TidyRow id="service" label="The service" summary={serviceSummary} open={!!openRows.service} onToggle={() => toggleRow('service')}>
+        <div className="space-y-5">
+        <ThisVisitFormula appointment={appointment} onClear={() => writeFormula(null)} />
+        {appointment?.status === 'completed' && tenantId && <ProductsUsed tenantId={tenantId} visitId={String(appointment.id)} className="rounded-2xl p-4" style={{ background: 'var(--card)', border: '1px solid var(--line)' }} />}
+        <Card className="rounded-[1.5rem] border bg-muted/5 shadow-inner overflow-hidden">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12px] font-semibold text-foreground/80 tracking-tight">
+                <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
+                {fmtDT(appointment.startTime, 'EEE, MMM d · h:mm a')}
+                {appointment.rescheduledFromTime && (
+                  <span className="text-[12px] font-bold text-muted-foreground line-through opacity-50">
+                    {format(safeDate(appointment.rescheduledFromTime), 'MMM d, h:mm a')}
+                  </span>
+                )}
+              </div>
+              <span className="flex items-center gap-1 text-[12px] font-semibold text-muted-foreground opacity-60 shrink-0">
+                <SourceIcon className="w-3 h-3" /> {sourceLabel}
+              </span>
+            </div>
+
+            {providers.length > 1 && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200">
+                <Users className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <span className="text-[12px] font-semibold text-indigo-700 shrink-0">Multi-Provider:</span>
+                  {providers.map((p) => (
+                    <span key={p.staffId} className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-card border border-indigo-200">
+                      <Avatar className="h-3.5 w-3.5">
+                        <AvatarImage src={p.staffMember?.avatarUrl} className="object-cover" />
+                        <AvatarFallback className="text-[6px] font-semibold bg-primary/10 text-primary">
+                          {(p.staffMember?.name || 'S')[0]}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="text-[12px] font-semibold text-indigo-700">
+                        {p.staffMember?.name || 'Staff'}
+                        {p.isMain ? ' (Lead)' : p.services.some(sv => sv.isConcurrent) ? ' (Concurrent)' : ''}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-between items-start gap-4">
+              <div className="space-y-1 min-w-0 flex-1">
+                <p className="font-semibold text-base tracking-tight text-foreground truncate leading-tight">{service.name}</p>
+                <div className="flex items-center gap-2 text-[12px] font-bold text-muted-foreground">
+                  <Clock className="w-2.5 h-2.5" /> {service.duration}m
+                  {(appointment.addOnIds || []).length > 0 && <span className="opacity-60">· {(appointment.addOnIds || []).length} add-on{(appointment.addOnIds || []).length !== 1 ? 's' : ''}</span>}
+                </div>
+                <div className="flex items-center gap-2 pt-1.5 mt-1 border-t border-dashed border-primary/10">
+                  <Avatar className="h-5 w-5 border shadow-sm">
+                    <AvatarImage src={mainStaffMember?.avatarUrl} className="object-cover" />
+                    <AvatarFallback className="text-[12px] font-semibold bg-primary/10 text-primary">{(mainStaffMember?.name || 'S')[0]}</AvatarFallback>
+                  </Avatar>
+                  <span className="text-[12px] font-semibold text-primary truncate">{mainStaffMember?.name || 'Unassigned'}</span>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-2xl font-semibold text-primary font-mono">${(financialData?.revenue ?? 0).toFixed(2)}</p>
+                {financialData?.vsAverage !== null && financialData?.vsAverage !== undefined && (
+                  <p className={cn('text-[12px] font-semibold ', financialData.vsAverage >= 0 ? 'text-green-600' : 'text-amber-600')}>
+                    {financialData.vsAverage >= 0 ? '↑' : '↓'} {Math.abs(financialData.vsAverage).toFixed(0)}% vs avg
+                  </p>
+                )}
+              </div>
+            </div>
+            {(appointment.addOnIds || []).length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-dashed">
+                {(appointment.addOnIds || []).map((id: string) => {
+                  const s = (allServices || []).find((svc) => svc.id === id);
+                  if (!s) return null;
+                  const assignedStaffId = appointment.checkoutState?.serviceStaffOverrides?.[id];
+                  const isDifferentProvider = !!assignedStaffId && assignedStaffId !== appointment.staffId;
+                  const isConcurrent = (appointment.checkoutState?.concurrentServiceIds || []).includes(id);
+                  const assignedStaffMember = isDifferentProvider ? (staff || []).find((st: any) => st.id === assignedStaffId) : null;
+                  return (
+                    <div key={id} className="flex items-center justify-between text-[12px] font-bold text-muted-foreground bg-card p-2 rounded-lg border border-muted/20">
+                      <span className="truncate flex items-center gap-2 min-w-0">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{s.name}</span>
+                        {isDifferentProvider && (
+                          <span className="flex items-center gap-1 shrink-0 text-primary/70 normal-case">
+                            <Avatar className="h-3.5 w-3.5 border shrink-0">
+                              <AvatarImage src={assignedStaffMember?.avatarUrl} className="object-cover" />
+                              <AvatarFallback className="text-[6px] font-semibold bg-primary/10 text-primary">
+                                {(assignedStaffMember?.name || 'S')[0]}
+                              </AvatarFallback>
+                            </Avatar>
+                            {assignedStaffMember?.name || 'Staff'}
+                            {isConcurrent && <span className="text-[12px] font-semibold px-1 rounded bg-indigo-100 text-indigo-700 shrink-0">CONCURRENT</span>}
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 text-primary font-mono">${(s.price ?? 0).toFixed(2)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {appointment.promoCode && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
+                <BadgePercent className="w-3 h-3 text-amber-600 shrink-0" />
+                <span className="text-[12px] font-semibold text-amber-700">Promo: {appointment.promoCode}</span>
+              </div>
+            )}
+            {!isCancelled && (
+              <Button variant="ghost" size="sm" onClick={() => setIsAddAndConfigureOpen(true)} className="min-h-11 px-2 text-[13.5px] font-semibold text-primary border border-primary/20 rounded-full hover:bg-primary/5 w-fit">
+                <PlusCircle className="w-3 h-3 mr-1" /> Add a part
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+
+        </div>
+        <div className="space-y-5">
+        {isCompleted && (
+          <div className="space-y-2">
+            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
+              <HeartPulse className="w-3 h-3" /> Visit Outcome
+            </h3>
+            <VisitOutcomePanel
+              appointment={appointment} tenantId={tenantId!} firestore={firestore} currentUser={currentUser}
+            />
+          </div>
+        )}
+
+        </div>
+          </TidyRow>
+          <TidyRow id="money" label="Money and the ticket" summary={moneySummary} open={!!openRows.money} onToggle={() => toggleRow('money')}>
+            {SummaryCard}
+        <div className="space-y-5">
+        {tenantId && appointment?.id && openRows.money && <VisitCharges tenantId={tenantId} appointmentId={String(appointment.id)} />}
+        {!isCancelled && !isCompleted && (
+          <div className="space-y-3">
+            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
+              <DollarSign className="w-3 h-3" /> Financial Summary
+            </h3>
+            <div className="rounded-2xl border bg-card shadow-inner divide-y divide-dashed divide-muted/30 px-4">
+              <RequirementRow
+                icon={<Wallet className="w-3.5 h-3.5" />} label="Deposit"
+                status={appointment.depositStatus === 'paid' ? 'good' : depositOwedCents > 0 ? 'bad' : 'neutral'}
+                value={appointment.depositStatus === 'paid' ? `Paid $${(depositOwedCents / 100).toFixed(2)}` : depositOwedCents > 0 ? `Due $${(depositOwedCents / 100).toFixed(2)}` : '—'}
+                action={canCollectDepositNow && (
+                  <Button size="sm" onClick={handleCollectDepositNow} disabled={isCollectingDeposit}
+                    className="min-h-11 px-2.5 rounded-full text-[13.5px] font-semibold">
+                    {isCollectingDeposit ? <Loader className="w-3 h-3 animate-spin" /> : <><CreditCard className="w-3 h-3 mr-1" />Collect</>}
+                  </Button>
+                )}
+              />
+              <RequirementRow icon={<ShieldCheck className="w-3.5 h-3.5" />} label="Card on File" status={cardSecured ? 'good' : 'neutral'} value={cardSecured ? 'Secured' : 'Not on file'} />
+              {outstandingBalance > 0 && (
+                <RequirementRow icon={<AlertTriangle className="w-3.5 h-3.5" />} label="Outstanding Balance" status="bad" value={`$${outstandingBalance.toFixed(2)}`} />
+              )}
+              {adjustmentCharge > 0 && (
+                <RequirementRow icon={<Scale className="w-3.5 h-3.5" />} label="Adjustment Fee" status="warn" value={`$${adjustmentCharge.toFixed(2)} at checkout`} />
+              )}
+              {isOwnerOrAdminUser && financialData && financialData.breakEven > 0 && (
+                <RequirementRow
+                  icon={<TrendingUp className="w-3.5 h-3.5" />} label="Margin"
+                  status={financialData.profit > 0 ? 'good' : financialData.profit === 0 ? 'warn' : 'bad'}
+                  value={`$${financialData.profit.toFixed(2)} (${financialData.revenue > 0 ? ((financialData.profit / financialData.revenue) * 100).toFixed(0) : 0}%)`}
+                />
+              )}
+              <div className="py-2">
+                <StoreCreditSection client={client} />
+              </div>
+            </div>
+            {canCollectDepositNow && (
+              <p className="text-[12px] font-bold text-muted-foreground tracking-tight opacity-60 leading-relaxed pl-1">
+                Card on file but no deposit was collected — charge it now instead of waiting on a link.
+              </p>
+            )}
+          </div>
+        )}
+
+        </div>
+            {['completed', 'cancelled'].includes(String(appointment?.status)) && <div><p className="rounded-2xl p-4 text-[14px]" style={{ background: 'var(--soft)' }}>Payments, receipts and refunds for this visit are on its ticket, under <button type="button" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" onClick={() => setOpenRows((o) => ({ ...o, history: true }))}>Messages and activity</button>.</p></div>}
+          </TidyRow>
+          <TidyRow id="client" label={`About ${String(client?.name || appointment?.clientName || 'them').split(' ')[0]}`} summary="Notes, photos and preferences" open={!!openRows.client} onToggle={() => toggleRow('client')}>
+        <div className="space-y-5">
+        <div className="space-y-3">
+          <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
+            <Activity className="w-3 h-3" /> Client Intelligence
+          </h3>
+          <ClientStatsBar client={client} recentVisits={recentVisits} allVisits={allClientVisits} isLoading={isLoadingClientHistory} />
+          {(isPreferredStaff || isFirstTimeWithStaff) && (
+            <div className={cn('flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-[12px] font-bold', isPreferredStaff ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-amber-50 border-amber-200 text-amber-700')}>
+              {isPreferredStaff ? <><Star className="w-3 h-3 shrink-0" /> Preferred artist — {allClientVisits.filter((a: any) => a.staffId === mainStaffId).length} visits together</> : <><UserCheck className="w-3 h-3 shrink-0" /> First time with {mainStaffMember?.name || 'this artist'}</>}
+            </div>
+          )}
+          {client.referralSource && (
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-muted/5 border border-transparent text-[12px] font-bold text-muted-foreground">
+              <ArrowUpRight className="w-3 h-3 shrink-0 opacity-50" /> Referred via {client.referralSource}
+            </div>
+          )}
+        </div>
+
+        </div>
+        <div className="space-y-5">
+        <div className="space-y-2">
+          <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
+            <StickyNote className="w-3 h-3" /> Notes
+          </h3>
+          <AppointmentNotesPanel
+            appointment={appointment} tenantId={tenantId!} firestore={firestore}
+            currentUser={currentUser} staff={staff || []}
+          />
+        </div>
+
+        </div>
+        <div className="space-y-5">
+        {isCompleted && (
+          <div className="space-y-2">
+            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
+              <Camera className="w-3 h-3" /> After Photos
+            </h3>
+            <AfterPhotoPanel appointment={appointment} tenantId={tenantId!} firestore={firestore} />
+          </div>
+        )}
+
+        </div>
+        <div className="space-y-5">
         {appointment.inspirationPhotoUrl && (
           <div className="space-y-3">
             <div className="flex justify-between items-center gap-2 flex-wrap">
@@ -3164,181 +3226,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         )}
 
         </div>
-        <div hidden={visitTab !== 'history'} className="space-y-5">
-        {appointment.incident && (
-          <div className="space-y-3">
-            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60">Incident Report</h3>
-            <div className={cn('rounded-2xl border p-4 space-y-2.5', appointment.incident.severity === 'Severe' ? 'bg-red-50 border-red-300' : appointment.incident.severity === 'Moderate' ? 'bg-amber-50 border-amber-300' : 'bg-muted/60 border-border')}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-semibold tracking-wide flex items-center gap-2 text-foreground"><AlertCircle className="w-3.5 h-3.5" /> {appointment.incident.type}</span>
-                <Badge className={cn('text-[12px] font-semibold border-none text-white shrink-0', appointment.incident.severity === 'Severe' ? 'bg-red-600' : appointment.incident.severity === 'Moderate' ? 'bg-amber-600' : 'bg-slate-500')}>{appointment.incident.severity}</Badge>
-              </div>
-              {appointment.incident.date && <p className="text-[12px] font-bold text-muted-foreground opacity-60">{format(safeDate(appointment.incident.date), 'MMM d, yyyy · h:mm a')}</p>}
-              <p className="text-[12px] font-medium text-foreground/80 leading-relaxed">{appointment.incident.description}</p>
-              {appointment.incident.actionsTaken && <p className="text-[12px] font-bold text-muted-foreground"><span className="opacity-60">Action taken: </span>{appointment.incident.actionsTaken}</p>}
-              {appointment.incident.photoUrls?.length > 0 && (
-                <div className="grid grid-cols-4 gap-2 pt-1">
-                  {appointment.incident.photoUrls.map((url: string, i: number) => (
-                    <button key={i} onClick={() => openLightbox(appointment.incident.photoUrls.map((u: string) => ({ url: u, name: 'Incident documentation' })), i)} className="relative aspect-square rounded-lg overflow-hidden border bg-card cursor-zoom-in">
-                      <img src={url} alt="Incident documentation" className="w-full h-full object-cover" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {([
-            ['Visit', glance.visit],
-            ['Deposit', glance.deposit],
-            ['Forms & docs', glance.reqs],
-            ['Notifications', glance.comms],
-          ] as const).map(([label, g]) => {
-            const TONES: Record<string, string> = {
-              red: 'border-red-200 bg-red-50',
-              amber: 'border-amber-200 bg-amber-50',
-              green: 'border-emerald-200 bg-emerald-50',
-              slate: 'border-border bg-card',
-            };
-            const TEXT: Record<string, string> = {
-              red: 'text-red-700', amber: 'text-amber-700', green: 'text-emerald-700', slate: 'text-foreground/80',
-            };
-            return (
-              <div key={label} className={cn('rounded-2xl border px-3 py-2.5', TONES[g.tone])}>
-                <p className="text-[12px] font-semibold tracking-[0.18em] text-muted-foreground">{label}</p>
-                <p className={cn('text-[11px] font-semibold tracking-tight mt-0.5', TEXT[g.tone])}>{g.label}</p>
-                {g.hint && <p className="text-[12px] font-bold text-muted-foreground mt-0.5 leading-snug">{g.hint}</p>}
-              </div>
-            );
-          })}
-        </div>
-
-        </div>
-        <div hidden={visitTab !== 'history'} className="space-y-5">
-        <Accordion type="single" collapsible className="w-full">
-          <AccordionItem value="timeline" className="border rounded-2xl overflow-hidden bg-card shadow-inner">
-            <AccordionTrigger className="px-4 py-3 hover:no-underline">
-              <span className="flex items-center gap-2 font-semibold text-[12px] text-foreground/80">
-                <History className="w-3.5 h-3.5 text-primary" /> Activity Timeline
-                <Badge variant="outline" className="h-5 px-2 rounded-full text-[12px] font-semibold border ml-1">{timelineEvents.length}</Badge>
-              </span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1">
-              {timelineEvents.length === 0 ? (
-                <p className="text-[12px] font-bold text-muted-foreground opacity-40 text-center py-3">No recorded activity yet</p>
-              ) : (
-                <div className="border-l-2 border-dashed border-muted/40 ml-1.5 pl-4">
-                  {timelineEvents.map((ev) => {
-                    const Icon = ev.icon;
-                    const tone = TIMELINE_TONE[ev.tone || 'default'];
-                    const bg = TIMELINE_BG[ev.tone || 'default'];
-                    return (
-                      <div key={ev.id} className="relative pb-4 last:pb-0">
-                        <span className={cn('absolute -left-[1.45rem] top-0.5 w-3 h-3 rounded-full border border-white', bg)} />
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className={cn('text-[12px] font-semibold tracking-tight flex items-center gap-1.5', tone)}>
-                              <Icon className="w-3 h-3 shrink-0" /> {ev.label}
-                            </p>
-                            {ev.detail && <p className="text-[12px] font-bold text-muted-foreground tracking-tight opacity-60 mt-0.5">{ev.detail}</p>}
-                          </div>
-                          <span className="text-[12px] font-bold text-muted-foreground tracking-wide opacity-50 shrink-0 whitespace-nowrap">
-                            {fmtDT(ev.timestamp, 'MMM d, h:mm a')}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
-
-        </div>
-        <div hidden={visitTab !== 'history'} className="space-y-5">
-        <Accordion type="single" collapsible className="w-full">
-          <AccordionItem value="comms" className="border rounded-2xl overflow-hidden bg-card shadow-inner">
-            <AccordionTrigger className="px-4 py-3 hover:no-underline">
-              <span className="flex items-center gap-2 font-semibold text-[12px] text-foreground/80">
-                <Send className="w-3.5 h-3.5 text-primary" /> Communications
-                <Badge variant="outline" className="h-5 px-2 rounded-full text-[12px] font-semibold border ml-1">{messages.length}</Badge>
-                {messages.some((m: any) => m.bouncedAt || m.status === 'failed') && (
-                  <Badge className="h-5 px-2 rounded-full text-[12px] font-semibold bg-red-100 text-red-700 border-red-200 border">NEEDS ATTENTION</Badge>
-                )}
-              </span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <ContactProof appointment={appointment} messages={messages} studio={String((selectedTenant as any)?.name || (selectedTenant as any)?.businessName || 'Your business')} tz={(selectedTenant as any)?.timezone || (selectedTenant as any)?.timeZone} />
-              {messages.length === 0 && (
-                <p className="text-[12px] font-bold text-muted-foreground opacity-40 text-center py-2">Nothing sent for this appointment yet</p>
-              )}
-              {messages.map((m: any) => {
-                const failed = !!(m.bouncedAt || m.status === 'failed');
-                const skipped = m.status === 'skipped_no_provider';
-                // Furthest point reached in the journey
-                const stage = failed ? 'Failed' : m.clickedAt ? 'Clicked' : m.openedAt ? 'Opened' : m.deliveredAt ? 'Delivered' : skipped ? 'Skipped' : 'Sent';
-                const STEPS = ['Sent', 'Delivered', 'Opened', 'Clicked'];
-                const reached = STEPS.indexOf(stage);
-                return (
-                  <div key={m.id} className={cn('rounded-xl border p-3', failed ? 'border-red-200 bg-red-50/50' : 'bg-muted/5')}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[12px] font-semibold tracking-tight flex items-center gap-1.5">
-                          {m.channel === 'sms' ? <MessageSquare className="w-3 h-3 text-primary shrink-0" /> : <Mail className="w-3 h-3 text-primary shrink-0" />}
-                          {String(m.kind || 'message').replace(/_/g, ' ')}
-                        </p>
-                        <p className="text-[12px] font-bold text-muted-foreground mt-0.5 break-all">{m.to || '—'}</p>
-                        {(m.subject || m.preview) && <p className="text-[12px] font-medium text-muted-foreground/70 mt-0.5 line-clamp-1 italic">{m.subject || m.preview}</p>}
-                      </div>
-                      <span className="text-[12px] font-bold text-muted-foreground tracking-wide opacity-50 shrink-0 whitespace-nowrap">
-                        {m.sentAt ? fmtDT(m.sentAt, 'MMM d, h:mm a') : ''}
-                      </span>
-                    </div>
-                    {!failed && !skipped && (
-                      <div className="flex items-center gap-1 mt-2 flex-wrap">
-                        {(m.channel === 'sms' ? STEPS.slice(0, 2) : STEPS).map((s, i) => (
-                          <span key={s} className={cn(
-                            'px-2 h-5 inline-flex items-center rounded-full text-[12px] font-semibold tracking-wide border',
-                            i <= reached ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-card text-muted-foreground/70 border-border',
-                          )}>
-                            {i <= reached ? '✓ ' : ''}{s}
-                          </span>
-                        ))}
-                        {m.openedAt && <span className="text-[12px] font-bold text-muted-foreground opacity-60">opened {fmtDT(m.openedAt, 'MMM d, h:mm a')}</span>}
-                      </div>
-                    )}
-                    {failed && (
-                      <p className="text-[12px] font-semibold text-red-700 mt-2">
-                        {m.failureDetail || m.error || 'Not delivered — check the address/number below and resend.'}
-                      </p>
-                    )}
-                    {skipped && (
-                      <p className="text-[12px] font-semibold text-amber-700 mt-2">Skipped — the {m.channel === 'sms' ? 'texting' : 'email'} provider isn't configured yet.</p>
-                    )}
-                  </div>
-                );
-              })}
-
-              <div className="rounded-xl border p-3 space-y-2">
-                <p className="text-[12px] font-semibold text-foreground/80">Fix contact info &amp; resend confirmation</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <Input value={resendEmail} onChange={(e) => setResendEmail(e.target.value)} placeholder="client@email.com" type="email" className="h-9 text-xs" />
-                  <Input value={resendPhone} onChange={(e) => setResendPhone(e.target.value)} placeholder="Phone" type="tel" className="h-9 text-xs" />
-                </div>
-                <Button onClick={handleResendConfirmation} disabled={isResendingConf || (!resendEmail.trim() && !resendPhone.trim())} className="w-full min-h-11 text-[13.5px] font-semibold rounded-full">
-                  {isResendingConf ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <><Send className="w-3.5 h-3.5 mr-1.5" /> Send confirmation now</>}
-                </Button>
-                <p className="text-[12px] font-bold text-muted-foreground opacity-60">Changed address or number? It's saved to the client's record too, so reminders and follow-ups use the fixed one.</p>
-              </div>
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
-
-        </div>
-        <div hidden={visitTab !== 'client'} className="space-y-5">
+        <div className="space-y-5">
         <div className="space-y-3">
           <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60">Dossier Intelligence</h3>
           <Accordion type="multiple" className="w-full space-y-2">
@@ -3441,54 +3329,126 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </div>
 
         </div>
-        <div hidden={visitTab !== 'now'} className="space-y-5">
-        <div className="space-y-3">
-          {appointment.isEscalated ? (
-            <div className="flex flex-col gap-4 rounded-[22px] border p-5" style={{ borderColor: 'color-mix(in srgb, var(--warn) 30%, transparent)', background: 'var(--warn-soft)' }}>
-              <div className="flex items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <Label className="flex items-center gap-2 text-[15px] font-semibold" style={{ color: 'var(--warn-ink)' }}><ShieldAlert className="h-4 w-4" /> Reported to a manager</Label>
-                  <p className="text-[13px]" style={{ color: 'var(--muted)' }}>A manager has been told and will follow up.</p>
-                </div>
+          </TidyRow>
+          <TidyRow id="history" label="Messages and activity" summary={messagesSummary} open={!!openRows.history} onToggle={() => toggleRow('history')}>
+        <div className="space-y-5">
+        {appointment.incident && (
+          <div className="space-y-3">
+            <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60">Incident Report</h3>
+            <div className={cn('rounded-2xl border p-4 space-y-2.5', appointment.incident.severity === 'Severe' ? 'bg-red-50 border-red-300' : appointment.incident.severity === 'Moderate' ? 'bg-amber-50 border-amber-300' : 'bg-muted/60 border-border')}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold tracking-wide flex items-center gap-2 text-foreground"><AlertCircle className="w-3.5 h-3.5" /> {appointment.incident.type}</span>
+                <Badge className={cn('text-[12px] font-semibold border-none text-white shrink-0', appointment.incident.severity === 'Severe' ? 'bg-red-600' : appointment.incident.severity === 'Moderate' ? 'bg-amber-600' : 'bg-slate-500')}>{appointment.incident.severity}</Badge>
               </div>
-              {isOwnerOrAdminUser && (
-                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-4 border-t pt-4" style={{ borderColor: 'color-mix(in srgb, var(--warn) 25%, transparent)' }}>
-                  <div className="space-y-2">
-                    <Label className="ml-1 text-[13px] font-semibold">What was done</Label>
-                    <Textarea value={resolutionNote} onChange={e => setResolutionNote(e.target.value)} placeholder="For example: offered a free fix next week, and she accepted." className="min-h-[80px] rounded-xl" />
-                  </div>
-                  <Button onClick={handleResolveEscalation} disabled={isResolving || !resolutionNote.trim()} className="h-12 w-full rounded-full text-[14px] font-semibold">
-                    {isResolving ? <Loader className="animate-spin" /> : 'Mark it resolved'}
-                  </Button>
-                </motion.div>
+              {appointment.incident.date && <p className="text-[12px] font-bold text-muted-foreground opacity-60">{format(safeDate(appointment.incident.date), 'MMM d, yyyy · h:mm a')}</p>}
+              <p className="text-[12px] font-medium text-foreground/80 leading-relaxed">{appointment.incident.description}</p>
+              {appointment.incident.actionsTaken && <p className="text-[12px] font-bold text-muted-foreground"><span className="opacity-60">Action taken: </span>{appointment.incident.actionsTaken}</p>}
+              {appointment.incident.photoUrls?.length > 0 && (
+                <div className="grid grid-cols-4 gap-2 pt-1">
+                  {appointment.incident.photoUrls.map((url: string, i: number) => (
+                    <button key={i} onClick={() => openLightbox(appointment.incident.photoUrls.map((u: string) => ({ url: u, name: 'Incident documentation' })), i)} className="relative aspect-square rounded-lg overflow-hidden border bg-card cursor-zoom-in">
+                      <img src={url} alt="Incident documentation" className="w-full h-full object-cover" />
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
-          ) : (
-            <>
-              {appointment.resolutionNotes && (
-                <div className="rounded-xl border border-muted/30 bg-muted/5 p-3.5 space-y-1">
-                  <p className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3 h-3 text-green-500" /> Resolved
-                    {appointment.resolvedAt && `, ${format(safeDate(appointment.resolvedAt), 'MMM d, h:mm a')}`}
-                    {appointment.resolvedBy && ` · ${staffName(appointment.resolvedBy, staff)}`}
-                  </p>
-                  <p className="text-[12px] font-medium text-foreground/80 leading-relaxed">{appointment.resolutionNotes}</p>
-                </div>
-              )}
-              <button onClick={handleEscalate} disabled={isEscalating} className="flex min-h-[58px] w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all" style={{ borderColor: 'color-mix(in srgb, var(--warn) 30%, transparent)', background: 'var(--warn-soft)' }}>
-                <span className="flex items-center gap-2.5 text-[14px] font-semibold" style={{ color: 'var(--warn-ink)' }}><ShieldAlert className="h-4 w-4" /> Report a problem to a manager</span>
-                {isEscalating ? <Loader className="h-4 w-4 animate-spin" style={{ color: 'var(--warn-ink)' }} /> : <ArrowRight className="h-4 w-4" style={{ color: 'var(--warn-ink)' }} />}
-              </button>
-            </>
-          )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {([
+            ['Visit', glance.visit],
+            ['Deposit', glance.deposit],
+            ['Forms & docs', glance.reqs],
+            ['Notifications', glance.comms],
+          ] as const).map(([label, g]) => {
+            const TONES: Record<string, string> = {
+              red: 'border-red-200 bg-red-50',
+              amber: 'border-amber-200 bg-amber-50',
+              green: 'border-emerald-200 bg-emerald-50',
+              slate: 'border-border bg-card',
+            };
+            const TEXT: Record<string, string> = {
+              red: 'text-red-700', amber: 'text-amber-700', green: 'text-emerald-700', slate: 'text-foreground/80',
+            };
+            return (
+              <div key={label} className={cn('rounded-2xl border px-3 py-2.5', TONES[g.tone])}>
+                <p className="text-[12px] font-semibold tracking-[0.18em] text-muted-foreground">{label}</p>
+                <p className={cn('text-[11px] font-semibold tracking-tight mt-0.5', TEXT[g.tone])}>{g.label}</p>
+                {g.hint && <p className="text-[12px] font-bold text-muted-foreground mt-0.5 leading-snug">{g.hint}</p>}
+              </div>
+            );
+          })}
         </div>
 
         </div>
-        <div hidden={visitTab !== 'history'} className="space-y-5">
-          <HandoffLog appointment={appointment} staff={staff || []} allServices={allServices || []} />
-          {tenantId && appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && visitTab === 'history' && <div className="rounded-2xl border p-3" style={{ borderColor: 'var(--line)' }}><VisitTicket tenantId={tenantId} appointmentId={String(appointment.id)} hideProducts /></div>}
+        <div className="space-y-5">
+        <Accordion type="single" collapsible className="w-full">
+          <AccordionItem value="timeline" className="border rounded-2xl overflow-hidden bg-card shadow-inner">
+            <AccordionTrigger className="px-4 py-3 hover:no-underline">
+              <span className="flex items-center gap-2 font-semibold text-[12px] text-foreground/80">
+                <History className="w-3.5 h-3.5 text-primary" /> Activity Timeline
+                <Badge variant="outline" className="h-5 px-2 rounded-full text-[12px] font-semibold border ml-1">{timelineEvents.length}</Badge>
+              </span>
+            </AccordionTrigger>
+            <AccordionContent className="px-4 pb-4 pt-1">
+              {timelineEvents.length === 0 ? (
+                <p className="text-[12px] font-bold text-muted-foreground opacity-40 text-center py-3">No recorded activity yet</p>
+              ) : (
+                <div className="border-l-2 border-dashed border-muted/40 ml-1.5 pl-4">
+                  {timelineEvents.map((ev) => {
+                    const Icon = ev.icon;
+                    const tone = TIMELINE_TONE[ev.tone || 'default'];
+                    const bg = TIMELINE_BG[ev.tone || 'default'];
+                    return (
+                      <div key={ev.id} className="relative pb-4 last:pb-0">
+                        <span className={cn('absolute -left-[1.45rem] top-0.5 w-3 h-3 rounded-full border border-white', bg)} />
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className={cn('text-[12px] font-semibold tracking-tight flex items-center gap-1.5', tone)}>
+                              <Icon className="w-3 h-3 shrink-0" /> {ev.label}
+                            </p>
+                            {ev.detail && <p className="text-[12px] font-bold text-muted-foreground tracking-tight opacity-60 mt-0.5">{ev.detail}</p>}
+                          </div>
+                          <span className="text-[12px] font-bold text-muted-foreground tracking-wide opacity-50 shrink-0 whitespace-nowrap">
+                            {fmtDT(ev.timestamp, 'MMM d, h:mm a')}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+
         </div>
-        <div hidden={visitTab !== 'money' || !['completed', 'cancelled'].includes(String(appointment?.status))}><p className="rounded-2xl p-4 text-[14px]" style={{ background: 'var(--soft)' }}>Payments, receipts and refunds for this visit are under <button type="button" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" onClick={() => setVisitTab('history')}>History</button>.</p></div>
+        <div className="space-y-5">
+        <div className="space-y-3">
+          <MessageTracks messages={messages} linkViews={appointment.linkViews} first={String(client?.name || appointment?.clientName || 'them').split(' ')[0]} />
+          <ContactProof appointment={appointment} messages={messages} studio={String((selectedTenant as any)?.name || (selectedTenant as any)?.businessName || 'Your business')} tz={(selectedTenant as any)?.timezone || (selectedTenant as any)?.timeZone} />
+          <div className="rounded-xl border p-3 space-y-2">
+            <p className="text-[12px] font-semibold text-foreground/80">Fix contact info &amp; resend confirmation</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Input value={resendEmail} onChange={(e) => setResendEmail(e.target.value)} placeholder="client@email.com" type="email" className="h-9 text-xs" />
+              <Input value={resendPhone} onChange={(e) => setResendPhone(e.target.value)} placeholder="Phone" type="tel" className="h-9 text-xs" />
+            </div>
+            <Button onClick={handleResendConfirmation} disabled={isResendingConf || (!resendEmail.trim() && !resendPhone.trim())} className="w-full min-h-11 text-[13.5px] font-semibold rounded-full">
+              {isResendingConf ? <Loader className="w-3.5 h-3.5 animate-spin" /> : <><Send className="w-3.5 h-3.5 mr-1.5" /> Send confirmation now</>}
+            </Button>
+            <p className="text-[12px] font-bold text-muted-foreground opacity-60">Changed address or number? It’s saved to the client’s record too, so reminders and follow-ups use the fixed one.</p>
+          </div>
+        </div>
+
+        </div>
+        <div className="space-y-5">
+          <HandoffLog appointment={appointment} staff={staff || []} allServices={allServices || []} />
+          {tenantId && appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && openRows.history && <div className="rounded-2xl border p-3" style={{ borderColor: 'var(--line)' }}><VisitTicket tenantId={tenantId} appointmentId={String(appointment.id)} hideProducts /></div>}
+        </div>
+          </TidyRow>
+        </div>
         {!isMobile && (canStart || canFinish) && (
           <p className="text-center text-[12px] font-bold text-muted-foreground opacity-30 pb-2">
             {canStart ? 'K' : 'F'} to {canStart ? 'start' : 'finish'} · P to print · Esc to close
@@ -3529,6 +3489,11 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           <Square className="mr-2 h-4 w-4" /> Finished
         </Button>
       )}
+      {appointment.status === 'ready_for_checkout' && can('checkout.take') && (
+        <Button className="flex-1 h-11 rounded-full font-semibold text-sm" asChild>
+          <Link href={`/pos?checkout_id=${encodeURIComponent(String(appointment.id))}`}><CreditCard className="mr-2 h-4 w-4" /> Take payment</Link>
+        </Button>
+      )}
       {isCancelled && (
         <Button onClick={() => onRebook?.(appointment)} className="flex-1 h-11 rounded-full font-semibold text-sm">
           <Undo2 className="mr-2 h-4 w-4" /> Rebook
@@ -3539,7 +3504,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           <Calendar className="mr-2 h-4 w-4" /> Book the next visit
         </Button>
       )}
-      {!canStart && !canFinish && !isCancelled && !isCompleted && (
+      {!canStart && !canFinish && !isCancelled && !isCompleted && !(appointment.status === 'ready_for_checkout' && can('checkout.take')) && (
         <Button variant="outline" className="flex-1 h-11 rounded-full font-semibold border" asChild>
           <Link href={`/clients/${client.id}`}><UserIcon className="mr-2 h-4 w-4" /> Their profile</Link>
         </Button>
@@ -3653,11 +3618,6 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   const pageWhen = (() => { try { const s0 = new Date(msOf(appointment.startTime)), e0 = new Date(msOf(appointment.endTime || appointment.startTime)); const prov = (staff || []).find((x: any) => x.id === appointment.staffId);
     const sameDay = new Date().toDateString() === s0.toDateString();
     return `${sameDay ? '' : `${format(s0, 'EEE, MMM d')}, `}${timeSpan(s0, e0)}${prov?.name ? `, with ${String(prov.name).split(' ')[0]}` : ''}`; } catch { return ''; } })();
-  const pageChips = (() => { const st = stateOf(appointment, service);
-    const before = (allAppointments || []).filter((x: any) => x.clientId === appointment.clientId && x.status === 'completed' && x.id !== appointment.id).length;
-    const chip = (t: string, c?: string) => <span key={t} className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={c ? { background: `color-mix(in srgb, ${c} 12%, transparent)`, color: c } : { background: 'var(--soft)', color: 'var(--ink)' }}>{t}</span>;
-    return [chip(st.word, st.color), before === 0 ? chip('First visit', 'var(--accent)') : chip(`${before} visit${before === 1 ? '' : 's'} before`),
-      client.activeMembershipId ? chip('Member') : null, client.status === 'banned' ? chip('Banned', 'var(--warn-ink)') : null, client.hasOpenDispute ? chip('Open dispute', 'var(--warn-ink)') : null, Number(totalStoreCreditAvailable) > 0 ? chip(`$${Number(totalStoreCreditAvailable).toFixed(2).replace(/\.00$/, '')} store credit`, 'var(--ok-ink)') : null]; })();
   const rowTone = (t?: 'amber' | 'red') => (t === 'red' ? 'var(--bad-ink)' : t === 'amber' ? 'var(--warn-ink)' : 'var(--ink)');
   const PhonePage = (
     <div className="flex min-h-0 flex-1 flex-col" style={{ background: 'var(--paper)', color: 'var(--ink)' }}>
@@ -3673,10 +3633,6 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
           </div>
           {!moreOpen && !moveOpen && elapsedLabel(appointment) && <span className="shrink-0 text-[17px] font-semibold tabular-nums" style={{ color: stateOf(appointment, service).over ? 'var(--warn-ink)' : 'var(--ink)' }} aria-label="Time so far">{elapsedLabel(appointment)}</span>}
         </div>
-        {!moreOpen && !moveOpen && <>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">{pageChips}</div>
-          <nav className="-mx-3.5 mt-2.5 flex gap-2 overflow-x-auto px-3.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="flex min-h-11 shrink-0 items-center rounded-full border px-4 text-[13.5px] font-semibold" style={{ background: 'var(--paper)', borderColor: visitTab === k ? 'var(--ink)' : 'var(--line)', boxShadow: visitTab === k ? 'inset 0 0 0 0.5px var(--ink)' : undefined }}>{l}</button>)}</nav>
-        </>}
       </div>
       {moveOpen
         ? <RescheduleAppointmentDialog inline open onOpenChange={(o: boolean) => { if (!o) setMoveOpen(false); }} appointment={appointment} client={client} tenant={selectedTenant} tenantId={tenantId}
@@ -3691,7 +3647,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             </div>
           </div>
         : <>{SentLine}{OfferLine}{SheetBody}</>}
-      {!moreOpen && !moveOpen && <div className="flex-shrink-0 border-t px-4 pt-3" style={{ borderColor: 'var(--line)', background: 'var(--paper)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+      {!moreOpen && !moveOpen && <div data-bottom-bar className="flex-shrink-0 border-t px-4 pt-3" style={{ borderColor: 'var(--line)', background: 'var(--paper)', paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
         {primary?.disabled && <p className="pb-2 text-[13px]" style={{ color: 'var(--warn-ink)' }}>{startWhy}</p>}
         <div className="flex gap-2">
           {primary && (primary.href
@@ -3719,8 +3675,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
             <SheetTitle className="sr-only">Session Details for {client.name}</SheetTitle>
             <SheetDescription className="sr-only">Appointment {ticketId}</SheetDescription>
             {IdentityHeader}
-            <nav className="mt-3 flex gap-1 overflow-x-auto" role="tablist" aria-label="Visit sections">{([['now', 'Now'], ['client', 'Client'], ['service', 'Service'], ['money', 'Money'], ['history', 'History']] as const).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={visitTab === k} onClick={() => setVisitTab(k)} className="min-h-11 shrink-0 rounded-full px-4 text-[13px] font-semibold" style={visitTab === k ? { background: 'var(--ink)', color: '#fff' } : { background: 'var(--soft)' }}>{l}</button>)}
-              {appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && <button type="button" onClick={async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); } catch { window.prompt('Link to this visit', url); } }} className="ml-auto min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ color: 'var(--muted)' }} aria-label="Copy a link to this visit">Copy link</button>}</nav>
+            <div className="mt-2 flex">
+              {appointment?.id && !String(appointment.id).startsWith('apt-walkin-') && <button type="button" onClick={async () => { const url = `${window.location.origin}/planner?visit=${encodeURIComponent(String(appointment.id))}`; try { await navigator.clipboard.writeText(url); } catch { window.prompt('Link to this visit', url); } }} className="ml-auto min-h-11 shrink-0 rounded-full px-3 text-[13px] font-semibold" style={{ color: 'var(--muted)' }} aria-label="Copy a link to this visit">Copy link</button>}</div>
           </SheetHeader>
           {SentLine}{OfferLine}
           {SheetBody}

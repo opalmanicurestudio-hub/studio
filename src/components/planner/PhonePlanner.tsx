@@ -142,7 +142,7 @@ export function PhoneBottomBar({ view, onView, onBook, onMore, moreBadge, onToda
       {v === 'more' && moreBadge > 0 && <span className="absolute right-[calc(50%-20px)] top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-[11px] font-semibold bg-[#b45309] text-white">{moreBadge > 9 ? '9+' : moreBadge}</span>}
     </button>);
   return (
-    <nav aria-label="Planner" className="fixed inset-x-0 bottom-0 z-40 flex items-center border-t px-2 pt-1" style={{ background: 'var(--paper, #fff)', borderColor: 'var(--line, #ececee)', paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
+    <nav data-bottom-bar aria-label="Planner" className="fixed inset-x-0 bottom-0 z-40 flex items-center border-t px-2 pt-1" style={{ background: 'var(--paper, #fff)', borderColor: 'var(--line, #ececee)', paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
       {tab('now', 'Today', view === 'now' && onToday, () => onView('now'), 'home')}
       {tab('grid', 'Day', view === 'grid' || view === 'list', () => onView(view === 'list' ? 'list' : 'grid'), 'day')}
       <span className="flex flex-1 justify-center"><button type="button" onClick={onBook} aria-label="Book" className="flex h-12 w-12 items-center justify-center rounded-full" style={{ background: 'var(--ink, #16171a)', color: 'var(--paper, #fff)' }}><Icon k="plus" /></button></span>
