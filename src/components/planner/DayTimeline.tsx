@@ -306,6 +306,29 @@ export const DayTimeline = ({
 
     const stackedIds = useMemo(() => { const out = new Set<string>(); positionedItemsByColumn.forEach((list) => list.forEach((it: any) => { if (it.layout?.stacked) out.add(it.id); })); return out; }, [positionedItemsByColumn]);
 
+    // Arrow keys move between visits on a card: up and down through a column by time, left and right to the nearest
+    // one in the next column with any. Enter opens it, as before.
+    const arrowBetweenVisits = (e: React.KeyboardEvent) => {
+        if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) || e.altKey || e.metaKey || e.ctrlKey) return;
+        const from = e.target as HTMLElement; if (!from?.matches?.('[data-visit-card]')) return;
+        const box = scrollContainerRef.current; if (!box) return;
+        const all = Array.from(box.querySelectorAll<HTMLElement>('[data-visit-card]')).map((el) => ({ el, col: Number(el.closest('[data-col-index]')?.getAttribute('data-col-index') ?? -1), top: el.getBoundingClientRect().top }));
+        const me = all.find((x) => x.el === from); if (!me) return;
+        let to: typeof me | undefined;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            // By time, then left to right (two that start together are both reached).
+            const col = all.filter((x) => x.col === me.col).sort((a, b) => a.top - b.top || a.el.getBoundingClientRect().left - b.el.getBoundingClientRect().left);
+            to = col[col.indexOf(me) + (e.key === 'ArrowDown' ? 1 : -1)];
+        } else {
+            const step = e.key === 'ArrowRight' ? 1 : -1;
+            for (let c = me.col + step; c >= 0 && c < displayedColumns.length && !to; c += step) {
+                to = all.filter((x) => x.col === c).sort((a, b) => Math.abs(a.top - me.top) - Math.abs(b.top - me.top))[0];
+            }
+        }
+        if (!to) return;
+        e.preventDefault(); to.el.focus(); to.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+
     const renderBill = (item: any) => {
         const dayStart = setHours(startOfDay(date), START_HOUR);
         const dueDate = safeDate(item.dueDate);
@@ -742,7 +765,8 @@ export const DayTimeline = ({
     return (
         <div className="flex-1 relative overflow-auto" ref={scrollContainerRef}
              onScroll={onPlace ? (e) => { const t = e.currentTarget; if (!userMoved.current) return; onPlace({ date: spotDay, min: START_HOUR * 60 + t.scrollTop / PX_PER_MIN, left: t.scrollLeft }); } : undefined}
-             onWheel={moved} onPointerDown={moved} onKeyDown={moved}
+             onWheel={moved} onPointerDown={moved}
+             onKeyDown={(e) => { moved(); arrowBetweenVisits(e); }}
              // Phone: swipe left / right to move between providers (one column at a time).
              onTouchStart={(e) => { moved(); if (!isMobile) return; const t = e.touches[0]; swipeRef.current = { x: t.clientX, y: t.clientY }; }}
              onTouchEnd={(e) => { if (!isMobile || !swipeRef.current || !onMobileColumnChange || safeColumns.length < 2) return; const t = e.changedTouches[0]; const dx = t.clientX - swipeRef.current.x, dy = t.clientY - swipeRef.current.y; swipeRef.current = null;
@@ -817,8 +841,8 @@ export const DayTimeline = ({
                             <span className="absolute -top-2.5 left-3 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: 'var(--surface)', color: 'var(--accent, hsl(var(--primary)))', border: '1px solid color-mix(in srgb, var(--accent, hsl(var(--primary))) 35%, transparent)' }}>{b.label}</span>
                         </div>
                     ))}
-                    {displayedColumns.map(column => (
-                        <div key={column.id} className="relative border-r border-border"
+                    {displayedColumns.map((column, colIndex: number) => (
+                        <div key={column.id} data-col-index={colIndex} className="relative border-r border-border"
                              onDragOver={(e) => { if (!dragRef.current || !onMoveAppointment) return; e.preventDefault(); const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top - (dragRef.current.grabOffset || 0); const mins = Math.max(0, Math.round((y / PX_PER_MIN) / 5) * 5); setDrag({ id: dragRef.current.id, mins, columnId: column.id, top: mins * PX_PER_MIN }); }}
                              onDrop={(e) => { if (!dragRef.current || !onMoveAppointment || !drag) return; e.preventDefault(); const start = setHours(startOfDay(date), START_HOUR); const when = new Date(start.getTime() + drag.mins * 60000); onMoveAppointment(dragRef.current.appointment, column.id, format(when, 'HH:mm')); dragRef.current = null; setDrag(null); }}>
                             {(() => { const h = hoursFor(column); if (!h) return null; const s0 = START_HOUR * 60, e0 = END_HOUR * 60; const dim = 'absolute left-0 right-0 z-[1] pointer-events-none bg-stone-900/[0.04]';

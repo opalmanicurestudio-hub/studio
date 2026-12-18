@@ -114,7 +114,7 @@ const near = (a: number, b: number, d = 1e-9) => Math.abs(a - b) <= d;
     && /weekCoverData\.weekStart !== coverWeek\) return null;/.test(page));
   check('on a computer, a screen others may see: the total and what’s booked only; what it’s for is in This week', /shared \/> : null\}/.test(page) && /\{!shared && <span className="mt-1\.5 flex flex-wrap/.test(src('src/components/planner/WeekToCover.tsx')));
   check('at the top of the planner on a phone and on a computer, opening This week; each day of the strip shows what’s booked and a bill due', /week=\{coverView \? <WeekToCover/.test(page) && /weekCard=\{coverView \? <WeekToCover/.test(page)
-    && /dayNotes=\{coverView \? coverView\.days : null\}/.test(page) && /\{weekCard\}/.test(phone) && /\{weekCard && <div className="mt-2 max-w-xl">\{weekCard\}<\/div>\}/.test(head) && /cover=\{coverView\}/.test(page));
+    && /dayNotes=\{coverView \? coverView\.days : null\}/.test(page) && /\{weekCard\}/.test(phone) && /<div className="mt-2 flex max-w-xl items-start gap-2"><div className="min-w-0 flex-1">\{weekCard\}<\/div>/.test(head) && /cover=\{coverView\}/.test(page));
   check('This week leads with it: what’s still to fill, each part and what it’s for, a season counted, each day', /CoverDetails v=\{cover\}/.test(sheet) && /still to fill/.test(card) && /already in the numbers above/.test(card) && /What home needs, as a steady weekly pay/.test(card));
   check('house style: no shouting labels, no heavy type, no dots between words, no comments in the markup, 44px-tall card on a phone',
     ![card, sheet].some((s) => /\buppercase\b|font-black|tracking-widest| · |\{\/\*/.test(s)) && /py-2\.5/.test(card) && !/hsl\(var\(--(card|muted)\)\)/.test(card));

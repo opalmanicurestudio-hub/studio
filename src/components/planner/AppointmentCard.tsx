@@ -13,7 +13,7 @@
 
 import { hourlyRate } from '@/lib/product-cost';
 import { needsConfirm } from '@/lib/confirm-ask';
-import { visitClock, startedAt } from '@/lib/visit-clock';
+import { visitClock, startedAt, expectedMinutes } from '@/lib/visit-clock';
 import { formsToSign } from '@/lib/visit-requests';
 import { StepRibbon, useStepStatus } from '@/components/planner/StepTimeline';
 import { opsStatus } from '@/lib/appointment-ops';
@@ -39,10 +39,12 @@ import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { computeServiceProfitability, classifyProfitability, type ProfitabilityTier } from '@/lib/service-cost';
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { useTenant } from '@/context/TenantContext';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { heldOf } from '@/lib/held-booking';
 
 const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || '';
+const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] || '');
 
 const safeDate = (val: any): Date => {
   if (!val) return new Date();
@@ -116,6 +118,9 @@ export function AppointmentCard({
   // The press that opened the menu (a right-click, or a finger held down) ends over the menu: that release mustn't choose
   // an item. Cleared by the next press inside the menu.
   const openedByPress = useRef(false);
+  // The quick summary on hover or keyboard focus (computers only); kept shut while the quick menu is open, and not
+  // reopened by the focus the menu hands back when it closes.
+  const [tipOpen, setTipOpen] = useState(false); const tipSkip = useRef(false);
 
   useEffect(() => {
     let timer: NodeJS.Timeout | undefined;
@@ -250,7 +255,7 @@ export function AppointmentCard({
     if (isBirthdayToday) info.push({ Icon: Cake, text: 'Birthday' });
     if (c1.lastVisitNote || c1.nextVisitNote || a1.noteFromLastTime) info.push({ Icon: FileImage, text: 'Note from last time' });
     if (Number(c1.giftBalanceCents) > 0 && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) info.push({ Icon: Gift, text: `Gift card $${(Number(c1.giftBalanceCents) / 100).toFixed(0)}` });
-    return { alert: alert[0] || null, info: info[0] || null };
+    return { alert: alert[0] || null, info: info[0] || null, all: [...alert, ...info].map((x) => x.text) };
   }, [appointment, client, service, consentForms, selectedTenant, setupPending, profitTier, awaitingReview, hasDeferredFee, isBirthdayToday, openIssue, nowMs, startMs0, clash?.fromMs, clash?.toMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const involvedStaff = useMemo(() => {
@@ -317,7 +322,10 @@ export function AppointmentCard({
   const isParty = party?.kind === 'party' && Array.isArray(party?.names) && party.names.length > 1;
   const others: string[] = isParty ? party.names.filter((n: string, i: number) => i !== (Number(party.position) || 1) - 1) : [];
   const shownStart = pushedMin > 0 ? new Date(expMs0) : safeDate(appointment.startTime);
-  const shownEnd = addMinutes(shownStart, safeDuration);
+  // The visit's whole length: add-ons, their usual extra time and a length the team set (lib/visit-clock); the card,
+  // its spoken label and its summary all end there.
+  const wholeMin = Math.max(1, Math.round(expectedMinutes(appointment, service, allServices || [])) || safeDuration);
+  const shownEnd = addMinutes(shownStart, wholeMin);
   const serviceLine = `${service?.name || appointment.serviceName || 'Service'}${isParty ? `, a group of ${party.total}` : party?.kind === 'chain' ? `, part ${party.position} of ${party.total}` : ''}`;
   const timeLine = `${timeSpan(shownStart, shownEnd)}${ticket !== null && !live ? `, $${ticket.toFixed(0)}` : ''}`;
   const tinted = TINTED.has(tone);
@@ -358,6 +366,16 @@ export function AppointmentCard({
     return null;
   })();
 
+  // The quick summary: what the card may not have room for, in a few lines.
+  const addOnNames: string[] = ((appointment as any).addOnIds || []).map((id: string) => (allServices || []).find((x: any) => x.id === id)?.name).filter(Boolean);
+  const summary: string[] = [
+    `${serviceLine}${addOnNames.length ? `, with ${andList(addOnNames)}` : ''}`,
+    `${timeSpan(shownStart, shownEnd)}, ${mins(wholeMin)}${pushedMin > 0 ? `, booked for ${format(safeDate(appointment.startTime), 'h:mm')}` : ''}`,
+    ...(involvedStaff.length ? [`With ${andList(involvedStaff.map((x: Staff) => first(x.name)))}`] : []),
+    ...(holdReason || acceptConsequence ? [String(holdReason || acceptConsequence)] : []),
+    ...needs.all,
+  ].filter((l, i, arr) => l && arr.indexOf(l) === i);
+
   const menuItem = 'min-h-11 text-[14px] font-medium';
   const S0 = toneStyle(tone);
   // A double booking puts an amber edge all round the card, on top of its state.
@@ -367,8 +385,12 @@ export function AppointmentCard({
     <div className="group flex h-full w-full flex-col">
       {padBefore > 0 && <Band top label={`Setup, ${mins(padBefore)}${first(name) ? `, before ${first(name)}` : ''}`} heightPct={(padBefore / totalDuration) * 100} px={Number.isFinite(measured) ? measured * (padBefore / totalDuration) : 0} />}
       <div style={{ height: `${(safeDuration / totalDuration) * 100}%` }} className="min-h-0 flex-1 overflow-hidden">
+        <TooltipProvider delayDuration={450} disableHoverableContent>
+        <Tooltip open={!isPhone && tipOpen && !menuOpen} onOpenChange={(o) => { if (o && tipSkip.current) { tipSkip.current = false; return; } setTipOpen(o); }}>
+        <TooltipTrigger asChild>
         <div
           ref={cardRef}
+          data-visit-card
           className={cn(
             'relative flex h-full w-full select-none flex-col gap-1 overflow-hidden rounded-[14px] border px-2 py-1.5 outline-none transition-[background-color,box-shadow] duration-500 sm:px-3 sm:py-2 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px]',
             live ? 'focus-visible:outline-[color:var(--vs-on-live)]' : 'focus-visible:outline-[color:var(--vs-pay)]',
@@ -388,7 +410,7 @@ export function AppointmentCard({
             <DropdownMenuContent align="end" className="cf-settings cf-legacy min-w-[13rem] rounded-2xl border p-1"
               onPointerDownCapture={() => { openedByPress.current = false; }}
               onPointerUpCapture={(e) => { if (openedByPress.current) { openedByPress.current = false; e.preventDefault(); } }}
-              onClick={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); cardRef.current?.focus(); }}>
+              onClick={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); tipSkip.current = true; cardRef.current?.focus(); }}>
               {canDecide && <>
                 <DropdownMenuItem disabled={decisionBusy} onSelect={() => { void runDecision('approve'); }} className={menuItem}><CheckCircle2 className="mr-2 h-3.5 w-3.5" /> Accept the request</DropdownMenuItem>
                 {declinesDirectly
@@ -455,6 +477,14 @@ export function AppointmentCard({
             {nextButton && take(isPhone ? 44 : 32, fits.ribbon) && <div className={cn('mt-auto flex shrink-0', notched || besideStack(bodyPx - 9 - (isPhone ? 44 : 32), isPhone ? 44 : 32) ? 'justify-start' : 'justify-end')} style={narrowAt !== null && narrowAt < bodyPx ? { maxWidth: 'calc(50% - 10px)' } : undefined}>{nextButton}</div>}
           </>)}
         </div>
+        </TooltipTrigger>
+        <TooltipContent side="right" align="start" sideOffset={8} className="max-w-[300px] rounded-2xl px-3.5 py-3">
+          <p className="flex items-baseline justify-between gap-3"><span className="truncate text-[14px] font-semibold">{name}</span>
+            {stateChip && <span className="shrink-0 text-[12.5px] font-semibold" style={{ color: TONE_WORD[tone] === 'var(--vs-ink)' ? undefined : TONE_WORD[tone] }}>{stateChip.text}</span>}</p>
+          {summary.map((l) => <p key={l} className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{l}</p>)}
+        </TooltipContent>
+        </Tooltip>
+        </TooltipProvider>
       </div>
       {padAfter > 0 && <Band top={false} label={`Cleanup, ${mins(padAfter)}`} heightPct={(padAfter / totalDuration) * 100} px={Number.isFinite(measured) ? measured * (padAfter / totalDuration) : 0} />}
     </div>

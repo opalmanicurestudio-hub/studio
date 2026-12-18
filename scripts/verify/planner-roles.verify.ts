@@ -51,7 +51,7 @@ const grid = read('src/components/planner/DayTimeline.tsx');
 check('the day opens where you left it (in minutes, so the first hour moving or density changing don’t shift it), else today at now; placed again as the day settles until you move it; a visit changing never throws it back', /else if \(userMoved\.current && !again\) return;/.test(grid)
   && /el\.scrollTo\(\{ top: Math\.max\(0, \(sp\.min - START_HOUR \* 60\) \* PX_PER_MIN\), left: sp\.left \}\)/.test(grid)
   && /\}, \[spotDay, displayedColumns\.length, START_HOUR, PX_PER_MIN, placeAgain\]\);/.test(grid) && !/\}, \[date, columns, START_HOUR, PX_PER_MIN\]\);/.test(grid)
-  && /min: START_HOUR \* 60 \+ t\.scrollTop \/ PX_PER_MIN/.test(grid) && /onWheel=\{moved\} onPointerDown=\{moved\} onKeyDown=\{moved\}/.test(grid));
+  && /min: START_HOUR \* 60 \+ t\.scrollTop \/ PX_PER_MIN/.test(grid) && /onWheel=\{moved\} onPointerDown=\{moved\}/.test(grid) && /onKeyDown=\{\(e\) => \{ moved\(\); arrowBetweenVisits\(e\); \}\}/.test(grid));
 check('on a phone, closing the visit page puts the day back where you were', /if \(visitWasOpen\.current && !phoneVisitOpen\) setPlaceAgain\(\(n\) => n \+ 1\);/.test(page));
 check('opening a visit keeps the planner underneath (a page on phones, a panel on computers)', /the planner stays mounted underneath \(hidden\), so Back returns to the same spot/.test(page));
 

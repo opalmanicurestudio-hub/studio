@@ -1740,7 +1740,7 @@ function PlannerPageContent() {
           ...unconfirmedItem,
           ...(awaitingUpcoming.length ? [{ key: 'awaiting', label: `${awaitingUpcoming.length} booking${awaitingUpcoming.length === 1 ? '' : 's'} awaiting your answer`, onClick: jumpToNextAwaiting, tone: 'warn' as const }] : []),
           ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: openBills, tone: 'warn' as const }] : []),
-          ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []),
+          ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} canceled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []),
           ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) })),
         ]}
         onBook={() => { setBookPreset(null); setAppointmentToRebook(null); setClientForNewApt(null); setBookMode('one'); setIsAddAppointmentOpen(true); }}
@@ -1832,7 +1832,7 @@ function PlannerPageContent() {
       {isMobile && !visitPage && <PhoneBottomBar view={phoneView} onView={(v) => { if (v === 'now') setCurrentDate(startOfDay(new Date())); choosePhoneView(v === 'grid' && phoneView !== 'grid' && phoneView !== 'list' ? phoneDayPick : v); }} onToday={isToday(currentDate)} onBook={() => openBook()} onMore={() => setPhoneMoreOpen(true)} moreBadge={awaitingUpcoming.length + needsYouOthers.length} />}
       {isMobile && phoneMoreOpen && <MoreSheet onClose={() => setPhoneMoreOpen(false)} requests={awaitingUpcoming} staff={allStaff || []}
         onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline}
-        others={[...needsYouOthers, ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} cancelled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []), ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) }))]}
+        others={[...needsYouOthers, ...(cancelledToday > 0 ? [{ key: 'cancelled', label: `${cancelledToday} canceled today, ${showCancelled ? 'hide' : 'show'}`, onClick: revealCancelled }] : []), ...studioEventsToday.map((se: any) => ({ key: `ev-${se.id}`, label: `${se.status === 'active' ? 'Live now: ' : ''}${se.title || se.name || 'Event'}${se.time ? `, ${se.time}` : ''}`, onClick: () => router.push(`/events/${se.id}/manifest`) }))]}
         items={[
           [openWaitlistCount ? `Waiting list, ${openWaitlistCount}` : 'Waiting list', () => setIsWaitlistSheetOpen(true)],
           ['Find a time', () => setFindOpen(true)],

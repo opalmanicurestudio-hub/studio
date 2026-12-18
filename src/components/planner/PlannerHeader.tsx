@@ -116,11 +116,14 @@ export function PlannerHeader({ date, onDate, appointments, staff, events, figur
   figures: { visits: number; booked?: number | null; goal?: number | null }; onFigures?: () => void; needsYou: NeedsYouItem[];
   onBook: () => void; onScan: () => void; onWaitlist: () => void; waitlistCount: number; moreItems: [string, () => void][]; viewControls?: React.ReactNode; isMobile?: boolean;
 }) {
+  // The week's card can be folded away to give the day more room (kept on this computer).
+  const [weekShut, setWeekShut] = React.useState(() => { try { return localStorage.getItem('cf_planner_week_card') === 'shut'; } catch { return false; } });
+  const toggleWeek = () => setWeekShut((v) => { const n = !v; try { localStorage.setItem('cf_planner_week_card', n ? 'shut' : 'open'); } catch { /* fine */ } return n; });
   const [picker, setPicker] = React.useState(false); const [bookOpen, setBookOpen] = React.useState(false); const [needsOpen, setNeedsOpen] = React.useState(false); const [moreOpen, setMoreOpen] = React.useState(false);
   const week = React.useMemo(() => Array.from({ length: 7 }, (_, i) => dayInfo(addDays(startOfWeek(date), i), appointments, staff)), [date, appointments, staff]);
   const today = week.find((d) => isSameDay(d.date, date)) || dayInfo(date, appointments, staff);
   // Keys: T today · ←/→ day · Shift+←/→ week · G the date picker (not while typing).
-  React.useEffect(() => { const h = (e: KeyboardEvent) => { const el = e.target as HTMLElement; if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable) || e.metaKey || e.ctrlKey || e.altKey) return;
+  React.useEffect(() => { const h = (e: KeyboardEvent) => { const el = e.target as HTMLElement; if (e.defaultPrevented || ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && el?.closest?.('[data-visit-card], [role="menu"], [role="dialog"]'))) return; if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 't' || e.key === 'T') onDate(startOfDay(new Date())); else if (e.key === 'ArrowLeft') onDate(e.shiftKey ? addWeeks(date, -1) : addDays(date, -1)); else if (e.key === 'ArrowRight') onDate(e.shiftKey ? addWeeks(date, 1) : addDays(date, 1)); else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); setPicker(true); } else return; };
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [date, onDate]);
   const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties; const soft = { background: 'hsl(var(--secondary))' } as React.CSSProperties;
@@ -155,7 +158,12 @@ export function PlannerHeader({ date, onDate, appointments, staff, events, figur
                 <div className="mx-auto my-2 h-1 w-10 rounded-full" style={{ background: 'hsl(var(--border))' }} />{bookMenu.map(([l, f]) => <button key={l} type="button" onClick={() => { setBookOpen(false); f(); }} className="block w-full rounded-2xl px-4 py-3.5 text-left text-[16px] hover:bg-black/5">{l}</button>)}</div></div>
             : <div role="menu" className="absolute right-0 z-40 mt-2 w-64 overflow-hidden rounded-2xl text-[14px]" style={{ background: 'var(--surface)', border: '1px solid var(--line, hsl(var(--border)))', boxShadow: '0 12px 30px rgba(0,0,0,.12)' }}>{bookMenu.map(([l, f], i) => <button key={l} type="button" role="menuitem" onClick={() => { setBookOpen(false); f(); }} className="block w-full px-4 py-3 text-left hover:bg-black/5" style={i === 4 ? { borderTop: '1px solid var(--line, hsl(var(--border)))' } : undefined}>{l}</button>)}</div>)}</span>
       </div>
-      {weekCard && <div className="mt-2 max-w-xl">{weekCard}</div>}
+      {weekCard && (weekShut
+        ? <button type="button" onClick={toggleWeek} aria-expanded={false} className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold" style={soft}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>Show the week</button>
+        : <div className="mt-2 flex max-w-xl items-start gap-2"><div className="min-w-0 flex-1">{weekCard}</div>
+            <button type="button" onClick={toggleWeek} aria-expanded aria-label="Fold the week away" title="Fold the week away" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full" style={soft}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg></button></div>)}
       <div className="mt-2 grid items-stretch gap-1 sm:gap-1.5" style={{ gridTemplateColumns: isMobile ? 'repeat(7, minmax(0, 1fr))' : '28px repeat(7, minmax(0, 1fr)) 28px' }}
         onTouchStart={(e) => { (e.currentTarget as any)._x = e.touches[0].clientX; }} onTouchEnd={(e) => { const x0 = (e.currentTarget as any)._x; if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 60) onDate(addWeeks(date, dx < 0 ? 1 : -1)); }}>
         {!isMobile && <button type="button" aria-label="Previous week" onClick={() => onDate(addWeeks(date, -1))} className="rounded-full" style={soft}>‹</button>}
