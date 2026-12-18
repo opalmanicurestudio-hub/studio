@@ -7,7 +7,8 @@
 // pass for the desk, and changing or canceling with until when it's free.
 // Everything that can come up on the day is answered right here: running past the grace time (an adjusted service, another
 // provider, a new time), the provider running behind, another provider offered, a disruption, a message from the
-// business, sharing the trip (distance only, ends at check-in), online and phone appointments, and visits at home.
+// business, sharing the trip (components/visit/ShareTrip: by road, or told; ends at check-in), online and phone
+// appointments, and visits at home.
 import type { ServicePlace } from '@/lib/service-place';
 import { inPerson, type PublicShape } from '@/lib/business-shape';
 import type { VisitNotes } from '@/lib/studio-page';
@@ -22,6 +23,8 @@ import { GraceDial, LateTimeline } from '@/components/booking/LateVisuals';
 import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 import { VisitSteps, OnTheWayCard } from '@/components/visit/VisitHere';
 import { QuickUpdateCard } from '@/components/visit/QuickUpdate';
+import { ShareTrip } from '@/components/visit/ShareTrip';
+import { distanceWords, type TripSummary } from '@/lib/trip';
 import { quickUpdateOf, expectedStart } from '@/lib/new-time';
 
 const safeDate = (v: any): Date => { try { const d = v?.toDate ? v.toDate() : new Date(v); return isNaN(d.getTime()) ? new Date() : d; } catch { return new Date(); } };
@@ -42,7 +45,7 @@ const wontFit = (why: string | null | undefined, who: string) => why === 'policy
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 type LateAnswer = { kind: 'grace' | 'fits' | 'choices' | 'desk' | 'stands'; sent?: boolean; stands?: string; mins: number; grace: number; graceSet: boolean; etaAt: string | null; lateFee: number; why: string | null; wontFit: boolean };
 
-export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0 }: {
+export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0, clientTrip = null, renterVisit = false }: {
     /** The business's header, color and mood. */
     brand: VisitBrand;
     /** Getting here, in the business's own words (Settings › Booking page › Visit us). */
@@ -82,6 +85,10 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     changeRequestedAt?: string | null;
     /** The thank-you credit the business's policy gives for accepting a later time (none on a renter's visit). */
     creditOfferCents?: number;
+    /** Their trip as shared or told (lib/trip: how far, how long, when; never where they are). */
+    clientTrip?: TripSummary | null;
+    /** A renter's own client: the trip is for the renter only, not the host's desk. */
+    renterVisit?: boolean;
     /** We offered another provider — they accept or decline. */
     providerOffer?: { toStaffName?: string | null; fromStaffName?: string | null; startAt: string; status: string } | null;
     onOfferReply?: (choice: 'accept' | 'decline') => Promise<any>;
@@ -99,23 +106,10 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const at = (v: any) => wallDate(safeDate(v), brand.zone);
     const [lateOpen, setLateOpen] = useState(!!openLate); const [mins, setMins] = useState<number | null>(null); const [note, setNote] = useState('');
     const [answer, setAnswer] = useState<LateAnswer | null>(null); const [busy, setBusy] = useState(false);
-    const [sharing, setSharing] = useState(false); const [tripMsg, setTripMsg] = useState<string | null>(null);
-    const [dist, setDist] = useState<number | null>(null); const [confirmHere, setConfirmHere] = useState(false); const [tripNudge, setTripNudge] = useState(false);
-    const watchRef = React.useRef<number | null>(null); const lastSent = React.useRef(0);
+    // Their trip (components/visit/ShareTrip): miles by road while it's live, for "you look a way off, check in anyway?".
+    const [miles, setMiles] = useState<number | null>(null); const [confirmHere, setConfirmHere] = useState(false); const [tripNudge, setTripNudge] = useState(false);
+    const [hereNow, setHereNow] = useState(false);
     React.useEffect(() => { if (openLate) setLateOpen(true); }, [openLate]);
-    const sendTrip = async (body: any) => { if (!trip) return null; try { const r = await fetch('/api/checkins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...trip, ...body }) }); return await r.json(); } catch { return null; } };
-    const stopTrip = async (silent = false) => { if (watchRef.current !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(watchRef.current); watchRef.current = null; setSharing(false); if (!silent) setTripMsg('Stopped sharing.'); await sendTrip({ trip: null }); };
-    const startTrip = () => {
-        if (typeof navigator === 'undefined' || !navigator.geolocation) { setTripMsg('Your phone can’t share location here.'); return; }
-        setSharing(true); setTripMsg('Sharing how far away you are…');
-        watchRef.current = navigator.geolocation.watchPosition(async (pos) => {
-            if (Date.now() - lastSent.current < 45000) return; lastSent.current = Date.now();
-            const d = await sendTrip({ trip: { lat: pos.coords.latitude, lng: pos.coords.longitude } });
-            if (d?.distanceKm != null) setDist(Number(d.distanceKm));
-            if (d?.distanceKm != null) setTripMsg(`We can see you’re about ${d.distanceKm} km away${d.etaMin ? ` (about ${d.etaMin} min)` : ''}. Only the distance is shared, and it stops when you check in.`);
-        }, () => { setSharing(false); setTripMsg('Location is off. That’s fine, we’ll see you soon.'); }, { enableHighAccuracy: false, maximumAge: 30000, timeout: 20000 });
-    };
-    React.useEffect(() => () => { if (watchRef.current !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(watchRef.current); }, []);
     const askedToMove = reply?.kind === 'move' || disruption?.status === 'pending';
     const isStudio = !place || place.kind === 'studio';
     const who = provider?.name ? String(provider.name).split(' ')[0] : '';
@@ -129,8 +123,6 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     // The quick update card (lib/new-time): a new time proposed, their yes being confirmed, the new time saved, running a
     // little behind, a message, another time asked for. "Saved" only ever comes from the saved booking.
     const update = quickUpdateOf({ startTime, providerDelay, lateReply: reply, timeChange, changeRequestedAt, studioAskedToMove: reply?.kind === 'move', checkInStatus: status, lateTimeMinutes: lateMinutes, etaAt }, Date.now(), { creditOfferCents });
-    // We've asked them to choose a new time → stop sharing the trip.
-    React.useEffect(() => { if (askedToMove && watchRef.current !== null) stopTrip(true); }, [askedToMove]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const clock = (ms: number) => format(at(ms), 'h:mm');
     const startMs = startTime ? safeDate(startTime).getTime() : NaN; const endMs = endTime ? safeDate(endTime).getTime() : NaN;
@@ -157,9 +149,9 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const told2 = inPerson(shape, provider?.name);
     const DIDNT = place?.kind === 'online' || place?.kind === 'phone' ? 'That didn’t send. Please try again.' : `That didn’t send. Please try again, or let ${told2} know when you arrive.`;
     // Trip sharing ends once they're checked in (not before: if check-in doesn't go through, it keeps going).
-    const arrive = async () => { setBusy(true); setActErr(''); const d: any = await onArrived(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } setConfirmHere(false); if (sharing) await stopTrip(true); };
-    const checkIn = async () => { if (dist != null && dist > 1) { setConfirmHere(true); return; } await arrive(); };
-    const sayOnWay = async () => { setBusy(true); setActErr(''); const d: any = await onMyWay(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } { setToldNow(true); if (trip && !sharing) setTripNudge(true); } };
+    const arrive = async () => { setBusy(true); setActErr(''); const d: any = await onArrived(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } setConfirmHere(false); setHereNow(true); };
+    const checkIn = async () => { if (miles != null && miles > 0.6) { setConfirmHere(true); return; } await arrive(); };
+    const sayOnWay = async () => { setBusy(true); setActErr(''); const d: any = await onMyWay(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } { setToldNow(true); if (trip) setTripNudge(true); } };
     const accentCard = { boxShadow: 'inset 0 0 0 2px var(--accent-text, var(--accent))' };
     const chip = askedToMove ? 'Needs you' : status === 'running_late' ? 'Running late' : status === 'on_my_way' ? 'On the way' : 'Today';
 
@@ -199,7 +191,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                     ? (callNumber ? <VisitButton href={`tel:${callNumber.replace(/[^\d+]/g, '')}`}>Call {callNumber}</VisitButton> : <p className="v-note">This is a phone appointment. Please call at your appointment time.</p>)
                     : <p className="v-note">This is a phone call. We’ll call you at your appointment time, so keep your phone nearby.</p>)
                 : place?.kind === 'client' ? <p className="v-note">We’ll come to you{who ? `. ${who} will let you know when they’re on the way` : ''}.</p>
-                : confirmHere ? <div className="pub-card space-y-3 p-4"><p className="text-[15px]">Looks like you’re about {dist} km away. Check in anyway?</p>
+                : confirmHere ? <div className="pub-card space-y-3 p-4"><p className="text-[15px]">Looks like you’re about {distanceWords((miles || 0) * 1609.344)} away by road. Check in anyway?</p>
                     <div className="grid grid-cols-2 gap-2"><VisitButton good disabled={busy} onClick={arrive}>Yes, I’m here</VisitButton>
                         <VisitButton quiet onClick={() => setConfirmHere(false)}>Not yet</VisitButton></div></div>
                 : !selfCheckIn ? <>
@@ -269,11 +261,8 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
 
             {isStudio && <VisitGettingHere address={address} notes={visit} />}
 
-            {trip && isStudio && selfCheckIn && !askedToMove && <section className="pub-card space-y-2 p-5">
-                <div className="flex items-center justify-between gap-3"><p className="text-[15px] font-semibold">Share my trip</p>
-                    <button type="button" onClick={() => (sharing ? stopTrip() : startTrip())} aria-pressed={sharing} className="v-pill pub-press">{sharing ? 'Stop' : 'Start'}</button></div>
-                <p className="text-[13.5px]" style={{ color: 'var(--muted)' }}>{tripMsg || (tripNudge ? 'On your way? Tap Start and we’ll see roughly how far away you are. Only the distance, and it stops when you check in.' : 'Let us see roughly how far away you are until you arrive. Only the distance is shared, and it stops when you check in.')}</p>
-            </section>}
+            {trip && isStudio && selfCheckIn && <ShareTrip ids={trip} summary={clientTrip} startTime={startTime} zone={brand.zone} studio={brand.studioName || ''} who={who}
+                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles} />}
 
             <VisitChange freeUntil={freeUntil} onReschedule={onReschedule} onCancel={onCancel} />
             <VisitRows rows={[

@@ -35,6 +35,8 @@ export async function GET(req: NextRequest) {
     try { const { releaseHeldTexts } = await import('@/lib/notify'); await releaseHeldTexts(db, t.id, tenant, now); } catch { /* next run */ }   // texts held for quiet hours go out when they end
     try { const { watchVisits } = await import('@/lib/visit-watch'); await watchVisits(db, t.id, tenant, now, (x) => justCancelled.push(x)); } catch { /* next run */ }
     try { const { caseNudges } = await import('@/lib/case-nudges'); await caseNudges(db, t.id, tenant); } catch { /* next run */ }
+    // A guest's shared location left behind by a page closed mid-trip is removed once sharing is over (lib/trip-server).
+    try { const { sweepTrips } = await import('@/lib/trip-server'); await sweepTrips(db, t.id, now); } catch { /* next run */ }
     try { const { redoPaySweep } = await import('@/lib/redo-pay'); await redoPaySweep(db, t.id, tenant); } catch { /* next run */ }
     try { const { missedPickupSweep } = await import('@/lib/refund-payouts'); await missedPickupSweep(db, t.id, tenant); } catch { /* next run */ }
     // Client aftercare right after checkout, and the check-in a few days later (lib/aftercare-send).

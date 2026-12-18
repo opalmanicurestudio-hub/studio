@@ -48,14 +48,17 @@ export async function POST(req: NextRequest) {
     }
     const db = getAdminDb();
 
-    // Light per-tenant rate limit: 120 kiosk writes / 10 min.
-    const rlRef = db.doc(`tenants/${tenantId}/private/checkinRate`);
-    const rl = ((await rlRef.get()).data() as any) || {};
-    const stamps: number[] = (rl.at || []).filter((t: number) => Date.now() - t < 10 * 60 * 1000);
-    if (stamps.length >= 120) {
-      return NextResponse.json({ ok: false, error: 'Too many check-ins — try again shortly.' }, { status: 429 });
+    // Light per-tenant rate limit: 120 kiosk writes / 10 min. (A shared trip's readings don't count: they have their own
+    // limit, one every 20 seconds per visit, lib/trip-server.)
+    if (body.trip === undefined) {
+      const rlRef = db.doc(`tenants/${tenantId}/private/checkinRate`);
+      const rl = ((await rlRef.get()).data() as any) || {};
+      const stamps: number[] = (rl.at || []).filter((t: number) => Date.now() - t < 10 * 60 * 1000);
+      if (stamps.length >= 120) {
+        return NextResponse.json({ ok: false, error: 'Too many check-ins — try again shortly.' }, { status: 429 });
+      }
+      await rlRef.set({ at: [...stamps, Date.now()].slice(-200) }, { merge: true });
     }
-    await rlRef.set({ at: [...stamps, Date.now()].slice(-200) }, { merge: true });
 
     // Shape-validate: only allowed fields, strings capped.
     // The token must belong to the booking named — otherwise anyone could mark
@@ -75,24 +78,21 @@ export async function POST(req: NextRequest) {
     if (!appt || !apptId || appt.checkInToken !== token) return NextResponse.json({ ok: false, error: 'This link doesn’t match that appointment.' }, { status: 403 });
     body.appointmentId = apptId;
 
-    // ── TRIP SHARING (opt-in; ends at check-in). We keep only HOW FAR and a
-    // rough ETA — never the client's coordinates.
+    // ── THEIR TRIP (lib/trip-server; opt-in, theirs to stop). Their phone's location while they share it, a spot they
+    // marked on the map, or what they told us (about when, where they are). Routed by road for the travel time; the
+    // appointment keeps only how far, how long and when, never where they are.
     if (body.trip !== undefined) {
-      const aRef = db.doc(`tenants/${tenantId}/appointments/${String(body.appointmentId)}`);
-      if (body.trip === null || body.trip === 'stop') { await aRef.set({ clientTrip: null }, { merge: true }); return NextResponse.json({ ok: true, sharing: false }); }
-      const lat = Number(body.trip?.lat), lng = Number(body.trip?.lng);
-      const home = ((await db.doc(`tenants/${tenantId}`).get()).data() as any)?.studioLocation;
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return NextResponse.json({ ok: false, error: 'Location unavailable.' }, { status: 400 });
-      if (appt.clientTrip?.at && Date.now() - Date.parse(appt.clientTrip.at) < 30000) return NextResponse.json({ ok: true, sharing: true, throttled: true });
-      let distanceKm: number | null = null, etaMin: number | null = null;
-      if (home && Number.isFinite(Number(home.lat)) && Number.isFinite(Number(home.lng))) {
-        const R = 6371, toR = (d: number) => d * Math.PI / 180, dLat = toR(lat - home.lat), dLng = toR(lng - home.lng);
-        const h = Math.sin(dLat / 2) ** 2 + Math.cos(toR(home.lat)) * Math.cos(toR(lat)) * Math.sin(dLng / 2) ** 2;
-        distanceKm = Math.round(2 * R * Math.asin(Math.sqrt(h)) * 10) / 10;
-        etaMin = Math.max(1, Math.round(distanceKm * 1.3 / 0.5));   // road ≈ 1.3× straight line, ~30 km/h in town
-      }
-      await aRef.set({ clientTrip: { distanceKm, etaMin, at: new Date().toISOString() } }, { merge: true });
-      return NextResponse.json({ ok: true, sharing: true, distanceKm, etaMin });
+      const { updateTrip } = await import('@/lib/trip-server');
+      const tn: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+      const tr = body.trip;
+      const share = typeof tr?.share === 'string' ? tr.share : null;
+      const input: any = tr === null || tr === 'stop' || tr?.stop ? { stop: true, share }
+        : tr?.told ? { told: { minutes: tr.told.minutes ?? null, etaAt: typeof tr.told.etaAt === 'string' ? tr.told.etaAt : null, landmark: typeof tr.told.landmark === 'string' ? tr.told.landmark : null }, share }
+        : tr?.pick ? { pick: { x: Number(tr.pick.x), y: Number(tr.pick.y), z: Number(tr.pick.z) }, landmark: typeof tr.landmark === 'string' ? tr.landmark : undefined, share }
+        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true };
+      const r = await updateTrip(db, tenantId, tn, apptId, appt, input);
+      if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
+      return NextResponse.json({ ok: true, sharing: !r.ended && r.trip?.status === 'sharing', trip: r.trip, map: r.map, place: r.place, ...(r.throttled ? { throttled: true } : {}), ...(r.ended ? { ended: true } : {}) });
     }
 
     // ── NO DOUBLE SUBMISSIONS, NO GOING BACKWARDS ─────────────────────────
@@ -225,6 +225,8 @@ export async function POST(req: NextRequest) {
         ...(st === 'arrived' ? { clientTrip: null, ...arrivalFields(appt, 'client link', nowIso) } : {}),
       }, { merge: true });
       else if (st === 'arrived') await aRef.set({ clientTrip: null }, { merge: true });
+      // (Here: sharing their trip is over, and the spot they shared is removed, lib/trip-server.)
+      if (st === 'arrived') { const { endTrip } = await import('@/lib/trip-server'); await endTrip(db, tenantId, apptId, { ...appt, clientTrip: null }); }
       if (!done && st === 'running_late' && etaAt && choiceTook(appt)) await standsLater();
       reply = { graceMinutes: grace, graceSet: P.late.graceMinutes.source === 'business', withinGrace: st !== 'running_late' || mins <= grace, lateFee: Number(P.late.fee.value) || 0, ...(etaAt ? { etaAt } : {}),
         // A choice they already made today stands, whatever the new "how late" (the desk takes it from there).

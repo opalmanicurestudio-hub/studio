@@ -32,6 +32,8 @@ export const PUBLIC_VISIT_FIELDS = [
   'timeChange', 'changeRequestedAt',
   // a renter's own client (the business's thank-you credit isn't offered on a renter's visit)
   'isRenterBooking',
+  // their trip as they shared it or told us (lib/trip: how far, how long, when; never where they are)
+  'clientTrip',
   // cancelled / moved
   'cancelledAt', 'cancellationReason', 'cancelledBy', 'studioCancelled', 'rescheduledAt',
   // in person / video / phone

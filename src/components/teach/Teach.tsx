@@ -4,14 +4,16 @@
 // means the same idea, on the visit link, the booking page, settings and the desk. Motion runs once and stops at its
 // finished state; with reduced motion turned on, the finished state shows straight away (globals.css).
 import React from 'react';
-import { Bell, CalendarClock, CalendarX2, Clock, Gift, Hourglass, Info, Receipt, Scissors, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react';
+import { Bell, CalendarClock, CalendarX2, Clock, Gift, Hourglass, Info, MapPin, Navigation, Receipt, Scissors, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react';
 
-export type TeachIconName = 'calendar' | 'calendar-x' | 'clock' | 'gift' | 'hourglass' | 'info' | 'receipt' | 'scissors' | 'shield' | 'bell' | 'person';
+export type TeachIconName = 'calendar' | 'calendar-x' | 'clock' | 'gift' | 'hourglass' | 'info' | 'receipt' | 'scissors' | 'shield' | 'bell' | 'person' | 'trip' | 'pin';
 /** One idea, one icon: the grace time (clock), a fee (receipt), an adjusted service or anything removed (scissors), a new
  *  time (calendar), a missed visit (calendar-x), a courtesy waiver or credit (gift), past a limit (hourglass), a promise
- *  the business keeps (shield), someone told (bell), another provider (person), and the reason why (info). */
+ *  the business keeps (shield), someone told (bell), another provider (person), a trip on its way (trip), a place on
+ *  the map (pin), and the reason why (info). */
 export const TEACH_ICONS: Record<TeachIconName, LucideIcon> = {
   calendar: CalendarClock, 'calendar-x': CalendarX2, clock: Clock, gift: Gift, hourglass: Hourglass, info: Info, receipt: Receipt, scissors: Scissors, shield: ShieldCheck, bell: Bell, person: UserRound,
+  trip: Navigation, pin: MapPin,
 };
 export type TeachTone = 'green' | 'amber' | 'blue' | 'neutral' | 'stone';
 const TONE: Record<TeachTone, string> = {

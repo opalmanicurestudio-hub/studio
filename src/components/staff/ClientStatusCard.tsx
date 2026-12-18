@@ -5,6 +5,7 @@
 // the way (with the trip ETA), arrived — and can decide what happens when a
 // client is late, with the client told straight away (text/email + their visit
 // link). The front desk has the fuller panel (an adjusted service, switch, late fee).
+import { tripLine } from '@/lib/trip';
 import React from 'react';
 import { getAuth } from 'firebase/auth';
 import { opsStatus } from '@/lib/appointment-ops';
@@ -37,7 +38,7 @@ export function ClientStatusCard({ apt, tenantId, othersTake = true }: { apt: an
         {apt.studioAskedToMove && st === 'arrived' ? `${first} is here (after a reschedule offer)` : apt.studioAskedToMove ? `Asked ${first} to reschedule — waiting for their new time`
           : st === 'arrived' ? `${first} is here`
           : st === 'running_late' ? `${first} is running late${eta ? ` — arriving about ${eta}` : apt.lateTimeMinutes ? ` (~${apt.lateTimeMinutes} min)` : ''}`
-          : `${first} is on the way${trip?.etaMin ? ` · ~${trip.etaMin} min (${trip.distanceKm} km)` : ''}`}
+          : `${first} is on the way${trip && tripLine(trip, Date.now()) ? `: ${tripLine(trip, Date.now())!.text.replace(/^./, (c) => c.toLowerCase())}` : ''}`}
       </p>
       {st === 'running_late' && apt.clientLateNote && <p>“{apt.clientLateNote}”</p>}
       {apt.lateReply?.message && <p className="rounded-lg bg-white/70 p-2"><b>They’ve been told:</b> {apt.lateReply.message}</p>}

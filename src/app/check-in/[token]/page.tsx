@@ -759,6 +759,8 @@ export default function CheckInPage() {
             timeChange={(appointmentData as any)?.timeChange || null}
             changeRequestedAt={(appointmentData as any)?.changeRequestedAt || null}
             creditOfferCents={(appointmentData as any)?.isRenterBooking || (assignedStaff as any)?.isRenter === true ? 0 : Math.round((Number((tenant as any)?.bookingPolicies?.providerDelayCredit) || 0) * 100)}
+            clientTrip={(appointmentData as any)?.clientTrip || null}
+            renterVisit={!!((appointmentData as any)?.isRenterBooking || (assignedStaff as any)?.isRenter === true)}
             providerOffer={(appointmentData as any)?.providerOffer || null}
             disruption={(appointmentData as any)?.disruption || null}
             hasDeposit={(appointmentData as any)?.depositStatus === 'paid'}

@@ -8,6 +8,7 @@
 // client's visit link read, and the client is told. Who can decide follows
 // Booking policies → "Who can decide". Live (Firestore listeners).
 
+import { agoWords, tripLine } from '@/lib/trip';
 import Link from 'next/link';
 import React, { useEffect, useMemo, useState } from 'react';
 import { collection, query, where } from 'firebase/firestore';
@@ -71,7 +72,7 @@ function CaseCard({ a, ops, tenant, tenantId, staffById, next, role, uid, freeOt
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
         {a.checkInStatus === 'running_late' && <><dt className="text-muted-foreground">They told us</dt><dd>~{a.lateTimeMinutes || '?'} min late{ops.etaAt ? ` · ETA ${hm(ops.etaAt)}` : ''}{a.clientStatusAt ? ` · ${ago(a.clientStatusAt)}` : ''}</dd></>}
         {a.clientLateNote && <><dt className="text-muted-foreground">Their note</dt><dd>“{a.clientLateNote}”</dd></>}
-        <dt className="text-muted-foreground">Location</dt><dd>{trip ? `Shared · ${trip.distanceKm ?? '?'} km, ~${trip.etaMin ?? '?'} min · ${ago(trip.at)}` : 'Not shared'}</dd>
+        <dt className="text-muted-foreground">Location</dt><dd>{trip && tripLine(trip, Date.now()) ? `${tripLine(trip, Date.now())!.text}, updated ${agoWords(Date.parse(trip.at), Date.now())}` : 'Not shared'}</dd>
         <dt className="text-muted-foreground">Service</dt><dd>{mins} min{fit.finishAt && late ? ` · finishes ~${hm(fit.finishAt)}` : ''}</dd>
         <dt className="text-muted-foreground">Next booking</dt><dd>{next ? `${String(next.clientName || 'Guest').split(' ')[0]} at ${hm(next.startTime)} — ${fit.fits ? 'fits' : `runs ${fit.overrunMinutes} min into it`}` : 'Nothing after'}</dd>
         {(dep > 0 || unpaid) && <><dt className="text-muted-foreground">Deposit</dt><dd>{unpaid ? `Due${dep ? ` · $${dep.toFixed(2)}` : ''}` : a.paymentException ? 'Exception recorded' : 'Paid'}</dd></>}

@@ -161,7 +161,7 @@ const day = (p: any = {}) => text(html(<DayOfView brand={brand} first="Dana" ser
   ok(!/uppercase/.test(src('src/components/referrals/CircleMember.tsx') + src('src/components/referrals/CreatorCampaigns.tsx') + src('src/components/booking/VisitHero.tsx').split('export function PassCode')[0]), 'no all-caps labels in the wallet’s circle and campaigns or the visit hero');
 
   const dv = src('src/components/booking/DayOfView.tsx');
-  ok(dv.indexOf('const d: any = await onArrived()') < dv.indexOf('if (sharing) await stopTrip(true); };'), 'trip sharing stops only once check-in has gone through');
+  ok(dv.indexOf('const d: any = await onArrived()') < dv.indexOf('setHereNow(true); };') && /active=\{!askedToMove && !hereNow/.test(dv), 'trip sharing stops only once check-in has gone through');
   ok(src('src/components/visit/ReferralCard.tsx').includes('style={{ backgroundColor: f.step >= 4 ? GREEN : ACCENT }}'), 'the friends’ progress bars aren’t given a button’s ring on Night');
   if (bad) { console.error(`\n${bad} failed`); process.exit(1); }
   console.log('\nvisit link: all good');

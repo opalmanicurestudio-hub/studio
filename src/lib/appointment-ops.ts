@@ -5,6 +5,7 @@
 // changes the appointment time — it's shown alongside it.
 // Pure: safe on the server and in the browser.
 
+import { tripLine } from '@/lib/trip';
 export type OpsStatus =
   | 'in_service' | 'checked_in' | 'arrived_payment_required' | 'decision_needed'
   | 'rescheduling_offered' | 'eta_overdue' | 'location_shared' | 'running_late'
@@ -70,7 +71,8 @@ export function opsStatus(a: any, now: Date = new Date(), opts: { graceMinutes?:
     const past = grace > 0 && Number(a?.lateTimeMinutes) > grace;
     return v('running_late', eta ? `Running late · ~${hm(eta)}` : 'Running late', decided ? `Decided: ${a.lateReply.kind}` : past ? `Past your ${grace}-minute grace — decide what happens.` : null, 'warn', !decided && past);
   }
-  if (ci === 'on_my_way' && tripFresh) return v('location_shared', `En route · ~${a.clientTrip.etaMin || '?'} min`, `${a.clientTrip.distanceKm ?? '?'} km away (shared)`, 'info');
+  const tl = tripFresh ? tripLine(a.clientTrip, now.getTime()) : null;
+  if (ci === 'on_my_way' && tl) return v('location_shared', tl.minutes === null ? 'On the way' : tl.minutes < 1 ? 'On the way, arriving now' : `On the way, about ${tl.minutes} ${tl.minutes === 1 ? 'minute' : 'minutes'}`, tl.text, 'info');
   if (ci === 'on_my_way') return v('on_time', 'On the way', null, 'info');
   if (unpaid) return v('payment_required', 'Payment required', 'Deposit not paid yet.', 'warn');
   return v('on_time', 'On time', null, 'muted');
