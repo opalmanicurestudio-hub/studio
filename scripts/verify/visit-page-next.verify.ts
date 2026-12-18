@@ -56,5 +56,10 @@ check('pop-up messages sit above a phone’s bottom buttons', /body:has\(\[data-
   && /<div data-bottom-bar className="flex-shrink-0 border-t px-4 pt-3"/.test(sheet) && /<nav data-bottom-bar aria-label="Planner"/.test(read('src/components/planner/PhonePlanner.tsx')));
 check('house style: no capitals for labels, no dots between words, curly apostrophes', ![next, tracks].some((f) => /\buppercase\b|· |\{\/\*/.test(f)) && !/[a-z]'[a-z]/.test((next + tracks).replace(/'[^']*'/g, '')));
 
+console.log('Hooks before the early returns');
+{ const after = sheet.slice(sheet.indexOf('  if (!mounted || !open) return null;'), sheet.indexOf('\nexport ', sheet.indexOf('  if (!mounted || !open) return null;')) > 0 ? sheet.indexOf('\nexport ', sheet.indexOf('  if (!mounted || !open) return null;')) : undefined);
+  const hooks = (after.match(/^  (?:const|let) [^=]+= (?:React\.)?use[A-Z]\w*\(/gm) || []).concat(after.match(/^  (?:React\.)?use(?:Effect|LayoutEffect|State|Memo|Ref|Callback)\(/gm) || []);
+  check('no hook in the visit sheet runs after its early returns (opening a visit would crash: React error 310)', sheet.includes('  if (!mounted || !open) return null;') && hooks.length === 0, hooks); }
+
 console.log(failures ? `\n${failures} failed` : '\nAll passed');
 process.exit(failures ? 1 : 0);

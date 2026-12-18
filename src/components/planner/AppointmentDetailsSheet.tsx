@@ -2494,6 +2494,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       && !quickBlocked(openQuick, appointment, now, tz, { graceMinutes: Number(resolvePolicy(selectedTenant).late.graceMinutes.value) || 0 })) setQuickMsg(openQuick);
   }, [open, openQuick, appointment?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Who's here together: saving a change to the group or the count coming along (a hook, so above the early returns).
+  const [togetherBusy, setTogetherBusy] = useState(false);
+
   // ── All hooks done — safe to early-return ──────────────────────────────────
   if (!mounted || !open) return null;
   if (!appointment || !client || !service) return asPage ? (
@@ -2621,7 +2624,6 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     ...(Number(totalStoreCreditAvailable) > 0 ? [{ label: `$${Number(totalStoreCreditAvailable).toFixed(2).replace(/\.00$/, '')} store credit`, tone: 'ok' as const }] : []),
   ];
   // Who's here together (lib/visit-together): the group's own fields and the count coming along, nothing else.
-  const [togetherBusy, setTogetherBusy] = useState(false);
   const writeTogether = async (ps: { id: string; patch: Record<string, any> }[], said: string) => {
     if (!firestore || !tenantId || !ps.length) return; setTogetherBusy(true);
     try { const b = writeBatch(firestore); ps.forEach((p) => b.update(doc(firestore, 'tenants', tenantId, 'appointments', p.id), p.patch)); await b.commit(); toast({ title: said }); }
