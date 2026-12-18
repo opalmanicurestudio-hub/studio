@@ -5,6 +5,7 @@ import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } fro
 import { CancelFirst, toldBy } from '@/components/messages/CancelFirst';
 import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentsInRange, useAppointmentById } from '@/hooks/use-appointments';
+import { shownFor, readPlace, placeDay, keepSpot, PLACE_KEY, type PlannerPlace, type Spot } from '@/lib/planner-place';
 import { useClient, useClientsByIds } from '@/hooks/use-clients';
 import { writePartHandoff } from '@/lib/part-handoff';
 import { startBlocker } from '@/lib/visit-requests';
@@ -77,6 +78,7 @@ import { ReportIssueDialog } from '@/components/planner/ReportIssueDialog';
 import { DayPulse } from '@/components/planner/DayPulse';
 import { computeServiceProfitability } from '@/lib/service-cost';
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
+import { providersOf } from '@/lib/visit-watch';
 import { AlertCircle, XCircle } from 'lucide-react';
 import { LeftOpen, useLeftOpen } from '@/components/ops/LeftOpen';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
@@ -128,10 +130,17 @@ function PlannerPageContent() {
   // Wide enough to keep a visit open beside the board instead of covering it.
   const [wideScreen, setWideScreen] = useState(false);
   useEffect(() => { const m = window.matchMedia('(min-width: 1180px)'); const f = () => setWideScreen(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
-  const [currentDate, setCurrentDate] = useState<Date>(new Date());
-
+  // Your place on the planner, kept for this browser tab: coming back from the desk, a client's page or anywhere else
+  // opens the same day, the same person and the same spot, not today at the top (only within a few hours, so tomorrow
+  // still opens on tomorrow's today).
   const { user: currentUser } = useUser();
-  const { selectedTenant, role, isLoading: isTenantLoading, can } = useTenant();
+  const { selectedTenant, role, isLoading: isTenantLoading, can, staffId: myId } = useTenant();
+  const placeKey = `${PLACE_KEY}_${currentUser?.uid || 'me'}`;
+  const [place] = useState<PlannerPlace | null>(() => { try { return readPlace(sessionStorage.getItem(placeKey)); } catch { return null; } });
+  const [currentDate, setCurrentDate] = useState<Date>(() => placeDay(place) || new Date());
+  // Where you were on each day you've looked at, in minutes from midnight (so it survives the day's first hour moving
+  // and a density change).
+  const spots = useRef<Record<string, Spot>>(place?.spots || {});
   const { firestore } = useFirebase();
   const tenantId = selectedTenant?.id;
   const router = useRouter();
@@ -425,12 +434,12 @@ function PlannerPageContent() {
   const [bookGuests, setBookGuests] = useState<{ serviceId: string; staffId: string }[] | null>(null);
   // Board or Agenda — remembered per person on this device; providers open on the agenda filtered to themselves.
   const [plannerView, setPlannerView] = useState<'board' | 'agenda' | 'week' | 'month'>(() => { try { const k = `cf_planner_view_${typeof window !== 'undefined' ? (localStorage.getItem('cf_uid') || 'me') : 'me'}`; const v = localStorage.getItem(k); if (v === 'board' || v === 'agenda' || v === 'week' || v === 'month') return v as any; } catch { /* fine */ } return 'board'; });
-  const [agendaProvider, setAgendaProvider] = useState<string>('all');
+  const [agendaProvider, setAgendaProvider] = useState<string>(place?.provider || 'all');
   // PERSONAL VIEW SETTINGS — remembered per person on this device: start my day at, default provider, card colour.
   const prefsKey = `cf_planner_prefs_${currentUser?.uid || 'me'}`;
   const [prefs, setPrefs] = useState<{ startHour: number | null; defaultProvider: string; colourBy: 'state' | 'provider' }>({ startHour: null, defaultProvider: 'all', colourBy: 'state' });
   const [prefsOpen, setPrefsOpen] = useState(false);
-  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(prefsKey) || 'null'); if (v) { setPrefs((p) => ({ ...p, ...v })); if (v.defaultProvider && v.defaultProvider !== 'all') setAgendaProvider(v.defaultProvider); } } catch { /* fine */ } }, [prefsKey]);
+  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(prefsKey) || 'null'); if (v) { setPrefs((p) => ({ ...p, ...v })); if (v.defaultProvider && v.defaultProvider !== 'all' && !place?.provider) setAgendaProvider(v.defaultProvider); } } catch { /* fine */ } }, [prefsKey]);
   const savePrefs = (patch: any) => setPrefs((p) => { const n = { ...p, ...patch }; try { localStorage.setItem(prefsKey, JSON.stringify(n)); } catch { /* fine */ } return n; });
   // On a phone: Now (what matters this minute) · Grid (one provider at a time, swipe between) · List — remembered on this device.
   // A visit's own address: /planner?visit=<id> opens that visit (on its day) — from a copied link, the desk, a profile.
@@ -445,9 +454,15 @@ function PlannerPageContent() {
   const choosePhoneView = (v: 'now' | 'grid' | 'list' | 'week' | 'month') => { setPhoneView(v); if (v === 'grid' || v === 'list') setPhoneDayPick(v); try { localStorage.setItem('cf_planner_phone_view', v); if (v === 'grid' || v === 'list') localStorage.setItem('cf_planner_phone_day', v); } catch { /* fine */ } };
   const [panelAppt, setPanelAppt] = useState<any | null>(null);
   const [lateAsk, setLateAsk] = useState<any | null>(null);
-  useEffect(() => { if (role === 'staff' && currentUser?.uid) { setPlannerView((v) => { try { if (localStorage.getItem(`cf_planner_view_${currentUser.uid}`)) return v; } catch { /* fine */ } return 'agenda'; }); setAgendaProvider(currentUser.uid); } }, [role, currentUser?.uid]);
+  // What each person sees is the owner's setting for their role (Settings, Team, "See everyone's bookings"), not its name:
+  // the front desk and managers see everyone; someone without it sees only visits they're on, in every view.
+  const roleKnown = !isTenantLoading && role != null;
+  const seesAll = roleKnown && can('bookings.all');
+  const me = myId || currentUser?.uid || null;
+  useEffect(() => { if (roleKnown && !seesAll && currentUser?.uid && me) { setPlannerView((v) => { try { if (localStorage.getItem(`cf_planner_view_${currentUser.uid}`)) return v; } catch { /* fine */ } return 'agenda'; }); setAgendaProvider(me); } }, [roleKnown, seesAll, currentUser?.uid, me]);
   const choosePlannerView = (v: 'board' | 'agenda' | 'week' | 'month') => { setPlannerView(v); try { localStorage.setItem(`cf_planner_view_${currentUser?.uid || 'me'}`, v); } catch { /* fine */ } };
-  const dayAppointments = useMemo(() => (appointments || []).filter((a: any) => { try { return isSameDay(safeDate(a.startTime), currentDate); } catch { return false; } }), [appointments, currentDate]);
+  const shownAppointments = useMemo(() => shownFor(appointments || [], seesAll, me), [appointments, seesAll, me]);
+  const dayAppointments = useMemo(() => shownAppointments.filter((a: any) => { try { return isSameDay(safeDate(a.startTime), currentDate); } catch { return false; } }), [shownAppointments, currentDate]);
 
   // "Tell them we're late": the provider-late route works out who moves and gives each client their choice.
   // (Where messages open first, each client's message opens to change before it goes: board MS-01.)
@@ -516,7 +531,7 @@ function PlannerPageContent() {
   const [appointmentToRebook, setAppointmentToRebook] = useState<Appointment | null>(null);
 
   const { toast } = useToast();
-  const [mobileSelectedColumnId, setMobileSelectedColumnId] = useState<string>('');
+  const [mobileSelectedColumnId, setMobileSelectedColumnId] = useState<string>(place?.col || '');
   const [activeView, setActiveView] = useState<'staff' | 'resources' | 'booths'>(viewParam === 'resources' ? 'resources' : viewParam === 'booths' ? 'booths' : 'staff');
 
   const onMobileColumnChange = useCallback((id: string) => {
@@ -555,9 +570,9 @@ function PlannerPageContent() {
     // no business appearing as a bookable provider column, so we hide them
     // here. (A real provider always has a name.)
     const real = (allStaff || []).filter((s: any) => s && (s.name || '').trim());
-    if (role === 'staff' && currentUser) return real.filter((s: any) => s.id === currentUser.uid);
+    if (!seesAll && me) return real.filter((s: any) => s.id === me);
     return real;
-  }, [allStaff, role, currentUser]);
+  }, [allStaff, seesAll, me]);
 
   // Columns you've hidden on this computer (the "4 of 5 people" picker). Phones show one column at a time instead.
   const [hiddenCols, setHiddenCols] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('cf_planner_hidden_cols') || '[]'); } catch { return []; } });
@@ -598,8 +613,15 @@ function PlannerPageContent() {
   }, [activeView, staffColumns, hiddenCols, isMobile, resourcesData, boothsData, role]);
 
   useEffect(() => {
-    if (columns.length > 0 && !mobileSelectedColumnId) setMobileSelectedColumnId(columns[0].id);
-  }, [columns, mobileSelectedColumnId]);
+    if (!roleKnown) return;
+    if (columns.length > 0 && (!mobileSelectedColumnId || !columns.some((c: any) => c.id === mobileSelectedColumnId))) setMobileSelectedColumnId(columns[0].id);
+  }, [columns, mobileSelectedColumnId, roleKnown]);
+  // Keep your place for the tab as it changes (the scroll is noted as you scroll, written at most every half second).
+  const placeTimer = useRef<any>(null);
+  const keepPlace = useCallback(() => { clearTimeout(placeTimer.current); placeTimer.current = setTimeout(() => { try {
+    sessionStorage.setItem(placeKey, JSON.stringify({ date: format(currentDate, 'yyyy-MM-dd'), provider: agendaProvider, col: mobileSelectedColumnId, spots: spots.current, at: Date.now() })); } catch { /* fine */ } }, 500); }, [currentDate, agendaProvider, mobileSelectedColumnId, placeKey]);
+  useEffect(() => { keepPlace(); }, [keepPlace]);
+  const onGridPlace = useCallback((p: { date: string } & Spot) => { spots.current = keepSpot(spots.current, p.date, p); keepPlace(); }, [keepPlace]);
 
   useEffect(() => {
     const rebookAptId = searchParams.get('rebook_apt_id');
@@ -622,7 +644,7 @@ function PlannerPageContent() {
     const targetDateStart = startOfDay(currentDate);
     const dayAppointmentsForCols = (appointments || []).filter((a: any) => isSameDay(safeDate(a.startTime), targetDateStart) && !isDeadAppointment(a));
 
-    appointments?.filter(a => isSameDay(safeDate(a.startTime), targetDateStart))
+    shownAppointments.filter(a => isSameDay(safeDate(a.startTime), targetDateStart))
       .filter(a => showCancelled || !isDeadAppointment(a))
       .forEach(a => {
         if (activeView === 'staff') {
@@ -631,6 +653,8 @@ function PlannerPageContent() {
             if (a.checkoutState?.serviceStaffOverrides) {
                 Object.values(a.checkoutState.serviceStaffOverrides).forEach((id: any) => { if (id && typeof id === 'string') involvedIds.add(id); });
             }
+            // Anyone else on it (an add-on given to another provider), the same people the other views count as on it.
+            ((a as any).assignedStaffIds || []).forEach((id: any) => { if (id && typeof id === 'string' && !id.startsWith('portal:')) involvedIds.add(id); });
             Array.from(involvedIds).forEach(sid => {
                 if (map.has(sid)) map.get(sid)!.push({ ...a, itemType: 'appointment', isSecondary: sid !== a.staffId } as any);
             });
@@ -955,7 +979,7 @@ function PlannerPageContent() {
 
     map.forEach(items => items.sort((a, b) => safeDate(a.startTime || a.dueDate).getTime() - safeDate(b.startTime || b.dueDate).getTime()));
     return map;
-  }, [currentDate, appointments, columns, activeView, showCancelled, plannerLeasesRaw, billInstances, billDefinitions, events, studioEventsToday, toursToday, interviewsToday, rentItemsToday, reservationsToday, maintenanceToday, staffBlocksRaw, lifePlans, lifePeople, myStaffId, currentUser?.uid, tenantId]);
+  }, [currentDate, appointments, shownAppointments, columns, activeView, showCancelled, plannerLeasesRaw, billInstances, billDefinitions, events, studioEventsToday, toursToday, interviewsToday, rentItemsToday, reservationsToday, maintenanceToday, staffBlocksRaw, lifePlans, lifePeople, myStaffId, currentUser?.uid, tenantId]);
 
   const { showProfitability } = useProfitabilityVisibility();
 
@@ -1411,19 +1435,24 @@ function PlannerPageContent() {
   };
 
   const cancelledToday = useMemo(
-    () => (appointments || []).filter(a =>
+    () => shownAppointments.filter(a =>
       isSameDay(safeDate(a.startTime), startOfDay(currentDate)) && isDeadAppointment(a)).length,
-    [appointments, currentDate],
+    [shownAppointments, currentDate],
   );
 
   const liveSelectedAppointment = useMemo(() => (selectedAppointment ? ((appointments || []).find((a: any) => a.id === selectedAppointment.id) || selectedAppointment) : null), [selectedAppointment, appointments]);
+  // On a phone the planner is hidden while a visit is open as its own page; when it shows again, the day goes back to
+  // where you were (a hidden scroll box can lose its place).
+  const [placeAgain, setPlaceAgain] = useState(0); const visitWasOpen = useRef(false);
+  const phoneVisitOpen = !!isMobile && isDetailsOpen && !!liveSelectedAppointment;
+  useEffect(() => { if (visitWasOpen.current && !phoneVisitOpen) setPlaceAgain((n) => n + 1); visitWasOpen.current = phoneVisitOpen; }, [phoneVisitOpen]);
 
   const awaitingUpcoming = useMemo(() => {
     const floor = startOfDay(new Date()).getTime();
-    return (appointments || [])
+    return shownAppointments
       .filter(a => isAwaitingApproval(a) && safeDate(a.startTime).getTime() >= floor)
       .sort((a, b) => safeDate(a.startTime).getTime() - safeDate(b.startTime).getTime());
-  }, [appointments]);
+  }, [shownAppointments]);
 
   const jumpToNextAwaiting = useCallback(() => {
     if (awaitingUpcoming.length === 0) return;
@@ -1586,7 +1615,7 @@ function PlannerPageContent() {
   const dayExtras = useMemo(() => { const seen = new Set<string>(); const out: any[] = []; const all: any[] = Array.from(((itemsByColumn as any)?.values?.() || Object.values(itemsByColumn || {})) as any).flat();
     for (const it of all) { if (!it || (it.itemType !== 'event' && it.itemType !== 'block' && it.itemType !== 'life') || seen.has(it.id)) continue; seen.add(it.id); out.push(it); } return out; }, [itemsByColumn]);
   // Week density for the date strip: visits per day, against the busiest day this week.
-  const weekLoad = useMemo(() => { const m = new Map<string, number>(); for (const a of (appointments || []) as any[]) { if (['cancelled', 'declined'].includes(String(a.status))) continue; try { const k = format(safeDate(a.startTime), 'yyyy-MM-dd'); m.set(k, (m.get(k) || 0) + 1); } catch { /* fine */ } } return m; }, [appointments]);
+  const weekLoad = useMemo(() => { const m = new Map<string, number>(); for (const a of shownAppointments as any[]) { if (['cancelled', 'declined'].includes(String(a.status))) continue; try { const k = format(safeDate(a.startTime), 'yyyy-MM-dd'); m.set(k, (m.get(k) || 0) + 1); } catch { /* fine */ } } return m; }, [shownAppointments]);
   const visitActions = { onCheckIn: (a: any) => handleDeskCheckIn(a), onApprove: (a: any) => handleApproveRequest(a), onDecline: (a: any) => handleDeclineRequest(a), canDecline: myAuthority === 'full', onEdit: (a: any) => { setSelectedAppointment(a); setIsEditAppointmentOpen(true); }, onReschedule: (a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); },
     onRebook: (a: any) => { setAppointmentToRebook(a); setClientForNewApt(null); setIsAddAppointmentOpen(true); }, onPrintTicket: (a: any) => handlePrintTicket(a), onReportIssue: (a: any) => setIssueFor(a), onResolveIssue: (a: any) => setResolveFor(a), canResolve: isManagerHere };
 
@@ -1618,14 +1647,16 @@ function PlannerPageContent() {
   const closeBooking = () => { setIsAddAppointmentOpen(false); setClientForNewApt(null); setAppointmentToRebook(null); setBookPreset(null); setBookMode('one'); setBookGuests(null); setBookAway(false); };
   const openBook = (mode: 'one' | 'group' | 'steps' | 'repeat' = 'one', preset: any = null) => { setBookPreset(preset); setAppointmentToRebook(null); setClientForNewApt(null); setBookGuests(null); setBookMode(mode); setIsAddAppointmentOpen(true); };
   // Tomorrow's visits nobody has confirmed (lib/confirm-ask) — one line, a sheet to ask them.
-  const unconfirmedTomorrow = unconfirmedOn(appointments || [], addDays(startOfDay(new Date()), 1));
+  const unconfirmedTomorrow = unconfirmedOn(shownAppointments, addDays(startOfDay(new Date()), 1));
   const unconfirmedItem = unconfirmedTomorrow.length && can('messages.links') ? [{ key: 'unconfirmed', label: `${unconfirmedTomorrow.length} visit${unconfirmedTomorrow.length === 1 ? '' : 's'} tomorrow not confirmed`, onClick: () => setUnconfOpen(true) }] : [];
   const needsYouOthers = [
     ...(leftOpenList.length ? [{ key: 'left-open', label: `${leftOpenList.length} visit${leftOpenList.length === 1 ? '' : 's'} left open from earlier days`, onClick: () => setLeftOpenSheet(true), tone: 'warn' as const }] : []),
     ...(can('money.view') && billInstancesWithDefinitions.length ? [{ key: 'bills', label: billsLine(billInstancesWithDefinitions) || 'Bills due', onClick: openBills, tone: 'warn' as const }] : []),
     ...unconfirmedItem,
   ];
-  const phoneProviders = (allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st));
+  // The people the views offer: everyone on the team, or just you when your role sees only its own visits.
+  const viewTeam = (allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st) && (seesAll || st.id === me));
+  const phoneProviders = viewTeam;
   const phoneDayView = isMobile && (phoneView === 'grid' || phoneView === 'list');
   // On a phone a visit is its own page: the planner stays mounted underneath (hidden), so Back returns to the same spot.
   const visitPage = !!isMobile && isDetailsOpen && !!liveSelectedAppointment;
@@ -1671,7 +1702,7 @@ function PlannerPageContent() {
                 <div className="w-full max-w-md space-y-4 rounded-t-3xl p-5 pb-8 sm:rounded-3xl sm:pb-5" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
                   <p className="text-[17px] font-semibold">Your view <span className="text-[13px] font-normal" style={{ color: 'var(--muted)' }}>Just for you, on this device</span></p>
                   <label className="flex items-center justify-between gap-3 text-[15px]">Start my day at<select value={prefs.startHour ?? ''} onChange={(e) => savePrefs({ startHour: e.target.value === '' ? null : Number(e.target.value) })} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="">The first visit</option>{Array.from({ length: 14 }, (_, i) => i + 5).map((h) => <option key={h} value={h}>{format(new Date(2026, 0, 1, h), 'h a')}</option>)}</select></label>
-                  <label className="flex items-center justify-between gap-3 text-[15px]">Show first<select value={prefs.defaultProvider} onChange={(e) => { savePrefs({ defaultProvider: e.target.value }); setAgendaProvider(e.target.value); }} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="all">Everyone</option>{(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st)).map((st: any) => <option key={st.id} value={st.id}>{st.id === currentUser?.uid ? `Me (${st.name})` : st.name}</option>)}</select></label>
+                  {seesAll && <label className="flex items-center justify-between gap-3 text-[15px]">Show first<select value={prefs.defaultProvider} onChange={(e) => { savePrefs({ defaultProvider: e.target.value }); setAgendaProvider(e.target.value); }} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="all">Everyone</option>{viewTeam.map((st: any) => <option key={st.id} value={st.id}>{st.id === currentUser?.uid ? `Me (${st.name})` : st.name}</option>)}</select></label>}
                   <label className="flex items-center justify-between gap-3 text-[15px]">Card color<select value={prefs.colourBy} onChange={(e) => savePrefs({ colourBy: e.target.value })} className="h-11 rounded-xl border px-3" style={{ borderColor: 'var(--line)' }}><option value="state">By state (done, in progress…)</option><option value="provider">By provider</option></select></label>
                   <button type="button" onClick={() => setPrefsOpen(false)} className="h-11 w-full rounded-full text-[15px] font-semibold" style={{ background: 'var(--ink)', color: '#fff' }}>Done</button>
                 </div></div>}
@@ -1690,8 +1721,8 @@ function PlannerPageContent() {
         onBookGroup={(x) => { setFindOpen(false); setCurrentDate(x.date); const [lead, ...rest] = x.people; setBookPreset({ date: x.date, time: x.time, staffId: lead.staffId, serviceId: lead.serviceId }); setBookGuests(rest); setBookMode('group'); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
         onBook={(x) => { setFindOpen(false); setCurrentDate(x.date); setBookPreset({ date: x.date, time: x.time, staffId: x.staffId, serviceId: x.serviceId, addOnIds: x.addOnIds || [] }); setAppointmentToRebook(null); setClientForNewApt(null); setIsAddAppointmentOpen(true); }} />}
       {isMobile ? <div style={{ display: visitPage ? 'none' : 'contents' }}>
-        <PhoneHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} appointments={appointments || []} staff={phoneProviders} events={studioEventsRaw || []} onFindTime={() => setFindOpen(true)}
-          visits={dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status)) && (agendaProvider === 'all' || a.staffId === agendaProvider)).length}
+        <PhoneHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} appointments={shownAppointments} staff={phoneProviders} events={studioEventsRaw || []} onFindTime={() => setFindOpen(true)}
+          visits={dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status)) && (agendaProvider === 'all' || providersOf(a).includes(agendaProvider))).length}
           booked={can('money.view') && dayPulse ? dayPulse.booked : null}
           providers={phoneProviders} provider={phoneView === 'grid' && agendaProvider === 'all' && phoneProviders.some((st: any) => st.id === mobileSelectedColumnId) ? mobileSelectedColumnId : agendaProvider}
           onProvider={(id: string) => { setAgendaProvider(id); if (id !== 'all' && columns.some((c: any) => c.id === id)) setMobileSelectedColumnId(id); }}
@@ -1700,7 +1731,7 @@ function PlannerPageContent() {
           dayToggle={phoneDayView ? <button type="button" onClick={() => choosePhoneView(phoneView === 'grid' ? 'list' : 'grid')} aria-label={phoneView === 'grid' ? 'Show the day as a list' : 'Show the day as a grid'} className="h-11 shrink-0 rounded-full border px-3 text-[13.5px] font-semibold" style={{ borderColor: 'var(--line, #ececee)', background: 'var(--paper, #fff)' }}>{phoneView === 'grid' ? 'List' : 'Grid'}</button> : null} />
         <NeedsYouLine requests={awaitingUpcoming.length} others={needsYouOthers} onOpen={() => setPhoneMoreOpen(true)} />
       </div> : <PlannerHeader date={currentDate} onDate={(d: Date) => setCurrentDate(d)} isMobile={isMobile}
-        appointments={appointments || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []}
+        appointments={shownAppointments} staff={viewTeam} events={studioEventsRaw || []}
         figures={{ visits: dayAppointments.filter((a: any) => !['cancelled', 'declined'].includes(String(a.status))).length, booked: dayPulse ? dayPulse.booked : null, goal: goalForDate(selectedTenant, currentDate) }}
         onFigures={can('money.view') ? () => setIsKpiSheetOpen(true) : undefined}
         weekCard={coverView ? <WeekToCover v={coverView} onOpen={() => setIsKpiSheetOpen(true)} shared /> : null}
@@ -1732,21 +1763,21 @@ function PlannerPageContent() {
             </div></>}
           </span>}</>} />}
       <main className="flex-1 flex flex-col min-h-0 bg-muted/50" style={isMobile ? { paddingBottom: 'calc(56px + env(safe-area-inset-bottom))', display: visitPage ? 'none' : undefined } : undefined}>
-        {isMobile && phoneView === 'now' && <NowFirst appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
+        {isMobile && phoneView === 'now' && <NowFirst appointments={dayAppointments} clients={clients || []} services={services || []} staff={viewTeam} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
           onStart={(a: any) => handleStartService(a.id)} onFinish={(a: any) => handleFinishService(a)} onToDesk={(a: any) => router.push(`/pos?checkout_id=${a.id}`)} onRunningLate={can('messages.timing') ? (nx: any) => setLateAsk(nx) : undefined} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onBook={() => openBook()}
           onApprove={visitActions.onApprove} onDecline={visitActions.onDecline} canDecline={visitActions.canDecline} bare
           onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
-        {(isMobile ? phoneView === 'month' : plannerView === 'month') && <MonthView date={currentDate} appointments={appointments || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
+        {(isMobile ? phoneView === 'month' : plannerView === 'month') && <MonthView date={currentDate} appointments={shownAppointments} services={services || []} staff={viewTeam} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
           showMoney={!!showProfitability} goal={(d: Date) => goalForDate(selectedTenant, d)} isMobile={isMobile} onMonth={(d: Date) => setCurrentDate(d)} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
-        {(isMobile ? phoneView === 'week' : plannerView === 'week') && <WeekView date={currentDate} appointments={appointments || []} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
+        {(isMobile ? phoneView === 'week' : plannerView === 'week') && <WeekView date={currentDate} appointments={shownAppointments} clients={clients || []} services={services || []} staff={viewTeam} events={studioEventsRaw || []} blocks={staffBlocksRaw || []}
           isMobile={isMobile} showMoney={!!showProfitability} provider={agendaProvider} onWeek={(d: Date) => setCurrentDate(d)} onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} onOpenDay={(d: Date) => { setCurrentDate(d); if (isMobile) choosePhoneView(phoneDayPick); else choosePlannerView('board'); }} />}
-        {isMobile && phoneView === 'list' && <DayList date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))}
+        {isMobile && phoneView === 'list' && <DayList date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={viewTeam}
           providerFilter={agendaProvider} extras={dayExtras} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }}
           onOpenExtra={(x: any) => { if (x.itemType === 'life') setFamilyPlan(x); else if (x.itemType === 'event' && x.source !== 'family_calendar') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
           onBookAt={(staffId: string, when: Date) => openBook('one', { date: when, time: format(when, 'HH:mm'), staffId })} />}
         {!isMobile && plannerView === 'agenda' && (
           <div className="flex min-h-0 flex-1 gap-4 p-3 sm:p-4">
-            <AgendaView date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={(allStaff || []).filter((st: any) => st.role !== 'renter' && onTeam(st))} selectedId={panelAppt?.id || null}
+            <AgendaView date={currentDate} appointments={dayAppointments} clients={clients || []} services={services || []} staff={viewTeam} selectedId={panelAppt?.id || null}
               onSelect={(a: any) => setPanelAppt(a)} onOpen={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }} providerFilter={agendaProvider} onProviderFilter={setAgendaProvider}
               extras={dayExtras} onOpenExtra={(x: any) => { if (x.itemType === 'life') setFamilyPlan(x); else if (x.itemType === 'event' && x.source !== 'family_calendar') { setSelectedEvent(x); setIsEditEventOpen(true); } }}
               onBookAt={(staffId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId }); setIsAddAppointmentOpen(true); }} />
@@ -1762,6 +1793,7 @@ function PlannerPageContent() {
             <div className="flex flex-wrap gap-2">{[10, 15, 20, 30, 45].map((m) => <button key={m} type="button" onClick={() => void tellLate(m)} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>{m} minutes</button>)}<button type="button" onClick={() => setLateAsk(null)} className="h-11 rounded-full px-4 text-[14px]" style={{ color: 'var(--muted)' }}>Cancel</button></div>
           </div></div>}
         {(isMobile ? phoneView === 'grid' : plannerView === 'board') && <div className="flex min-h-0 flex-1"><div className="flex min-h-0 min-w-0 flex-1 flex-col"><DayTimeline
+          spots={spots.current} onPlace={onGridPlace} placeAgain={placeAgain}
           date={currentDate} columns={columns} itemsByColumn={itemsByColumn} onOpenFamily={(x: any) => setFamilyPlan(x)}
           startHour={prefs.startHour} colourBy={prefs.colourBy} tenant={selectedTenant}
           density={density} onBookAt={(columnId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId: columns.find((c: any) => c.id === columnId && 'role' in c) ? columnId : undefined }); setIsAddAppointmentOpen(true); }}

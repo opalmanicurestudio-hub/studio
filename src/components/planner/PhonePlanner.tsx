@@ -16,6 +16,7 @@ import { useNotifications } from '@/context/NotificationContext';
 import { useTenant } from '@/context/TenantContext';
 import { PushPrompt } from '@/components/shared/PushPrompt';
 import { billWord } from '@/components/planner/WeekToCover';
+import { providersOf } from '@/lib/visit-watch';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const muted = { color: 'var(--muted, #6d7075)' } as React.CSSProperties;
@@ -46,7 +47,7 @@ export function PhoneHeader({ date, onDate, visits, booked, providers, provider,
   useWayHome(true);
   const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
   // The week around the day, each with how full it is for whoever is showing (closed days say so).
-  const mine = React.useMemo(() => (provider === 'all' ? appointments : appointments.filter((a: any) => a.staffId === provider)), [appointments, provider]);
+  const mine = React.useMemo(() => (provider === 'all' ? appointments : appointments.filter((a: any) => providersOf(a).includes(provider))), [appointments, provider]);
   const who = React.useMemo(() => (provider === 'all' ? staff : staff.filter((m: any) => m.id === provider)), [staff, provider]);
   const week = React.useMemo(() => (strip ? Array.from({ length: 7 }, (_, i) => dayInfo(addDays(startOfWeek(date), i), mine, who)) : []), [strip, date, mine, who]);
   const line = [isToday(date) ? 'Today' : null, `${visits} visit${visits === 1 ? '' : 's'}`, booked != null && booked > 0 ? `${money(booked)} booked` : null].filter(Boolean).join(', ');

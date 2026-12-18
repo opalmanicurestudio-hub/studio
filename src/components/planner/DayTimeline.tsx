@@ -115,6 +115,9 @@ export const DayTimeline = ({
     colourBy = 'state',  // 'state' | 'provider'
     tenant = null,       // for the business's delay margin
     onOpenFamily,        // (item) — a family plan of yours, opened (canvas PL-09)
+    spots = null,        // { 'yyyy-MM-dd': { min, left } } — where you left each day (the planner keeps them for the tab)
+    onPlace,             // ({ date, min, left }) — as you scroll
+    placeAgain = 0,      // changes when the day was hidden and is shown again (the phone's visit page closing)
 }: any) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const safeColumns = columns || [];
@@ -679,12 +682,24 @@ export const DayTimeline = ({
         return () => clearTimeout(timer);
     }, [focusId, date, columns, onFocusSettled]);
 
+    // Where the day opens: where you left it (spots, in minutes from midnight), else today at now. It's placed again
+    // while the day's first hour or the density settles, until you move it yourself; a visit changing never throws you
+    // back to now. placeAgain re-places it after the page was hidden (the phone's visit page).
+    const placedFor = useRef<string | null>(null); const userMoved = useRef(false); const againSeen = useRef(placeAgain);
+    const spotDay = format(date, 'yyyy-MM-dd');
+    const moved = () => { userMoved.current = true; };
     useEffect(() => {
-        if (isToday(date) && scrollContainerRef.current) {
-            const pos = (differenceInMinutes(new Date(), setHours(startOfDay(new Date()), START_HOUR)) * PX_PER_MIN) - (scrollContainerRef.current.clientHeight / 3);
-            scrollContainerRef.current.scrollTo({ top: Math.max(0, pos), behavior: 'smooth' });
+        const el = scrollContainerRef.current; if (!el || !displayedColumns.length) return;
+        const again = againSeen.current !== placeAgain; againSeen.current = placeAgain;
+        if (placedFor.current !== spotDay) { placedFor.current = spotDay; userMoved.current = false; }
+        else if (userMoved.current && !again) return;
+        const sp = spots?.[spotDay];
+        if (sp) { el.scrollTo({ top: Math.max(0, (sp.min - START_HOUR * 60) * PX_PER_MIN), left: sp.left }); return; }
+        if (isToday(date)) {
+            const pos = (differenceInMinutes(new Date(), setHours(startOfDay(new Date()), START_HOUR)) * PX_PER_MIN) - (el.clientHeight / 3);
+            el.scrollTo({ top: Math.max(0, pos) });
         }
-    }, [date, columns, START_HOUR, PX_PER_MIN]);
+    }, [spotDay, displayedColumns.length, START_HOUR, PX_PER_MIN, placeAgain]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const gridStyle = { gridTemplateColumns: `repeat(${displayedColumns.length}, minmax(${isMobile ? '0' : '280px'}, 1fr))` };
 
@@ -726,8 +741,10 @@ export const DayTimeline = ({
 
     return (
         <div className="flex-1 relative overflow-auto" ref={scrollContainerRef}
+             onScroll={onPlace ? (e) => { const t = e.currentTarget; if (!userMoved.current) return; onPlace({ date: spotDay, min: START_HOUR * 60 + t.scrollTop / PX_PER_MIN, left: t.scrollLeft }); } : undefined}
+             onWheel={moved} onPointerDown={moved} onKeyDown={moved}
              // Phone: swipe left / right to move between providers (one column at a time).
-             onTouchStart={(e) => { if (!isMobile) return; const t = e.touches[0]; swipeRef.current = { x: t.clientX, y: t.clientY }; }}
+             onTouchStart={(e) => { moved(); if (!isMobile) return; const t = e.touches[0]; swipeRef.current = { x: t.clientX, y: t.clientY }; }}
              onTouchEnd={(e) => { if (!isMobile || !swipeRef.current || !onMobileColumnChange || safeColumns.length < 2) return; const t = e.changedTouches[0]; const dx = t.clientX - swipeRef.current.x, dy = t.clientY - swipeRef.current.y; swipeRef.current = null;
                if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return; const i = Math.max(0, safeColumns.findIndex((c: any) => c.id === (displayedColumns[0] as any)?.id)); const j = dx < 0 ? Math.min(safeColumns.length - 1, i + 1) : Math.max(0, i - 1); if (j !== i) onMobileColumnChange(safeColumns[j].id); }}>
             <div className="grid grid-cols-[auto,1fr] min-w-max md:min-w-full">

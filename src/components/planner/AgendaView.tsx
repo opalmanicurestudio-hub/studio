@@ -11,6 +11,7 @@ import { formsToSign } from '@/lib/visit-requests';
 import { extraMinutesFor } from '@/lib/client-timing';
 import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
+import { providersOf } from '@/lib/visit-watch';
 /** "1 minute", "5 minutes". */
 export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 /** "45 minutes", "1 hour", "3 hours 20 minutes". */
@@ -70,7 +71,7 @@ export function useDayRows({ date, appointments, staff, providerFilter, extras =
   const dayKey = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][date.getDay()];
   const minute = isToday(date) ? Math.floor(Date.now() / 60000) : 0;   // today's open stretches start from now, so they're worked out again each minute
   return React.useMemo(() => {
-    const visits = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || a.staffId === providerFilter)).map((a) => ({ kind: 'visit' as const, at: safe(a.startTime), a }));
+    const visits = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || providersOf(a).includes(providerFilter))).map((a) => ({ kind: 'visit' as const, at: safe(a.startTime), a }));
     const gaps: any[] = [];
     if (withGaps) for (const s of staff) { if (providerFilter !== 'all' && s.id !== providerFilter) continue; const d = s.availability?.week?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) continue;
       const toMin = (t: string) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); }; const start = toMin(d.start), end = toMin(d.end); const d0 = startOfDay(date);

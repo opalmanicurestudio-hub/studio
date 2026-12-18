@@ -9,6 +9,7 @@ import { format, addDays, addMonths, startOfWeek, startOfMonth, isSameDay, isTod
 import { DayRow, plannerCard } from '@/components/planner/PlannerRows';
 import { dayInfo, openTimes } from '@/components/planner/PlannerHeader';
 import { stateOf } from '@/components/planner/AgendaView';
+import { providersOf } from '@/lib/visit-watch';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const live = (a: any) => !['cancelled', 'declined'].includes(String(a.status));
@@ -102,8 +103,8 @@ export function WeekView({ date, appointments, clients, services, staff, events 
       {isMobile ? (
         // On a phone the week is a list of days (canvas PL-03): the count and money, how full, and what's special. Tap a day to open it.
         <div className="min-h-0 flex-1 overflow-auto pb-24"><div className="overflow-hidden rounded-[20px]" style={plannerCard}>{cols.map((c, i) => {
-          const mine = provider === 'all' ? c.list : c.list.filter((a: any) => a.staffId === provider);
-          const info = provider === 'all' ? c.info : dayInfo(c.d, appointments.filter((a: any) => a.staffId === provider), staff.filter((m: any) => m.id === provider));
+          const mine = provider === 'all' ? c.list : c.list.filter((a: any) => providersOf(a).includes(provider));
+          const info = provider === 'all' ? c.info : dayInfo(c.d, appointments.filter((a: any) => providersOf(a).includes(provider)), staff.filter((m: any) => m.id === provider));
           const money = showMoney ? mine.reduce((n: number, a: any) => n + (Number(a.price ?? services.find((x: any) => x.id === a.serviceId)?.price) || 0), 0) : 0;
           const who = provider === 'all' ? staff : staff.filter((m: any) => m.id === provider);
           const off = provider === 'all' ? c.off : c.off.filter((n: string) => n === who[0]?.name);

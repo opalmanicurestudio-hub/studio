@@ -9,6 +9,7 @@ import * as React from 'react';
 import { format, differenceInMinutes } from 'date-fns';
 import { stateOf, visitMarks, MARK_COLOR, elapsedLabel, useNow, duration } from '@/components/planner/AgendaView';
 import { VisitRow, GapCard, SectionHead, PLANNER_PAGE, plannerCard, timeSpan } from '@/components/planner/PlannerRows';
+import { providersOf } from '@/lib/visit-watch';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const money = (n: number) => `$${Math.round(Number(n) || 0)}`;
@@ -23,7 +24,7 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
   const formDefs = useInventoryOptional()?.consentForms;
   const [showDone, setShowDone] = React.useState(false); const [declining, setDeclining] = React.useState<string | null>(null);
   useNow(1000);   // the live timer
-  const mine = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || a.staffId === providerFilter)).sort((x, y) => safe(x.startTime).getTime() - safe(y.startTime).getTime());
+  const mine = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || providersOf(a).includes(providerFilter))).sort((x, y) => safe(x.startTime).getTime() - safe(y.startTime).getTime());
   const done = mine.filter((a) => a.status === 'completed').reverse();
   const isReq = (a: any) => a.status === 'requested' || a.approvalStatus === 'pending';
   const requests = mine.filter(isReq);
