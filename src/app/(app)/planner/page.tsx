@@ -515,7 +515,7 @@ function PlannerPageContent() {
   const [groupMoveAsk, setGroupMoveAsk] = useState<{ appointment: any; staffId: string; time: string; others: any[] } | null>(null);
   const moveGroup = async (lead: any, staffId: string, time: string, others: any[]) => {
     if (!tenantId) return; const dateStr = format(currentDate, 'yyyy-MM-dd'); const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
-    const call = (a: any, sid: string) => fetch('/api/appointments/reschedule', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, appointmentId: a.id, staffId: sid, date: dateStr, time, action: 'move' }) }).then((r) => r.json()).catch(() => null);
+    const call = (a: any, sid: string) => fetch('/api/appointments/reschedule', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, appointmentId: a.id, staffId: sid, date: dateStr, time, ...(Number.isFinite(new Date(`${dateStr}T${time}:00`).getTime()) ? { startAt: new Date(`${dateStr}T${time}:00`).toISOString() } : {}), action: 'move' }) }).then((r) => r.json()).catch(() => null);
     const fails: string[] = []; const untold: string[] = []; let moved = 0;
     const nameOf = (a: any) => (clients || []).find((c: any) => c.id === a.clientId)?.name || a.clientName || 'Guest';
     for (const [a, sid] of [[lead, staffId], ...others.map((o: any) => [o, o.staffId])] as [any, string][]) { const r: any = await call(a, sid); if (r?.ok) { moved++; if (!(r.told?.email || r.told?.sms)) untold.push(String(nameOf(a)).split(' ')[0]); } else fails.push(`${nameOf(a)} (${String(r?.error || r?.reason || 'not free').replace(/[.!]+$/, '')})`); }
@@ -526,19 +526,21 @@ function PlannerPageContent() {
   };
   // One save at a time per visit, so a second drop or tap can't send it twice.
   const movingIds = useRef<Set<string>>(new Set());
-  const moveAppointment = async (appointment: any, staffId: string, time: string, override = false, how: { drag?: boolean; reviewed?: boolean; byStudio?: boolean; dateStr?: string; why?: string } = {}) => {
-    if (!tenantId) return; const dateStr = how.dateStr || format(currentDate, 'yyyy-MM-dd');
+  const moveAppointment = async (appointment: any, staffId: string, time: string, override = false, how: { drag?: boolean; reviewed?: boolean; byStudio?: boolean; dateStr?: string; why?: string } = {}): Promise<boolean> => {
+    if (!tenantId) return false; const dateStr = how.dateStr || format(currentDate, 'yyyy-MM-dd');
     const who0 = String(appointment.clientName || 'The client').split(' ')[0];
-    if (movingIds.current.has(appointment.id)) { toast({ title: `Still saving ${who0}’s last change. One moment.` }); return; }
+    if (movingIds.current.has(appointment.id)) { toast({ title: `Still saving ${who0}’s last change. One moment.` }); return false; }
     movingIds.current.add(appointment.id);
     try { const { getAuth } = await import('firebase/auth'); const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
-      const call = (body: any) => fetch('/api/appointments/reschedule', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, appointmentId: appointment.id, staffId, date: dateStr, time, ...body }) }).then((r) => r.json()).catch(() => null);
-      if (!override && !how.reviewed) { const c: any = await call({ action: 'check' }); if (!c || c.ok === false) { toast({ title: c?.error || 'That time couldn’t be checked. Please try again.' }); return; }
+      // (The exact moment shown on this screen goes too, so the business's own clock decides the day and time, whatever this device's time zone.)
+      const at0 = new Date(`${dateStr}T${time}:00`); const startAt = Number.isFinite(at0.getTime()) ? at0.toISOString() : undefined;
+      const call = (body: any) => fetch('/api/appointments/reschedule', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, appointmentId: appointment.id, staffId, date: dateStr, time, startAt, ...body }) }).then((r) => r.json()).catch(() => null);
+      if (!override && !how.reviewed) { const c: any = await call({ action: 'check' }); if (!c || c.ok === false) { toast({ title: c?.error || 'That time couldn’t be checked. Please try again.' }); return false; }
         const lines = moveLines(appointment, staffId, time, dateStr, c);
-        if (c.reason) { setMoveAsk({ appointment, staffId, time, reason: String(c.reason), lines: lines.slice(0, 2), drag: how.drag, dateStr }); return; }
+        if (c.reason) { setMoveAsk({ appointment, staffId, time, reason: String(c.reason), lines: lines.slice(0, 2), drag: how.drag, dateStr }); return false; }
         // A new provider, a fee or a policy note is confirmed first; a plain drag waits a few seconds with Undo.
-        if (lines.length > 1 || c.feeDue > 0) { setMoveAsk({ appointment, staffId, time, reason: null, lines, fee: Number(c.feeDue) || 0, drag: how.drag, dateStr }); return; }
-        if (how.drag) { holdMove(appointment, staffId, time, dateStr, Number(c.duration) || 0); return; } }
+        if (lines.length > 1 || c.feeDue > 0) { setMoveAsk({ appointment, staffId, time, reason: null, lines, fee: Number(c.feeDue) || 0, drag: how.drag, dateStr }); return false; }
+        if (how.drag) { holdMove(appointment, staffId, time, dateStr, Number(c.duration) || 0); return false; } }
       const m: any = await call({ action: 'move', override, overrideReason: override ? (how.why || 'Moved on the planner') : undefined, ...(how.byStudio ? { initiatedBy: 'studio', applyFee: false } : {}) });
       const who = String(appointment.clientName || 'The client').split(' ')[0]; const at = format(new Date(`${dateStr}T${time}:00`), 'h:mm a');
       // Part of a group, moved alone by someone who can't move the others: the rest stayed where they were, said in the same toast.
@@ -547,7 +549,8 @@ function PlannerPageContent() {
       if (m?.ok) toast(m.told?.email || m.told?.sms ? { title: `${who} moved to ${at}`, description: `${who} has been sent the new time and how to make another change.${groupLine}` }
         : { title: `${who} moved to ${at}`, description: `${who} couldn’t be messaged, so please let them know the new time another way.${groupLine}`, variant: 'destructive' });
       else toast({ title: m?.error || m?.reason || 'That move didn’t go through. Please try another time.', description: `${who0} stays where they were.` });
-    } catch { toast({ title: 'That move didn’t go through. Please try again.', description: `${who0} stays where they were.` }); }
+      return !!m?.ok;
+    } catch { toast({ title: 'That move didn’t go through. Please try again.', description: `${who0} stays where they were.` }); return false; }
     finally { movingIds.current.delete(appointment.id); }
   };
   // What a move does, in plain words: the new time, a new provider, and any fee or policy note from the check.
@@ -562,17 +565,19 @@ function PlannerPageContent() {
   };
   // A move from dragging waits a few seconds with Undo before it's saved and the client is told; until then the visit
   // stays where it was and the planner shows where it's going. Leaving the page saves it straight away.
-  const [pendingMove, setPendingMove] = useState<{ id: string; columnId: string; startMs: number; lenMin: number; label: string; saving?: boolean } | null>(null);
+  const [pendingMove, setPendingMove] = useState<{ id: string; columnId: string; staffId: string; startMs: number; lenMin: number; label: string; saving?: boolean; savedAt?: number } | null>(null);
   const heldRef = useRef<{ a: any; staffId: string; time: string; dateStr: string; was: { startTime: any; staffId: any }; timer: any; dismiss: () => void } | null>(null);
   const holdMove = (a: any, staffId: string, time: string, dateStr: string, lenMin: number) => {
     const h0 = heldRef.current; if (h0) { if (h0.a.id === a.id) { clearTimeout(h0.timer); h0.dismiss(); heldRef.current = null; } else void saveHeldRef.current(); }
     const who = String(a.clientName || 'The client').split(' ')[0]; const from = new Date(`${dateStr}T${time}:00`);
     const len = lenMin || Math.max(5, Math.round((safeDate(a.endTime).getTime() - safeDate(a.startTime).getTime()) / 60000));
     const colId = columns.find((c: any) => c.id === staffId) ? staffId : (a.resourceId && columns.find((c: any) => c.id === a.resourceId) ? a.resourceId : staffId);
-    setPendingMove({ id: a.id, columnId: colId, startMs: from.getTime(), lenMin: len, label: `${who}, ${format(from, 'h:mm')} to ${format(new Date(from.getTime() + len * 60000), 'h:mm a')}` });
+    setPendingMove({ id: a.id, columnId: colId, staffId, startMs: from.getTime(), lenMin: len, label: `${who}, ${format(from, 'h:mm')} to ${format(new Date(from.getTime() + len * 60000), 'h:mm a')}` });
     const t = toast({ duration: HOLD_MS, title: `Moving ${who} to ${format(from, 'h:mm a')}`, description: 'It saves in a few seconds, then they’re sent the new time.',
       action: <ToastAction altText={`Undo moving ${who}`} onClick={() => undoHeld()}>Undo</ToastAction> });
-    heldRef.current = { a, staffId, time, dateStr, was: { startTime: a.startTime, staffId: a.staffId }, timer: setTimeout(() => { void saveHeldRef.current(); }, HOLD_MS), dismiss: t.dismiss };
+    // (What it was is read from the visit as saved: a card moved again while it waits is drawn at its new place.)
+    const saved = apptsNow.current.find((x: any) => x.id === a.id) || a;
+    heldRef.current = { a: saved, staffId, time, dateStr, was: { startTime: saved.startTime, staffId: saved.staffId }, timer: setTimeout(() => { void saveHeldRef.current(); }, HOLD_MS), dismiss: t.dismiss };
   };
   const undoHeld = () => { const h = heldRef.current; if (!h) return; clearTimeout(h.timer); heldRef.current = null; setPendingMove((p) => (p?.id === h.a.id ? null : p)); h.dismiss();
     toast({ title: `${String(h.a.clientName || 'They').split(' ')[0]} stays at ${format(safeDate(h.a.startTime), 'h:mm a')}`, description: 'Nothing was changed or sent.' }); };
@@ -587,8 +592,17 @@ function PlannerPageContent() {
     if (!live && firestore && tenantId) { try { const d = await getDoc(doc(firestore, 'tenants', tenantId, 'appointments', h.a.id)); if (d.exists()) live = { id: d.id, ...(d.data() as any) }; } catch { /* checked below */ } }
     if (changedMeanwhile(live, h.was)) {
       clear(); toast({ title: `${String(h.a.clientName || 'Their').split(' ')[0]}’s visit changed while the move was waiting, so it wasn’t moved`, description: 'The planner shows it as it is now. Move it again if you still need to.' }); return; }
-    try { await moveAppointment(live, h.staffId, h.time, false, { reviewed: true, dateStr: h.dateStr }); } finally { clear(); }
+    let saved = false;
+    try { saved = await moveAppointment(live, h.staffId, h.time, false, { reviewed: true, dateStr: h.dateStr }); }
+    // Saved: the card stays where it went until the planner's own copy shows it there (no flick back on a slow
+    // connection); not saved: it goes back now.
+    finally { if (saved) setPendingMove((p) => (p && p.id === h.a.id ? { ...p, saving: true, savedAt: Date.now() } : p)); else clear(); }
   };
+  useEffect(() => { const p = pendingMove; if (!p?.savedAt) return;
+    const a: any = ((appointments as any[]) || []).find((x: any) => x.id === p.id);
+    const there = !!a && Math.abs(safeDate(a.startTime).getTime() - p.startMs) < 60000;
+    if (there) { setPendingMove(null); return; }
+    const t = setTimeout(() => setPendingMove((q) => (q && q.id === p.id && q.savedAt === p.savedAt ? null : q)), Math.max(0, p.savedAt + 8000 - Date.now())); return () => clearTimeout(t); }, [pendingMove, appointments]);
   const saveHeldRef = useRef(saveHeld); saveHeldRef.current = saveHeld;
   // A new length (board PL-04): from the grip's drag or the card's menu; shown first, saved only when confirmed.
   const [lengthAsk, setLengthAsk] = useState<{ appointment: any; minutes: number } | null>(null);
@@ -609,9 +623,15 @@ function PlannerPageContent() {
     return `Profit ${signed(b.contribution)} to ${signed(n.contribution)}`;
   };
   const saveLength = async (a: any, minutes: number, undo?: { endTime: any; durationMinutes: any; customLength: any }) => {
-    if (!firestore || !tenantId || lengthBusy) return; setLengthBusy(true);
-    const who = String(a.clientName || 'Their visit').split(' ')[0]; const st = safeDate(a.startTime); const end = new Date(st.getTime() + minutes * 60000);
-    const before = { endTime: a.endTime, durationMinutes: a.durationMinutes ?? null, customLength: a.customLength ?? null };
+    if (!firestore || !tenantId || lengthBusy) return;
+    // (Not while its move is being saved: the two would cross. Once the planner shows it at its new time, it can.)
+    const pm = pendingMove; if (movingIds.current.has(a.id) || (pm && pm.id === a.id && (pm.saving || pm.savedAt))) { toast({ title: `Still saving ${String(a.clientName || 'their').split(' ')[0]}’s move. One moment.` }); return; }
+    setLengthBusy(true);
+    // (From the visit as saved: one drawn where it's moving to keeps its saved start until the move saves, which then
+    // carries the new length with it.)
+    const savedA = apptsNow.current.find((x: any) => x.id === a.id) || a;
+    const who = String(a.clientName || 'Their visit').split(' ')[0]; const st = safeDate(savedA.startTime); const end = new Date(st.getTime() + minutes * 60000);
+    const before = { endTime: savedA.endTime, durationMinutes: savedA.durationMinutes ?? null, customLength: savedA.customLength ?? null };
     try { const b = writeBatch(firestore);
       b.update(doc(firestore, 'tenants', tenantId, 'appointments', a.id), undo ? { endTime: undo.endTime, durationMinutes: undo.durationMinutes ?? deleteField(), customLength: undo.customLength ?? deleteField() } : { endTime: end.toISOString(), durationMinutes: minutes, customLength: true });
       if (a.checkInToken) b.set(doc(firestore, 'appointmentCheckIns', a.checkInToken), { endTime: undo ? (typeof undo.endTime === 'string' ? undo.endTime : safeDate(undo.endTime).toISOString()) : end.toISOString(), tenantId }, { merge: true });
@@ -786,7 +806,11 @@ function PlannerPageContent() {
     const targetDateStart = startOfDay(currentDate);
     const dayAppointmentsForCols = (appointments || []).filter((a: any) => isSameDay(safeDate(a.startTime), targetDateStart) && !isDeadAppointment(a));
 
-    shownAppointments.filter(a => isSameDay(safeDate(a.startTime), targetDateStart))
+    // A move waiting out its Undo is drawn where it's going (the card itself, with Undo on it), so a dropped visit is
+    // seen to move straight away; Undo, a refusal or someone else's change puts it back.
+    const pend = pendingMove;
+    const drawn: typeof shownAppointments = pend ? shownAppointments.map((a: any) => (a.id === pend.id ? { ...a, startTime: new Date(pend.startMs), endTime: new Date(pend.startMs + pend.lenMin * 60000), staffId: pend.staffId || a.staffId, pendingSave: true } : a)) : shownAppointments;
+    drawn.filter(a => isSameDay(safeDate(a.startTime), targetDateStart))
       .filter(a => showCancelled || !isDeadAppointment(a))
       .forEach(a => {
         if (activeView === 'staff') {
@@ -1121,7 +1145,7 @@ function PlannerPageContent() {
 
     map.forEach(items => items.sort((a, b) => safeDate(a.startTime || a.dueDate).getTime() - safeDate(b.startTime || b.dueDate).getTime()));
     return map;
-  }, [currentDate, appointments, shownAppointments, columns, activeView, showCancelled, plannerLeasesRaw, billInstances, billDefinitions, events, studioEventsToday, toursToday, interviewsToday, rentItemsToday, reservationsToday, maintenanceToday, staffBlocksRaw, lifePlans, lifePeople, myStaffId, currentUser?.uid, tenantId]);
+  }, [currentDate, appointments, shownAppointments, pendingMove, columns, activeView, showCancelled, plannerLeasesRaw, billInstances, billDefinitions, events, studioEventsToday, toursToday, interviewsToday, rentItemsToday, reservationsToday, maintenanceToday, staffBlocksRaw, lifePlans, lifePeople, myStaffId, currentUser?.uid, tenantId]);
 
   const { layerOn, canLayer, setLayerOn } = useProfitabilityVisibility();
   // The owner's money layer (board PL-09): for the owner and anyone the owner lets see money (Team, "Sees money"), each

@@ -48,11 +48,18 @@ export async function POST(req: NextRequest) {
   const aRef = db.doc(`${T}/appointments/${appointmentId}`);
   const appt = ((await aRef.get()).data() as any) || null;
   if (!appt) return NextResponse.json({ ok: false, error: 'That appointment wasn’t found.' }, { status: 404 });
-  const date = String(b.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ ok: false, error: 'Pick a day.' }, { status: 400 });
-  const time = b.time ? String(b.time) : ''; if (time && !/^\d{2}:\d{2}$/.test(time)) return NextResponse.json({ ok: false, error: 'Pick a time.' }, { status: 400 });
+  let date = String(b.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ ok: false, error: 'Pick a day.' }, { status: 400 });
+  let time = b.time ? String(b.time) : ''; if (time && !/^\d{2}:\d{2}$/.test(time)) return NextResponse.json({ ok: false, error: 'Pick a time.' }, { status: 400 });
 
   const data = await loadBookingData(db, T); if (!data) return NextResponse.json({ ok: false, error: 'Unknown business.' }, { status: 404 });
   const t = data.t; const tz = tenantTimeZone(t);
+  // The exact moment the planner showed, when it's sent: the day and time on the business's own clock, so a device in
+  // another time zone (or a business whose zone was set later) moves a visit to the moment on screen, not hours away.
+  const at0 = typeof b.startAt === 'string' ? Date.parse(b.startAt) : NaN;
+  if (Number.isFinite(at0)) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at0)).map((x) => [x.type, x.value]));
+    if (parts.year && parts.month && parts.day && parts.hour && parts.minute) { date = `${parts.year}-${parts.month}-${parts.day}`; time = `${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}`; }
+  }
   const raw = (snap: any) => (snap?.docs || []).map((d: any) => ({ id: d.id, ...(d.data() || {}) }));
   const staff = raw(data.st).filter((m: any) => m.isActive !== false);
   const renterSvcs = raw(data.rsv).map((x: any) => ({ ...x, staffIds: x.staffId ? [x.staffId] : x.staffIds }));

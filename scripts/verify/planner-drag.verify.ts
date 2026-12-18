@@ -127,6 +127,20 @@ check('…focus goes to the bar when it’s picked up and back to the visit afte
 check('moving anyway past what’s in the way takes the manager’s reason, kept with the move and in the log', /Moving it anyway\? Say why/.test(page) && /disabled=\{overrideWhy\.trim\(\)\.length < 3\}/.test(page) && /overrideReason: override \? \(how\.why \|\| 'Moved on the planner'\) : undefined/.test(page)
   && /overrode: reason, \.\.\.\(why \? \{ why \} : \{\}\)/.test(read('src/app/api/appointments/reschedule/route.ts')) && /Why: \$\{why\.replace/.test(read('src/app/api/appointments/reschedule/route.ts')));
 
+console.log('A dropped visit is seen to move');
+const route = read('src/app/api/appointments/reschedule/route.ts');
+check('while it waits out its Undo, the card itself is drawn where it went (not left at its old time), and stays there until the saved visit shows it',
+  /const drawn: typeof shownAppointments = pend \? shownAppointments\.map\(\(a: any\) => \(a\.id === pend\.id \? \{ \.\.\.a, startTime: new Date\(pend\.startMs\)/.test(page) && /pendingMove, columns, activeView/.test(page)
+  && /if \(saved\) setPendingMove/.test(page) && /Math\.abs\(safeDate\(a\.startTime\)\.getTime\(\) - p\.startMs\) < 60000/.test(page));
+check('…what it was is read from the visit as saved (a card moved again while it waits still saves), and a new length keeps the saved start',
+  /const saved = apptsNow\.current\.find\(\(x: any\) => x\.id === a\.id\) \|\| a;/.test(page) && /was: \{ startTime: saved\.startTime, staffId: saved\.staffId \}/.test(page) && /const st = safeDate\(savedA\.startTime\)/.test(page));
+check('the moment on screen is sent, and the server reads it on the business’s own clock (a device in another time zone moves it to the moment shown)',
+  /startAt = Number\.isFinite\(at0\.getTime\(\)\) \? at0\.toISOString\(\)/.test(page) && /date: dateStr, time, startAt, \.\.\.body/.test(page) && /const at0 = typeof b\.startAt === 'string' \? Date\.parse\(b\.startAt\) : NaN;/.test(route) && /timeZone: tz, year: 'numeric'/.test(route));
+{ const tz = 'America/Los_Angeles'; const at = Date.parse('2026-12-18T19:00:00.000Z');
+  const parts: any = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+  check('…a whole group moved, too; and a new length waits until the move is saved', /date: dateStr, time, \.\.\.\(Number\.isFinite\(new Date\(`\$\{dateStr\}T\$\{time\}:00`\)\.getTime\(\)\) \? \{ startAt:/.test(page) && /Still saving \$\{String\(a\.clientName \|\| 'their'\)\.split\(' '\)\[0\]\}’s move/.test(page) && /p\.savedAt \+ 8000 - Date\.now\(\)/.test(page));
+  check('…2:00 PM in New York is 11:00 AM for a business in Los Angeles', `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}` === '2026-12-18 11:00'); }
+
 console.log('Wording');
 const added = [grid, page].join('\n').match(/(Moving \$\{who\}|Keep where it was|Change \{who\}’s length|Save length|Duplicate for someone|Ends \{endsAt\})/g) || [];
 check('new words are plain, US spelling, no dots between words', added.length >= 5 && !/ · (Undo|Move|Ends)/.test(page) && !/Cancelled/.test(page.match(/Keep where it was[\s\S]{0,40}/)?.[0] || ''));
