@@ -24,7 +24,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { format, parseISO, addMinutes } from 'date-fns';
 import {
   Clock, Trash2, CheckCircle2, FileText, Calendar, Link as LinkIcon, MapPin, Car, Square, Sparkles, AlertTriangle,
-  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake,
+  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -40,6 +40,7 @@ import { computeServiceProfitability, classifyProfitability, type ProfitabilityT
 import { useProfitabilityVisibility } from '@/hooks/useProfitabilityVisibility';
 import { useTenant } from '@/context/TenantContext';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { companionsOf, companionsLabel } from '@/lib/visit-together';
 import { heldOf } from '@/lib/held-booking';
 
 const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
@@ -101,6 +102,7 @@ export function AppointmentCard({
   notched,           // the right half is taken by a visit beside it for part of the time: keep the button on the left
   narrowFromPx,      // from how far down the card (in pixels, from its top) that right half is taken
   keepClear,         // [from, to] pixels down the card where a stack is pinned at its right side
+  onShowGroup,       // () — light up everyone booked with them on the planner (when they're in a group)
   expectedStartMs,   // live new start when a visit before it is running over (from the planner's delay chain)
 }: any) {
   const { staff, inventory, consentForms } = useInventory();
@@ -252,6 +254,7 @@ export function AppointmentCard({
     { const t0 = startMs0; if (needsConfirm(a1) && t0 > nowMs && t0 - nowMs < 48 * 3600000) alert.push({ Icon: Clock, text: 'Not confirmed' }); }
     if (a1.fixBrief || a1.isRedo) (a1.fixBrief?.safety ? alert : info).push({ Icon: Sparkles, text: a1.fixBrief?.handover ? 'Fix, read the case' : 'Free fix' });
     if (c1.id && (c1.totalVisits === 0 || c1.visitCount === 0 || c1.isNew === true || (Array.isArray(c1.visitHistory) && c1.visitHistory.length === 0))) info.push({ Icon: Sparkles, text: 'First visit' });
+    if (companionsOf(a1)) info.push({ Icon: Users, text: companionsLabel(a1) });
     if (isBirthdayToday) info.push({ Icon: Cake, text: 'Birthday' });
     if (c1.lastVisitNote || c1.nextVisitNote || a1.noteFromLastTime) info.push({ Icon: FileImage, text: 'Note from last time' });
     if (Number(c1.giftBalanceCents) > 0 && !['completed', 'cancelled', 'declined'].includes(String(appointment.status))) info.push({ Icon: Gift, text: `Gift card $${(Number(c1.giftBalanceCents) / 100).toFixed(0)}` });
@@ -421,6 +424,7 @@ export function AppointmentCard({
               {!canDecide && canReport && <><DropdownMenuItem onSelect={() => onReportIssue(appointment)} className={menuItem}><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Report a problem</DropdownMenuItem><DropdownMenuSeparator /></>}
               {canResolve && <><DropdownMenuItem onSelect={() => onResolveIssue(appointment)} className={cn(menuItem, 'text-amber-700')}><AlertTriangle className="mr-2 h-3.5 w-3.5" /> Resolve the problem</DropdownMenuItem><DropdownMenuSeparator /></>}
               <DropdownMenuItem onSelect={openDetails} className={menuItem}><FileText className="mr-2 h-3.5 w-3.5" /> Open the visit</DropdownMenuItem>
+              {typeof onShowGroup === 'function' && <DropdownMenuItem onSelect={() => onShowGroup()} className={menuItem}><Users className="mr-2 h-3.5 w-3.5" /> Show who they’re with</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => onEdit(appointment)} className={menuItem}><Calendar className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>
               {typeof onPrintTicket === 'function' && <DropdownMenuItem onSelect={() => onPrintTicket(appointment)} className={menuItem}><FileText className="mr-2 h-3.5 w-3.5" /> Print the ticket</DropdownMenuItem>}
               {typeof onStartService === 'function' && !['servicing', 'ready_for_checkout', 'completed', 'cancelled', 'no_show', 'declined', 'requested'].includes(String(appointment.status)) && (

@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { AppointmentCard } from '@/components/planner/AppointmentCard';
 import { clashesOf, fixFirst } from '@/lib/visit-overlap';
 import { visitTone, TONE } from '@/lib/visit-state';
+import { partyKeyOf } from '@/lib/visit-together';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { delayChain, delaySettings } from '@/lib/delay';
 import { EventCard } from '@/components/planner/EventCard';
@@ -118,6 +119,8 @@ export const DayTimeline = ({
     spots = null,        // { 'yyyy-MM-dd': { min, left } } — where you left each day (the planner keeps them for the tab)
     onPlace,             // ({ date, min, left }) — as you scroll
     placeAgain = 0,      // changes when the day was hidden and is shown again (the phone's visit page closing)
+    focusGroup = null,   // a group lit up (lib/visit-together partyKeyOf): its visits stand out, the rest step back
+    onShowGroup,         // (visit) — light up the group a visit is in
 }: any) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const safeColumns = columns || [];
@@ -456,7 +459,7 @@ export const DayTimeline = ({
         return stacks.map((st: any) => {
         const top = stackTopPx(st);
         const label = `+${st.items.length}`;
-        const found = !!focusId && st.items.some((v: any) => v.id === focusId);
+        const found = (!!focusId && st.items.some((v: any) => v.id === focusId)) || (!!focusGroup && st.items.some((v: any) => partyKeyOf(v) === focusGroup));
         return (
             <Popover key={`${item.id}-stack-${st.topMs}`}>
                 <PopoverTrigger asChild>
@@ -596,6 +599,7 @@ export const DayTimeline = ({
                     item.isSecondary && "opacity-80",
                     // Drawn inside the card (an outline sits above it), so a notched card's cut-out never hides it.
                     focusId === item.id && "z-20 outline outline-4 -outline-offset-4 outline-primary/60",
+                    focusGroup && (partyKeyOf(item) === focusGroup ? "z-20 outline outline-[3px] -outline-offset-[3px] outline-[color:var(--vs-ink)]" : "opacity-35 motion-safe:transition-opacity"),
                 )}
                 style={notched ? { ...style, clipPath: `polygon(0 0, 100% 0, ${notches!.map(([y1, y2]) => `100% ${y1}px, calc(50% - 3px) ${y1}px, calc(50% - 3px) ${y2}px, 100% ${y2}px`).join(', ')}, 100% 100%, 0 100%)` } : style}
                 draggable={!!onMoveAppointment && !['completed', 'cancelled', 'declined', 'servicing'].includes(String(item.status))} onDragStart={(e) => { const rect = (e.currentTarget as HTMLElement).getBoundingClientRect(); dragRef.current = { id: item.id, appointment: item, grabOffset: e.clientY - rect.top }; try { e.dataTransfer.setData('text/plain', item.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* fine */ } }} onDragEnd={() => { dragRef.current = null; setDrag(null); }}
@@ -608,7 +612,7 @@ export const DayTimeline = ({
                     onCompleteClick={onCompleteClick} onPrintReceipt={onPrintReceipt} onPrintTicket={onPrintTicket}
                     onEdit={onEditAppointment} onReschedule={onReschedule} onRebook={onRebook}
                     onStartService={onStartService} onFinishService={onFinishService}
-                    onBookNewForClient={onBookNewForClient} onViewDetails={onViewDetails}
+                    onBookNewForClient={onBookNewForClient} onViewDetails={onViewDetails} onShowGroup={onShowGroup && partyKeyOf(item) ? () => onShowGroup(item) : undefined}
                     onApproveRequest={onApproveRequest} onDeclineRequest={onDeclineRequest}
                     onReportIssue={onReportIssue} canDeclineDirectly={canDeclineDirectly}
                     allServices={services}

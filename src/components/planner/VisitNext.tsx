@@ -4,16 +4,17 @@
 // and the front desk). Who, at a glance: their photo or initials, the name large, and the three facts that change how you
 // greet them (member, how many visits, who they prefer). Then the status, said once, with its icon (a check pops in when
 // they're here, the ring fills while it's in progress; once, and never with reduced motion), what it means right now,
-// the service and the time, the group, the plan with setup and cleanup on the clock, and the button for what comes next.
+// the service and the time, the plan with setup and cleanup on the clock, and the button for what comes next.
 import * as React from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { CheckCircle2, Clock, Car, CreditCard, Inbox, Hourglass, Calendar, Timer, Coffee, Users } from 'lucide-react';
+import { CheckCircle2, Clock, Car, CreditCard, Inbox, Hourglass, Calendar, Timer, Coffee } from 'lucide-react';
 import { visitTone, toneStyle, TONE, TONE_WORD, initialsOf, type VisitTone } from '@/lib/visit-state';
 import { visitClock, startedAt } from '@/lib/visit-clock';
 import { useStepStatus } from '@/components/planner/StepTimeline';
 import { timeSpan } from '@/components/planner/PlannerRows';
 import { useNow } from '@/components/planner/AgendaView';
+import { companionsOf } from '@/lib/visit-together';
 
 const ms = (v: any) => { const n = v?.toDate ? v.toDate().getTime() : typeof v === 'object' && v && 'seconds' in v ? Number(v.seconds) * 1000 : Date.parse(String(v || '')); return Number.isFinite(n) ? n : 0; };
 const first = (n: any) => String(n || '').trim().split(/\s+/)[0] || '';
@@ -57,7 +58,8 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
   const photo = client?.avatarUrl || client?.photoUrl || null;
 
   // Who, at a glance.
-  const facts = [client?.activeMembershipId ? 'Member' : null, visitsBefore > 0 ? `${visitsBefore} visit${visitsBefore === 1 ? '' : 's'}` : 'First visit', prefersName ? `prefers ${first(prefersName)}` : null].filter(Boolean).join(', ');
+  const facts = [client?.activeMembershipId ? 'Member' : null, visitsBefore > 0 ? `${visitsBefore} visit${visitsBefore === 1 ? '' : 's'}` : 'First visit', prefersName ? `prefers ${first(prefersName)}` : null,
+    companionsOf(appointment) ? `bringing ${companionsOf(appointment)}` : null].filter(Boolean).join(', ');
 
   // The next visit with the same provider today, after this one.
   const nextUp = (() => {
@@ -105,8 +107,6 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
   })();
   const SI = status.Icon;
 
-  // The group: everyone else in the same booking.
-  const group = appointment?.groupId ? (allAppointments || []).filter((x: any) => x.groupId === appointment.groupId && x.id !== appointment.id && !['cancelled', 'declined'].includes(String(x.status))) : [];
 
   // The plan: setup before they sit down, the service, the finish, and when cleanup leaves the provider free.
   const plan: [string, string][] = [
@@ -147,7 +147,6 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
 
       <div className="space-y-0.5 text-[14px]">
         <p className="font-semibold">{service?.name || appointment?.serviceName || 'Service'}, {new Date(start).toDateString() === new Date(now).toDateString() ? '' : `${format(new Date(start), 'EEE, MMM d')}, `}{timeSpan(new Date(start), new Date(end))}{provFirst ? `, with ${provFirst}` : ''}</p>
-        {group.length > 0 && <p className="flex items-center gap-1.5" style={{ color: T.soft }}><Users className="h-4 w-4 shrink-0" aria-hidden="true" />With {group.slice(0, 2).map((x: any) => String(x.clientName || 'a guest')).join(' and ')}{group.length > 2 ? ` and ${group.length - 2} more` : ''}, a group of {group.length + 1}</p>}
       </div>
 
       {tone !== 'done' && <ol className="grid gap-1" style={{ gridTemplateColumns: `repeat(${plan.length}, minmax(0, 1fr))` }} aria-label="The plan">

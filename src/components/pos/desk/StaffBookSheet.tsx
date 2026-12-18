@@ -36,6 +36,9 @@ import { bringsClients } from '@/lib/partners';
 import { logHealthOpen } from '@/lib/health-view-client';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { DeskQuestions } from '@/components/pos/desk/DeskQuestions';
+import { useFirebase } from '@/firebase';
+import { doc, writeBatch } from 'firebase/firestore';
+import { joinPatch, afterJoinPatches, clampCompanions, MAX_COMPANIONS, type JoinGroup } from '@/lib/visit-together';
 
 export type Mode = 'one' | 'repeat' | 'group' | 'steps';
 type Guest = { name: string; phone: string; serviceId: string; staffId: string };
@@ -71,7 +74,10 @@ const addMinutes = (date: string, time: string, min: number) => new Date(new Dat
 export type BookPrefill = { clientId?: string | null; serviceId?: string | null; staffId?: string | null; date?: string | null; time?: string | null; addOnIds?: string[]; mode?: Mode; guests?: { serviceId: string; staffId: string }[];
   /** Book again (RX-02 R3, lib/book-again): the booking that was let go (it leaves Not confirmed yet once this is booked), and
    *  who it was for when they have no client record yet. */
-  againOf?: string | null; newClient?: { name: string; phone: string; email: string } | null };
+  againOf?: string | null; newClient?: { name: string; phone: string; email: string } | null;
+  /** Booking someone new into a group from a visit (board PL-08, lib/visit-together): the group, its size, and the visit it
+   *  starts from when that one wasn't in a group yet. The new visit gets its own time, checked like any booking. */
+  joinGroup?: JoinGroup | null };
 export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, services, staff, appointments, role, uid, resume, prefill, onSwitch, onFindTime, away }: {
   open: boolean; onClose: () => void; tenantId: string; tenant: any; clients: any[]; services: any[]; staff: any[];
   appointments?: any[]; role?: string | null; uid?: string | null; resume?: any | null;
@@ -139,6 +145,9 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const depBefore = React.useRef<'link' | 'charge' | 'paid' | 'waive' | null>(null);
   const [pkg, setPkg] = React.useState(''); const [promo, setPromo] = React.useState(''); const [place, setPlace] = React.useState('');
   const [notes, setNotes] = React.useState(''); const [privateNotes, setPrivateNotes] = React.useState('');
+  // Who's here together (board PL-08): the group this booking joins, and anyone coming along who isn't booked.
+  const [joinGroup, setJoinGroup] = React.useState<BookPrefill['joinGroup']>(null); const [companions, setCompanions] = React.useState(0);
+  const { firestore } = useFirebase();
   const [reminder, setReminder] = React.useState('');   // '' = the business's usual reminder
   // ── flow ──
   const [busy, setBusy] = React.useState(false); const [error, setError] = React.useState<string | null>(null);
@@ -159,7 +168,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     setQ(''); setClient(null); setIsNew(false); setNName(''); setNPhone(''); setNEmail(''); setOwesOk(false); setOwesReason(''); setOwesMsg(null); setOwesOpen(false); setAllNow(false);
     setServiceId(''); setAddOnIds([]); setLenAdj(0); setPrice(''); setAnswers({}); setAskedSvcId(null); setKeptChanged([]); setFromAssistant([]); setHeard(''); setFriend(null); setPartner(null); setMate(null); setFq(''); setFFirst(''); setFPhone(''); setFByName(false); setBookBy(''); setStaffId('any'); setDate(todayStr()); setTime(''); setTimes(null); setOwnTime(false);
     setClash(null); setOverrideReason(''); setAskedFor(false); setMode('one'); setGuests([]); setSteps([]); setGroupName(''); setGroupAfter(false); setDeposit('link'); setPkg(''); setPromo(''); setPlace(''); setAgainOf(null);
-    setNotes(''); setPrivateNotes(''); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
+    setNotes(''); setPrivateNotes(''); setJoinGroup(null); setCompanions(0); setReminder(''); setError(null); setDone(null); setCbOpen(false); setDraftId(null); depBefore.current = null;
     draftRef.current = null; autoP.current = null; setAutoAt(null); setAutoMade(false); setAutoOff(false);
   }, []);
 
@@ -175,7 +184,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     if (!resume) { reset();
       if (prefill) { if (prefill.clientId) pickClientById(prefill.clientId);
         else if (prefill.newClient?.name) { setIsNew(true); setNName(prefill.newClient.name); setNPhone(prefill.newClient.phone || ''); setNEmail(prefill.newClient.email || ''); }
-        setAgainOf(prefill.againOf || null);
+        setAgainOf(prefill.againOf || null); setJoinGroup(prefill.joinGroup || null);
         if (prefill.serviceId) setServiceId(prefill.serviceId); if (prefill.addOnIds?.length) setAddOnIds(prefill.addOnIds); if (prefill.staffId) setStaffId(prefill.staffId);
         if (prefill.date && prefill.date >= todayStr()) setDate(prefill.date); if (prefill.time) setTime(prefill.time); if (prefill.mode) setMode(prefill.mode); if (prefill.guests?.length) setGuests(prefill.guests.map((g) => ({ name: '', phone: '', serviceId: g.serviceId, staffId: g.staffId }))); }
       return; }
@@ -293,7 +302,7 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   // caution. The server decides on booking; this is the same plan, so the sheet says the same. ("Collected with the
   // deposit" rides it too.)
   // A group (RX-02 R2): how many people, so a group at your size or more always pays.
-  const groupN = mode === 'group' ? guests.length + 1 : 0;
+  const groupN = mode === 'group' ? guests.length + 1 : mode === 'one' && joinGroup ? joinGroup.size + 1 : 0;
   const planNow = svc ? resolveBookingPlan({ tenant, service: svc, price: Number(price) || Number(svc.price) || 0, client: isNew ? null : client, byStaff: true,
     isNewClient: isNew || !client ? true : client.beenBefore === true ? false : null, groupSize: groupN } as any) : null;
   // The organizer pays one deposit that adds up everyone's own (her answer, Dec 10). Guests are worked out here as new
@@ -347,6 +356,8 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
   const oneBody = (extra: any = {}) => ({
     tenantId, source: 'front-desk', ...(bookBy ? { channel: bookBy } : {}), serviceId, staffId, startTime: new Date(`${date}T${time}:00`).toISOString(), client: clientBody(), addOnIds,
     ...(againOf ? { againOf } : {}),   // (the let-go booking this books again: it leaves Not confirmed yet)
+    // Joining a group from a visit: the booking route sets the group fields and prices it at the group's new size.
+    ...(mode === 'one' && joinGroup ? joinPatch(joinGroup) : {}),
     // Their answers, as told to the desk, with the service they were asked for (the engine works the effects out again).
     ...(askCheck && askedSvc ? { answers: answersOut(), answersFor: askedSvc.id, answersHow: 'spoken', ...(fromAssistant.length ? { answersFromAssistant: fromAssistant } : {}) } : {}),
     ...(turnsOn && staffId !== 'any' ? { askedFor } : {}),
@@ -435,6 +446,15 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
     if (hasDeposit && mode === 'steps') depositNote = `${depositNote ? `${depositNote} ` : ''}One deposit covers the whole visit.`;
     if (mode === 'group' && (depDue || 0) > 0 && chose) depositNote = `${depositNote ? `${depositNote} ` : ''}One deposit for everyone, ${money((depDue || 0) / 100)}, on ${payerFirst}’s booking. Each person’s share comes off their own bill at checkout.`;
     setBusy(false);
+    const joined = mode === 'one' && joinGroup ? afterJoinPatches(joinGroup) : [];
+    if (firestore && tenantId && firstId && (companions > 0 || joined.length)) {
+      try {
+        const b = writeBatch(firestore); const ref = (id: string) => doc(firestore, 'tenants', tenantId, 'appointments', id);
+        if (companions > 0) b.update(ref(firstId), { companions: clampCompanions(companions) });
+        joined.forEach((p) => b.update(ref(p.id), p.patch));
+        await b.commit();
+      } catch { depositNote = `${depositNote ? `${depositNote} ` : ''}${joined.length ? 'Booked, but the rest of the group didn’t learn the new size. Check the group from the visit.' : 'Booked, but who’s coming along didn’t save. Add it on the visit.'}`; }
+    }
     setDone({ ...out, firstId, depositNote, when: new Date(`${date}T${time}:00`), who: client?.name || nName.trim() });
   };
 
@@ -767,6 +787,16 @@ export function StaffBookSheet({ open, onClose, tenantId, tenant, clients, servi
                   <option value="1">Reminder 1 hour before</option><option value="2">Reminder 2 hours before</option>
                   <option value="24">Reminder 24 hours before</option><option value="48">Reminder 48 hours before</option>
                 </select>
+                {joinGroup && mode === 'one' && <div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-[14px]" style={{ background: 'var(--soft)' }}>
+                  <span className="min-w-0">Joins {joinGroup.name || `${joinGroup.leadName || 'their'}’s group`}, a group of {joinGroup.size + 1}</span>
+                  <button type="button" onClick={() => setJoinGroup(null)} className="min-h-11 shrink-0 px-2 text-[13.5px] font-semibold">Not in the group</button></div>}
+                <div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-1.5" style={{ background: 'var(--soft)' }}>
+                  <span className="min-w-0 text-[14px]">Coming along, not booked</span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" aria-label="One fewer coming along" disabled={companions <= 0} onClick={() => setCompanions((n) => clampCompanions(n - 1))} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[18px] disabled:opacity-40">−</button>
+                    <span className="w-5 text-center text-[15px] font-semibold tabular-nums" aria-live="polite">{companions}</span>
+                    <button type="button" aria-label="One more coming along" disabled={companions >= MAX_COMPANIONS} onClick={() => setCompanions((n) => clampCompanions(n + 1))} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[18px] disabled:opacity-40">+</button>
+                  </span></div>
                 <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="Note for the booking (the client can see this)" className="w-full resize-none rounded-xl px-3.5 py-2.5 text-[15px] outline-none" style={inpS} />
                 <textarea value={privateNotes} onChange={(e) => setPrivateNotes(e.target.value)} rows={2} placeholder="Private note (team only)" className="w-full resize-none rounded-xl px-3.5 py-2.5 text-[15px] outline-none" style={inpS} />
               </Card>}

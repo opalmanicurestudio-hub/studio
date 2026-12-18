@@ -6,6 +6,7 @@ import { CancelFirst, toldBy } from '@/components/messages/CancelFirst';
 import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentsInRange, useAppointmentById } from '@/hooks/use-appointments';
 import { shownFor, readPlace, placeDay, keepSpot, PLACE_KEY, type PlannerPlace, type Spot } from '@/lib/planner-place';
+import { partyKeyOf, togetherWith, joinGroupFor, type JoinGroup } from '@/lib/visit-together';
 import { useClient, useClientsByIds } from '@/hooks/use-clients';
 import { writePartHandoff } from '@/lib/part-handoff';
 import { startBlocker } from '@/lib/visit-requests';
@@ -410,7 +411,7 @@ function PlannerPageContent() {
   const [isTechnicianReviewOpen, setIsTechnicianReviewOpen] = useState(false);
   const [isAddAppointmentOpen, setIsAddAppointmentOpen] = useState(false);
   // "Book here" on a gap → the booking dialog opens on that provider and time.
-  const [bookPreset, setBookPreset] = useState<{ date: Date; time: string; staffId?: string; serviceId?: string; addOnIds?: string[] } | null>(null);
+  const [bookPreset, setBookPreset] = useState<{ date: Date; time: string; staffId?: string; serviceId?: string; addOnIds?: string[]; joinGroup?: JoinGroup | null } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [familyOpen, setFamilyOpen] = useState(false);
   const [familyStart, setFamilyStart] = useState<FamilyStart | null>(null);
@@ -431,6 +432,12 @@ function PlannerPageContent() {
   useEffect(() => { if (tidyParam || !tidyDateParam || !/^\d{4}-\d{2}-\d{2}$/.test(tidyDateParam) || openedDay.current === tidyDateParam) return;
     openedDay.current = tidyDateParam; try { setCurrentDate(new Date(`${tidyDateParam}T12:00:00`)); } catch { /* today */ } }, [tidyParam, tidyDateParam]);
   const [bookMode, setBookMode] = useState<'one' | 'repeat' | 'group' | 'steps'>('one');
+  // A group lit up across the columns (board PL-08): everyone in it stands out, the rest steps back; one tap or Escape
+  // clears it, and the day, the scroll and everything else stay as they were.
+  const [groupFocus, setGroupFocus] = useState<{ key: string; label: string } | null>(null);
+  useEffect(() => { if (!groupFocus) return; const h = (e: KeyboardEvent) => { if (e.key !== 'Escape' || e.defaultPrevented) return;
+    // (Escape that closes a dialog or a menu is theirs.)
+    if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return; setGroupFocus(null); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [groupFocus]);
   const [bookGuests, setBookGuests] = useState<{ serviceId: string; staffId: string }[] | null>(null);
   // Board or Agenda — remembered per person on this device; providers open on the agenda filtered to themselves.
   const [plannerView, setPlannerView] = useState<'board' | 'agenda' | 'week' | 'month'>(() => { try { const k = `cf_planner_view_${typeof window !== 'undefined' ? (localStorage.getItem('cf_uid') || 'me') : 'me'}`; const v = localStorage.getItem(k); if (v === 'board' || v === 'agenda' || v === 'week' || v === 'month') return v as any; } catch { /* fine */ } return 'board'; });
@@ -1644,6 +1651,8 @@ function PlannerPageContent() {
     const ev: any = (events || []).find((e: any) => e.id === eventId); if (!ev || !firestore || !tenantId) return;
     updateDocumentNonBlocking(doc(firestore, 'tenants', tenantId, 'events', eventId), { checklist: (ev.checklist || []).map((c: any) => (c.id === itemId ? { ...c, completed } : c)) });
   };
+  const showGroup = (a: any) => { const key = partyKeyOf(a); if (!key) return; const n = togetherWith(a, shownAppointments).length + 1;
+    setGroupFocus({ key, label: a.groupName ? `${a.groupName}, ${n} visits` : `${String(a.clientName || 'Their').split(' ')[0]}’s group, ${n} visits` }); };
   const closeBooking = () => { setIsAddAppointmentOpen(false); setClientForNewApt(null); setAppointmentToRebook(null); setBookPreset(null); setBookMode('one'); setBookGuests(null); setBookAway(false); };
   const openBook = (mode: 'one' | 'group' | 'steps' | 'repeat' = 'one', preset: any = null) => { setBookPreset(preset); setAppointmentToRebook(null); setClientForNewApt(null); setBookGuests(null); setBookMode(mode); setIsAddAppointmentOpen(true); };
   // Tomorrow's visits nobody has confirmed (lib/confirm-ask) — one line, a sheet to ask them.
@@ -1678,6 +1687,10 @@ function PlannerPageContent() {
       onRebook={(a: any) => { setAppointmentToRebook(a); setClientForNewApt(null); setIsAddAppointmentOpen(true); }}
       onBookNewForClient={(id: string) => { setClientForNewApt(clients?.find(c => c.id === id) || null); setAppointmentToRebook(null); setIsAddAppointmentOpen(true); }}
       onPrintTicket={handlePrintTicket} onOverride={handleOverrideConfirm}
+      onOpenVisit={(a: any) => { setSelectedAppointment(a); setIsDetailsOpen(true); }}
+      onShowGroup={showGroup}
+      onAddToGroup={(a: any) => { const g = joinGroupFor(a, appointments || []); if (!g) return; const st = safeDate(a.startTime);
+        openBook('one', { date: startOfDay(st), time: format(st, 'HH:mm'), joinGroup: g }); }}
     />
   );
 
@@ -1792,8 +1805,10 @@ function PlannerPageContent() {
             <p className="text-[17px] font-semibold">How far behind?</p><p className="text-[14px]" style={{ color: 'var(--muted)' }}>Everyone affected today is told and can keep their time, move, or cancel without a fee.</p>
             <div className="flex flex-wrap gap-2">{[10, 15, 20, 30, 45].map((m) => <button key={m} type="button" onClick={() => void tellLate(m)} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--soft)' }}>{m} minutes</button>)}<button type="button" onClick={() => setLateAsk(null)} className="h-11 rounded-full px-4 text-[14px]" style={{ color: 'var(--muted)' }}>Cancel</button></div>
           </div></div>}
-        {(isMobile ? phoneView === 'grid' : plannerView === 'board') && <div className="flex min-h-0 flex-1"><div className="flex min-h-0 min-w-0 flex-1 flex-col"><DayTimeline
-          spots={spots.current} onPlace={onGridPlace} placeAgain={placeAgain}
+        {(isMobile ? phoneView === 'grid' : plannerView === 'board') && <div className="flex min-h-0 flex-1"><div className="flex min-h-0 min-w-0 flex-1 flex-col">{groupFocus && <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-1.5 text-[14px]" style={{ borderColor: 'var(--line)', background: 'var(--surface)' }}>
+            <span className="min-w-0 truncate"><span className="font-semibold">Showing {groupFocus.label}</span><span style={{ color: 'var(--muted)' }}>. Everyone else steps back.</span></span>
+            <button type="button" onClick={() => setGroupFocus(null)} className="min-h-11 shrink-0 rounded-full px-4 text-[13.5px] font-semibold" style={{ background: 'var(--soft)' }}>Clear</button></div>}<DayTimeline
+          spots={spots.current} onPlace={onGridPlace} placeAgain={placeAgain} focusGroup={groupFocus?.key || null} onShowGroup={showGroup}
           date={currentDate} columns={columns} itemsByColumn={itemsByColumn} onOpenFamily={(x: any) => setFamilyPlan(x)}
           startHour={prefs.startHour} colourBy={prefs.colourBy} tenant={selectedTenant}
           density={density} onBookAt={(columnId: string, when: Date) => { setBookPreset({ date: when, time: format(when, 'HH:mm'), staffId: columns.find((c: any) => c.id === columnId && 'role' in c) ? columnId : undefined }); setIsAddAppointmentOpen(true); }}
@@ -1886,7 +1901,7 @@ function PlannerPageContent() {
           addOnIds: bookPreset?.addOnIds?.length ? bookPreset.addOnIds : (appointmentToRebook as any)?.addOnIds || [],
           staffId: bookPreset?.staffId || (appointmentToRebook as any)?.staffId || null,
           date: bookPreset ? format(bookPreset.date, 'yyyy-MM-dd') : !appointmentToRebook && currentDate > new Date() ? format(currentDate, 'yyyy-MM-dd') : null,
-          time: bookPreset?.time || null, mode: bookMode, guests: bookGuests || undefined,
+          time: bookPreset?.time || null, mode: bookMode, guests: bookGuests || undefined, joinGroup: bookPreset?.joinGroup || null,
         }}
         onFindTime={() => { closeBooking(); setFindOpen(true); }}
         onSwitch={(to, at) => { setBookAway(true);

@@ -123,7 +123,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   // ── The desk's booking sheet ──
   const desk = src('src/components/pos/desk/StaffBookSheet.tsx');
   check('the desk sheet shows each person’s deposit and the organizer’s total, by the group’s size',
-    /const groupN = mode === 'group' \? guests\.length \+ 1 : 0;/.test(desk) && /groupSize: groupN \} as any\) : null;/.test(desk)
+    /const groupN = mode === 'group' \? guests\.length \+ 1 : mode === 'one' && joinGroup \? joinGroup\.size \+ 1 : 0;/.test(desk) && /groupSize: groupN \} as any\) : null;/.test(desk)
     && /const depCentsNow = groupDeps \? groupDeps\.total : planNow\?\.depositCents \|\| 0;/.test(desk) && /\$\{payerFirst\} pays for the group/.test(desk)
     && /A group of \$\{groupDeps\.gMin\} or more always pays, whoever they are\./.test(desk) && /Each share comes off that person’s bill at checkout\./.test(desk));
   check('after booking it goes by the server’s total, and takes it only the way the desk chose on the sheet',

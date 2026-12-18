@@ -50,6 +50,8 @@ import { isAwaitingApproval, holdReasonLabel } from '@/lib/booking-approval';
 import { heldOf } from '@/lib/held-booking';
 import { VisitNext, type NextAction } from '@/components/planner/VisitNext';
 import { MessageTracks, messagesLine } from '@/components/visit/MessageTracks';
+import { TogetherBlock } from '@/components/visit/TogetherBlock';
+import { togetherWith, linkPatches, unlinkPatches, clampCompanions, companionsOf } from '@/lib/visit-together';
 import { PrivateImg, resolvePrivateUrl, openPrivateFile } from '@/components/shared/private-file';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { format, differenceInMinutes, parseISO, differenceInSeconds, formatDistanceToNow } from 'date-fns';
@@ -1665,6 +1667,9 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
   asPage = false, onReportIssue,
   /** Opened from a suggestion on Today (lib/suggestions): the message it suggested, opened first once. */
   openQuick = null,
+  /** Who's here together (board PL-08): open another visit in the group, light the group up on the planner, book
+   *  someone new into the group. */
+  onOpenVisit, onShowGroup, onAddToGroup,
 }) => {
   const isMobile = useIsMobile();
   // This visit's own money records, whenever they happened (hooks/use-transactions), rather than whatever list the
@@ -2615,6 +2620,25 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     ...(client.hasOpenDispute ? [{ label: 'Open dispute', tone: 'warn' as const }] : []),
     ...(Number(totalStoreCreditAvailable) > 0 ? [{ label: `$${Number(totalStoreCreditAvailable).toFixed(2).replace(/\.00$/, '')} store credit`, tone: 'ok' as const }] : []),
   ];
+  // Who's here together (lib/visit-together): the group's own fields and the count coming along, nothing else.
+  const [togetherBusy, setTogetherBusy] = useState(false);
+  const writeTogether = async (ps: { id: string; patch: Record<string, any> }[], said: string) => {
+    if (!firestore || !tenantId || !ps.length) return; setTogetherBusy(true);
+    try { const b = writeBatch(firestore); ps.forEach((p) => b.update(doc(firestore, 'tenants', tenantId, 'appointments', p.id), p.patch)); await b.commit(); toast({ title: said }); }
+    catch { toast({ title: 'That didn’t save. Try again.' }); }
+    finally { setTogetherBusy(false); }
+  };
+  const togetherFirst = String(client?.name || appointment?.clientName || 'them').split(' ')[0];
+  const togetherOthers = togetherWith(appointment, allAppointments || []);
+  const Together = (
+    <TogetherBlock appointment={appointment} allAppointments={allAppointments || []} clients={[client].filter(Boolean)} services={allServices || []} staff={staff || []}
+      canChange={mayManage && !['cancelled', 'declined', 'completed', 'no_show'].includes(String(appointment?.status || ''))} busy={togetherBusy}
+      onOpenVisit={onOpenVisit} onShowGroup={onShowGroup ? (a: any) => { if (asPage) onOpenChange(false); onShowGroup(a); } : undefined}
+      onAddSomeone={onAddToGroup ? (a: any) => { onOpenChange(false); onAddToGroup(a); } : undefined}
+      onLink={(o: any) => void writeTogether(linkPatches(appointment, o, allAppointments || []), `Linked with ${String(o.clientName || 'them').split(' ')[0]}`)}
+      onUnlink={() => void writeTogether(unlinkPatches(appointment, allAppointments || []), `${togetherFirst} is out of the group`)}
+      onCompanions={(n: number) => void writeTogether([{ id: appointment.id, patch: { companions: clampCompanions(n) } }], n > 0 ? `Bringing ${clampCompanions(n)}` : 'Nobody coming along')} />);
+
   const messagesSummary = messagesLine(messages, String(client?.name || appointment?.clientName || 'them').split(' ')[0]);
 
   // ── Sheet body ─────────────────────────────────────────────────────────────
@@ -2623,6 +2647,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
       <div className="space-y-5 p-4 md:p-6 pb-6">
         <VisitNext appointment={appointment} client={client} service={service} staff={staff || []} allAppointments={allAppointments || []} allServices={allServices || []}
           visitsBefore={visitsBefore} prefersName={allClientVisits.length > 1 ? ((staff || []).find((x: any) => x.id === preferredStaffId)?.name || null) : null} action={nextAction} holdText={holdLine} flags={visitFlags} />
+        {togetherOthers.length > 0 || companionsOf(appointment) > 0 ? Together
+          : <TidyRow id="together" label="Who’s with them" summary={`Just ${togetherFirst}`} open={!!openRows.together} onToggle={() => toggleRow('together')}>{Together}</TidyRow>}
         <div className="space-y-5">
         {klairSettings(selectedTenant).on && !['cancelled', 'declined'].includes(String(appointment?.status || '')) && (
           <button type="button" onClick={() => { onOpenChange(false); openKlair({ appointmentId: appointment.id, clientName: client?.name || appointment.clientName || 'this client' }); }}
