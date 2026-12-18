@@ -11,6 +11,7 @@ import { formsToSign } from '@/lib/visit-requests';
 import { extraMinutesFor } from '@/lib/client-timing';
 import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
+import { weekFor } from '@/lib/time-off';
 import { providersOf } from '@/lib/visit-watch';
 /** "1 minute", "5 minutes". */
 export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
@@ -73,7 +74,7 @@ export function useDayRows({ date, appointments, staff, providerFilter, extras =
   return React.useMemo(() => {
     const visits = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || providersOf(a).includes(providerFilter))).map((a) => ({ kind: 'visit' as const, at: safe(a.startTime), a }));
     const gaps: any[] = [];
-    if (withGaps) for (const s of staff) { if (providerFilter !== 'all' && s.id !== providerFilter) continue; const d = s.availability?.week?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) continue;
+    if (withGaps) for (const s of staff) { if (providerFilter !== 'all' && s.id !== providerFilter) continue; const d = (weekFor(s, format(date, 'yyyy-MM-dd')) as any)?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) continue;
       const toMin = (t: string) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); }; const start = toMin(d.start), end = toMin(d.end); const d0 = startOfDay(date);
       // Blocked time is taken too (a break, an errand), and a day off has nothing open, as the week counts it (openTimes).
       // So is anything on the planner that booking counts as taken (a block like Lunch, a staff meeting, a personal

@@ -19,7 +19,7 @@ import { pushState } from '@/lib/push-client';
 import { PushPrompt } from '@/components/shared/PushPrompt';
 import { SpendingMonth, SpendForm, BudgetEditor, HouseholdEditor } from '@/components/planner/FamilySpending';
 import type { LifeBill } from '@/lib/life-bills';
-import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, readBudgets, type SpendEntry, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
+import { ME, LIFE_TONES, LEAVE_CHOICES, readSettings, readBudgets, treatOf, type Treat, type SpendEntry, type LifePerson, type LifeCalendar, type LifeTone, type LifeCalendarKind, type ReminderSettings } from '@/lib/life';
 
 const KIND_NAMES: [LifeCalendarKind, string][] = [['team', 'Team or league'], ['school', 'School'], ['other', 'Something else']];
 const TONE_NAMES: Record<LifeTone, string> = { green: 'Green', blue: 'Blue', amber: 'Amber', soft: 'Gray' };
@@ -28,7 +28,7 @@ const TONE_NAMES: Record<LifeTone, string> = { green: 'Green', blue: 'Blue', amb
 function calendarLine(c: LifeCalendar): string {
   if (c.status === 'error') return c.lastError ? `Couldn’t read it: ${c.lastError.replace(/\.$/, '')}` : 'Couldn’t read it. Try again.';
   const when = c.lastReadAt ? `Updated ${formatDistanceToNowStrict(parseISO(c.lastReadAt), { addSuffix: true })}` : 'Reading it now';
-  const holds = !c.hold ? 'shows here only' : c.kind === 'school' ? 'days off hold the whole day' : 'holds your time';
+  const holds = !c.hold ? 'shows here only' : c.soft ? 'shows your team, still bookable' : c.kind === 'school' ? 'days off hold the whole day' : 'holds your time';
   return `${when}, ${holds}`;
 }
 
@@ -288,11 +288,13 @@ function PersonForm({ person, calendars, tenantId, onDone, toast }: { person?: L
 function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { people: LifePerson[]; meName: string; tenantId: string | null | undefined; calendar?: LifeCalendar; onDone: () => void; toast: any }) {
   const editing = !!calendar;
   const [url, setUrl] = useState('');
-  const [preview, setPreview] = useState<null | { ok: true; found: number; first?: string; last?: string; name?: string; holdsAllowed: boolean } | { ok: false; error: string }>(null);
+  const [preview, setPreview] = useState<null | { ok: true; found: number; first?: string; last?: string; name?: string; holdsAllowed: boolean; upcoming: { date: string; allDay: boolean; start?: string; end?: string; title: string }[]; clashes: { date: string; at: string; client: string; title: string }[]; clashCount: number } | { ok: false; error: string }>(null);
   const [name, setName] = useState(calendar?.name || '');
   const [personId, setPersonId] = useState(calendar?.personId || (people[0]?.id ?? ME));
   const [kind, setKind] = useState<LifeCalendarKind>(calendar?.kind || 'team');
-  const [hold, setHold] = useState(calendar ? !!calendar.hold : true);
+  // How it treats your time (board PL-06): hold it, show your team only (still bookable), or keep it on your own planner.
+  const [treat, setTreat] = useState<Treat>(calendar ? treatOf(calendar) : 'hold');
+  const hold = treat !== 'mine';
   const [there, setThere] = useState(calendar?.driveThere ?? 0);
   const [back, setBack] = useState(calendar?.driveBack ?? 0);
   const [bring, setBring] = useState((calendar?.bring || []).join(', '));
@@ -302,15 +304,15 @@ function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { p
 
   const check = async () => {
     setBusy('check'); const r = await callLife({ tenantId, action: 'calendar.preview', url }); setBusy('');
-    setPreview(r.ok ? { ok: true, found: r.found, first: r.first, last: r.last, name: r.name, holdsAllowed: r.holdsAllowed !== false } : { ok: false, error: r.error || 'That didn’t work.' });
+    setPreview(r.ok ? { ok: true, found: r.found, first: r.first, last: r.last, name: r.name, holdsAllowed: r.holdsAllowed !== false, upcoming: r.upcoming || [], clashes: r.clashes || [], clashCount: Number(r.clashCount) || 0 } : { ok: false, error: r.error || 'That didn’t work.' });
     if (r.ok && !name.trim() && r.name) setName(String(r.name).slice(0, 60));
-    if (r.ok && r.holdsAllowed === false) setHold(false);
+    if (r.ok && r.holdsAllowed === false) setTreat('soft');
   };
   const save = async () => {
     setBusy('save');
     const r = editing
-      ? await callLife({ tenantId, action: 'calendar.update', calendarId: calendar!.id, name, personId, kind, hold, driveThere: there, driveBack: back, bring })
-      : await callLife({ tenantId, action: 'calendar.add', url, name, personId, kind, hold, driveThere: there, driveBack: back, bring });
+      ? await callLife({ tenantId, action: 'calendar.update', calendarId: calendar!.id, name, personId, kind, hold, treat, driveThere: there, driveBack: back, bring })
+      : await callLife({ tenantId, action: 'calendar.add', url, name, personId, kind, hold, treat, driveThere: there, driveBack: back, bring });
     setBusy('');
     if (!r.ok) { toast({ variant: 'destructive', title: editing ? 'Not saved' : 'Not added', description: r.error }); return; }
     if (editing) toast({ title: 'Saved' });
@@ -338,6 +340,16 @@ function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { p
           <input id="life-url" value={url} onChange={(e) => { setUrl(e.target.value); setPreview(null); }} placeholder="webcal:// or https://" autoCapitalize="off" autoCorrect="off" spellCheck={false} inputMode="url" className={fieldCls} />
           {!preview && <button type="button" disabled={!url.trim() || busy === 'check'} onClick={check} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[var(--soft,#f5f5f7)] px-4 text-[14.5px] font-semibold disabled:opacity-50">{busy === 'check' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}Check the link</button>}
           {preview?.ok === true && <Note tone="green"><b className="font-semibold">Found {preview.found} {preview.found === 1 ? 'plan' : 'plans'}{range ? `, ${range}` : ''}.</b> It keeps itself up to date: when the coach changes a time, it changes here.</Note>}
+          {preview?.ok === true && preview.upcoming.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[14px] font-semibold">Coming up</p>
+              <ul className="divide-y divide-[var(--line,#ececee)] rounded-xl border border-[var(--line,#ececee)]">
+                {preview.upcoming.map((u, i) => <li key={`${u.date}-${i}`} className="flex items-baseline justify-between gap-3 px-3 py-2 text-[14px]"><span className="min-w-0 truncate">{u.title}</span><span className="shrink-0 tabular-nums text-[var(--muted,#6d7075)]">{format(parseISO(u.date), 'EEE, MMM d')}{u.allDay ? ', all day' : `, ${u.start} to ${u.end}`}</span></li>)}
+              </ul>
+              <p className="text-[12.5px] leading-snug text-[var(--muted,#6d7075)]">Only you see these names. Your business sees “Away”.</p>
+            </div>)}
+          {preview?.ok === true && preview.clashCount > 0 && <Note tone="amber"><b className="font-semibold">{preview.clashCount} {preview.clashCount === 1 ? 'runs' : 'run'} into visits already booked with you.</b> Those visits stay booked; move them from the planner if you need to.
+            <span className="mt-1.5 block">{preview.clashes.map((c) => `${format(parseISO(c.date), 'EEE, MMM d')} at ${c.at}, ${c.client}`).join('; ')}{preview.clashes.length === 8 ? '; and more' : ''}.</span></Note>}
           {preview?.ok === false && <Note tone="amber">{preview.error}</Note>}
         </div>
       )}
@@ -355,11 +367,16 @@ function CalendarForm({ people, meName, tenantId, calendar, onDone, toast }: { p
             {KIND_NAMES.map(([k, n]) => <Chip key={k} on={kind === k} onClick={() => setKind(k)}>{n}</Chip>)}
           </div>
         </div>
-        <div className="divide-y divide-[var(--line,#ececee)] border-y border-[var(--line,#ececee)]">
-          <Switch checked={hold && holdsAllowed} onChange={setHold} disabled={!holdsAllowed} label="Hold my booking time"
-            hint={!holdsAllowed ? 'Your business asks for a yes on personal time, so these show on your planner without holding your time.' : kind === 'school' ? 'Days off and early pickups hold the whole day. Clients can’t book you then.' : 'Clients can’t book you during these.'} />
+        <div className="space-y-2">
+          <Label>Your time</Label>
+          <div role="radiogroup" aria-label="Your time" className="flex flex-wrap gap-2">
+            {([['hold', 'Hold my time'], ['soft', 'Show my team'], ['mine', 'Just for me']] as [Treat, string][]).map(([t, n]) => <Chip key={t} on={treat === t} disabled={t === 'hold' && !holdsAllowed} onClick={() => setTreat(t)}>{n}</Chip>)}
+          </div>
+          <p className="text-[12.5px] leading-snug text-[var(--muted,#6d7075)]">{treat === 'hold' ? (kind === 'school' ? 'Days off and early pickups hold the whole day. Clients can’t book you then.' : 'Clients can’t book you during these. Your team sees “Away”.')
+            : treat === 'soft' ? `Your team sees “Away”, and clients can still book you then.${!holdsAllowed ? ' Your business asks for a yes on personal time, so holding it isn’t offered here.' : ''}`
+            : 'Only on your own planner. Your team doesn’t see these, and clients can book you as usual.'}</p>
         </div>
-        {hold && holdsAllowed && kind !== 'school' && (
+        {treat === 'hold' && holdsAllowed && kind !== 'school' && (
           <div className="grid grid-cols-2 gap-3">
             <Minutes id="life-there" label="Drive there" value={there} onChange={setThere} />
             <Minutes id="life-back" label="Drive back" value={back} onChange={setBack} />

@@ -11,6 +11,7 @@ import { visitTone, TONE } from '@/lib/visit-state';
 import { partyKeyOf } from '@/lib/visit-together';
 import { visitEconomics, signed } from '@/lib/visit-economics';
 import { snapStart as snapTo, rawStartMin, snapEnd, whatsInTheWay } from '@/lib/planner-drag';
+import { weekFor } from '@/lib/time-off';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { delayChain, delaySettings } from '@/lib/delay';
 import { EventCard } from '@/components/planner/EventCard';
@@ -184,7 +185,7 @@ export const DayTimeline = ({
     // WORKING HOURS for a provider column on this day (from their availability), as minutes from the window start.
     const dayKey = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][date.getDay()];
     const hoursFor = (column: any): { start: number; end: number } | null => {
-        const d = column?.availability?.week?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) return null;
+        const d = (weekFor(column, format(date, 'yyyy-MM-dd')) as any)?.[dayKey]; if (!d || d.enabled === false || !d.start || !d.end) return null;
         const toMin = (t: string) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
         return { start: toMin(d.start), end: toMin(d.end) };
     };

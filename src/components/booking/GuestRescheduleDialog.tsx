@@ -1,6 +1,7 @@
 'use client';
 
 import { hasRealCard } from '@/lib/card-on-file';
+import { weekFor } from '@/lib/time-off';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
@@ -182,7 +183,7 @@ export const GuestRescheduleDialog = ({
         const dayName = format(rescheduleDate, 'eeee').toLowerCase();
         
         let workingHours;
-        const staffDaySchedule = assignedStaff?.availability?.week?.[dayName as keyof typeof assignedStaff.availability.week];
+        const staffDaySchedule = (weekFor(assignedStaff, format(rescheduleDate, 'yyyy-MM-dd')) as any)?.[dayName];   // (new hours from a date count from it)
         if (staffDaySchedule?.enabled) workingHours = staffDaySchedule;
         else workingHours = publicScheduleProfile?.week?.[dayName];
         

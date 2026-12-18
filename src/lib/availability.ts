@@ -100,6 +100,7 @@
 // produces is a warning.
 
 import { kitsNeeded, kitKey } from '@/lib/kits';
+import { weekFor } from '@/lib/time-off';
 import { readOffered, dayOffered, timeRange, fitsTimes, rangeWords, timesWords } from '@/lib/service-window';
 import { linensNeeded, linenKey } from '@/lib/linens';
 import { onTeam, goneForToday } from '@/lib/team-member';
@@ -479,7 +480,8 @@ export function resolveDayHours(
     if (!dateDay.enabled) return null;
     if (dateDay.start && dateDay.end) return { start: dateDay.start, end: dateDay.end };
   }
-  const staffDay = staffMember?.availability?.week?.[dayName];
+  // New hours approved from a date (lib/time-off, board PL-06) take over on that date; until then the current week.
+  const staffDay = (weekFor(staffMember, dateKey) as any)?.[dayName];
   if (staffDay) {
     if (!staffDay.enabled) return null;
     if (staffDay.start && staffDay.end) {
@@ -742,6 +744,8 @@ export function isBlockingEvent(evt: any, allowed: string[]): boolean {
    * loophole with extra steps: the approval exists, and the slot is gone
    * either way. The time stays bookable until somebody actually approves it. */
   if (status === 'pending') return false;
+  // A family plan someone chose to show the team without holding their time (lib/life "Show my team") is bookable.
+  if (evt?.soft === true) return false;
   const t = String(evt?.blockType ?? evt?.type ?? 'blocked').toLowerCase().replace(/[\s-]/g, '_');
   return allowed.includes(t);
 }

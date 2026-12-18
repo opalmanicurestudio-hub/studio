@@ -10,7 +10,8 @@ const dayWords = (d: string) => { const t = Date.parse(`${String(d).slice(0, 10)
 
 /** Days off waiting on a manager, soonest first; one already past isn't asked about. */
 export function dayOffItems(requests: any[], names: Record<string, string>, today: string): TodayItem[] {
-  return (requests || []).filter((r) => r && r.type === 'day_off' && r.status === 'pending' && /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) && String(r.date) >= today)
+  // (Time off over several days is decided on the Requests page, where what it changes is shown day by day.)
+  return (requests || []).filter((r) => r && r.type === 'day_off' && !r.endDate && r.status === 'pending' && /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) && String(r.date) >= today)
     .sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(0, 5).map((r) => {
       const who = firstOf(names[String(r.staffId)]); const when = dayWords(r.date); const why = String(r.reason || '').trim();
       return { id: `dayoff_${r.id}`, stream: 'team' as const, share: true, soon: r.date === today,

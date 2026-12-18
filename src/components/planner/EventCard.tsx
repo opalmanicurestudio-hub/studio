@@ -55,7 +55,7 @@ export function EventCard({ event, transactions, onChecklistItemToggle, onEditEv
   const reason = blockReasonLabel((event as any).blockReason);
   const when = (event as any).allDay ? 'All day' : span(start, end);
   const backAt = (event as any).allDay ? 'Away all day' : `Back at ${format(end, 'h:mm a')}`;
-  const sub = blocked ? (pending ? 'Waiting for a yes' : family ? backAt : 'Nobody can book this') : [when, event.location].filter(Boolean).join(', ');
+  const sub = blocked ? (pending ? 'Waiting for a yes' : family ? ((event as any).soft ? `${backAt}, still bookable` : backAt) : 'Nobody can book this') : [when, event.location].filter(Boolean).join(', ');
   const spent = transactions.reduce((n, t) => n + (Number(t.amount) || 0), 0);
   const seriesCount = Number((event as any).seriesCount) || 0;
 

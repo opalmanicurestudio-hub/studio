@@ -73,6 +73,7 @@ import {
 import { cn } from '@/lib/utils';
 import { type Client, type Service, type Appointment, type InventoryItem, type Staff } from '@/lib/data';
 import { format, setHours, setMinutes, startOfDay, areIntervalsOverlapping, addMinutes, addDays, subWeeks, addWeeks, eachDayOfInterval, isSameDay, isBefore, isToday, parseISO, startOfWeek, endOfDay } from 'date-fns';
+import { weekFor } from '@/lib/time-off';
 import { SelectAddOnsDialog } from '../services/SelectAddOnsDialog';
 import { Card, CardContent } from '../ui/card';
 import { useInventory } from '@/context/InventoryContext';
@@ -200,7 +201,7 @@ const EditAppointmentForm = ({
         const dayName = format(date, 'eeee').toLowerCase();
         const selectedStaffMember = staff.find(s => s.id === selectedStaffId);
         let workingHours;
-        const staffDaySchedule = selectedStaffMember?.availability?.week?.[dayName as keyof typeof selectedStaffMember.availability.week];
+        const staffDaySchedule = (weekFor(selectedStaffMember, format(date, 'yyyy-MM-dd')) as any)?.[dayName];   // (new hours from a date count from it)
         if (staffDaySchedule?.enabled) workingHours = staffDaySchedule;
         else workingHours = publicScheduleProfile?.week?.[dayName];
         

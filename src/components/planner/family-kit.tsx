@@ -42,9 +42,9 @@ export function Switch({ checked, onChange, label, hint, disabled }: { checked: 
     </button>
   );
 }
-export const Chip = ({ on, onClick, children, label }: { on: boolean; onClick: () => void; children: React.ReactNode; label?: string }) => (
-  <button type="button" role="radio" aria-checked={on} aria-label={label} onClick={onClick}
-    className={cn('inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[14.5px] font-semibold', on ? 'bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]')}>{children}</button>
+export const Chip = ({ on, onClick, children, label, disabled }: { on: boolean; onClick: () => void; children: React.ReactNode; label?: string; disabled?: boolean }) => (
+  <button type="button" role="radio" aria-checked={on} aria-label={label} onClick={onClick} disabled={disabled}
+    className={cn('inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[14.5px] font-semibold disabled:opacity-40', on ? 'bg-[var(--ink,#16171a)] text-[var(--paper,#fff)]' : 'bg-[var(--soft,#f5f5f7)] text-[var(--ink,#16171a)]')}>{children}</button>
 );
 export const Row = ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) => (
   <button type="button" onClick={onClick} className="flex min-h-[60px] w-full items-center gap-3 text-left">{children}<ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted,#6d7075)]" aria-hidden="true" /></button>

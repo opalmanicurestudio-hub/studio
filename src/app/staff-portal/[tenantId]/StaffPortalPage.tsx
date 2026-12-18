@@ -158,6 +158,8 @@ import { StepEdge, StepTimeline } from '@/components/planner/StepTimeline';
 import { ChairCard } from '@/components/visit/VisitFlow';
 import { StepReminderView } from '@/components/visit/StepReminder';
 import { Star, Languages, Forward, ArrowLeftRight, UserX, BellRing, Rewind, Hourglass, DoorOpen } from 'lucide-react';
+import { LastDay, HoursEditor, Attachments, hasHours, type Attachment } from '@/components/schedule/TimeOffExtras';
+import { hoursWords, type WeekHours } from '@/lib/time-off';
 import { QuickActions } from '@/components/visit/QuickActions';
 import { opsCan, opsLevelOf } from '@/lib/appointment-ops';
 import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
@@ -3962,9 +3964,13 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
     lateSaid(await postProviderLate({ tenantId, staffId, minutes }).catch(() => null), minutes);
   };
   const [isRequestOpen, setIsRequestOpen] = useState(false);
-  const [requestType, setRequestType]     = useState<'day_off'|'swap'|'early_release'>('day_off');
+  const [requestType, setRequestType]     = useState<'day_off'|'swap'|'early_release'|'availability'>('day_off');
   const [requestDate, setRequestDate]     = useState('');
   const [requestReason, setRequestReason] = useState('');
+  // Board PL-06: time off over several days, new weekly hours from a date, and a photo or PDF with it.
+  const [requestEnd, setRequestEnd] = useState('');
+  const [requestHours, setRequestHours] = useState<WeekHours>({});
+  const [requestFiles, setRequestFiles] = useState<Attachment[]>([]);
   const [swapTargetShiftId, setSwapTargetShiftId] = useState('');
   const [swapTargetStaffId, setSwapTargetStaffId] = useState('');
   const [isSubmitting, setIsSubmitting]   = useState(false);
@@ -4319,10 +4325,12 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
     if (requestType==='swap'&&!myShiftOnRequestDate) { toast({ variant:'destructive', title:"You're not scheduled on this date." }); return; }
     setIsSubmitting(true);
     try {
-      const r = await shiftRequestPost({ tenantId, action: 'submit', type: requestType, date: requestDate, reason: requestReason, ...(requestType === 'swap' ? { myShiftId: myShiftOnRequestDate?.id || null, swapShiftId: swapTargetShiftId } : {}) });
+      const r = await shiftRequestPost({ tenantId, action: 'submit', type: requestType, date: requestDate, reason: requestReason, attachments: requestType === 'swap' ? [] : requestFiles,
+        ...(requestType === 'day_off' && requestEnd && requestEnd !== requestDate ? { endDate: requestEnd } : {}), ...(requestType === 'availability' ? { hours: requestHours } : {}),
+        ...(requestType === 'swap' ? { myShiftId: myShiftOnRequestDate?.id || null, swapShiftId: swapTargetShiftId } : {}) });
       if (!r.ok) { toast({ variant: 'destructive', title: 'Not sent', description: r.error }); return; }
       toast({ title: r.message || 'Request sent' });
-      setIsRequestOpen(false); setRequestReason(''); setRequestDate(''); setSwapTargetShiftId(''); setSwapTargetStaffId('');
+      setIsRequestOpen(false); setRequestReason(''); setRequestDate(''); setRequestEnd(''); setRequestHours({}); setRequestFiles([]); setSwapTargetShiftId(''); setSwapTargetStaffId('');
     }
     finally { setIsSubmitting(false); }
   };
@@ -4752,12 +4760,12 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2">
                             {req.type==='day_off'?<Calendar className="w-4 h-4 text-blue-600"/>:req.type==='swap'?<Repeat className="w-4 h-4 text-[#16171a]"/>:<Zap className="w-4 h-4 text-amber-600"/>}
-                            <div><p className="font-semibold text-[12px] text-[#16171a]">{req.type==='day_off'?'Day Off':req.type==='swap'?'Shift Swap':'Early Release'}{req.date&&` · ${format(safeDate(req.date),'MMM d')}`}</p><p className="text-[11px] font-bold text-muted-foreground opacity-60">{format(biz(safeDate(req.createdAt)), 'MMM d, p')}</p></div>
+                            <div><p className="font-semibold text-[12px] text-[#16171a]">{req.type==='day_off'?(req.endDate?'Time off':'Day Off'):req.type==='swap'?'Shift Swap':req.type==='availability'?'New hours':'Early Release'}{req.date&&` · ${format(safeDate(req.date),'MMM d')}${req.endDate ? ` to ${format(safeDate(req.endDate),'MMM d')}` : ''}`}</p><p className="text-[11px] font-bold text-muted-foreground opacity-60">{format(biz(safeDate(req.createdAt)), 'MMM d, p')}</p></div>
                           </div>
                           <Badge className={cn('font-semibold text-[11px] border-none h-5 px-2 shrink-0',si.color)}>{si.label}</Badge>
                         </div>
                         {req.type==='swap'&&swapTarget&&<div className="flex items-center gap-2 text-[12px] font-bold text-[#16171a]"><ArrowRight className="w-3 h-3 shrink-0"/>Swap with {swapTarget.name?.split(' ')[0]}</div>}
-                        <p className="text-[12px] text-muted-foreground font-medium leading-relaxed">{req.reason}</p>
+                        <p className="text-[12px] text-muted-foreground font-medium leading-relaxed">{req.reason || (req.type === 'availability' && req.hours ? hoursWords(req.hours) : req.attachmentCount ? `Note and ${req.attachmentCount === 1 ? 'a file' : `${req.attachmentCount} files`} sent` : '')}</p>
                         {req.managerNote&&<div className="p-2.5 rounded-xl bg-primary/5 border border-primary/10"><p className="text-[12px] font-semibold text-primary/60 mb-0.5">Manager Response</p><p className="text-[12px] font-bold text-[#16171a]">{req.managerNote}</p></div>}
                       </CardContent>
                     </Card>
@@ -5004,13 +5012,16 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
                   <SelectItem value="day_off" className="font-bold text-[12px]"><div className="flex items-center gap-2"><Calendar className="w-4 h-4 text-blue-600"/>Day Off</div></SelectItem>
                   <SelectItem value="swap" className="font-bold text-[12px]"><div className="flex items-center gap-2"><Repeat className="w-4 h-4 text-[#16171a]"/>Shift Swap</div></SelectItem>
                   <SelectItem value="early_release" className="font-bold text-[12px]"><div className="flex items-center gap-2"><Zap className="w-4 h-4 text-amber-600"/>Early Release</div></SelectItem>
+                  <SelectItem value="availability" className="text-[14px]"><div className="flex items-center gap-2"><Clock className="w-4 h-4"/>Change my hours</div></SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label className="text-[12px] font-semibold text-muted-foreground">Date</Label>
+              <Label className="text-[12px] font-semibold text-muted-foreground">{requestType === 'availability' ? 'Starting' : requestType === 'day_off' ? 'First day' : 'Date'}</Label>
               <input type="date" value={requestDate} onChange={e => setRequestDate(e.target.value)} min={format(today,'yyyy-MM-dd')} className="w-full h-12 rounded-2xl border px-4 font-bold text-sm outline-none bg-white focus:border-primary/40"/>
             </div>
+            {requestType === 'day_off' && <LastDay first={requestDate} value={requestEnd} onChange={setRequestEnd} />}
+            {requestType === 'availability' && <HoursEditor value={requestHours} onChange={setRequestHours} />}
             {requestType==='swap'&&requestDate&&(
               <div className="space-y-2">
                 <Label className="text-[12px] font-semibold text-muted-foreground">Swap With</Label>
@@ -5034,9 +5045,10 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
               <Label className="text-[12px] font-semibold text-muted-foreground">Reason</Label>
               <Textarea value={requestReason} onChange={e => setRequestReason(e.target.value)} placeholder="Explain your request..." className="rounded-2xl border min-h-[80px]"/>
             </div>
+            {requestType !== 'swap' && <Attachments value={requestFiles} onChange={setRequestFiles} />}
           </div>
           <DialogFooter className="p-6 pt-0 flex flex-col gap-3">
-            <Button onClick={handleSubmitRequest} disabled={isSubmitting||!requestDate||!requestReason.trim()||(requestType==='swap'&&(!swapTargetShiftId||!myShiftOnRequestDate))} className="w-full h-14 rounded-2xl font-semibold shadow-xl shadow-primary/20">
+            <Button onClick={handleSubmitRequest} disabled={isSubmitting||!requestDate||!requestReason.trim()||(requestType==='swap'&&(!swapTargetShiftId||!myShiftOnRequestDate))||(requestType==='availability'&&!hasHours(requestHours))||(requestType==='day_off'&&!!requestEnd&&requestEnd<requestDate)} className="w-full h-14 rounded-2xl font-semibold shadow-xl shadow-primary/20">
               {isSubmitting ? <Loader className="animate-spin"/> : 'Submit Request'}
             </Button>
             <Button variant="ghost" onClick={() => setIsRequestOpen(false)} className="font-bold text-[12px]">Cancel</Button>

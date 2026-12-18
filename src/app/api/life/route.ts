@@ -1,6 +1,6 @@
 // src/app/api/life/route.ts — FAMILY CALENDARS (canvas PL-09), for the person signed in with their own account.
 //   { tenantId, action: 'calendar.preview', url }                 what a link has, keeping nothing
-//   { tenantId, action: 'calendar.add', name, personId, kind, hold, driveThere, driveBack, url }
+//   { tenantId, action: 'calendar.add', name, personId, kind, hold, treat?, driveThere, driveBack, url }   treat: hold | soft | mine
 //   { tenantId, action: 'calendar.update', calendarId, name?, personId?, kind?, hold?, driveThere?, driveBack? }
 //   { tenantId, action: 'calendar.remove', calendarId }
 //   { tenantId, action: 'calendar.refresh', calendarId? }       one calendar, or all of yours
@@ -42,8 +42,8 @@ export async function POST(req: NextRequest) {
   }
   const id = (v: unknown) => { const s = String(v || ''); return /^[A-Za-z0-9_-]{1,64}$/.test(s) ? s : ''; };
   const r = action === 'calendar.preview' ? await previewCalendar(db, tenantId, who.actor, String(b.url || '').slice(0, 2000))
-    : action === 'calendar.add' ? await addCalendar(db, uid, tenantId, who.actor, { name: b.name, personId: b.personId, kind: b.kind, hold: b.hold !== false, driveThere: b.driveThere, driveBack: b.driveBack, bring: b.bring, url: String(b.url || '').slice(0, 2000) })
-    : action === 'calendar.update' ? await updateCalendar(db, uid, who.actor, id(b.calendarId), { ...(b.name !== undefined ? { name: b.name } : {}), ...(b.personId !== undefined ? { personId: b.personId } : {}), ...(b.kind !== undefined ? { kind: b.kind } : {}), ...(b.hold !== undefined ? { hold: b.hold === true } : {}), ...(b.driveThere !== undefined ? { driveThere: b.driveThere } : {}), ...(b.driveBack !== undefined ? { driveBack: b.driveBack } : {}), ...(b.bring !== undefined ? { bring: b.bring } : {}) })
+    : action === 'calendar.add' ? await addCalendar(db, uid, tenantId, who.actor, { name: b.name, personId: b.personId, kind: b.kind, hold: b.hold !== false, ...(b.treat !== undefined ? { treat: String(b.treat) } : {}), driveThere: b.driveThere, driveBack: b.driveBack, bring: b.bring, url: String(b.url || '').slice(0, 2000) })
+    : action === 'calendar.update' ? await updateCalendar(db, uid, who.actor, id(b.calendarId), { ...(b.name !== undefined ? { name: b.name } : {}), ...(b.personId !== undefined ? { personId: b.personId } : {}), ...(b.kind !== undefined ? { kind: b.kind } : {}), ...(b.hold !== undefined ? { hold: b.hold === true } : {}), ...(b.treat !== undefined ? { treat: String(b.treat) } : {}), ...(b.driveThere !== undefined ? { driveThere: b.driveThere } : {}), ...(b.driveBack !== undefined ? { driveBack: b.driveBack } : {}), ...(b.bring !== undefined ? { bring: b.bring } : {}) })
     : action === 'calendar.remove' ? await removeCalendar(db, uid, id(b.calendarId))
     : action === 'calendar.refresh' ? (b.calendarId && !id(b.calendarId) ? { ok: false as const, error: 'That calendar isn’t here anymore.' } : await refreshAll(db, uid, id(b.calendarId)))
     : action === 'person.save' ? await savePerson(db, uid, { id: b.id ? id(b.id) : undefined, name: b.name, tone: b.tone })

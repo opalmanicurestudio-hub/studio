@@ -64,6 +64,7 @@ import { computeDepositCents, resolveRebookDeposit, isPoorHistory, resolveBookin
 import { onNoDepositList } from '@/lib/no-deposit';
 import { type Client, type Service, type Appointment, type Staff, type PricingTier } from '@/lib/data';
 import { format, setHours, setMinutes, startOfDay, areIntervalsOverlapping, addMinutes, startOfWeek, addDays, subWeeks, addWeeks, eachDayOfInterval, isSameDay, isBefore, isToday, parseISO, endOfDay, subMinutes, differenceInMinutes } from 'date-fns';
+import { weekFor } from '@/lib/time-off';
 import { nanoid } from 'nanoid';
 import { useForm, Controller, FormProvider } from 'react-hook-form';
 import { Switch } from '../ui/switch';
@@ -260,7 +261,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
 
     staffToAudit.forEach(staffMember => {
         let workingHours;
-        const staffDaySchedule = staffMember?.availability?.week?.[dayName as keyof typeof staffMember.availability.week];
+        const staffDaySchedule = (weekFor(staffMember, format(watchDate, 'yyyy-MM-dd')) as any)?.[dayName];   // (new hours from a date count from it)
         if (staffDaySchedule?.enabled) workingHours = staffDaySchedule;
         else if (staffDaySchedule && !staffDaySchedule.enabled && !watchOverride) return;
         else workingHours = publicScheduleProfile?.week?.[dayName];
@@ -772,7 +773,7 @@ export const AddAppointmentDialog: React.FC<any> = ({ open, onOpenChange, client
                                         {qualifiedStaff.map(s => {
                                             const dayLoad = (appointmentsFromDB || []).filter(a => a.staffId === s.id && a.status !== 'cancelled' && isSameDay(safeDate(a.startTime), watchDate)).length;
                                             const dow2 = format(watchDate, 'eeee').toLowerCase();
-                                            const sched = s?.availability?.week?.[dow2 as keyof typeof s.availability.week] ?? (publicScheduleProfile?.week as any)?.[dow2];
+                                            const sched = (weekFor(s, format(watchDate, 'yyyy-MM-dd')) as any)?.[dow2] ?? (publicScheduleProfile?.week as any)?.[dow2];
                                             const offToday = sched ? sched.enabled === false : false;
                                             const sel = watchStaffId === s.id;
                                             return (

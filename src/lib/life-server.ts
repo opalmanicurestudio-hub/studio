@@ -13,7 +13,7 @@ import { parseIcs } from '@/lib/event-schedule';
 import { resolveBlockPermission } from '@/lib/block-policy';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import {
-  plansFromRows, diffPlans, holdFor, awayBlockDoc, awayBlockId, ymdIn, clampDrive, cleanBring, readSettings, LEAVE_CHOICES, LIFE_TONES, ME, NOT_HERE,
+  plansFromRows, diffPlans, holdFor, awayBlockDoc, awayBlockId, ymdIn, clampDrive, cleanBring, readSettings, treatFields, LEAVE_CHOICES, LIFE_TONES, ME, NOT_HERE,
   type LifeCalendar, type LifeCalendarKind, type LifePlan, type LifePerson, type LifeTone, type PlanDiff, type ReminderSettings,
 } from '@/lib/life';
 import { isManagerRole } from '@/lib/permissions';
@@ -76,7 +76,7 @@ export async function refreshCalendar(db: any, uid: string, calendarId: string, 
   // business at once; a business that starts asking for a yes on personal time stops the holds too.
   const here = await stillHere(db, uid, cal);
   if (!here.onTeam) { await dropHolds(db, uid, cal, nowIso); await calRef.update({ hold: false, status: 'error', lastError: NOT_HERE, lastReadAt: nowIso }); return { ok: false, error: NOT_HERE }; }
-  if (cal.hold && !here.allowed) { cal.hold = false; await calRef.update({ hold: false }); }
+  if (cal.hold && !cal.soft && !here.allowed) { cal.hold = false; await calRef.update({ hold: false }); }   // (showing the team only holds nothing, so it stays)
   const link: any = (await db.doc(linkPath(cal.tenantId, calendarId)).get()).data();
   if (!link || link.uid !== uid || !link.url) { await calRef.update({ status: 'error', lastError: 'The link for this calendar is missing. Add it again.', lastReadAt: nowIso }); return { ok: false, error: 'The link for this calendar is missing. Add it again.' }; }
   const got = await (o.fetchText || fetchPublicText)(String(link.url));
@@ -110,7 +110,9 @@ async function countOverlaps(db: any, cal: LifeCalendar, plans: LifePlan[], now:
 
 /** Reads a pasted link without keeping anything: how many plans it has, from when to when, the name the calendar gives
  *  itself, and whether this person's holds would go straight on the calendar. */
-export async function previewCalendar(db: any, tenantId: string, actor: RequestActor, url: string, o: { now?: Date; fetchText?: typeof fetchPublicText } = {}): Promise<Out<{ found: number; first?: string; last?: string; name?: string; holdsAllowed: boolean }>> {
+export type PreviewPlan = { date: string; allDay: boolean; start?: string; end?: string; title: string };
+export type PreviewClash = { date: string; at: string; client: string; title: string };
+export async function previewCalendar(db: any, tenantId: string, actor: RequestActor, url: string, o: { now?: Date; fetchText?: typeof fetchPublicText } = {}): Promise<Out<{ found: number; first?: string; last?: string; name?: string; holdsAllowed: boolean; upcoming: PreviewPlan[]; clashes: PreviewClash[]; clashCount: number }>> {
   const got = await (o.fetchText || fetchPublicText)(String(url || ''));
   if (!got.ok) return got;
   if (!/BEGIN:VCALENDAR/i.test(got.text.slice(0, 5000))) return { ok: false, error: 'That link isn’t a calendar. Look for “Subscribe” or “Add to calendar” in the app.' };
@@ -121,10 +123,26 @@ export async function previewCalendar(db: any, tenantId: string, actor: RequestA
   const rawName = /(?:^|\n)X-WR-CALNAME[^:\n]*:([^\n]*)/i.exec(got.text.replace(/\r\n/g, '\n').replace(/\n[ \t]/g, ''))?.[1] || '';
   const name = rawName.replace(/\\([,;\\])/g, '$1').replace(/\\n/gi, ' ').trim().slice(0, 60);
   if (!read.rows.length) return { ok: false, error: 'That calendar has nothing coming up. Check it’s the right one, or try again once the season is posted.' };
-  return { ok: true, found: read.rows.length, first: dates[0], last: dates[dates.length - 1], ...(name ? { name } : {}), holdsAllowed: holdsAllowed(tenant, actor, staffSnap.data()) };
+  // The review before adding (board PL-06): the next plans, and the visits already booked with you that they run into
+  // in the next 8 weeks (those stay booked). Only you see this; the business only ever sees "Away".
+  const now = o.now || new Date(); const until = now.getTime() + 56 * 86400000;
+  const stub = { id: 'preview', name: name || 'Plan', personId: ME, kind: 'team', hold: false, driveThere: 0, driveBack: 0, tenantId, staffId: actor.staffId, zone, status: 'new', createdAt: now.toISOString() } as LifeCalendar;
+  const soon = plansFromRows(read.rows, stub, now.toISOString()).map((p) => ({ p, s: Date.parse(p.start), e: Date.parse(p.end) }))
+    .filter((x) => Number.isFinite(x.s) && x.e > now.getTime() && x.s < until).sort((a, b) => a.s - b.s);
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone });
+  const upcoming: PreviewPlan[] = soon.slice(0, 12).map((x) => ({ date: x.p.date, allDay: x.p.allDay, ...(x.p.allDay ? {} : { start: clock(x.s), end: clock(x.e) }), title: String(x.p.title || 'Plan').slice(0, 80) }));
+  let visits: any[] = [];
+  if (actor.staffId && soon.length) { try { visits = (await db.collection(`tenants/${tenantId}/appointments`).where('startTime', '>=', new Date(now.getTime() - 86400000).toISOString()).where('startTime', '<', new Date(until).toISOString()).get()).docs.map((d: any) => d.data()).filter((a: any) => a.staffId === actor.staffId && !['cancelled', 'canceled', 'declined', 'no_show', 'expired', 'completed'].includes(String(a.status || '').toLowerCase())); } catch { visits = []; } }
+  const clashes: PreviewClash[] = [];
+  let clashCount = 0;
+  for (const x of soon) { const hit = visits.filter((a) => Date.parse(a.startTime) < x.e && Date.parse(a.endTime) > x.s); if (hit.length) clashCount++;
+    for (const a of hit) clashes.push({ date: x.p.date, at: clock(Date.parse(a.startTime)), client: String(a.clientName || 'A client').split(' ')[0], title: String(x.p.title || 'Plan').slice(0, 80) }); }
+  return { ok: true, found: read.rows.length, first: dates[0], last: dates[dates.length - 1], ...(name ? { name } : {}), holdsAllowed: holdsAllowed(tenant, actor, staffSnap.data()), upcoming, clashes: clashes.slice(0, 8), clashCount };
 }
 
-export type CalendarInput = { name?: string; personId?: string; kind?: string; hold?: boolean; driveThere?: number; driveBack?: number; url?: string; bring?: unknown };
+export type CalendarInput = { name?: string; personId?: string; kind?: string; hold?: boolean; treat?: string; driveThere?: number; driveBack?: number; url?: string; bring?: unknown };
+/** The hold fields asked for: `treat` (hold, soft, mine) when sent, else the older yes or no to holding. */
+const holdFields = (input: CalendarInput, allowed: boolean) => input.treat !== undefined ? treatFields(input.treat, allowed) : treatFields(input.hold === false ? 'mine' : 'hold', allowed);
 
 /** Adds a linked calendar for the signed-in person and reads it straight away. Nothing is kept if the link can't be read. */
 export async function addCalendar(db: any, uid: string, tenantId: string, actor: RequestActor, input: CalendarInput, o: { now?: Date; fetchText?: typeof fetchPublicText; newId?: () => string } = {}): Promise<Out<{ calendarId: string; holdsAllowed: boolean } & Omit<Extract<RefreshOut, { ok: true }>, 'ok'>>> {
@@ -145,7 +163,7 @@ export async function addCalendar(db: any, uid: string, tenantId: string, actor:
   const allowed = holdsAllowed(tenant, actor, staffSnap.data());
   const calendarId = o.newId ? o.newId() : db.collection(`${U(uid)}/lifeCalendars`).doc().id;
   const cal: LifeCalendar = {
-    id: calendarId, name, personId, kind, hold: allowed && input.hold !== false,
+    id: calendarId, name, personId, kind, ...holdFields(input, allowed),
     driveThere: clampDrive(input.driveThere), driveBack: clampDrive(input.driveBack), bring: cleanBring(input.bring),
     tenantId, staffId: actor.staffId, zone: tenantTimeZone(tenant), status: 'new', createdAt: nowIso,
   };
@@ -170,11 +188,11 @@ export async function updateCalendar(db: any, uid: string, actor: RequestActor, 
   if (input.name !== undefined) { const n = String(input.name).trim().slice(0, 60); if (!n) return { ok: false, error: 'Give the calendar a name.' }; patch.name = n; }
   if (input.personId !== undefined) { const p = await checkPerson(db, uid, input.personId); if (p === null) return { ok: false, error: 'Pick who this calendar is for.' }; patch.personId = p; }
   if (input.kind !== undefined && KINDS.includes(input.kind as any)) patch.kind = input.kind as LifeCalendarKind;
-  if (input.hold !== undefined) patch.hold = allowed && input.hold === true;
+  if (input.hold !== undefined || input.treat !== undefined) Object.assign(patch, holdFields(input, allowed));
   if (input.driveThere !== undefined) patch.driveThere = clampDrive(input.driveThere);
   if (input.driveBack !== undefined) patch.driveBack = clampDrive(input.driveBack);
   if (input.bring !== undefined) patch.bring = cleanBring(input.bring);
-  if (!allowed) patch.hold = false;
+  if (!allowed && (patch.hold ?? cal.hold) && !(patch.soft ?? cal.soft)) patch.hold = false;   // (no holding where a yes is needed; showing the team only is fine)
   const next = { ...cal, ...patch };
   await ref.update(patch);
   const plans = (await db.collection(`${U(uid)}/lifePlans`).where('calendarId', '==', calendarId).get()).docs.map((d: any) => d.data() as LifePlan);

@@ -52,7 +52,7 @@ export async function sweepStale(db: any, tenantId: string, tenant: any, now = D
   // 2) Shift requests whose day has gone.
   for (const st of ['pending', 'pending_swap_consent', 'swap_consent_given']) {
     const snap = await db.collection(`${T}/shiftRequests`).where('status', '==', st).get();
-    for (const d of snap.docs) { const r: any = d.data() || {}; if (!r.date || String(r.date) >= today) continue;
+    for (const d of snap.docs) { const r: any = d.data() || {}; if (!r.date || String(r.endDate || r.date) >= today) continue;   // (time off over several days: its last day)
       writes.push((b) => b.update(d.ref, { status: 'expired', resolvedAt: iso, managerNote: r.managerNote || 'The day passed before this was decided.' })); out.shiftRequests++; }
   }
   const blocks = await db.collection(`${T}/shiftDayOffBlocks`).where('status', '==', 'pending').get();

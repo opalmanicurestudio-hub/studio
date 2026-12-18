@@ -9,6 +9,7 @@
 // room. A popover on desktop, a bottom sheet on phones. Keys: T today · ←/→ day · Shift+←/→ week · G go to a date.
 import * as React from 'react';
 import { format, addDays, addWeeks, addMonths, startOfWeek, startOfMonth, endOfMonth, isSameDay, isToday, differenceInMinutes, startOfDay, isBefore } from 'date-fns';
+import { weekFor } from '@/lib/time-off';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 const DAY_KEYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -18,11 +19,12 @@ const AV = ['#2e6f6a', '#7c5a3c', '#5b5bd6', '#b45309', '#be185d', '#0f766e'];
 export type DayInfo = { date: Date; closed: boolean; visits: number; full: number; shape: number[]; working: any[] };
 /** One day's picture: who works, how full (booked minutes ÷ working minutes), and its shape across six slices. */
 export function dayInfo(date: Date, appointments: any[], staff: any[]): DayInfo {
-  const k = DAY_KEYS[date.getDay()]; const working = staff.filter((s) => { const d = s.availability?.week?.[k]; return d && d.enabled !== false && d.start && d.end; });
+  const k = DAY_KEYS[date.getDay()]; const ymd = format(date, 'yyyy-MM-dd'); const wk = (s: any) => (weekFor(s, ymd) as any)?.[k];
+  const working = staff.filter((s) => { const d = wk(s); return d && d.enabled !== false && d.start && d.end; });
   const d0 = startOfDay(date); const visits = appointments.filter((a) => { try { return isSameDay(safe(a.startTime), date) && !['cancelled', 'declined'].includes(String(a.status)); } catch { return false; } });
   if (!working.length) return { date, closed: true, visits: visits.length, full: 0, shape: [], working };
-  const start = Math.min(...working.map((s) => toMin(s.availability.week[k].start))), end = Math.max(...working.map((s) => toMin(s.availability.week[k].end)));
-  const capacity = working.reduce((n, s) => n + Math.max(0, toMin(s.availability.week[k].end) - toMin(s.availability.week[k].start)), 0);
+  const start = Math.min(...working.map((s) => toMin(wk(s).start))), end = Math.max(...working.map((s) => toMin(wk(s).end)));
+  const capacity = working.reduce((n, s) => n + Math.max(0, toMin(wk(s).end) - toMin(wk(s).start)), 0);
   const slices = 6, w = Math.max(1, (end - start) / slices); const shape = new Array(slices).fill(0); let booked = 0;
   for (const a of visits) { const s = Math.max(start, differenceInMinutes(safe(a.startTime), d0)), e = Math.min(end, differenceInMinutes(safe(a.endTime || a.startTime), d0)); if (e <= s) continue; booked += e - s;
     for (let i = 0; i < slices; i++) { const a0 = start + i * w, a1 = a0 + w; const ov = Math.max(0, Math.min(e, a1) - Math.max(s, a0)); shape[i] += ov; } }
@@ -36,7 +38,7 @@ export function openTimes(date: Date, appointments: any[], staff: any[], blocks:
   const k = DAY_KEYS[date.getDay()]; const from0 = isSameDay(d0, today0) ? differenceInMinutes(new Date(), d0) : 0; let n = 0;
   const span = (x: any, fallback: number): [number, number] | null => { try { const a = safe(x.startTime); if (!isSameDay(a, date)) return null; const b = x.endTime ? safe(x.endTime) : new Date(a.getTime() + (Number(x.durationMin) || fallback) * 60000); return [differenceInMinutes(a, d0), differenceInMinutes(b, d0)]; } catch { return null; } };
   for (const s of staff) {
-    const h = s.availability?.week?.[k]; if (!h || h.enabled === false || !h.start || !h.end) continue;
+    const h = (weekFor(s, format(date, 'yyyy-MM-dd')) as any)?.[k]; if (!h || h.enabled === false || !h.start || !h.end) continue;
     const to = toMin(h.end); let t = Math.max(toMin(h.start), from0); if (to - t < min) continue;
     if (blocks.some((b) => b.staffId === s.id && b.allDay && (() => { try { return isSameDay(safe(b.startTime), date); } catch { return false; } })())) continue;
     const busy = [...appointments.filter((a) => a.staffId === s.id && !['cancelled', 'declined', 'no_show'].includes(String(a.status))).map((a) => span(a, 60)),

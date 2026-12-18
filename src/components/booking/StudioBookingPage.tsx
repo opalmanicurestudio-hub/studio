@@ -12,6 +12,7 @@
 // packages unchanged.
 
 import { GiftCoverBar } from '@/components/gift/GiftCoverBar';
+import { weekFor } from '@/lib/time-off';
 import { BoothListingsSection } from '@/components/shared/BoothListingsSection';
 import { spacesListings } from '@/lib/spaces-section';
 import { GiftCardShowcase } from '@/components/gift/GiftCardShowcase';
@@ -100,9 +101,11 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
     for (const s of ordered) { const k = s.category || 'Services'; m.set(k, [...(m.get(k) || []), s]); } return [...m.entries()];
   }, [bookable]);
   const team = staff.filter((m) => m.showOnPublicPage !== false && !(m.isRenter && m.bookingOptOut) && !m.isStudent);
-  // Hours from the team's own weekly schedules: earliest start – latest finish per day.
+  // Hours from the team's own weekly schedules: earliest start – latest finish per day (as they are now, new hours
+  // included once their date has come).
+  const todayKey = new Date().toLocaleDateString('en-CA');
   const hours = DAYS.map(([k, label]) => {
-    const spans = team.map((m) => m.availability?.week?.[k]).filter((d: any) => d?.enabled && d.start && d.end);
+    const spans = team.map((m) => (weekFor(m, todayKey) as any)?.[k]).filter((d: any) => d?.enabled && d.start && d.end);
     if (!spans.length) return { label, text: 'Closed' };
     const start = spans.map((d: any) => d.start).sort()[0], end = spans.map((d: any) => d.end).sort().pop();
     return { label, text: `${clock(start)} – ${clock(end)}` };

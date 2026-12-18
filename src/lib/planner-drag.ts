@@ -2,6 +2,7 @@
 // whether a move that waited out its Undo still applies. The grid and the planner page share these, so what's shown is
 // what's saved.
 import { format, startOfDay } from 'date-fns';
+import { weekFor } from '@/lib/time-off';
 
 /** The business's booking interval (its active schedule's, else its own, else 15 minutes), kept between 5 and 60. */
 export function slotOf(profile: any, tenant: any): number {
@@ -52,7 +53,7 @@ export function whatsInTheWay(items: any[], column: any, day: Date, fromMs: numb
     const a0 = ms(it.startTime), b0 = ms(it.endTime); if (!Number.isFinite(a0) || !Number.isFinite(b0)) continue;
     if (a0 < toMs && fromMs < b0) return it.itemType === 'block' ? `Blocked ${t(a0)} to ${t(b0)}` : `Overlaps ${String(it.clientName || 'a visit').split(' ')[0]}, ${t(a0)} to ${t(b0)}`;
   }
-  const d = column?.availability?.week?.[DAYS[day.getDay()]];
+  const d = (weekFor(column, format(day, 'yyyy-MM-dd')) as any)?.[DAYS[day.getDay()]];
   if (d && d.enabled !== false && d.start && d.end) {
     const toMin = (v: string) => { const [h, m] = String(v).split(':').map(Number); return h * 60 + (m || 0); };
     const dz = startOfDay(day).getTime(); const s0 = (fromMs - dz) / 60000, e0 = (toMs - dz) / 60000;

@@ -32,6 +32,8 @@ import { useTenant } from '@/context/TenantContext';
 import { useInventory } from '@/context/InventoryContext';
 import { useToast } from '@/hooks/use-toast';
 import { nanoid } from 'nanoid';
+import { LastDay, HoursEditor, Attachments, hasHours, type Attachment } from '@/components/schedule/TimeOffExtras';
+import { hoursWords, type WeekHours } from '@/lib/time-off';
 
 const safeDate = (val: any): Date => {
   if (!val) return new Date();
@@ -68,9 +70,13 @@ export default function MySchedulePage() {
     startOfWeek(new Date(), { weekStartsOn: 1 })
   );
   const [isRequestOpen, setIsRequestOpen] = useState(false);
-  const [requestType, setRequestType] = useState<'day_off' | 'swap' | 'early_release'>('day_off');
+  const [requestType, setRequestType] = useState<'day_off' | 'swap' | 'early_release' | 'availability'>('day_off');
   const [requestDate, setRequestDate] = useState('');
   const [requestReason, setRequestReason] = useState('');
+  // Board PL-06: time off over several days, new weekly hours from a date, and a photo or PDF with it.
+  const [requestEnd, setRequestEnd] = useState('');
+  const [requestHours, setRequestHours] = useState<WeekHours>({});
+  const [requestFiles, setRequestFiles] = useState<Attachment[]>([]);
   const [swapTargetStaffId, setSwapTargetStaffId] = useState('');
   const [swapTargetShiftId, setSwapTargetShiftId] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -156,12 +162,15 @@ export default function MySchedulePage() {
       // One path for every shift request (app and portal): the server checks the shifts and tells the right people.
       const token = await user!.getIdToken();
       const res = await fetch('/api/shifts/request', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ tenantId, action: 'submit', type: requestType, date: requestDate, reason: requestReason,
+        body: JSON.stringify({ tenantId, action: 'submit', type: requestType, date: requestDate, reason: requestReason, attachments: requestType === 'swap' ? [] : requestFiles,
+          ...(requestType === 'day_off' && requestEnd && requestEnd !== requestDate ? { endDate: requestEnd } : {}),
+          ...(requestType === 'availability' ? { hours: requestHours } : {}),
           ...(requestType === 'swap' ? { myShiftId: myShiftOnDate?.id || '', swapShiftId: swapTargetShiftId } : {}) }) });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.ok) throw new Error(out.error || 'Could not send the request.');
 
-      toast({
+      if (requestType === 'availability' || (requestType === 'day_off' && /on your calendar/.test(String(out.message || '')))) toast({ title: requestType === 'availability' ? 'New hours sent' : 'Time off sent', description: String(out.message || '') });
+      else toast({
         title: requestType === 'day_off' ? 'Day Off Requested'
           : requestType === 'swap' ? 'Swap Requested'
           : 'Early Release Requested',
@@ -174,7 +183,7 @@ export default function MySchedulePage() {
 
       setIsRequestOpen(false);
       setRequestReason('');
-      setRequestDate('');
+      setRequestDate(''); setRequestEnd(''); setRequestHours({}); setRequestFiles([]);
       setSwapTargetStaffId('');
       setSwapTargetShiftId('');
     } catch (e: any) {
@@ -187,7 +196,7 @@ export default function MySchedulePage() {
   const resetDialog = () => {
     setIsRequestOpen(false);
     setRequestReason('');
-    setRequestDate('');
+    setRequestDate(''); setRequestEnd(''); setRequestHours({}); setRequestFiles([]);
     setSwapTargetStaffId('');
     setSwapTargetShiftId('');
   };
@@ -292,8 +301,8 @@ export default function MySchedulePage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <p className="font-black uppercase text-[10px] text-foreground">
-                        {req.type === 'day_off' ? 'Day Off' : req.type === 'swap' ? 'Shift Swap' : 'Early Release'}
-                        {req.date && ` -- ${format(safeDate(req.date), 'MMM d')}`}
+                        {req.type === 'day_off' ? (req.endDate ? 'Time off' : 'Day Off') : req.type === 'swap' ? 'Shift Swap' : req.type === 'availability' ? 'New hours' : 'Early Release'}
+                        {req.date && ` -- ${format(safeDate(req.date), 'MMM d')}${req.endDate ? ` to ${format(safeDate(req.endDate), 'MMM d')}` : ''}`}
                       </p>
                       <Badge className={cn("font-black text-[8px] uppercase border-none h-5 px-2 shrink-0",
                         req.status === 'pending' ? "bg-amber-100 text-amber-700" :
@@ -302,7 +311,7 @@ export default function MySchedulePage() {
                         {req.status}
                       </Badge>
                     </div>
-                    <p className="text-[9px] font-bold text-muted-foreground uppercase opacity-60 mt-0.5 truncate">{req.reason}</p>
+                    <p className="text-[12px] text-muted-foreground mt-0.5 truncate">{req.reason || (req.type === 'availability' && req.hours ? hoursWords(req.hours) : req.attachmentCount ? `Note and ${req.attachmentCount === 1 ? 'a file' : `${req.attachmentCount} files`} sent` : '')}</p>
                     {req.swapWithStaffId && (
                       <p className="text-[9px] font-bold text-purple-600/70 uppercase mt-0.5 flex items-center gap-1">
                         <ArrowRight className="w-2.5 h-2.5" />
@@ -345,6 +354,9 @@ export default function MySchedulePage() {
                     <SelectItem value="early_release" className="font-bold uppercase text-[10px]">
                       <div className="flex items-center gap-2"><Zap className="w-4 h-4 text-amber-600" />Early Release</div>
                     </SelectItem>
+                    <SelectItem value="availability" className="text-[14px]">
+                      <div className="flex items-center gap-2"><Clock className="w-4 h-4" />Change my hours</div>
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -364,10 +376,12 @@ export default function MySchedulePage() {
 
               <div className="space-y-2">
                 <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                  {requestType === 'swap' ? 'Date to Swap' : 'Date'}
+                  {requestType === 'swap' ? 'Date to Swap' : requestType === 'availability' ? 'Starting' : requestType === 'day_off' ? 'First day' : 'Date'}
                 </Label>
                 <input type="date" value={requestDate} onChange={e => setRequestDate(e.target.value)} min={format(new Date(), 'yyyy-MM-dd')} className="w-full h-12 rounded-2xl border-2 px-4 font-bold text-sm outline-none bg-card focus:border-primary/40" />
               </div>
+              {requestType === 'day_off' && <LastDay first={requestDate} value={requestEnd} onChange={setRequestEnd} />}
+              {requestType === 'availability' && <HoursEditor value={requestHours} onChange={setRequestHours} />}
 
               {requestType === 'swap' && requestDate && (
                 <div className="space-y-3">
@@ -427,6 +441,7 @@ export default function MySchedulePage() {
                 <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Reason</Label>
                 <Textarea value={requestReason} onChange={e => setRequestReason(e.target.value)} placeholder="Explain your request..." className="rounded-2xl border-2 min-h-[80px]" />
               </div>
+              {requestType !== 'swap' && <Attachments value={requestFiles} onChange={setRequestFiles} />}
 
             </div>
           </div>
@@ -434,12 +449,13 @@ export default function MySchedulePage() {
           <div className="flex-shrink-0 p-6 pt-4 border-t bg-background flex flex-col gap-3">
             <Button
               onClick={handleSubmitRequest}
-              disabled={isProcessing || !requestDate || !requestReason.trim() || (requestType === 'swap' && !swapTargetShiftId)}
+              disabled={isProcessing || !requestDate || !requestReason.trim() || (requestType === 'swap' && !swapTargetShiftId) || (requestType === 'availability' && !hasHours(requestHours)) || (requestType === 'day_off' && !!requestEnd && requestEnd < requestDate)}
               className="w-full h-14 rounded-2xl font-black uppercase shadow-xl shadow-primary/20"
             >
               {isProcessing ? <Loader className="animate-spin" /> : (
                 requestType === 'day_off' ? <><Calendar className="w-4 h-4 mr-2" />Request Day Off</> :
                 requestType === 'swap' ? <><Repeat className="w-4 h-4 mr-2" />Request Swap</> :
+                requestType === 'availability' ? <><Clock className="w-4 h-4 mr-2" />Send my new hours</> :
                 <><Zap className="w-4 h-4 mr-2" />Request Early Release</>
               )}
             </Button>

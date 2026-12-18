@@ -38,7 +38,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   check('…the day as the business’s own day, and it says how it went (nobody booked, all told, some on the call list)', /const from = startOfDayIn\(op\.date, zone\)\.toISOString\(\)/.test(h) && /No one is booked with \$\{who\} that day\./.test(h) && /clients have their choices; the rest have no phone or email, so they’re on the call list\./.test(h));
 
   check('…as a day off, not a callout: the request rides along, and the managers aren’t asked to move clients who were just sent their choices', /approve: true, clientsHandled: true/.test(h) && (h.match(/dayOffRequestId: op\.requestId/g) || []).length === 2
-    && /if \(clash\.visits && !o\.clientsHandled\)/.test(read('src/lib/shift-requests.ts')) && /clientsHandled: b\.clientsHandled === true/.test(read('src/app/api/shifts/request/route.ts')));
+    && /if \(visits && !o\.clientsHandled\)/.test(read('src/lib/shift-requests.ts')) && /clientsHandled: b\.clientsHandled === true/.test(read('src/app/api/shifts/request/route.ts')));
   const dr = read('src/app/api/appointments/disruption/route.ts');
   check('only a real day off counts: that provider’s, approved, and the day comes from the request, not the caller', /req\.type === 'day_off' && req\.status === 'approved' && req\.staffId === staffId/.test(dr)
     && /const zone = tenantTimeZone\(tenant\);/.test(dr) && /fromMs = Math\.max\(dayStart\(req\.date, zone\)\.getTime\(\), Date\.now\(\)\); toMs = dayStart\(dayAfter\(req\.date, 1\), zone\)\.getTime\(\) - 1000;/.test(dr));

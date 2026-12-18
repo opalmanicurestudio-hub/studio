@@ -21,6 +21,8 @@ export type LifeCalendar = {
   kind: LifeCalendarKind;
   /** Holds your booking time (an all-day plan holds the whole day; from a school, only days off and early pickups). */
   hold: boolean;
+  /** With hold: the team sees "Away" but clients can still book you then (board PL-06, "Show my team"). */
+  soft?: boolean;
   driveThere: number; driveBack: number;
   /** The business whose calendar the time is held on, the team member it's held for, and that business's clock. */
   tenantId: string; staffId: string; zone: string;
@@ -33,6 +35,18 @@ export type LifeCalendar = {
   createdAt: string;
 };
 /** A "what to bring" list as typed (commas or new lines), tidied: at most 10 things, each kept short. */
+/** How a linked calendar treats your time (board PL-06): holds it (clients can't book you), shows the team only (an
+ *  "Away" they can see, still bookable), or stays on your own planner. */
+export type Treat = 'hold' | 'soft' | 'mine';
+export const treatOf = (c: Pick<LifeCalendar, 'hold' | 'soft'>): Treat => (!c.hold ? 'mine' : c.soft ? 'soft' : 'hold');
+/** The calendar fields for a choice. Showing the team only never takes time away from clients, so it needs no yes;
+ *  holding does, so where the business asks for a yes on personal time it stays on your planner only, as before (no
+ *  request for every game). */
+export function treatFields(t: unknown, holdsAllowed: boolean): { hold: boolean; soft: boolean } {
+  if (t === 'soft') return { hold: true, soft: true };
+  if (t === 'mine' || !holdsAllowed) return { hold: false, soft: false };
+  return { hold: true, soft: false };
+}
 export const cleanBring = (v: unknown): string[] =>
   Array.from(new Set((Array.isArray(v) ? v : String(v || '').split(/[,\n]/)).map((x) => String(x).trim().replace(/\s+/g, ' ').slice(0, 40)).filter(Boolean))).slice(0, 10);
 export type LifePlan = {
@@ -170,7 +184,7 @@ export function awayBlockDoc(plan: LifePlan, cal: LifeCalendar, ctx: { uid: stri
     title: 'Away', type: 'blocked', blockType: 'personal',
     startTime: plan.holdStart, endTime: plan.holdEnd, allDay: plan.allDay,
     notes: '', location: '', checklist: [], staffIds: [cal.staffId],
-    source: 'family_calendar', lifeOwner: ctx.uid,
+    source: 'family_calendar', lifeOwner: ctx.uid, ...(cal.soft ? { soft: true } : {}),
     createdAt: ctx.nowIso, createdBy: ctx.uid,
   };
 }

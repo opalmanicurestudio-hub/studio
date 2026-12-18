@@ -10,6 +10,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyStaffActor } from '@/lib/staff-auth';
+import { actorMay } from '@/lib/permissions';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,9 +23,12 @@ export async function POST(req: NextRequest) {
   // Admissions documents and the student file (IDs etc.): owners and managers only.
   const isAdmissionsDoc = path.startsWith(`tenants/${tenantId}/academy/admissions/`) || path.startsWith(`tenants/${tenantId}/academy/files/`) || path.startsWith(`tenants/${tenantId}/academy/signed/`);
   const isAcademyPhoto = path.startsWith(`tenants/${tenantId}/academy/attendance/`) || path.startsWith(`tenants/${tenantId}/academy/clinic/`) || path.startsWith(`tenants/${tenantId}/academy/submissions/`) || isAdmissionsDoc;
-  if ((!path.startsWith(`tenants/${tenantId}/completions/`) && !isAcademyPhoto) || path.includes('..')) return NextResponse.json({ ok: false, error: 'Not a file you can open here.' }, { status: 403 });
+  // A note sent with time off or new hours (lib/shift-requests): the person who sent it and whoever answers requests.
+  const timeOff = /^tenants\/[^/]+\/time-off\/([^/]+)\/[^/]+$/.exec(path); const isTimeOff = path.startsWith(`tenants/${tenantId}/time-off/`) && !!timeOff;
+  if ((!path.startsWith(`tenants/${tenantId}/completions/`) && !isAcademyPhoto && !isTimeOff) || path.includes('..')) return NextResponse.json({ ok: false, error: 'Not a file you can open here.' }, { status: 403 });
   const auth = await verifyStaffActor(req, tenantId);
   if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+  if (isTimeOff && auth.actor.uid !== timeOff![1] && !auth.actor.isManager && !auth.actor.isTenantOwner && !actorMay(auth.actor, 'schedule.manage')) return NextResponse.json({ ok: false, error: 'Only the person who sent this and whoever answers requests can open it.' }, { status: 403 });
   // Applicants' documents (IDs, diplomas): owners and managers only.
   if (isAdmissionsDoc && !auth.actor.isManager && !auth.actor.isTenantOwner) return NextResponse.json({ ok: false, error: 'Only managers can open admissions documents.' }, { status: 403 });
   // Clock-in photos: owners, managers and instructors only.

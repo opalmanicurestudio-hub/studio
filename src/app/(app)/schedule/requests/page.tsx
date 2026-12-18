@@ -28,6 +28,9 @@ import { useInventory } from '@/context/InventoryContext';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { nanoid } from 'nanoid';
+import { requestImpact, requestWhat, hoursWords, daysBetween } from '@/lib/time-off';
+import { openPrivateFile } from '@/components/shared/private-file';
+import { Paperclip } from 'lucide-react';
 
 const safeDate = (val: any): Date => {
   if (!val) return new Date();
@@ -50,7 +53,60 @@ const TYPE_META: Record<string, { label: string; icon: any; color: string; bg: s
   swap:          { label: 'Shift Swap',         icon: Repeat,   color: 'text-purple-600', bg: 'bg-purple-50 border-purple-200' },
   early_release: { label: 'Early Release',      icon: Zap,      color: 'text-amber-600',  bg: 'bg-amber-50 border-amber-200' },
   calendar_block: { label: 'Block time',        icon: Clock,    color: 'text-slate-600',  bg: 'bg-slate-50 border-slate-200' },
+  availability:   { label: 'New hours',         icon: Clock,    color: 'text-slate-600',  bg: 'bg-slate-50 border-slate-200' },
 };
+
+const authHeaders = async (): Promise<Record<string, string>> => { const tk = await getAuth().currentUser?.getIdToken().catch(() => ''); return { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }; };
+
+/** The private part of a request (board PL-06): their note and any photo or PDF, read through the server, which lets
+ *  only the person who sent it and whoever answers requests see it. Older requests kept their note on the request. */
+function PrivateNote({ tenantId, request }: { tenantId: string; request: any }) {
+  const [got, setGot] = React.useState<{ reason: string; attachments: { ref: string; name: string }[] } | null>(null); const [err, setErr] = React.useState('');
+  React.useEffect(() => { let alive = true; setGot(null); setErr('');
+    if (!request?.hasNote) { setGot({ reason: String(request?.reason || ''), attachments: [] }); return; }
+    (async () => { const r = await fetch('/api/shifts/request', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ tenantId, action: 'details', requestId: request.id }) }).then((x) => x.json()).catch(() => null);
+      if (!alive) return; if (r?.ok) setGot({ reason: String(r.reason || ''), attachments: r.attachments || [] }); else setErr(r?.error || 'Their note couldn’t be opened.'); })();
+    return () => { alive = false; }; }, [tenantId, request?.id, request?.hasNote, request?.reason]);
+  return (
+    <div className="space-y-2 rounded-2xl p-4" style={{ background: 'var(--vs-soft)' }}>
+      <p className="text-[13px] font-semibold" style={{ color: 'var(--vs-muted-strong)' }}>Their note, only for whoever answers requests</p>
+      {err ? <p className="text-[14px]">{err}</p> : !got ? <p className="text-[14px]" style={{ color: 'var(--vs-muted-strong)' }}>Opening</p> : <>
+        <p className="text-[15px] leading-relaxed">{got.reason || 'No note.'}</p>
+        {got.attachments.map((f) => <button key={f.ref} type="button" onClick={() => void openPrivateFile(f.ref)} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-[14px] font-semibold" style={{ background: 'var(--vs-card)' }}><Paperclip className="h-4 w-4 shrink-0" aria-hidden /><span className="truncate">{f.name}</span></button>)}
+      </>}
+    </div>
+  );
+}
+
+/** What approving would change (board PL-06): the shifts it takes off and the visits booked then, or for new hours the
+ *  visits that fall outside them. Nothing is moved by approving: these stay booked until someone decides. */
+function RequestImpactView({ tenantId, request, services }: { tenantId: string; request: any; services: any[] }) {
+  const { firestore } = useFirebase();
+  const days = request?.type === 'day_off' ? daysBetween(String(request.date || ''), request.endDate) : [];
+  const from = request?.type === 'availability' ? String(request.date || '') : days[0] || '';
+  const to = request?.type === 'availability' ? format(new Date(Date.parse(`${from}T12:00:00`) + 56 * 86400000), 'yyyy-MM-dd') : days[days.length - 1] || '';
+  const apptsQ = useMemoFirebase(() => (firestore && tenantId && from && to ? query(collection(firestore, `tenants/${tenantId}/appointments`), where('startTime', '>=', new Date(`${from}T00:00:00`).toISOString()), where('startTime', '<=', new Date(`${to}T23:59:59`).toISOString())) : null), [firestore, tenantId, from, to]);
+  const shiftsQ = useMemoFirebase(() => (firestore && tenantId && request?.staffId && days.length ? query(collection(firestore, `tenants/${tenantId}/shifts`), where('staffId', '==', String(request.staffId))) : null), [firestore, tenantId, request?.staffId, days.length]);
+  const { data: appts } = useCollection<any>(apptsQ); const { data: shifts } = useCollection<any>(shiftsQ);
+  if (!request || !['day_off', 'availability'].includes(String(request.type))) return null;
+  const clock = (v: any) => { const d = safeDate(v); return { date: format(d, 'yyyy-MM-dd'), min: d.getHours() * 60 + d.getMinutes(), dayIndex: d.getDay() }; };
+  const im = requestImpact(request, { appointments: appts || [], shifts: shifts || [], services, clock });
+  const loading = !appts;
+  return (
+    <div className="space-y-2 rounded-2xl border p-4" style={{ borderColor: 'var(--vs-line)' }}>
+      <p className="text-[15px] font-semibold">What this changes</p>
+      {request.type === 'availability' && request.hours && <p className="text-[14px]">From {format(safeDate(request.date), 'EEEE, MMMM d')}: {hoursWords(request.hours)}. Until then, their hours stay as they are.</p>}
+      {request.type === 'day_off' && <p className="text-[14px]">{days.length === 1 ? 'The whole day is blocked' : `${days.length} whole days are blocked`} for online booking{im.shifts.length ? `, and ${im.shifts.length} ${im.shifts.length === 1 ? 'shift comes' : 'shifts come'} off the schedule` : ''}.</p>}
+      {loading ? <p className="text-[14px]" style={{ color: 'var(--vs-muted-strong)' }}>Checking their bookings</p>
+        : im.visits.length === 0 ? <p className="text-[14px]">No visits are booked {request.type === 'availability' ? 'outside the new hours in the next 8 weeks' : 'with them then'}.</p>
+        : <>
+          <p className="text-[14px] font-semibold" style={{ color: 'var(--vs-late-ink)' }}>{im.visits.length} {im.visits.length === 1 ? 'visit is' : 'visits are'} booked {request.type === 'availability' ? 'outside the new hours' : 'with them then'}. {im.visits.length === 1 ? 'It stays' : 'They stay'} booked until you move {im.visits.length === 1 ? 'it' : 'them'} or the client chooses.</p>
+          <ul className="space-y-1 text-[14px]">{im.visits.slice(0, 8).map((v) => <li key={v.id}>{format(safeDate(v.startTime), 'EEE, MMM d, h:mm a')}, {v.client}{v.service ? `, ${v.service}` : ''}</li>)}</ul>
+          {im.visits.length > 8 && <p className="text-[13px]" style={{ color: 'var(--vs-muted-strong)' }}>And {im.visits.length - 8} more.</p>}
+        </>}
+    </div>
+  );
+}
 
 const STATUS_BADGE: Record<string, string> = {
   pending:           'bg-amber-100 text-amber-700',
@@ -72,8 +128,9 @@ const STATUS_LABEL: Record<string, string> = {
 
 export default function ScheduleRequestsPage() {
   const { firestore } = useFirebase();
-  const { selectedTenant, role } = useTenant();
-  const { staff } = useInventory();
+  const { selectedTenant, role, can, staffId: myId } = useTenant();
+  const { staff, services } = useInventory();
+  const answers = can('schedule.manage') || ['owner', 'admin', 'manager'].includes(String(role));
   const tenantId = selectedTenant?.id;
   const { toast } = useToast();
   const router = useRouter();
@@ -100,14 +157,14 @@ export default function ScheduleRequestsPage() {
 
   const allRequests = useMemo(() => {
     if (!allRequestsRaw) return [];
-    return [...allRequestsRaw].sort((a, b) =>
+    return [...allRequestsRaw].filter((r) => answers || String(r.staffId) === String(myId || '')).sort((a, b) =>
       new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
     );
-  }, [allRequestsRaw]);
+  }, [allRequestsRaw, answers, myId]);
 
   // A request for a day that's gone can't be decided any more — it counts as expired, not waiting.
   const todayKey = new Date().toLocaleDateString('en-CA');
-  const live = (r: any) => !r.date || String(r.date) >= todayKey;
+  const live = (r: any) => !r.date || String(r.endDate || r.date) >= todayKey;
   const filtered = useMemo(() => {
     if (filter === 'pending') return allRequests.filter(r =>
       (r.status === 'pending' || r.status === 'pending_swap_consent' || r.status === 'swap_consent_given') && live(r)
@@ -139,13 +196,13 @@ export default function ScheduleRequestsPage() {
         status: 'approved', managerNote: managerNote || '', resolvedAt: now,
       });
 
-      if (selected.type === 'day_off' || selected.type === 'calendar_block') {
+      if (selected.type === 'day_off' || selected.type === 'calendar_block' || selected.type === 'availability') {
         // Day off: decided on the server, which also takes that day's shifts off the schedule and flags visits to move.
         // Block time: the server puts the block on their calendar.
         const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
         const r = await fetch('/api/shifts/request', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, action: 'decide', requestId: selected.id, approve: true, note: managerNote || '' }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'No connection — try again.' }));
         if (!r.ok) { toast({ variant: 'destructive', title: 'Not approved', description: r.error || 'That didn’t work.' }); return; }
-        toast({ title: 'Approved', description: selected.type === 'calendar_block' ? 'The time is blocked on their calendar, and they’ve been told.' : 'Day blocked, that day’s shift taken off the schedule, and they’ve been told.' });
+        toast({ title: 'Approved', description: selected.type === 'calendar_block' ? 'The time is blocked on their calendar, and they’ve been told.' : selected.type === 'availability' ? 'Their new hours start on the day they asked, and they’ve been told.' : `${selected.endDate ? 'Days' : 'Day'} blocked, shifts taken off the schedule, and they’ve been told. Visits booked then stay booked until someone decides.` });
         setSelected(null); setManagerNote(''); return;
       }
       {
@@ -208,12 +265,12 @@ export default function ScheduleRequestsPage() {
     if (!firestore || !tenantId || !selected) return;
     setIsProcessing(true);
     try {
-      if (selected.type === 'calendar_block') {
-        // Block time: decided on the server too, which tells them in the same words as a yes.
+      if (selected.type === 'calendar_block' || selected.type === 'day_off' || selected.type === 'availability') {
+        // Block time, time off and new hours: decided on the server too, which tells them in the same words as a yes.
         const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
         const r = await fetch('/api/shifts/request', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, action: 'decide', requestId: selected.id, approve: false, note: managerNote }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'No connection. Try again.' }));
         if (!r.ok) { toast({ variant: 'destructive', title: 'Not saved', description: r.error || 'That didn’t work.' }); return; }
-        toast({ title: 'Declined', description: 'They’ve been told, and the time stays open.' });
+        toast({ title: 'Declined', description: selected.type === 'availability' ? 'They’ve been told, and their hours stay as they are.' : 'They’ve been told, and the time stays open.' });
         setSelected(null); setManagerNote(''); return;
       }
       const batch = writeBatch(firestore);
@@ -322,7 +379,7 @@ export default function ScheduleRequestsPage() {
                       {req.date && (
                         <p className="text-[10px] font-black uppercase text-foreground/80">
                           <span className="opacity-50">Date: </span>
-                          {format(req.type === 'calendar_block' && req.startTime ? safeDate(req.startTime) : safeDate(req.date), 'EEEE, MMMM d, yyyy')}
+                          {format(req.type === 'calendar_block' && req.startTime ? safeDate(req.startTime) : safeDate(req.date), 'EEEE, MMMM d, yyyy')}{req.endDate ? ` to ${format(safeDate(req.endDate), 'EEEE, MMMM d')}` : ''}
                         </p>
                       )}
                       {req.type === 'calendar_block' && (
@@ -364,14 +421,14 @@ export default function ScheduleRequestsPage() {
                         </div>
                       )}
 
-                      <p className="text-sm font-medium text-foreground/80 leading-relaxed">{req.reason}</p>
+                      <p className="text-sm font-medium text-foreground/80 leading-relaxed">{req.hasNote ? (req.type === 'availability' && req.hours ? hoursWords(req.hours) : answers ? `Open to read their note${req.attachmentCount ? ` and ${req.attachmentCount === 1 ? 'file' : `${req.attachmentCount} files`}` : ''}.` : '') : req.reason}</p>
                       {req.managerNote && (
                         <p className="text-[10px] font-bold text-primary/70 italic border-l-2 border-primary/20 pl-3">{req.managerNote}</p>
                       )}
                     </div>
                   </div>
 
-                  {(req.status === 'pending' || req.status === 'swap_consent_given') && (
+                  {answers && (req.status === 'pending' || req.status === 'swap_consent_given') && (
                     <div className="mt-4 pt-4 border-t border-dashed">
                       <Button
                         size="sm"
@@ -388,7 +445,12 @@ export default function ScheduleRequestsPage() {
                       </Button>
                     </div>
                   )}
-                  {req.status === 'swap_consent_denied' && (
+                  {answers && req.hasNote && !['pending', 'swap_consent_given', 'swap_consent_denied'].includes(String(req.status)) && (
+                    <div className="mt-4 pt-4 border-t border-dashed">
+                      <button type="button" onClick={() => { setSelected(req); setManagerNote(''); }} className="min-h-11 w-full rounded-xl text-[14px] font-semibold" style={{ background: 'var(--vs-soft)', color: 'var(--vs-ink)' }}>Read their note</button>
+                    </div>
+                  )}
+                  {answers && req.status === 'swap_consent_denied' && (
                     <div className="mt-4 pt-4 border-t border-dashed">
                       <Button variant="outline" size="sm" onClick={() => { setSelected(req); setManagerNote(''); }}
                         className="w-full h-11 rounded-xl font-black uppercase text-[10px] border-2">
@@ -408,12 +470,13 @@ export default function ScheduleRequestsPage() {
           <DialogHeader className="p-6 pb-0 text-left">
             <DialogTitle className="text-2xl font-black uppercase tracking-tighter text-foreground">
               {isSwapReadyForApproval ? 'Execute Shift Swap' :
-               selected?.type === 'day_off' ? 'Day Off Request' :
+               selected?.type === 'day_off' ? (selected?.endDate ? 'Time off' : 'Day Off Request') :
+               selected?.type === 'availability' ? 'New hours' :
                selected?.type === 'early_release' ? 'Early Release Request' :
                'Request Review'}
             </DialogTitle>
             <DialogDescription className="text-[10px] font-bold uppercase tracking-widest opacity-60 mt-1">
-              {requester?.name}{selected?.date ? ` -- ${format(safeDate(selected.date), 'EEEE, MMM d')}` : ''}
+              {requester?.name}{selected?.type === 'day_off' || selected?.type === 'availability' ? `, ${requestWhat(selected)}` : selected?.date ? ` -- ${format(safeDate(selected.date), 'EEEE, MMM d')}` : ''}
             </DialogDescription>
           </DialogHeader>
           <div className="p-6 space-y-5">
@@ -481,14 +544,10 @@ export default function ScheduleRequestsPage() {
               </div>
             )}
 
-            {selected?.type !== 'swap' && (
-              <div className="p-4 rounded-2xl bg-muted/20 border-2 border-dashed">
-                <p className="text-[9px] font-black uppercase text-muted-foreground mb-1">Staff Reason</p>
-                <p className="text-sm font-medium text-foreground/80 leading-relaxed">{selected?.reason}</p>
-              </div>
-            )}
+            {tenantId && <PrivateNote tenantId={tenantId} request={selected} />}
+            {selected && tenantId && selected.status === 'pending' && <RequestImpactView tenantId={tenantId} request={selected} services={services || []} />}
 
-            <div className="space-y-2">
+            {['pending', 'pending_swap_consent', 'swap_consent_given', 'swap_consent_denied'].includes(String(selected?.status)) && <div className="space-y-2">
               <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
                 Manager Note {selected?.type !== 'swap' ? '(required for denial)' : '(optional)'}
               </Label>
@@ -498,7 +557,7 @@ export default function ScheduleRequestsPage() {
                 placeholder="Add a note for the staff member..."
                 className="rounded-2xl border-2 min-h-[80px]"
               />
-            </div>
+            </div>}
           </div>
 
           <DialogFooter className="p-6 pt-0 flex flex-col gap-3">

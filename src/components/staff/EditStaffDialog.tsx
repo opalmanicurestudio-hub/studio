@@ -74,6 +74,8 @@ import { JobPicker } from '@/components/staff/JobPicker';
 import { UsualStation } from '@/components/staff/UsualStation';
 import { useInventory } from '@/context/InventoryContext';
 import { businessLocations } from '@/lib/business-locations';
+import { comingHoursWords, weekFor, changesOf } from '@/lib/time-off';
+import { tenantTimeZone } from '@/lib/tenant-time';
 
 const editStaffSchema = z.object({
   locationIds: z.array(z.string()).optional(),
@@ -176,6 +178,7 @@ const EditStaffFormInternal = ({
   onRegeneratePin,
   hoursWeek,
   onHoursChange,
+  comingHours = '',
 }: {
   services: Service[];
   consentForms: ConsentForm[];
@@ -184,6 +187,8 @@ const EditStaffFormInternal = ({
   onRegeneratePin: () => void;
   hoursWeek: WeekHours;
   onHoursChange: (w: WeekHours) => void;
+  /** Approved new hours still to come (lib/time-off), said under the week. */
+  comingHours?: string;
 }) => {
   const { register, control, watch, setValue, formState: { errors } } = useFormContext<EditStaffFormData>();
 
@@ -486,7 +491,7 @@ const EditStaffFormInternal = ({
 
           <div className="space-y-4 pt-4 border-t border-dashed text-left">
             <WeeklyHoursEditor week={hoursWeek} onChange={onHoursChange}
-              note="These are the times clients can book. Services and hours together are what put someone on your booking site." />
+              note={`These are the times clients can book. Services and hours together are what put someone on your booking site.${comingHours ? ` Approved new hours: ${comingHours}` : ''}`} />
           </div>
 
           <div className="space-y-4 pt-4 border-t border-dashed text-left">
@@ -901,8 +906,12 @@ export const EditStaffDialog: React.FC<any> = ({
     uiToast({ title: 'PIN Synchronized', description: "The provider's security signature has been updated." });
   };
 
-  const [hoursWeek, setHoursWeek] = useState<WeekHours>(() => weekFrom(staffMember));
-  useEffect(() => { setHoursWeek(weekFrom(staffMember)); }, [staffMember]);
+  // The week as it stands today, approved changes whose date has come included (lib/time-off), on the business's clock.
+  const { selectedTenant: hoursTenant } = useTenant() as any;
+  const hoursToday = new Date().toLocaleDateString('en-CA', { timeZone: tenantTimeZone(hoursTenant) });
+  const weekToday = (m: any) => weekFrom({ availability: { week: weekFor(m, hoursToday) } });
+  const [hoursWeek, setHoursWeek] = useState<WeekHours>(() => weekToday(staffMember));
+  useEffect(() => { setHoursWeek(weekToday(staffMember)); }, [staffMember]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = (data: EditStaffFormData) => {
     if (!staffMember) return;
@@ -911,7 +920,8 @@ export const EditStaffDialog: React.FC<any> = ({
       ...data,
       // The bookable week. Nothing else in the owner app writes this, so
       // without it an employee has no times and can never be booked.
-      availability: { week: hoursWeek as any },
+      // (One-day hours and approved changes still to come stay; changes already in effect are in the week shown.)
+      availability: { ...((staffMember as any).availability || {}), week: hoursWeek as any, changes: changesOf(staffMember).filter((c) => c.from > hoursToday), next: null },
       // Saving from Edit means pay has been looked at; the "pay not set" chip
       // from Add-now-pay-later comes off.
       payPending: false,
@@ -965,7 +975,7 @@ export const EditStaffDialog: React.FC<any> = ({
             >
               <div className="p-5 pb-8">
                 <EditStaffFormInternal
-                  hoursWeek={hoursWeek}
+                  hoursWeek={hoursWeek} comingHours={comingHoursWords(staffMember, hoursToday)}
                   onHoursChange={setHoursWeek}
                   services={services}
                   consentForms={consentForms}
@@ -1027,7 +1037,7 @@ export const EditStaffDialog: React.FC<any> = ({
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
               <div className="p-10 pb-8">
                 <EditStaffFormInternal
-                  hoursWeek={hoursWeek}
+                  hoursWeek={hoursWeek} comingHours={comingHoursWords(staffMember, hoursToday)}
                   onHoursChange={setHoursWeek}
                   services={services}
                   consentForms={consentForms}

@@ -36,6 +36,7 @@
  */
 
 import type { Firestore } from 'firebase-admin/firestore';
+import { weekFor } from '@/lib/time-off';
 import { onTeam } from '@/lib/team-member';
 import { readOffered, offeredAtWall, dayOffered, wallAt } from '@/lib/service-window';
 import {
@@ -156,7 +157,7 @@ export async function loadTenantContext(
     services: servicesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })),
     staff: staffSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })),
     scheduleProfile: profiles.find((p: any) => p.isActive) || null,
-    blockedEvents: events.filter((e: any) => e.type === 'blocked'),
+    blockedEvents: events.filter((e: any) => e.type === 'blocked' && e.soft !== true && e.status !== 'pending'),   // (a family plan shown to the team only is bookable)
   };
 }
 
@@ -217,7 +218,7 @@ export function staffWindowForDate(
   const tz = ctx.timezone;
   const dayName = weekdayName(dateStr, tz);
 
-  const staffDay = staffMember?.availability?.week?.[dayName];
+  const staffDay = (weekFor(staffMember, dateStr) as any)?.[dayName];   // new hours from a date (lib/time-off) count from that date
   let hours: any = null;
   if (staffDay?.enabled) hours = staffDay;
   else if (staffDay && staffDay.enabled === false) return null; // explicitly off
