@@ -48,13 +48,13 @@ check('what’s in the way: another visit, a block, or their hours (a canceled v
 console.log('The grid');
 check('the grid takes the business’s interval and snaps with it', /slotMinutes = 15,/.test(grid) && /const snapStart = \(rawMin: number\) => snapTo\(rawMin, START_HOUR, SLOT\);/.test(grid) && /slotMinutes=\{slotOf\(publicScheduleProfile, selectedTenant\)\}/.test(page));
 check('picking up a card records where it was grabbed, its setup band and its own length', /padBeforePx: padBefore \* PX_PER_MIN, lenMin: Math\.max\(SLOT, differenceInMinutes\(endTime, startTime\)\)/.test(grid));
-check('…the proposal follows the pointer across columns, from the visit’s own start', /rawStartMin\(e\.clientY, rect\.top, d0\.grabOffset \|\| 0, d0\.padBeforePx \|\| 0, PX_PER_MIN\)/.test(grid) && /setDrag\(\{ id: d0\.id, mins, columnId: column\.id/.test(grid));
+check('…the proposal follows the pointer across columns, from the visit’s own start', /rawStartMin\(e\.clientY, rect\.top, d0\.grabOffset \|\| 0, d0\.padBeforePx \|\| 0, PX_PER_MIN\)/.test(grid) && /propose\(column\.id, mins\); \}\}/.test(grid) && /setDrag\(\{ id: d0\.id, mins, columnId, top: mins \* PX_PER_MIN/.test(grid));
 check('…and the day scrolls near its edges', /edgeScroll\(e\);/.test(grid) && /box\.scrollBy\(dx, dy\)/.test(grid));
-check('the preview shows start and end, the length, a new provider, and what’s in the way', /\{format\(from, 'h:mm'\)\} to \{format\(addMinutes\(from, len\), 'h:mm a'\)\}, \{len\} minutes\{other \? `, with/.test(grid) && /\{drag\.note && <span/.test(grid) && /note: inTheWay\(column\.id, from, to, d0\.id\)/.test(grid));
+check('the preview shows start and end, the length, a new provider, and what’s in the way', /\{format\(from, 'h:mm'\)\} to \{format\(addMinutes\(from, len\), 'h:mm a'\)\}, \{len\} minutes\{other \? `, with/.test(grid) && /\{drag\.note && <span/.test(grid) && /note: inTheWay\(columnId, from, to, d0\.id\)/.test(grid));
 check('…with the profit change only on the owner’s money layer', /if \(!moneyLayer\) return null;/.test(grid) && /\{drag\.money && <span/.test(grid));
 check('the drop uses exactly what the preview showed', /onMoveAppointment\(dragRef\.current\.appointment, drag\.columnId, format\(when, 'HH:mm'\)\)/.test(grid) && /const when = new Date\(dayZero\(\) \+ drag\.mins \* 60000\)/.test(grid));
 check('the visit stays where it was, faded, while it’s dragged; released anywhere else nothing changes', /drag\?\.id === item\.id && "opacity-40"/.test(grid) && /onDragEnd=\{\(\) => \{ dragRef\.current = null; setDrag\(null\); \}\}/.test(grid));
-check('a visit that’s started, finished or canceled can’t be dragged or resized', /const movable = !!onMoveAppointment && !item\.isSecondary && !\['completed', 'cancelled', 'declined', 'servicing', 'no_show', 'expired'\]/.test(grid) && /draggable=\{movable && !resizing\}/.test(grid));
+check('a visit that’s started, finished or canceled can’t be dragged or resized', /const movable = !!onMoveAppointment && !item\.isSecondary && !\['completed', 'cancelled', 'declined', 'servicing', 'no_show', 'expired'\]/.test(grid) && /draggable=\{movable && !resizing && finePointer && !carry\}/.test(grid));
 check('a waiting move is drawn where it’s going, on its own day', /pendingMove && pendingMove\.columnId === column\.id && isSameDay\(new Date\(pendingMove\.startMs\), date\)/.test(grid));
 
 console.log('Resizing');
@@ -92,6 +92,22 @@ check('Duplicate books the same service, their own add-ons and provider right af
 console.log('Money');
 check('profit changes use the viewer’s right to see pay', /canSeePay=\{\['owner', 'admin', 'manager'\]\.includes\(String\(role\)\) \|\| can\('money\.payroll'\)\}/.test(page) && /inventory, tenant, canSeePay \}\)/.test(grid) && /tenant: selectedTenant, canSeePay \}\);/.test(page));
 check('…and only with the money layer on', /if \(!layerOn\) return null;/.test(page) && /moneyLayer=\{!!layerOn\}/.test(page));
+
+console.log('Moving by touch, or without dragging');
+check('a computer’s mouse drags natively; a touch screen never starts the browser’s own drag (a long press opens the menu)', /draggable=\{movable && !resizing && finePointer && !carry\}/.test(grid) && /setFinePointer\(!!window\.matchMedia\?\.\('\(pointer: fine\)'\)\.matches\)/.test(grid));
+check('the menu’s Pick up and move lifts it, from where it is', /Pick up and move<\/DropdownMenuItem>/.test(card) && /onPickUp=\{movable && !carry \? \(\) => pickUp\(item, columnId \|\| item\.staffId\) : undefined\}/.test(grid));
+check('…drag the card (followed on the whole screen, so it keeps up across people), or tap a time', /window\.addEventListener\('pointermove', move\); window\.addEventListener\('pointerup', up\); window\.addEventListener\('pointercancel', up\);/.test(grid)
+  && /className="absolute z-\[31\] cursor-grab touch-none select-none/.test(grid) && /\{carry && <div aria-hidden className="absolute inset-0 z-\[28\] cursor-copy" onClick=/.test(grid));
+check('…tap someone’s face, or hold it at a phone’s edge, to take it to them, keeping the time', /data-carry-face=\{f\.id\} aria-pressed=\{on\}/.test(grid) && /if \(face\) \{ const id = String\(face\.dataset\.carryFace\); if \(id !== drag\.columnId\) carryTo\(id\); return; \}/.test(grid)
+  && /const side = e\.clientX < 24 \? -1 :/.test(grid) && /const showColumn = \(columnId: string\) => \{ if \(isMobile && onMobileColumnChange/.test(grid));
+check('…the same preview, then Move here goes through the same checks, confirmation and Undo as a drop', /\{first\}: \{format\(from, 'h:mm'\)\} to \{format\(addMinutes\(from, len\), 'h:mm a'\)\}/.test(grid) && /onMoveAppointment\(d0\.appointment, drag\.columnId, format\(when, 'HH:mm'\)\); dropCarry\(\);/.test(grid) && />Move here<\/button>/.test(grid) && />Cancel<\/button>/.test(grid));
+check('…from a keyboard too: arrows move it a step or to the next person, Enter moves it, Escape puts it down', /else if \(e\.key === 'ArrowLeft' \|\| e\.key === 'ArrowRight'\)/.test(grid) && /if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); dropCarry\(\); \}/.test(grid) && /window\.addEventListener\('keydown', k, true\)/.test(grid));
+check('…swiping between people is off while carrying, and the day can scroll above the bar', /if \(!isMobile \|\| carry \|\| !swipeRef\.current/.test(grid) && /style=\{carry \? \{ paddingBottom: 280 \} : undefined\}/.test(grid));
+
+check('…another day shown puts it down; it starts at its own time; arrows stay in the day; keys only for the grid and the bar', /useEffect\(\(\) => \{ if \(carry\) dropCarry\(\); \}, \[date\.getTime\(\)\]\)/.test(grid)
+  && /from: \{ columnId, mins: mins0 \}/.test(grid) && /if \(d0\.from && d0\.from\.columnId === drag\.columnId && d0\.from\.mins === drag\.mins\) return;/.test(grid)
+  && /Math\.min\(last, d\.mins \+/.test(grid) && /const here = !t \|\| t === document\.body \|\| !!t\.closest\?\.\('\[data-carry-bar\], \[data-planner-grid\]'\)/.test(grid));
+check('…focus goes to the bar when it’s picked up and back to the visit after; the bar sits under other screens', /setTimeout\(\(\) => carryBar\.current\?\.focus\(\), 50\)/.test(grid) && /if \(pickedUp\.current\) \{ pickedUp\.current = false; return; \}/.test(card) && /onSelect=\{\(\) => \{ pickedUp\.current = true; onPickUp\(\); \}\}/.test(card) && /\[data-apt-id="\$\{id\}"\] \[data-visit-card\]/.test(grid) && /className="fixed inset-x-0 bottom-0 z-\[45\] border-t/.test(grid));
 
 console.log('Wording');
 const added = [grid, page].join('\n').match(/(Moving \$\{who\}|Keep where it was|Change \{who\}’s length|Save length|Duplicate for someone|Ends \{endsAt\})/g) || [];

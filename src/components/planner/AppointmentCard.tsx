@@ -23,7 +23,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { format, parseISO, addMinutes } from 'date-fns';
 import {
   Clock, Trash2, CheckCircle2, FileText, Calendar, Link as LinkIcon, MapPin, Car, Square, Sparkles, AlertTriangle,
-  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, TrendingUp, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users, Copy,
+  Undo2, Scale, FileImage, ShieldAlert, TrendingDown, TrendingUp, Hourglass, CreditCard, Inbox, Coffee, Timer, Gift, Cake, Users, Copy, Move,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -104,6 +104,7 @@ export function AppointmentCard({
   onShowGroup,       // () — light up everyone booked with them on the planner (when they're in a group)
   onChangeLength,    // (visit) — a new length without dragging the end (board PL-04)
   onDuplicate,       // (visit) — book the same again, for them or someone with them
+  onPickUp,          // () — lift it to move by touch or keyboard: drag it, or tap a time and someone (board PL-04)
   expectedStartMs,   // live new start when a visit before it is running over (from the planner's delay chain)
 }: any) {
   const { staff, inventory, consentForms } = useInventory();
@@ -118,6 +119,8 @@ export function AppointmentCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const press = useRef<{ timer: any; x: number; y: number; fired: boolean } | null>(null);
+  // Picked up to move: the menu leaves focus where the moving bar put it.
+  const pickedUp = useRef(false);
   // The press that opened the menu (a right-click, or a finger held down) ends over the menu: that release mustn't choose
   // an item. Cleared by the next press inside the menu.
   const openedByPress = useRef(false);
@@ -423,7 +426,7 @@ export function AppointmentCard({
             <DropdownMenuContent align="end" className="cf-settings cf-legacy min-w-[13rem] rounded-2xl border p-1"
               onPointerDownCapture={() => { openedByPress.current = false; }}
               onPointerUpCapture={(e) => { if (openedByPress.current) { openedByPress.current = false; e.preventDefault(); } }}
-              onClick={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); tipSkip.current = true; cardRef.current?.focus(); }}>
+              onClick={(e) => e.stopPropagation()} onCloseAutoFocus={(e) => { e.preventDefault(); if (pickedUp.current) { pickedUp.current = false; return; } tipSkip.current = true; cardRef.current?.focus(); }}>
               {canDecide && <>
                 <DropdownMenuItem disabled={decisionBusy} onSelect={() => { void runDecision('approve'); }} className={menuItem}><CheckCircle2 className="mr-2 h-3.5 w-3.5" /> Accept the request</DropdownMenuItem>
                 {declinesDirectly
@@ -442,6 +445,7 @@ export function AppointmentCard({
               <DropdownMenuSeparator />
               {appointment.status === 'servicing' && <DropdownMenuItem onSelect={() => onFinishService(appointment)} className={menuItem}><Square className="mr-2 h-3.5 w-3.5" /> Finished</DropdownMenuItem>}
               {appointment.status === 'ready_for_checkout' && <DropdownMenuItem onSelect={() => onCompleteClick(appointment)} className={menuItem}><CreditCard className="mr-2 h-3.5 w-3.5" /> Take payment</DropdownMenuItem>}
+              {typeof onPickUp === 'function' && <DropdownMenuItem onSelect={() => { pickedUp.current = true; onPickUp(); }} className={menuItem}><Move className="mr-2 h-3.5 w-3.5" /> Pick up and move</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => onReschedule(appointment)} className={menuItem}><Undo2 className="mr-2 h-3.5 w-3.5" /> Move to another time</DropdownMenuItem>
               {typeof onChangeLength === 'function' && <DropdownMenuItem onSelect={() => onChangeLength(appointment)} className={menuItem}><Timer className="mr-2 h-3.5 w-3.5" /> Change the length</DropdownMenuItem>}
               {typeof onDuplicate === 'function' && <DropdownMenuItem onSelect={() => onDuplicate(appointment)} className={menuItem}><Copy className="mr-2 h-3.5 w-3.5" /> Duplicate for someone</DropdownMenuItem>}
