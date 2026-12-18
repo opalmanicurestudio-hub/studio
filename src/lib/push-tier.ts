@@ -2,6 +2,8 @@
 /** WHICH NOTIFICATIONS BUZZ A PHONE. Everything still appears in the app's notification list; this only decides the
  *  buzz. 'now' = someone needs to act in minutes · 'today' = needs attention today · anything not listed is quiet
  *  (reports, receipts, "for your records") — so phones never get noisier by accident when a new type is added. */
+// Never here, on purpose: guest_approaching (lib/arrival-alerts), the quiet note that a guest is close. It must not buzz
+// whoever is with a client.
 export const PUSH_TIER: Record<string, 'now' | 'today'> = {
   // Front desk & visits — a person is waiting
   walk_in_assigned: 'now', visit_cancelled: 'now', visit_moved: 'now', visit_added: 'now', visit_removed: 'now', appointment_assigned: 'now', renter_arrived: 'now', guest_arrived: 'now', front_door: 'now', curbside_here: 'now', guest_running_late: 'now', late_choice: 'now',

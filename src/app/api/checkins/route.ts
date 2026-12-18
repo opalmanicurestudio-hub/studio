@@ -92,6 +92,8 @@ export async function POST(req: NextRequest) {
         : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true };
       const r = await updateTrip(db, tenantId, tn, apptId, appt, input);
       if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
+      // Close now: a quiet heads-up to the desk and their provider, once (lib/arrival-alerts-server). Never a check-in.
+      if (!r.ended && r.trip) { try { const { alertApproaching } = await import('@/lib/arrival-alerts-server'); await alertApproaching(db, tenantId, tn, apptId); } catch { /* a heads-up never breaks the trip */ } }
       return NextResponse.json({ ok: true, sharing: !r.ended && r.trip?.status === 'sharing', trip: r.trip, map: r.map, place: r.place, ...(r.throttled ? { throttled: true } : {}), ...(r.ended ? { ended: true } : {}) });
     }
 

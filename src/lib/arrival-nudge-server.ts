@@ -15,6 +15,8 @@ export type NudgeResult = { told: boolean; why?: 'gone' | 'renter' | 'no provide
 
 export async function nudgeProvider(db: any, tenantId: string, appointmentId: string, opts: { via: string; by?: string | null; again?: boolean; tenant?: any }): Promise<NudgeResult> {
   const T = `tenants/${tenantId}`; const ref = db.doc(`${T}/appointments/${appointmentId}`);
+  // (Checked in: the heads-up that they were close has done its job. Never in the way of the nudge.)
+  if (!opts.again) { const { clearApproachNotes } = await import('@/lib/arrival-alerts-server'); await clearApproachNotes(db, tenantId, appointmentId).catch(() => 0); }
   const tenant = opts.tenant || ((await db.doc(T).get()).data() || {});
   const nowIso = new Date().toISOString(); const now = Date.parse(nowIso);
   const claim: any = await db.runTransaction(async (tx: any) => {

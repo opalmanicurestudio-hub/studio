@@ -141,6 +141,8 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const told = status === 'on_my_way' || status === 'running_late';
     // The next thing to do: on the way first, then "I'm here" once they've said so or it's nearly time.
     const [toldNow, setToldNow] = useState(false);
+    // (Sharing their trip, or having told us when they'll get here, is being on the way: the steps say so.)
+    const tripOn = !!clientTrip?.status && clientTrip.status !== 'ended';
     const hereFirst = told || toldNow || (away !== null && away !== undefined && away <= 20);
     // Anything that didn't go through is said here, in amber, beside the buttons (no pop-ups).
     const [actErr, setActErr] = useState('');
@@ -159,7 +161,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
         <VisitShell brand={brand} chip={chip} kicker={`Hi ${first}`}
             title={status === 'running_late' ? <>On your <b>way</b></> : time && pastStart ? <>See you <b>soon</b></> : later ? <>See you at about <b>{expTime}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {format(at(expMs), 'a')}</span></> : time ? <>See you at <b>{time}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {ampm}</span></> : <>See you <b>today</b></>}
             subtitle={[serviceName, who ? `with ${who}` : '', (pastStart || later) && time ? `booked for ${time} ${ampm}` : soonWords(away ?? null)].filter(Boolean).join(' · ')}>
-            {isStudio && !askedToMove && <VisitSteps at={told || toldNow ? 'way' : null} who={who} />}
+            {isStudio && !askedToMove && <VisitSteps at={told || toldNow || tripOn ? 'way' : null} who={who} />}
             {notice}
             <LateOptionsCard lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={who} startTime={startTime} endTime={endTime} zone={brand.zone} />
             {onDisruptionCancel && <DisruptionCard disruption={disruption} hasDeposit={!!hasDeposit} onReschedule={onReschedule} onCancel={onDisruptionCancel} />}

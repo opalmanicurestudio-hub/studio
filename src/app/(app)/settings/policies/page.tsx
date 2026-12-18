@@ -7,6 +7,7 @@
 // (src/lib/booking-policies.ts) — the same one booking, the desk, cancel and
 // reschedule and every email use. The preview shows exactly what clients read.
 
+import { approachOf, approachWho, APPROACH } from '@/lib/arrival-alerts';
 import { SettingsPage } from '@/components/settings/settings-ui';
 import Link from 'next/link';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -390,6 +391,10 @@ export default function BookingPoliciesPage() {
             <Row label="Offer late clients their choices" note={`When a client tells us they’re running late past your grace time and the full visit won’t fit, or your running-late policy says otherwise, work out what still can: an adjusted service (dropping add-ons), ${othersTake ? 'another free provider, ' : ''}or a new time. Nothing changes until they choose.`}>
               <Choice field="bookingPolicies.lateChoices" value={t.bookingPolicies?.lateChoices || 'off'} label="Offer late clients their choices" options={[['off', 'Off — staff decide'], ['prepare', 'Prepare them; staff send'], ['send', 'Send them automatically']]} />
               {(t.bookingPolicies?.lateChoices || 'off') !== 'off' && <Num field="bookingPolicies.lateChoicesWaitMinutes" value={Number(t.bookingPolicies?.lateChoicesWaitMinutes) || 10} unit="minutes to reply, then staff decide" label="Wait for a reply" min={5} max={60} />}
+            </Row>
+            <Row label="When a guest is close" note={`Guests can share their trip on their visit link. When one is this close, ${othersTake ? 'the desk and their provider get' : 'you get'} a quiet note in the app, never a sound, with any forms still to finish. It never checks them in.`}>
+              <Choice field="bookingPolicies.approachAlert" value={t.bookingPolicies?.approachAlert !== false} label="When a guest is close" options={[[true, approachWho(!othersTake)], [false, 'Off']]} />
+              {t.bookingPolicies?.approachAlert !== false && <Num field="bookingPolicies.approachAlertMinutes" value={approachOf(t).minutes} unit="minutes away" label="How close" min={APPROACH.min} max={APPROACH.max} />}
             </Row>
             <Row label="If a change fee can’t be charged" note="Cancel and reschedule fees inside your window are charged to the client’s card on file straight away. When there’s no card, or it’s declined:">
               <Choice field="bookingPolicies.unpaidFeeRule" value={t.bookingPolicies?.unpaidFeeRule || 'next_visit'} label="Unpaid change fee" options={[['next_visit', 'Add it to their next visit'], ['before_booking', 'They pay it before booking again'], ['with_deposit', 'Collect it with their next booking’s deposit'], ['keep_booking', 'Don’t make the change']]} />
