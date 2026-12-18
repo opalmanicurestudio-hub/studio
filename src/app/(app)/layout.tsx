@@ -8,6 +8,7 @@ import { StaffPayOverlay } from '@/components/shared/StaffPayOverlay';
 import { IdleSignOut } from '@/components/shared/IdleSignOut';
 import { HelpDesk } from '@/components/support/HelpDesk';
 import { StaleCopyBanner } from '@/components/shared/StaleCopyBanner';
+import { NewVersion } from '@/components/pwa/NewVersion';
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
 import { AppSidebar } from '@/components/shared/AppSidebar';
 import { AuthGuard } from '@/components/auth/AuthGuard';
@@ -121,6 +122,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <SidebarProvider>
             <WayHomeProvider><Framed>{children}</Framed></WayHomeProvider>
             <HelpDesk />
+            <NewVersion />
             <VisitTicketHost />
             <StepReminder />
             <KlairHost />

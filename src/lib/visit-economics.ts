@@ -42,9 +42,19 @@ export function isRenterVisit(a: any, staffMember?: any): boolean {
 /** A number only when one was really set ('' and null are "not set", unlike Number('') which is 0). */
 const setNum = (v: any): number | null => (typeof v === 'number' ? (Number.isFinite(v) ? v : null) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 
-export function visitEconomics(o: { appointment: any; service: any; addOns?: any[]; staffMember?: any; inventory?: any[]; tenant?: any; ownerId?: string | null;
-  /** Whether this person can see the team's pay (managers): otherwise pay rates aren't on the records they get. */ canSeePay?: boolean }): Economics {
-  const a = o.appointment || {}; const svc = o.service; const addOns = o.addOns || []; const st = o.staffMember || null;
+type EconInput = { appointment: any; service: any; addOns?: any[]; staffMember?: any; inventory?: any[]; tenant?: any; ownerId?: string | null;
+  /** Whether this person can see the team's pay (managers): otherwise pay rates aren't on the records they get. */ canSeePay?: boolean };
+/** The visit's numbers. Never throws: a record it can't read gives "pending" with the reason, so a visit always opens. */
+export function visitEconomics(o: EconInput): Economics {
+  try { return workOut(o); } catch (e) {
+    console.error('[visitEconomics] couldn’t work out visit', String(o?.appointment?.id || ''), e);
+    let renter = false; try { renter = isRenterVisit(o?.appointment, o?.staffMember); } catch { renter = true; }   // (unsure: kept to itself)
+    const revenue: Line = { label: 'Booked at', value: null, source: 'This visit’s record couldn’t be read' };
+    return { renter, revenue, lines: [], cost: null, contribution: null, marginPct: null, status: 'pending', pending: ['This visit’s numbers couldn’t be worked out'], review: [], target: targetOf(o?.tenant) };
+  }
+}
+function workOut(o: EconInput): Economics {
+  const a = o.appointment || {}; const svc = o.service; const addOns = (Array.isArray(o.addOns) ? o.addOns : []).filter(Boolean); const st = o.staffMember || null;
   const target = targetOf(o.tenant);
   const pending: string[] = []; const review: string[] = [];
   const renter = isRenterVisit(a, st);

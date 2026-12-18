@@ -2,6 +2,8 @@ import type {NextConfig} from 'next';
 const nextConfig: NextConfig = {
   /* config options here */
   productionBrowserSourceMaps: true,
+  // The release a page was built from, so it can tell when a newer one is out (components/pwa/NewVersion).
+  env: { NEXT_PUBLIC_APP_VERSION: process.env.VERCEL_GIT_COMMIT_SHA || '' },
   typescript: {
     ignoreBuildErrors: true,
   },

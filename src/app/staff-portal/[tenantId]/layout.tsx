@@ -5,6 +5,7 @@
 import type { Metadata, Viewport } from 'next';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { accessLockOf } from '@/lib/tenant-access';
+import { NewVersion } from '@/components/pwa/NewVersion';
 
 export async function generateMetadata({ params }: { params: Promise<{ tenantId: string }> | { tenantId: string } }): Promise<Metadata> {
   const { tenantId } = await (params as any);
@@ -21,7 +22,8 @@ export default async function Layout({ children, params }: { children: React.Rea
   const { tenantId } = await (params as any);
   let t: any = null;
   try { t = (await getAdminDb().doc(`tenants/${String(tenantId)}`).get()).data() || null; } catch { t = null; }
-  if (!accessLockOf(t).locked) return children;
+  // (The team's own screens only: a page left open offers the newest release. Never on a client's screen.)
+  if (!accessLockOf(t).locked) return <>{children}<NewVersion /></>;
   return (
     <main style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f5f5f7', padding: 20, fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif", color: '#16171a' }}>
       <div style={{ width: '100%', maxWidth: 420, background: '#ffffff', border: '1px solid #ececee', borderRadius: 24, padding: '28px 24px', display: 'flex', flexDirection: 'column', gap: 10 }}>

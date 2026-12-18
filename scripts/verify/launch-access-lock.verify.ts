@@ -77,7 +77,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   check('an owner with another business that’s open is switched to it, not shut out', /ctx\.setSelectedTenant\(openOne\)/.test(gate) && /!accessLockOf\(x\)\.locked/.test(gate));
   check('nothing of the business shows until it’s known to be open', /const waiting = !!ctx\?\.isLoading \|\| \(!t && /.test(gate) && /if \(waiting \|\| blocked\)/.test(gate));
   const portal = read('src/app/staff-portal/[tenantId]/layout.tsx');
-  check('the team’s portal app is closed too', /if \(!accessLockOf\(t\)\.locked\) return children;/.test(portal) && /The team app is closed for now\./.test(portal) && /export const dynamic = 'force-dynamic';/.test(portal));
+  check('the team’s portal app is closed too', /if \(!accessLockOf\(t\)\.locked\) return (children|<>\{children\}<NewVersion \/><\/>);/.test(portal) && /The team app is closed for now\./.test(portal) && /export const dynamic = 'force-dynamic';/.test(portal));
   const layout = read('src/app/(app)/layout.tsx');
   check('the gate wraps the app and the printed sheets', (layout.match(/<AccessGate>/g) || []).length === 2);
   const guard = read('src/components/auth/AuthGuard.tsx');
