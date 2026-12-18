@@ -1,6 +1,7 @@
 // src/app/api/desk/arrivals/route.ts — TODAY'S ARRIVALS FOR THE FRONT DESK (lib/arrivals-server decides what the person
 // asking may see, and only that is sent).
-//   POST { tenantId }               → the list, the map's layout (when any guest is on it), and the map service's state
+//   POST { tenantId, keep? }        → the list, the map's layout (when any guest is on it), and the map service's state;
+//                                      keep: the view the screen already has ({ center, zoom }), kept while it still suits
 //   POST { tenantId, picture: true } → the map picture itself (drawn by the map service from the server)
 //   POST { tenantId, picture: true, id } → just that guest and the business (the visit's own page)
 import { NextRequest, NextResponse } from 'next/server';
@@ -15,13 +16,17 @@ export async function POST(req: NextRequest) {
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(tenantId)) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
   const db = getAdminDb(); const w = await requestActor(db, req.headers.get('authorization'), tenantId);
   if (!w.ok) return NextResponse.json({ ok: false, error: w.error }, { status: w.status });
+  // (Only a plain view is read from keep; lib/trip keptView decides whether it still suits.)
+  const k = b.keep; const keep = k && typeof k === 'object' && typeof k.zoom === 'number' && typeof k.center?.lat === 'number' && typeof k.center?.lng === 'number'
+    ? { center: { lat: k.center.lat, lng: k.center.lng }, zoom: k.zoom } : null;
   try {
     if (b.picture === true) {
       const only = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : undefined;
-      // (At the moment the list was worked out, up to two minutes ago, so the picture's pins and view match its spots.)
+      // (At the moment the list was worked out, up to two minutes ago, and with the same view kept, so the picture's view
+      // matches where the screen places its guests.)
       const asked = Date.parse(String(b.at || '')); const nowMs = Date.now();
       const when = Number.isFinite(asked) && asked <= nowMs + 5000 && asked >= nowMs - 120000 ? asked : nowMs;
-      const url = await arrivalsPictureUrl(db, tenantId, w.actor, when, only, nowMs);
+      const url = await arrivalsPictureUrl(db, tenantId, w.actor, when, only, nowMs, only ? null : keep);
       if (!url) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
       const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 8000);
       try {
@@ -31,7 +36,7 @@ export async function POST(req: NextRequest) {
       } finally { clearTimeout(timer); }
     }
     // A guest's spot stays on the server: the screen gets where to put the marker on the picture (x, y), not the place.
-    const ans = await arrivalsFor(db, tenantId, w.actor);
+    const ans = await arrivalsFor(db, tenantId, w.actor, { keep });
     return NextResponse.json({ ...ans, rows: ans.rows.map(({ point, ...r }) => r) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e: any) {
     console.error('[desk/arrivals]', e?.message || e);

@@ -4,11 +4,11 @@
 //     sees only their own
 //   - a renter's visit is the renter's business: never on the business's desk
 //   - a guest's spot on the map only for a visit the person asking may see, only while they share it (their phone, or a
-//     spot they marked) and only the latest one; it's drawn on a map picture from the server
+//     spot they marked) and only the latest one; the screen places it over a map picture of the streets from the server
 // Also the map service's state for the owner (lib/trip-server mapsHealth), so "travel time isn't available" has a reason.
 // The guest's spot itself stays on the server (api/desk/arrivals sends the marker's place on the picture, not the spot).
 import { arrivalOf, DOOR_MINUTES, type Arrival } from '@/lib/arrivals';
-import { fitView, okPoint, pixelOf, tripLine, type TripPoint } from '@/lib/trip';
+import { fitView, keptView, okPoint, pixelOf, tripLine, type TripPoint } from '@/lib/trip';
 import { businessPlace, mapsHealth } from '@/lib/trip-server';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { ymdIn } from '@/lib/life';
@@ -29,6 +29,7 @@ export type ArrivalRow = {
   id: string; n: number | null; client: string; service: string; startTime: string; endTime: string | null;
   provider: { id: string; name: string; photo: string | null } | null; locationId: string | null; location: string | null;
   arrival: Arrival; forms: string[]; phone: string | null; arrivalNote: string | null;
+  /** Their photo from their client record (a web address), or null: the desk draws it, initials otherwise. */ photo: string | null;
   /** Sharing and a couple of minutes away: shown in the row above the map, not on it (their pin would sit on the door). */ atDoor: boolean;
   /** Server only: api/desk/arrivals leaves it out of what it sends. */ point: TripPoint | null;
 };
@@ -37,13 +38,13 @@ export type ArrivalsAnswer = {
   map: { w: number; h: number; center: TripPoint; zoom: number; homes: { x: number; y: number }[]; marks: { id: string; n: number; x: number; y: number; tone: string }[] } | null;
   maps: { on: boolean; why: string | null } | null; seesAll: boolean;
   /** Who's at the door (sharing, a couple of minutes away), next first. */ door: string[];
-  /** The moment this was worked out: the picture asks for the same one, so its pins and view match. */ at: string;
+  /** The moment this was worked out: the picture asks for the same one, so its view matches. */ at: string;
 };
 
 const MAX_PINS = 40;
 
 /** Today's visits with their arrival, for the person asking (and the map's layout when any guest is on it). */
-export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor, o: { now?: number; endedBy?: number } = {}): Promise<ArrivalsAnswer> {
+export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor, o: { now?: number; endedBy?: number; keep?: { center: TripPoint; zoom: number } | null } = {}): Promise<ArrivalsAnswer> {
   const now = o.now ?? Date.now();
   // (Whether sharing has ended is always checked against the real time, even when the list is worked out for an earlier
   // moment so the picture matches it: a spot is never drawn after the time the guest was promised it would stop.)
@@ -78,8 +79,10 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
   const spots = new Map<string, TripPoint>();
   await Promise.all(sharing.map(async (a: any) => { const p: any = (await db.doc(`${T(tenantId)}/private/trip_${a.id}`).get().catch(() => null))?.data?.();
     if (p && !p.ended && !(Number.isFinite(ms(p.endsAt)) && ms(p.endsAt) <= endedAt) && okPoint(p.point)) spots.set(a.id, { lat: Number(p.point.lat), lng: Number(p.point.lng) }); }));
-  const phones = new Map<string, string>();
-  await Promise.all(visits.filter((a: any) => a.clientId).slice(0, 60).map(async (a: any) => { const c: any = (await db.doc(`${T(tenantId)}/clients/${a.clientId}`).get().catch(() => null))?.data?.(); const ph = String(c?.phone || a.clientPhone || '').trim(); if (ph) phones.set(a.id, ph); }));
+  const phones = new Map<string, string>(); const photos = new Map<string, string>();
+  // (Their photo, for the desk's map and list: only a web address on the client's own record, never sent to the map service.)
+  await Promise.all(visits.filter((a: any) => a.clientId).slice(0, 60).map(async (a: any) => { const c: any = (await db.doc(`${T(tenantId)}/clients/${a.clientId}`).get().catch(() => null))?.data?.(); const ph = String(c?.phone || a.clientPhone || '').trim(); if (ph) phones.set(a.id, ph);
+    const pic = String(c?.avatarUrl || c?.photoUrl || '').trim(); if (/^https:\/\/\S+$/.test(pic) && pic.length < 2000) photos.set(a.id, pic); }));
   const rows: ArrivalRow[] = visits.map((a: any) => {
     const pr = byId.get(String(a.staffId || ''));
     const point = spots.get(a.id) || null;
@@ -87,7 +90,7 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
       provider: pr ? { id: String(pr.id), name: String(pr.name || pr.displayName || 'Provider'), photo: pr.avatarUrl || pr.photoUrl || null } : null,
       locationId: a.locationId || null, location: locs.find((l: { id: string; name: string }) => l.id === a.locationId)?.name || null,
       arrival: arrivalOf(a, now, clock), forms: outstandingRequirements(a.requirements).map((r: any) => String(r.label || r.title || r.name || 'A form')).slice(0, 6),
-      phone: phones.get(a.id) || null, arrivalNote: note, point };
+      phone: phones.get(a.id) || null, photo: photos.get(a.id) || null, arrivalNote: note, point };
   });
   // Numbered by who gets here first (their estimate, else their booked time), so 1 is always the next through the door.
   // At the door: their phone is sharing now (a fresh reading, not a countdown from an old one) and the road from that
@@ -100,7 +103,10 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
   // fitted to the picture; spots placed for tapping, rounded to whole points.
   const homesAt = await placesFor(db, tenantId, tenant, visits.filter((a: any) => spots.has(a.id)));
   const pts = rows.filter((r) => r.point && !r.atDoor).map((r) => r.point!) as TripPoint[];
-  const fit = homesAt.length && pts.length ? fitView([...homesAt, ...pts], PIC.w, PIC.h, 56, 15) : null;
+  // (The view the screen already has is kept while everyone still fits it well, so the picture isn't redrawn each time
+  // a guest moves; lib/trip keptView.)
+  const fresh = homesAt.length && pts.length ? fitView([...homesAt, ...pts], PIC.w, PIC.h, 56, 15) : null;
+  const fit = fresh ? keptView(o.keep, fresh, [...homesAt, ...pts], PIC.w, PIC.h) || fresh : null;
   const at = (p: TripPoint) => { const q = pixelOf(fit!.center, fit!.zoom, PIC.w, PIC.h, p); return { x: Math.round(q.x), y: Math.round(q.y) }; };
   const map = fit ? { w: PIC.w, h: PIC.h, center: fit.center, zoom: fit.zoom, homes: homesAt.map(at),
     marks: rows.filter((r) => r.point && r.n && !r.atDoor).map((r) => ({ id: r.id, n: r.n!, ...at(r.point!), tone: r.arrival.tone })) } : null;
@@ -123,12 +129,13 @@ async function placesFor(db: any, tenantId: string, tenant: any, visits: any[]):
 }
 
 const COLOR: Record<string, string> = { good: '1f7a4d', warn: 'b45309', info: '2563eb', quiet: '6b7280' };
-/** The arrivals map picture's address at the map service (the server fetches it; its key never leaves the server).
+/** The arrivals map picture's address at the map service (the server fetches it; its key never leaves the server). The
+ *  full picture is the map and the places guests are coming to; the desk draws the guests over it.
  *  With `only`, just that guest and the place they're coming to (the visit's own page), and only if the person asking
  *  sees that visit. */
-export async function arrivalsPictureUrl(db: any, tenantId: string, actor: RequestActor, now = Date.now(), only?: string, endedBy?: number): Promise<string | null> {
+export async function arrivalsPictureUrl(db: any, tenantId: string, actor: RequestActor, now = Date.now(), only?: string, endedBy?: number, keep?: { center: TripPoint; zoom: number } | null): Promise<string | null> {
   const token = String(process.env.MAPBOX_TOKEN || '').trim(); if (!token) return null;
-  const a = await arrivalsFor(db, tenantId, actor, { now, endedBy });
+  const a = await arrivalsFor(db, tenantId, actor, { now, endedBy, keep });
   if (!a.map && !only) return null;   // (the visit's own page draws its guest even at the door)
   const rows = a.rows.filter((r) => r.point && r.n && (only ? r.id === only : !r.atDoor));
   if (!rows.length) return null;
@@ -145,6 +152,8 @@ export async function arrivalsPictureUrl(db: any, tenantId: string, actor: Reque
     view = { center: a.map!.center, zoom: a.map!.zoom };
   }
   const pt = (p: TripPoint) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`;
-  const pins = rows.slice(0, MAX_PINS).map((r) => `pin-s-${Math.min(99, r.n!)}+${COLOR[r.arrival.tone] || COLOR.info}(${pt(r.point!)})`);
+  // (The desk draws each guest itself, with their photo, over the picture: the full picture carries only the places they're
+  // coming to, so it's redrawn only when the view changes. The visit's own page keeps its one numbered pin.)
+  const pins = only ? rows.slice(0, 1).map((r) => `pin-s-${Math.min(99, r.n!)}+${COLOR[r.arrival.tone] || COLOR.info}(${pt(r.point!)})`) : [];
   return `https://api.mapbox.com/styles/v1/mapbox/light-v11/static/${[...homes.map((h) => `pin-l+16171a(${pt(h)})`), ...pins].join(',')}/${view.center.lng.toFixed(5)},${view.center.lat.toFixed(5)},${view.zoom},0/${PIC.w}x${PIC.h}@2x?access_token=${encodeURIComponent(token)}`;
 }

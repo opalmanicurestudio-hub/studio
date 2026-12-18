@@ -152,6 +152,16 @@ export function pointAt(center: TripPoint, zoom: number, w: number, h: number, x
 export function pixelOf(center: TripPoint, zoom: number, w: number, h: number, p: TripPoint): { x: number; y: number } {
   return { x: worldX(p.lng, zoom) - worldX(center.lng, zoom) + w / 2, y: worldY(p.lat, zoom) - worldY(center.lat, zoom) + h / 2 };
 }
+/** The view a screen already has, kept while it still suits: every spot at least `pad` inside its edges, and not more
+ *  than one zoom level further out than a fresh fit would be (guests coming closer zoom in, a step at a time). So a
+ *  guest moving a little doesn't redraw the picture. Otherwise null: fit afresh. */
+export function keptView(keep: { center: TripPoint; zoom: number } | null | undefined, fresh: { center: TripPoint; zoom: number }, points: TripPoint[], w: number, h: number, pad = 40): { center: TripPoint; zoom: number } | null {
+  if (!keep || typeof keep.center?.lat !== 'number' || typeof keep.center?.lng !== 'number' || !okPoint(keep.center) || !Number.isInteger(keep.zoom) || keep.zoom < 1 || keep.zoom > 15) return null;
+  if (keep.zoom > fresh.zoom || fresh.zoom - keep.zoom > 1) return null;
+  const ok = points.filter(okPoint); if (!ok.length) return null;
+  const center = { lat: keep.center.lat, lng: keep.center.lng };
+  return ok.every((p) => { const q = pixelOf(center, keep.zoom, w, h, p); return q.x >= pad && q.x <= w - pad && q.y >= pad && q.y <= h - pad; }) ? { center, zoom: keep.zoom } : null;
+}
 /** The picking map's sizes and zoom levels. */
 export const PICK = { w: 600, h: 400, zoom: 12, min: 9, max: 15 };
 

@@ -1,8 +1,10 @@
 'use client';
 // src/components/pos/desk/Arrivals.tsx — the front desk's Arrivals tab (the visit link brief, part 6; api/desk/arrivals).
 // Today's visits still to come, each with how they're arriving: here, on the way (their shared trip by road, a spot they
-// marked, or what they told us), running late, early, or not heard from. As a map (the business and each guest who shares
-// their trip, numbered; tap one for the details) or as a list, filtered by provider, location and how they're arriving.
+// marked, or what they told us), running late, early, or not heard from. As a map (the business, and each guest who
+// shares their trip as their own photo, or initials, ringed in how they're arriving and numbered by who gets here first;
+// point at one for when they'll arrive, tap for the details) or as a list, filtered by provider, location and how they're
+// arriving. Their photo is drawn here, over the map picture: it's never sent to the map service.
 // An estimate stays an estimate: "arriving about 9:52" sits beside the booked time and never moves the visit.
 // What the person asking may see is decided by the server (their own visits, or everyone's for the desk).
 import * as React from 'react';
@@ -15,6 +17,14 @@ import { useDelayPlan, DelayPlanView } from './DelayPlan';
 
 const VIEW_KEY = 'cf_desk_arrivals_view';
 const TONE: Record<Arrival['tone'], 'ok' | 'warn' | 'accent' | 'soft'> = { good: 'ok', warn: 'warn', info: 'accent', quiet: 'soft' };
+// The ring around a guest's photo: how they're arriving (here or on time, late, on the way, not heard from).
+const RING: Record<Arrival['tone'], string> = { good: 'var(--ok)', warn: 'var(--warn)', info: 'var(--accent)', quiet: 'var(--muted)' };
+const initialsOf = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join('') || '?';
+/** A guest's face: their photo, else their initials on the color of how they're arriving. */
+function Face({ r, size }: { r: ArrivalRow; size: number }) {
+  return r.photo ? <img src={r.photo} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" width={size} height={size} />
+    : <span className="grid h-full w-full place-items-center font-semibold" style={{ background: RING[r.arrival.tone], color: 'var(--card)', fontSize: Math.round(size * 0.34) }}>{initialsOf(r.client)}</span>;
+}
 const FILTERS: [ArrivalFilter, string][] = [['all', 'All'], ['on_the_way', 'On the way'], ['late', 'Running late'], ['on_time', 'On time'], ['here', 'Here'], ['not_heard', 'Not heard from']];
 
 /** A guest running late: what still fits, and the running-late panel to decide it (lib/delay-plan). Asked for only when
@@ -30,19 +40,22 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
   const [data, setData] = React.useState<ArrivalsAnswer | null>(null); const [err, setErr] = React.useState<string | null>(null);
   const [pic, setPic] = React.useState<string | null>(null); const [picFailed, setPicFailed] = React.useState(false);
   const [view, setView] = React.useState<'map' | 'list'>('list'); const [filter, setFilter] = React.useState<ArrivalFilter>('all');
-  const [who, setWho] = React.useState(''); const [where, setWhere] = React.useState(''); const [open, setOpen] = React.useState<string | null>(null);
+  const [who, setWho] = React.useState(''); const [where, setWhere] = React.useState(''); const [open, setOpen] = React.useState<string | null>(null); const [tip, setTip] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => { try { const v = localStorage.getItem(VIEW_KEY); if (v === 'map' || v === 'list') setView(v); } catch { /* per-device memory is a nicety */ } }, []);
   const pick = (v: 'map' | 'list') => { setView(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } };
+  // The view the screen has (sent back so the server keeps it while everyone still fits it; lib/trip keptView).
+  const keepRef = React.useRef<{ center: { lat: number; lng: number }; zoom: number } | null>(null);
+  keepRef.current = data?.map ? { center: data.map.center, zoom: data.map.zoom } : null;
   const load = React.useCallback(async () => {
-    const r: any = await payPost('/api/desk/arrivals', { tenantId }).catch(() => null);
+    const r: any = await payPost('/api/desk/arrivals', { tenantId, keep: keepRef.current }).catch(() => null);
     if (!r?.ok) { setErr(String(r?.error || 'Arrivals couldn’t be loaded just now.')); return; }
     setErr(null); setData(r); setNow(Date.now());
   }, [tenantId]);
   React.useEffect(() => { void load(); const t = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 30000); return () => clearInterval(t); }, [load]);
-  // The map picture, drawn by the server whenever the guests on it change, and only while the map is showing. Each
-  // guest's pin stands on their spot, so the spot to tap is its head, just above. One picture kept at a time.
-  const picKey = view === 'map' && data?.map ? data.map.marks.map((m) => `${m.id}:${m.n}:${m.x}:${m.y}:${m.tone}`).join('|') + `|${data.map.zoom}` : '';
+  // The map picture (the streets and the places guests are coming to), drawn by the server when the view changes, and only
+  // while the map is showing; the guests are drawn over it here. One picture kept at a time.
+  const picKey = view === 'map' && data?.map ? `${data.map.zoom}|${data.map.center.lat.toFixed(5)},${data.map.center.lng.toFixed(5)}|${data.map.homes.map((h) => `${h.x}:${h.y}`).join(',')}` : '';
   const picRef = React.useRef<string | null>(null);
   const dataAt = React.useRef<string | null>(null); dataAt.current = data?.at || null;
   const showPic = React.useCallback((u: string | null) => { if (picRef.current && picRef.current !== u) URL.revokeObjectURL(picRef.current); picRef.current = u; setPic(u); }, []);
@@ -51,7 +64,7 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
     let gone = false;
     (async () => {
       const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
-      const r = await fetch('/api/desk/arrivals', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, picture: true, at: dataAt.current }) }).catch(() => null);
+      const r = await fetch('/api/desk/arrivals', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, picture: true, at: dataAt.current, keep: keepRef.current }) }).catch(() => null);
       if (gone) return;
       if (!r?.ok) { setPicFailed(true); return; }
       const blob = await r.blob(); if (gone) return;
@@ -60,6 +73,23 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
     return () => { gone = true; };
   }, [picKey, tenantId, showPic]);
   React.useEffect(() => () => { if (picRef.current) URL.revokeObjectURL(picRef.current); picRef.current = null; }, []);
+  // The map's size on screen (where a guest's time card fits), and the card staying while the pointer moves onto it.
+  const boxRef = React.useRef<HTMLDivElement | null>(null); const [box, setBox] = React.useState({ w: 0, h: 0 });
+  const hasMap = !!data?.map; const hasPic = !!pic;
+  React.useEffect(() => {
+    const el = boxRef.current; if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight })); ro.observe(el); return () => ro.disconnect();
+  }, [view, hasMap, hasPic, picFailed]);
+  const tipTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showTip = (id: string) => { if (tipTimer.current) clearTimeout(tipTimer.current); setTip(id); };
+  const hideTip = (id: string, soon = true) => { if (tipTimer.current) clearTimeout(tipTimer.current); if (!soon) { setTip((t) => (t === id ? null : t)); return; } tipTimer.current = setTimeout(() => setTip((t) => (t === id ? null : t)), 160); };
+  React.useEffect(() => () => { if (tipTimer.current) clearTimeout(tipTimer.current); }, []);
+  // Escape closes the card however it was opened (by the pointer too, with focus elsewhere).
+  React.useEffect(() => {
+    if (!tip) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (tipTimer.current) clearTimeout(tipTimer.current); setTip(null); } };
+    document.addEventListener('keydown', esc); return () => document.removeEventListener('keydown', esc);
+  }, [tip]);
 
   const rows = (data?.rows || []).filter((r) => arrivalMatches(r.arrival, filter) && (!who || r.provider?.id === who) && (!where || r.locationId === where));
   // How many on each filter (within the provider and location picked), and who's at the door, next first.
@@ -97,8 +127,10 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
   const row = (r: ArrivalRow) => (
     <li key={r.id} className="rounded-2xl px-3 py-2.5" style={{ background: 'var(--card)', boxShadow: open === r.id ? 'inset 0 0 0 2px var(--accent)' : 'inset 0 0 0 1px var(--line)' }}>
       <button type="button" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)} className="flex min-h-11 w-full items-center gap-3 text-left">
-        {r.n ? <span aria-hidden className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[12px] font-semibold" style={{ background: 'var(--ink)', color: 'var(--card)' }}>{r.n}</span>
-          : <span aria-hidden className="grid h-7 w-7 shrink-0 place-items-center rounded-full" style={{ background: 'var(--soft)' }}><Icon name="user" size={14} /></span>}
+        <span aria-hidden className="relative block h-9 w-9 shrink-0">
+          <span className="block h-9 w-9 overflow-hidden rounded-full" style={{ border: `2px solid ${RING[r.arrival.tone]}` }}><Face r={r} size={36} /></span>
+          {r.n && <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-[10.5px] font-semibold" style={{ background: 'var(--ink)', color: 'var(--card)' }}>{r.n}</span>}
+        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14.5px] font-semibold">{r.client}</span>
           <span className="block text-[12.5px] sm:truncate" style={{ color: 'var(--muted)' }}>{clock(r.startTime)}{r.provider ? ` with ${r.provider.name.split(' ')[0]}` : ''}{r.arrival.etaMs && r.arrival.state !== 'here' ? `, arriving about ${clock(r.arrival.etaMs)}` : ''}</span>
@@ -129,14 +161,38 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
         {doorRows.map((r) => <button key={r.id} type="button" aria-pressed={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}
           className="inline-flex h-11 items-center gap-2 rounded-full pl-1.5 pr-4 text-[13px] font-semibold"
           style={{ background: 'color-mix(in srgb, var(--ok) 12%, var(--card))', outline: open === r.id ? '2px solid var(--ink)' : 'none', outlineOffset: -2 }}>
-          <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full text-[12px]" style={{ background: 'var(--ok)', color: 'var(--card)' }}>{r.n}</span>
+          <span aria-hidden className="block h-8 w-8 overflow-hidden rounded-full" style={{ border: '2px solid var(--ok)' }}><Face r={r} size={32} /></span>
           {r.client}, {(r.arrival.minutesAway ?? 0) < 1 ? 'arriving now' : `${r.arrival.minutesAway} ${r.arrival.minutesAway === 1 ? 'minute' : 'minutes'} away`}</button>)}
       </div>}
-      {view === 'map' && data?.map && (canMap ? <div className="relative overflow-hidden rounded-3xl" style={{ aspectRatio: `${data.map.w} / ${data.map.h}`, boxShadow: 'inset 0 0 0 1px var(--line)' }}>
-          <img src={pic!} alt={`Map of ${data.map.marks.length} ${data.map.marks.length === 1 ? 'guest' : 'guests'} on their way, and the business`} className="absolute inset-0 h-full w-full" />
-          {data.map.marks.filter((m) => rows.some((r) => r.id === m.id)).map((m) => { const r = data.rows.find((x) => x.id === m.id)!;
-            return <button key={m.id} type="button" aria-label={`${r.client}: ${r.arrival.chip || 'on the way'}`} aria-pressed={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}
-              className="absolute h-11 w-11 rounded-full" style={{ left: `${(m.x / data.map!.w) * 100}%`, top: `${((m.y - 14) / data.map!.h) * 100}%`, transform: 'translate(-50%, -50%)', outline: open === m.id ? '3px solid var(--accent)' : 'none', outlineOffset: -4 }} />; })}
+      {view === 'map' && data?.map && (canMap ? <div ref={boxRef} className="relative rounded-3xl" style={{ aspectRatio: `${data.map.w} / ${data.map.h}` }}>
+          <div className="absolute inset-0 overflow-hidden rounded-3xl" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }}>
+            <img src={pic!} alt={`Map of ${data.map.marks.length} ${data.map.marks.length === 1 ? 'guest' : 'guests'} on their way, and the business`} className="h-full w-full" />
+          </div>
+          {data.map.marks.filter((m) => rows.some((r) => r.id === m.id)).map((m) => { const r = data.rows.find((x) => x.id === m.id)!; const on = open === m.id || tip === m.id;
+            return <button key={m.id} type="button" aria-label={`${r.client}: ${r.arrival.chip || 'on the way'}${r.arrival.etaMs ? `, arriving about ${clock(r.arrival.etaMs)}` : ''}`} aria-pressed={open === m.id} aria-describedby={tip === m.id ? `eta-${m.id}` : undefined}
+              onClick={() => setOpen(open === m.id ? null : m.id)} onMouseEnter={() => showTip(m.id)} onMouseLeave={() => hideTip(m.id)} onFocus={() => showTip(m.id)} onBlur={() => hideTip(m.id, false)}
+              onKeyDown={(e) => { if (e.key === 'Escape' && tip === m.id) { e.stopPropagation(); hideTip(m.id, false); } }}
+              className="absolute flex h-12 w-11 flex-col items-center" style={{ left: `${(m.x / data.map!.w) * 100}%`, top: `${(m.y / data.map!.h) * 100}%`, transform: 'translate(-50%, -100%)', zIndex: on ? 3 : 1 }}>
+              <span className="vs-pop relative block h-10 w-10">
+                <span className="block h-10 w-10 overflow-hidden rounded-full" style={{ border: `3px solid ${RING[r.arrival.tone]}`, outline: open === m.id ? '2px solid var(--ink)' : '2px solid var(--card)', outlineOffset: 0 }}><Face r={r} size={40} /></span>
+                <span aria-hidden className="absolute -right-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full px-1 text-[11px] font-semibold" style={{ background: 'var(--ink)', color: 'var(--card)', border: '1.5px solid var(--card)' }}>{m.n}</span>
+              </span>
+              <span aria-hidden className="block h-0 w-0" style={{ borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: `7px solid ${RING[r.arrival.tone]}` }} />
+            </button>; })}
+          {(() => { const m = data.map.marks.find((x) => x.id === tip); const r = m && data.rows.find((x) => x.id === m.id); if (!m || !r) return null;
+            // Placed in the map's own on-screen size: above the marker when there's room, otherwise on the side with more;
+            // lined up with the marker's edge on the side of the map it's on, and never past either edge.
+            if (!box.w || !box.h) return null;
+            const mx = (m.x / data.map!.w) * box.w, my = (m.y / data.map!.h) * box.h; const cw = Math.min(260, box.w);
+            const above = my - 56, under = box.h - my - 10; const below = above < 110 && under > above;
+            const left = mx < box.w / 2; const x = Math.max(0, Math.min(box.w - cw, left ? mx - 22 : mx + 22 - cw)); const start = Date.parse(r.startTime);
+            return <div id={`eta-${m.id}`} role="tooltip" className={`pointer-events-none absolute flex ${left ? 'justify-start' : 'justify-end'}`}
+              style={{ left: x, width: cw, top: my, transform: below ? 'translateY(10px)' : 'translateY(calc(-100% - 56px))', zIndex: 4 }}>
+              <div className="teach-fade pointer-events-auto w-max max-w-full rounded-2xl px-3 py-2 text-[12.5px] leading-snug" onMouseEnter={() => showTip(m.id)} onMouseLeave={() => hideTip(m.id)} style={{ background: 'var(--ink)', color: 'var(--card)' }}>
+              <span className="block text-[13.5px] font-semibold">{r.client}</span>
+              {r.arrival.etaMs ? <span className="block">Arriving about {clock(r.arrival.etaMs)}{r.arrival.minutesAway !== null ? `, ${awayWords(r.arrival.minutesAway).toLowerCase()}` : ''}</span> : null}
+              <span className="block opacity-80">Booked {clock(start)}{r.provider ? ` with ${r.provider.name.split(' ')[0]}` : ''}{r.arrival.vsStart !== null && r.arrival.vsStart > 2 ? `, ${r.arrival.vsStart} minutes late` : r.arrival.vsStart !== null && r.arrival.vsStart <= -5 ? ', early' : ''}</span>
+            </div></div>; })()}
         </div>
         : <Empty>{picFailed ? 'The map isn’t available right now. Here’s the list.' : 'Drawing the map…'}</Empty>)}
       {view === 'map' && sel && canMap && <ul className="space-y-2">{row(sel)}</ul>}
