@@ -275,7 +275,7 @@ const src = (p: string) => readFileSync(p, 'utf8');
   check('a prep recipe has no yield of its own', r.status === 400 && /all usable/.test(r.body.error));
   manager = false; check('…set by a manager', (await Y({ itemId: 'salmon', usablePct: '60' })).status === 403); manager = true;
   await Y({ itemId: 'salmon', usablePct: '65' });
-  await db.doc(`${T}/counterOrders/co1`).set({ paidAt: '2026-11-15T12:00:00.000Z', status: 'paid', lines: [{ itemId: 'latte', quantity: 1, unitPrice: 5.25, choices: [{ groupId: 'milk', optionId: 'oat' }] }] });
+  await db.doc(`${T}/counterOrders/co1`).set({ paidAt: new Date(Date.now() - 2 * 864e5).toISOString(), status: 'paid', lines: [{ itemId: 'latte', quantity: 1, unitPrice: 5.25, choices: [{ groupId: 'milk', optionId: 'oat' }] }] });
   r = await fcApi(req({ tenantId: 't1', action: 'report', period: '30' }));
   const ri = r.body.items?.find((x: any) => x.id === 'latte');
   check('the report: each choice and what it keeps, oat flagged; the oat latte sold costs what an oat latte costs', r.body.ok && ri?.options?.find((o: any) => o.optionId === 'oat')?.thin === true && r.body.report.items.find((x: any) => x.id === 'latte') && near(r.body.report.cost, 1.72, 0.02), { cost: r.body.report?.cost, opts: ri?.options });

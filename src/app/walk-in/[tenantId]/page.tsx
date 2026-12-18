@@ -158,6 +158,61 @@ const GROUP_CHOICES = [1, 2, 3, 4, 5, 6];
 
 const lockKey = (tenantId: string) => `cf-walkin-kiosk-mode-${tenantId}`;
 
+// THE LOOK (board WK-02): the app's own look. White with the app's ink, gray and lines (true black in dark mode),
+// pill buttons, fine lines, larger targets, no shadows on buttons. The page's classes read these colors, so every
+// screen follows, and the QR codes stay on white so they always scan.
+const WK_CSS = String.raw`
+.wk{--wk-paper:#fff;--wk-card:#fff;--wk-ink:#16171a;--wk-muted:#64676c;--wk-soft:#f3f3f5;--wk-line:#e6e6e8;--wk-field:#8a8d93;--wk-good:#1f7a4d;--wk-good-soft:#e9f3ed;--wk-warn:#b45309;--wk-warn-soft:#fdf3e7;background:var(--wk-paper);color:var(--wk-ink)}
+@media (prefers-color-scheme:dark){.wk{--wk-paper:#000;--wk-card:#0f0f11;--wk-ink:#f5f5f7;--wk-muted:#a1a1aa;--wk-soft:#1c1c1f;--wk-line:#2a2a2e;--wk-field:#6b6e75;--wk-good:#7fd1a5;--wk-good-soft:rgba(127,209,165,.14);--wk-warn:#f5c08a;--wk-warn-soft:rgba(180,83,9,.22);color-scheme:dark;
+  --background:0 0% 0%;--foreground:240 8% 96%;--card:240 8% 5%;--card-foreground:240 8% 96%;--popover:240 7% 8%;--popover-foreground:240 8% 96%;--secondary:240 6% 10%;--secondary-foreground:240 8% 96%;
+  --muted:240 6% 10%;--muted-foreground:228 4% 62%;--accent:240 6% 10%;--accent-foreground:240 8% 96%;--border:240 6% 22%;--input:240 4% 44%;--primary:240 8% 96%;--primary-foreground:0 0% 0%;--ring:240 8% 96%}}
+.wk .bg-white{background-color:var(--wk-card)}
+.wk :is(.bg-slate-50,.bg-slate-100,.bg-rose-50,.bg-rose-100,.bg-indigo-50){background-color:var(--wk-soft)}
+.wk :is(.text-slate-900,.text-slate-800,.text-slate-700){color:var(--wk-ink)}
+.wk :is(.text-slate-600,.text-slate-500,.text-slate-400,.text-slate-300){color:var(--wk-muted)}
+.wk :is(.text-rose-500,.text-rose-400,.text-indigo-500){color:var(--wk-ink)}
+.wk .bg-slate-900{background-color:var(--wk-ink);color:var(--wk-paper)}
+.wk .bg-slate-900 :is(.text-slate-300,.text-slate-400,.text-white\/80,.text-white\/70){color:color-mix(in srgb,var(--wk-paper) 72%,transparent)}
+.wk .bg-slate-900 .bg-white\/10{background-color:color-mix(in srgb,var(--wk-paper) 14%,transparent)}
+.wk :is(.border-slate-100,.border-slate-200,.border-slate-300,.border-rose-200,.border-dashed){border-color:var(--wk-line)}
+.wk :is(.border-slate-400,.border-rose-300,.cf-paper){border-color:var(--wk-field)}
+.wk .border-slate-900{border-color:var(--wk-ink)}
+.wk .border-2{border-width:1px}
+.wk :is(.bg-emerald-50,.bg-emerald-100,.bg-emerald-50\/60){background-color:var(--wk-good-soft)}
+.wk :is(.text-emerald-500,.text-emerald-600,.text-emerald-700,.text-emerald-700\/80,.text-emerald-800){color:var(--wk-good)}
+.wk :is(.border-emerald-100,.border-emerald-200,.border-emerald-300){border-color:color-mix(in srgb,var(--wk-good) 30%,transparent)}
+.wk :is(.bg-amber-50,.bg-amber-50\/60,.bg-amber-50\/70){background-color:var(--wk-warn-soft)}
+.wk :is(.text-amber-500,.text-amber-600,.text-amber-700,.text-amber-900,.text-rose-600,.text-red-600){color:var(--wk-warn)}
+.wk :is(.border-amber-100,.border-amber-200){border-color:color-mix(in srgb,var(--wk-warn) 30%,transparent)}
+.wk :is(input,select,textarea):not(.wk-raw *){background-color:var(--wk-card);color:var(--wk-ink);border-color:var(--wk-field)}
+.wk :is(input,select,textarea):not(.wk-raw *):focus{border-color:var(--wk-ink);outline:none}
+.wk :is(input,textarea):not(.wk-raw *)::placeholder{color:var(--wk-muted);opacity:.8}
+.wk :is(button,a){box-shadow:none}
+.wk :is(button,a):is(.h-16,.h-14,.h-12,.min-h-\[64px\],.min-h-\[56px\]):is(.bg-slate-900,.border-2,.border){border-radius:999px}
+.wk :is(button,a):not(.wk-raw *):focus-visible{outline:3px solid var(--wk-ink);outline-offset:2px}
+.wk :is(input,select,textarea):not(.wk-raw *):focus-visible{outline:none;box-shadow:0 0 0 1px var(--wk-ink)}
+.wk .wk-owner{background-color:#16171a;color:#fff}
+.wk .wk-owner :is(.text-slate-300,.text-slate-400){color:#b4b6bc}
+.wk .wk-owner .text-rose-300{color:#fbc68a}
+.wk .wk-owner :is(button,a):focus-visible{outline-color:#fff}
+.wk .wk-owner .bg-white{background-color:#fff}.wk .wk-owner .text-slate-900{color:#16171a}
+.wk .wk-raw{--background:0 0% 100%;--foreground:225 8% 9%;--card:0 0% 100%;--card-foreground:225 8% 9%}
+@media (prefers-color-scheme:dark){.wk :is(.bg-primary,.bg-primary\/90,.bg-primary\/80).text-white{color:hsl(var(--primary-foreground))}}
+.wk .wk-qr{background:#fff;color:#16171a;border-radius:16px}
+.wk .wk-qr :is(.text-slate-400,.text-slate-500){color:#64676c}
+.wk-step{height:4px;border-radius:999px;background:var(--wk-line);transition:background .3s}
+.wk-step[data-on=true]{background:var(--wk-ink)}
+@media (prefers-reduced-motion:reduce){.wk-step{transition:none}.wk .active\:scale-95:active,.wk .active\:scale-\[0\.99\]:active{transform:none}}
+`;
+
+/** How far along a guest is, for the steps across the top (0: not in the flow, so none show). */
+const stageOf = (step: string): number =>
+  ['phone', 'looking', 'recognize', 'rejoin', 'noBooking', 'choosepath', 'eventPick'].includes(step) ? 1
+    : ['service', 'options', 'provider', 'checkin', 'booth'].includes(step) ? 2
+      : ['details', 'party'].includes(step) ? 3
+        : ['consent', 'patch', 'placing', 'full'].includes(step) ? 4
+          : ['success', 'announced'].includes(step) ? 5 : 0;
+
 const fmtPrice = (p: any) => {
   const n = Number(p);
   return Number.isFinite(n) && n > 0 ? `$${n.toFixed(0)}` : '';
@@ -222,8 +277,8 @@ const softWait = (mins: any): string => {
 const shortWait = (mins: any): string => {
   const n = Number(mins);
   if (!Number.isFinite(n) || n <= 0) return 'Free now';
-  if (n < 5) return '~5 min';
-  return `~${Math.round(n / 5) * 5} min`;
+  if (n < 5) return 'About 5 minutes';
+  return `About ${Math.round(n / 5) * 5} minutes`;
 };
 
 const lastVisitLabel = (iso: any): string => {
@@ -1267,14 +1322,15 @@ export default function WalkInKioskPage() {
   const needsName = !lookup?.found;
 
   return (
-    <div className="min-h-dvh bg-gradient-to-b from-rose-50 via-white to-white text-slate-900 flex flex-col">
+    <div className="wk min-h-dvh flex flex-col">
+      <style>{WK_CSS}</style>
 
       {showOwnerBar && (
-        <div className="w-full bg-slate-900 text-white">
+        <div className="wk-owner w-full">
           <div className="max-w-3xl mx-auto px-4 py-3 space-y-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex-1 min-w-[9rem]">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Owner controls</p>
+                <p className="text-[13px] font-semibold text-slate-400">Owner controls</p>
                 <p className="text-sm font-semibold">
                   {floor?.enabled ? 'Kiosk is live' : 'Kiosk is off'}
                 </p>
@@ -1292,7 +1348,7 @@ export default function WalkInKioskPage() {
                 disabled={toggling}
                 className={cn(
                   'w-full h-11 min-h-[44px] px-3 rounded-xl text-sm font-semibold whitespace-nowrap flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-50',
-                  floor?.enabled ? 'bg-emerald-500 text-white' : 'bg-white text-slate-900',
+                  floor?.enabled ? 'bg-emerald-700 text-white' : 'bg-white text-slate-900',
                 )}
               >
                 {toggling ? <Loader className="w-4 h-4 shrink-0 animate-spin" /> : <Power className="w-4 h-4 shrink-0" />}
@@ -1313,20 +1369,34 @@ export default function WalkInKioskPage() {
         </div>
       )}
 
-      <header className="pt-8 pb-2 text-center">
-        <button
-          type="button"
-          onClick={tapStudioName}
-          className="inline-flex items-center justify-center min-h-[44px] text-[11px] font-medium uppercase tracking-[0.25em] text-slate-400 px-4"
-        >
-          {studioName}
-        </button>
+      <header className="mx-auto w-full max-w-lg px-5 pt-6 sm:px-6">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={tapStudioName}
+            className="inline-flex min-h-[44px] items-center text-[17px] font-semibold"
+          >
+            {studioName}
+          </button>
+          <span className="flex-1" />
+          {!kioskOff && floor?.open && step === 'welcome' && (
+            <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-slate-100 px-3 text-[13px] font-medium text-slate-600">
+              <Clock className="h-3.5 w-3.5" />{floor.queueLength > 0 ? `${floor.queueLength} in line` : 'No wait'}
+            </span>
+          )}
+        </div>
+        {!kioskOff && stageOf(step) > 0 && (<>
+          <div className="mt-3 grid grid-cols-5 gap-1.5" aria-hidden="true">
+            {[1, 2, 3, 4, 5].map((i) => <span key={i} className="wk-step" data-on={i <= stageOf(step)} />)}
+          </div>
+          <p className="sr-only">Step {stageOf(step)} of 5</p>
+        </>)}
       </header>
 
-      <main className="flex-1 flex flex-col items-center justify-center px-5 sm:px-6 pb-10 w-full max-w-lg mx-auto">
+      <main className="flex-1 flex flex-col items-center justify-start px-5 sm:px-6 pt-6 pb-10 w-full max-w-lg mx-auto">
 
         {kioskOff && (
-          <div className="w-full text-center space-y-6">
+          <div className="my-auto w-full text-center space-y-6">
             <div className="w-24 h-24 rounded-[2rem] bg-slate-100 flex items-center justify-center mx-auto">
               <Moon className="w-12 h-12 text-slate-400" />
             </div>
@@ -1346,7 +1416,7 @@ export default function WalkInKioskPage() {
         )}
 
         {!kioskOff && step === 'welcome' && (doorOptions?.length || 0) > 1 && (
-          <div className="w-full space-y-6 py-6">
+          <div className="my-auto w-full space-y-6 py-6">
             <div className="text-center space-y-2">
               <h1 className="text-4xl font-semibold tracking-tight">What brings you in?</h1>
               {floor && floor.open && <p className="text-slate-500">{floor.queueLength > 0 ? `${floor.queueLength} ahead in line · ${softWait(floor.estWaitMin || 5).toLowerCase()}` : 'No wait right now'}</p>}
@@ -1377,7 +1447,7 @@ export default function WalkInKioskPage() {
                 <button type="button" onClick={() => { setMgrPin(''); setEnableErr(''); setStep('welcome'); }} className="h-12 rounded-full px-4 text-[15px] text-slate-500">Back</button></div>
             </>) : (<>
               <h1 className="text-3xl font-semibold tracking-tight">{studentQr?.name ? `${studentQr.name} — ` : ''}sign in for class</h1>
-              <div className="mx-auto w-fit rounded-[2rem] bg-white p-5 shadow">{studentQr ? <div aria-label="Scan to clock in or out" dangerouslySetInnerHTML={{ __html: studentQr.svg }} /> : <div className="flex h-72 w-72 items-center justify-center text-slate-400">{studentErr || 'Loading…'}</div>}</div>
+              <div className="wk-qr mx-auto w-fit p-5">{studentQr ? <div aria-label="Scan to clock in or out" dangerouslySetInnerHTML={{ __html: studentQr.svg }} /> : <div className="flex h-72 w-72 items-center justify-center text-slate-400">{studentErr || 'Loading…'}</div>}</div>
               <p className="text-lg text-slate-600">Scan with your own phone, signed in with the email you enrolled with. The code changes every 30 seconds.</p>
               <button type="button" onClick={() => setStep('welcome')} className="h-12 rounded-full border-2 border-slate-200 px-6 text-[15px] font-semibold">Done</button>
             </>)}
@@ -1388,7 +1458,7 @@ export default function WalkInKioskPage() {
           <button
             onClick={() => setStep('phone')}
             disabled={loading}
-            className="w-full text-center space-y-8 py-10 active:scale-[0.99] transition-transform"
+            className="my-auto w-full text-center space-y-8 py-10 active:scale-[0.99] transition-transform"
           >
             <div className="w-24 h-24 rounded-[2rem] bg-rose-100 flex items-center justify-center mx-auto">
               <Sparkles className="w-12 h-12 text-rose-500" />
@@ -1404,7 +1474,7 @@ export default function WalkInKioskPage() {
               )}
             </div>
             {floor && floor.open && (
-              <div className="inline-flex items-center gap-2 text-sm text-slate-400">
+              <div className="flex items-center justify-center gap-2 text-sm text-slate-400">
                 <Clock className="w-4 h-4" />
                 <span>
                   {floor.queueLength > 0
@@ -1413,7 +1483,7 @@ export default function WalkInKioskPage() {
                 </span>
               </div>
             )}
-            <div className="inline-flex items-center gap-2 h-16 min-h-[44px] px-10 rounded-2xl bg-slate-900 text-white text-lg font-semibold shadow-xl shadow-slate-900/15">
+            <div className="inline-flex items-center gap-2 h-16 min-h-[44px] px-10 rounded-full bg-slate-900 text-white text-lg font-semibold">
               {loading ? <Loader className="w-5 h-5 animate-spin" /> : <>Tap to start <ArrowRight className="w-5 h-5" /></>}
             </div>
           </button>
@@ -1421,8 +1491,8 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'door' && door && (
           <div className="w-full space-y-5">
-            <div className="text-center space-y-1.5">
-              <h2 className="text-2xl font-semibold tracking-tight">{door.label}</h2>
+            <div className="space-y-1.5">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">{door.label}</h2>
               {door.hint && <p className="text-sm text-slate-500">{door.hint}</p>}
             </div>
             {door.intent === 'pickup' && (<>
@@ -1449,15 +1519,15 @@ export default function WalkInKioskPage() {
           </div>
         )}
         {!kioskOff && step === 'doorDone' && (
-          <div className="w-full space-y-6 py-10 text-center">
-            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-[2rem] bg-emerald-100 text-4xl text-emerald-600">✓</div>
+          <div className="my-auto w-full space-y-6 py-10 text-center">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-[2rem] bg-emerald-100 text-emerald-600"><Check className="h-10 w-10" /></div>
             <p className="text-2xl font-semibold tracking-tight">{doorReply}</p>
-            <button type="button" onClick={reset} className="text-slate-500">Done</button>
+            <button type="button" onClick={reset} className="min-h-[44px] px-6 text-slate-500">Done</button>
           </div>
         )}
         {!kioskOff && step === 'noBooking' && (
           <div className="w-full space-y-4 py-6 text-center">
-            <h2 className="text-2xl font-semibold tracking-tight">We couldn’t find a booking for today</h2>
+            <h2 className="text-[30px] font-semibold leading-tight tracking-tight">We couldn’t find a booking for today</h2>
             <p className="text-slate-500">It may be under a different number.</p>
             <div className="grid gap-3 pt-2">
               <button type="button" onClick={() => { setPhone(''); setStep('phone'); }} className="h-16 rounded-2xl border-2 border-slate-200 text-lg font-semibold">Try another number</button>
@@ -1469,11 +1539,11 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'phone' && (
           <div className="w-full space-y-6">
-            <div className="text-center space-y-1.5">
-              <div className="w-16 h-16 rounded-2xl bg-rose-50 flex items-center justify-center mx-auto mb-3">
+            <div className="space-y-1.5">
+              <div className="w-16 h-16 rounded-2xl bg-rose-50 flex items-center justify-center mb-3">
                 <Phone className="w-8 h-8 text-rose-500" />
               </div>
-              <h2 className="text-2xl font-semibold tracking-tight">What’s your mobile number?</h2>
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">What’s your mobile number?</h2>
               <p className="text-sm text-slate-400">
                 Been here before? We’ll pull up your usual. New here? This is how we’ll reach you when it’s your turn.
               </p>
@@ -1522,7 +1592,7 @@ export default function WalkInKioskPage() {
         )}
 
         {!kioskOff && (step === 'looking' || step === 'options') && (
-          <div className="text-center space-y-5 py-16">
+          <div className="my-auto text-center space-y-5 py-16">
             <Loader className="w-10 h-10 animate-spin text-rose-400 mx-auto" />
             <p className="text-lg font-medium text-slate-500">
               {step === 'looking' ? 'One moment…' : 'Checking who’s free…'}
@@ -1532,11 +1602,11 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'rejoin' && lookup?.leftToday && (
           <div className="w-full space-y-6">
-            <div className="text-center space-y-1.5">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-50 flex items-center justify-center mx-auto mb-3">
+            <div className="space-y-1.5">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-50 flex items-center justify-center mb-3">
                 <UserCheck className="w-8 h-8 text-emerald-600" />
               </div>
-              <h2 className="text-3xl font-semibold tracking-tight">Welcome back{lookup.firstName ? `, ${lookup.firstName}` : ''}</h2>
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">Welcome back{lookup.firstName ? `, ${lookup.firstName}` : ''}</h2>
               <p className="text-base text-slate-500">You were in line earlier today. Rejoin and everything you told us comes back with you.</p>
             </div>
             <div className="rounded-2xl border-2 border-slate-200 px-5 py-4 text-center">
@@ -1559,11 +1629,11 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'recognize' && lookup?.usual && (
           <div className="w-full space-y-6">
-            <div className="text-center space-y-1.5">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-50 flex items-center justify-center mx-auto mb-3">
+            <div className="space-y-1.5">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-50 flex items-center justify-center mb-3">
                 <UserCheck className="w-8 h-8 text-emerald-600" />
               </div>
-              <h2 className="text-3xl font-semibold tracking-tight">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">
                 Welcome back{lookup.firstName ? `, ${lookup.firstName}` : ''}
               </h2>
               <p className="text-sm text-slate-400">
@@ -1581,7 +1651,7 @@ export default function WalkInKioskPage() {
               }}
               className="w-full text-left p-5 rounded-2xl border-2 border-slate-900 bg-slate-900 text-white active:scale-[0.99] transition-all"
             >
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Same as last time</p>
+              <p className="text-[13px] font-semibold text-slate-400">Same as last time</p>
               <p className="text-xl font-semibold mt-1.5">{lookup.usual.serviceName || 'Your usual'}</p>
               {lookup.usual.staffFirstName && (
                 <p className="text-sm text-slate-300 mt-1 flex items-center gap-1.5">
@@ -1609,8 +1679,8 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'service' && (
           <div className="w-full space-y-5">
-            <div className="text-center space-y-1">
-              <h2 className="text-2xl font-semibold tracking-tight">What are we doing today?</h2>
+            <div className="space-y-1">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">What are we doing today?</h2>
               <p className="text-sm text-slate-400">Tap a service</p>
             </div>
             <div className="space-y-2.5 max-h-[55dvh] overflow-y-auto pr-1">
@@ -1630,7 +1700,7 @@ export default function WalkInKioskPage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-lg truncate">{s.name}</p>
-                    <p className="text-sm text-slate-400">{s.duration ? `${s.duration} min` : ''}</p>
+                    <p className="text-sm text-slate-400">{s.duration ? `${s.duration} minutes` : ''}</p>
                   </div>
                   <span className="text-xl font-semibold text-slate-700 shrink-0">{fmtPrice(s.price)}</span>
                 </button>
@@ -1644,11 +1714,11 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'provider' && (
           <div className="w-full space-y-5">
-            <div className="text-center space-y-1">
-              <h2 className="text-2xl font-semibold tracking-tight">Anyone in mind?</h2>
+            <div className="space-y-1">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">Anyone in mind?</h2>
               <p className="text-sm text-slate-400">
                 {options?.serviceName || service?.name}
-                {options?.durationMin ? ` · about ${options.durationMin} min` : ''}
+                {options?.durationMin ? ` · about ${options.durationMin} minutes` : ''}
               </p>
             </div>
 
@@ -1711,7 +1781,7 @@ export default function WalkInKioskPage() {
                 </button>
 
                 {providerList.length > 0 && (
-                  <p className="text-center text-xs font-medium uppercase tracking-[0.18em] text-slate-400 pt-1">
+                  <p className="text-center text-sm font-medium text-slate-400 pt-1">
                     Or ask for someone
                   </p>
                 )}
@@ -1736,12 +1806,12 @@ export default function WalkInKioskPage() {
                             {isUsual && <Star className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
                           </p>
                           <p className="text-sm text-slate-400 truncate">
-                            {p.readyNow ? 'Free now' : `Busy · ${shortWait(p.estWaitMin)}`}
+                            {p.readyNow ? 'Free now' : 'With someone now'}
                             {p.title ? ` · ${p.title}` : ''}
                           </p>
                         </div>
                         {p.readyNow
-                          ? <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 shrink-0">Free</span>
+                          ? <span className="text-[13px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 shrink-0">Free</span>
                           : <span className="text-sm font-medium text-slate-400 shrink-0">{shortWait(p.estWaitMin)}</span>}
                       </button>
                     );
@@ -1758,8 +1828,8 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'details' && service && (
           <div className="w-full space-y-6">
-            <div className="text-center space-y-1">
-              <h2 className="text-2xl font-semibold tracking-tight">Almost there</h2>
+            <div className="space-y-1">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">Almost there</h2>
               <p className="text-sm text-slate-400">
                 {options?.serviceName || service.name}
                 {chosen?.firstName ? ` · with ${chosen.firstName}` : ''}
@@ -1905,11 +1975,11 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'party' && (
           <div className="w-full space-y-6">
-            <div className="text-center space-y-1">
-              <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto mb-2">
+            <div className="space-y-1">
+              <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mb-2">
                 <Users className="w-8 h-8 text-slate-600" />
               </div>
-              <h2 className="text-2xl font-semibold tracking-tight">Who’s with you?</h2>
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">Who’s with you?</h2>
               <p className="text-sm text-slate-400">
                 Party of {groupSize}: you plus {groupSize - 1}. Each person picks their own service, add-ons and who they’d like, or whoever’s free first.
               </p>
@@ -1984,11 +2054,11 @@ export default function WalkInKioskPage() {
 
         {!kioskOff && step === 'consent' && (
           <div className="w-full space-y-5">
-            <div className="text-center space-y-1.5">
-              <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto mb-2">
+            <div className="space-y-1.5">
+              <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mb-2">
                 <ShieldCheck className="w-8 h-8 text-slate-600" />
               </div>
-              <h2 className="text-2xl font-semibold tracking-tight">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">
                 {forms.length > 1 ? 'A couple of quick forms' : 'One quick form'}
               </h2>
               <p className="text-sm text-slate-400">
@@ -2017,7 +2087,7 @@ export default function WalkInKioskPage() {
 
                   {f.requiresGuardianSignature && (
                     <div className="pt-3 border-t border-dashed border-slate-200 space-y-2.5">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">
+                      <p className="text-[13px] font-semibold text-amber-700">
                         Parent or guardian
                       </p>
                       <input
@@ -2056,7 +2126,7 @@ export default function WalkInKioskPage() {
                     <span
                       className={cn(
                         'w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 mt-0.5',
-                        accepted[f.id] ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300',
+                        accepted[f.id] ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-400',
                       )}
                     >
                       {accepted[f.id] && <Check className="w-4 h-4" />}
@@ -2108,7 +2178,7 @@ export default function WalkInKioskPage() {
               <div className="w-20 h-20 rounded-[1.75rem] bg-amber-50 flex items-center justify-center mx-auto">
                 <AlertTriangle className="w-10 h-10 text-amber-500" />
               </div>
-              <h2 className="text-2xl font-semibold tracking-tight">This one needs a patch test</h2>
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">This one needs a patch test</h2>
               <p className="text-slate-500">
                 {options?.serviceName || service?.name} needs a patch test at least 24 hours beforehand, and we don’t
                 have a recent one on file for you.
@@ -2138,7 +2208,7 @@ export default function WalkInKioskPage() {
         )}
 
         {!kioskOff && step === 'placing' && (
-          <div className="text-center space-y-5 py-16">
+          <div className="my-auto text-center space-y-5 py-16">
             <Loader className="w-10 h-10 animate-spin text-rose-400 mx-auto" />
             <p className="text-lg font-medium text-slate-500">Adding you to the line…</p>
           </div>
@@ -2150,7 +2220,7 @@ export default function WalkInKioskPage() {
               <CheckCircle2 className="w-12 h-12 text-emerald-500" />
             </div>
             <div className="space-y-2">
-              <h2 className="text-3xl font-semibold tracking-tight">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">
                 You’re in line{firstNameOf(name) ? `, ${firstNameOf(name)}` : ''}
               </h2>
               <p className="text-lg text-slate-500">
@@ -2195,12 +2265,12 @@ export default function WalkInKioskPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-2xl border-2 border-slate-100 bg-white px-4 py-5">
-                <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">Your spot</p>
+                <p className="text-[13px] font-medium text-slate-400">Your spot</p>
                 <p className="text-3xl font-semibold mt-1">#{Number(result.position) || 1}</p>
                 <p className="text-xs text-slate-400 mt-0.5">in line</p>
               </div>
               <div className="rounded-2xl border-2 border-slate-100 bg-white px-4 py-5">
-                <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">Wait</p>
+                <p className="text-[13px] font-medium text-slate-400">Wait</p>
                 <p className="text-xl font-semibold mt-1 leading-tight">{waitLine}</p>
                 {waitLine !== 'Ready for you now' && (
                   <p className="text-xs text-slate-400 mt-0.5">roughly</p>
@@ -2212,7 +2282,7 @@ export default function WalkInKioskPage() {
               <div className="rounded-2xl border-2 border-slate-900 bg-white p-5 space-y-4">
                 {result.shortCode && (
                   <div>
-                    <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">Your code</p>
+                    <p className="text-[13px] font-medium text-slate-400">Your code</p>
                     <p className="text-3xl font-semibold tracking-[0.2em] mt-1 font-mono">
                       {String(result.shortCode).toUpperCase()}
                     </p>
@@ -2221,7 +2291,7 @@ export default function WalkInKioskPage() {
                 {qrMarkup && (
                   <>
                     <div
-                      className="flex items-center justify-center"
+                      className="wk-qr mx-auto flex w-fit items-center justify-center p-2.5"
                       aria-hidden="true"
                       dangerouslySetInnerHTML={{ __html: qrMarkup }}
                     />
@@ -2259,8 +2329,8 @@ export default function WalkInKioskPage() {
                           {firstNameOf(g.name) || `Guest ${i + 1}`}{g.sameGuest ? ', second service' : ''}
                         </p>
                         {printedKeys.includes(ticketKey(g, i)) && (
-                          <span className="text-[11px] font-semibold text-emerald-600 shrink-0">
-                            ✓ printed
+                          <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-600 shrink-0">
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />Printed
                           </span>
                         )}
                       </div>
@@ -2436,7 +2506,7 @@ export default function WalkInKioskPage() {
         )}
 
         {!kioskOff && step === 'announced' && (
-          <div className="w-full text-center space-y-6">
+          <div className="my-auto w-full text-center space-y-6">
             <div className="w-24 h-24 rounded-[2rem] bg-emerald-50 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-12 h-12 text-emerald-500" />
             </div>
@@ -2453,7 +2523,7 @@ export default function WalkInKioskPage() {
               <Users className="w-8 h-8 text-rose-500" />
             </div>
             <div className="space-y-2">
-              <h2 className="text-2xl font-semibold tracking-tight">
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">
                 {name ? `Hi ${name}` : 'Welcome back'}
               </h2>
               <p className="text-slate-500">What brings you in today?</p>
@@ -2486,7 +2556,7 @@ export default function WalkInKioskPage() {
         )}
 
         {!kioskOff && step === 'trouble' && (
-          <div className="w-full text-center space-y-6">
+          <div className="my-auto w-full text-center space-y-6">
             <div className="w-24 h-24 rounded-[2rem] bg-slate-100 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-12 h-12 text-slate-400" />
             </div>
@@ -2511,7 +2581,7 @@ export default function WalkInKioskPage() {
               <Frown className="w-12 h-12 text-amber-500" />
             </div>
             <div className="space-y-2">
-              <h2 className="text-2xl font-semibold tracking-tight">We’re slammed right now</h2>
+              <h2 className="text-[30px] font-semibold leading-tight tracking-tight">We’re slammed right now</h2>
               <p className="text-slate-500">{failMessage}</p>
               {waitState !== 'joined' && (
                 <p className="text-sm text-slate-400">
@@ -2565,7 +2635,7 @@ export default function WalkInKioskPage() {
       <footer className="pb-6 text-center">
         <p className="text-[10px] text-slate-300">Walk-in kiosk · powered by ClarityFlow</p>
       </footer>
-    {scanning && <QRScanner onScan={onScanned} onClose={() => setScanning(false)} />}
+    {scanning && <div className="wk-raw"><QRScanner onScan={onScanned} onClose={() => setScanning(false)} /></div>}
       </div>
   );
 }
