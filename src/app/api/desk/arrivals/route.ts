@@ -18,7 +18,10 @@ export async function POST(req: NextRequest) {
   try {
     if (b.picture === true) {
       const only = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : undefined;
-      const url = await arrivalsPictureUrl(db, tenantId, w.actor, Date.now(), only);
+      // (At the moment the list was worked out, up to two minutes ago, so the picture's pins and view match its spots.)
+      const asked = Date.parse(String(b.at || '')); const nowMs = Date.now();
+      const when = Number.isFinite(asked) && asked <= nowMs + 5000 && asked >= nowMs - 120000 ? asked : nowMs;
+      const url = await arrivalsPictureUrl(db, tenantId, w.actor, when, only, nowMs);
       if (!url) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
       const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 8000);
       try {

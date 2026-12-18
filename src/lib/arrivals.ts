@@ -10,6 +10,8 @@
 import { tripLine, distanceWords, type TripSource } from '@/lib/trip';
 
 const MIN = 60000;
+/** A guest sharing their trip this close (minutes) is at the door: the front desk shows them in a row, not on the map. */
+export const DOOR_MINUTES = 2;
 const ms = (v: any): number => { if (!v) return NaN; if (typeof v === 'number') return v; if (v instanceof Date) return v.getTime(); if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = Date.parse(String(v)); return Number.isFinite(n) ? n : NaN; };
 
 export type ArrivalState = 'here' | 'proposed' | 'confirming' | 'late' | 'early' | 'on_the_way' | 'told' | 'accepted' | 'none';

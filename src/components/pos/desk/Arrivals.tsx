@@ -42,15 +42,16 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
   React.useEffect(() => { void load(); const t = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 30000); return () => clearInterval(t); }, [load]);
   // The map picture, drawn by the server whenever the guests on it change, and only while the map is showing. Each
   // guest's pin stands on their spot, so the spot to tap is its head, just above. One picture kept at a time.
-  const picKey = view === 'map' && data?.map ? data.map.marks.map((m) => `${m.id}:${m.x}:${m.y}:${m.tone}`).join('|') + `|${data.map.zoom}` : '';
+  const picKey = view === 'map' && data?.map ? data.map.marks.map((m) => `${m.id}:${m.n}:${m.x}:${m.y}:${m.tone}`).join('|') + `|${data.map.zoom}` : '';
   const picRef = React.useRef<string | null>(null);
+  const dataAt = React.useRef<string | null>(null); dataAt.current = data?.at || null;
   const showPic = React.useCallback((u: string | null) => { if (picRef.current && picRef.current !== u) URL.revokeObjectURL(picRef.current); picRef.current = u; setPic(u); }, []);
   React.useEffect(() => {
     if (!picKey) return;
     let gone = false;
     (async () => {
       const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
-      const r = await fetch('/api/desk/arrivals', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, picture: true }) }).catch(() => null);
+      const r = await fetch('/api/desk/arrivals', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, picture: true, at: dataAt.current }) }).catch(() => null);
       if (gone) return;
       if (!r?.ok) { setPicFailed(true); return; }
       const blob = await r.blob(); if (gone) return;
@@ -61,6 +62,11 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
   React.useEffect(() => () => { if (picRef.current) URL.revokeObjectURL(picRef.current); picRef.current = null; }, []);
 
   const rows = (data?.rows || []).filter((r) => arrivalMatches(r.arrival, filter) && (!who || r.provider?.id === who) && (!where || r.locationId === where));
+  // How many on each filter (within the provider and location picked), and who's at the door, next first.
+  const picked = (data?.rows || []).filter((r) => (!who || r.provider?.id === who) && (!where || r.locationId === where));
+  const counts = Object.fromEntries(FILTERS.map(([k]) => [k, picked.filter((r) => arrivalMatches(r.arrival, k)).length])) as Record<ArrivalFilter, number>;
+  const sharingAny = (data?.rows || []).some((r) => r.n); const sharingAway = (data?.rows || []).some((r) => r.n && !r.atDoor);
+  const doorRows = (data?.door || []).map((id) => rows.find((r) => r.id === id)).filter((r): r is ArrivalRow => !!r);
   const coming = (data?.rows || []).filter((r) => ['on_the_way', 'told', 'late', 'early'].includes(r.arrival.state)).length;
   React.useEffect(() => { onCount?.(coming); }, [coming]); // eslint-disable-line react-hooks/exhaustive-deps
   const clock = (v: string | number) => new Date(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
@@ -107,7 +113,7 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
     <section aria-label="Arrivals" className="space-y-3">
       {data?.maps && !data.maps.on && <p role="status" className="rounded-2xl px-4 py-3 text-[13px]" style={{ color: 'var(--warn)', background: 'color-mix(in srgb, var(--warn) 10%, transparent)' }}><Icon name="alert" size={15} className="mr-1.5 inline" />{data.maps.why}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {data?.map && <Seg label="Show as" value={view} onChange={pick} options={[['map', 'Map'], ['list', 'List']]} />}
+        {(data?.map || (data?.door?.length || 0) > 0) && <Seg label="Show as" value={view} onChange={pick} options={[['map', 'Map'], ['list', 'List']]} />}
         {(data?.providers?.length || 0) > 1 && data?.seesAll && <select aria-label="Provider" value={who} onChange={(e) => setWho(e.target.value)} className={field} style={{ background: 'var(--soft)' }}>
           <option value="">Everyone</option>{data!.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
         {(data?.locations?.length || 0) > 1 && <select aria-label="Location" value={where} onChange={(e) => setWhere(e.target.value)} className={field} style={{ background: 'var(--soft)' }}>
@@ -115,9 +121,17 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
       </div>
       <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="radiogroup" aria-label="How they’re arriving">
         {FILTERS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)} className="h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-[13px] font-medium"
-          style={filter === k ? { background: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{l}</button>)}
+          style={filter === k ? { background: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{data ? `${l}, ${counts[k]}` : l}</button>)}
       </div>
       {err && <p role="alert" className="text-[13px]" style={{ color: 'var(--warn)' }}>{err}</p>}
+      {view === 'map' && doorRows.length > 0 && <div role="group" className="flex flex-wrap items-center gap-2" aria-label="At the door">
+        <span className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>At the door</span>
+        {doorRows.map((r) => <button key={r.id} type="button" aria-pressed={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}
+          className="inline-flex h-11 items-center gap-2 rounded-full pl-1.5 pr-4 text-[13px] font-semibold"
+          style={{ background: 'color-mix(in srgb, var(--ok) 12%, var(--card))', outline: open === r.id ? '2px solid var(--ink)' : 'none', outlineOffset: -2 }}>
+          <span aria-hidden className="grid h-7 w-7 place-items-center rounded-full text-[12px]" style={{ background: 'var(--ok)', color: 'var(--card)' }}>{r.n}</span>
+          {r.client}, {(r.arrival.minutesAway ?? 0) < 1 ? 'arriving now' : `${r.arrival.minutesAway} ${r.arrival.minutesAway === 1 ? 'minute' : 'minutes'} away`}</button>)}
+      </div>}
       {view === 'map' && data?.map && (canMap ? <div className="relative overflow-hidden rounded-3xl" style={{ aspectRatio: `${data.map.w} / ${data.map.h}`, boxShadow: 'inset 0 0 0 1px var(--line)' }}>
           <img src={pic!} alt={`Map of ${data.map.marks.length} ${data.map.marks.length === 1 ? 'guest' : 'guests'} on their way, and the business`} className="absolute inset-0 h-full w-full" />
           {data.map.marks.filter((m) => rows.some((r) => r.id === m.id)).map((m) => { const r = data.rows.find((x) => x.id === m.id)!;
@@ -127,6 +141,6 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
         : <Empty>{picFailed ? 'The map isn’t available right now. Here’s the list.' : 'Drawing the map…'}</Empty>)}
       {view === 'map' && sel && canMap && <ul className="space-y-2">{row(sel)}</ul>}
       {(view === 'list' || !canMap) && (data ? rows.length ? <ul className="space-y-2">{rows.map(row)}</ul> : <Empty>{filter === 'all' && !who && !where ? 'No more visits today.' : 'No one matches this right now.'}</Empty> : <Empty>Loading…</Empty>)}
-      {data && !data.map && view === 'map' && <Empty>No one is sharing their trip right now.</Empty>}
+      {data && !data.map && view === 'map' && <Empty>{!sharingAny ? 'No one is sharing their trip right now.' : sharingAway ? 'The map needs your business’s address to draw where guests are.' : 'Everyone sharing their trip is at the door.'}</Empty>}
     </section>);
 }
