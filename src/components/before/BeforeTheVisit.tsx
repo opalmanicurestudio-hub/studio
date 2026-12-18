@@ -4,6 +4,7 @@
 // that doesn't fit, a client's question, a safety answer — then what's waiting on the provider, clients picking a new
 // time, and what's settled. For a change that doesn't fit: ask the client to pick a new time (free, not counted), keep it
 // as booked (do what fits), approve it anyway when it fits now, or cancel with no fee — freed time goes to the waitlist.
+// At the top: who isn't ready yet, today and tomorrow (components/before/NotReady).
 import * as React from 'react';
 import { collection, query, where, type Firestore } from 'firebase/firestore';
 import { useCollection, useFirebase, useMemoFirebase } from '@/firebase';
@@ -12,6 +13,7 @@ import { payPost } from '@/components/pay/pay-client';
 import { accuracyOf } from '@/lib/prep-accuracy';
 import { isSoloTeam } from '@/lib/solo';
 import { shapeOf, othersCanTake } from '@/lib/business-shape';
+import { NotReady } from './NotReady';
 
 const INK = 'hsl(var(--foreground))', MUTED = 'hsl(var(--muted-foreground))', LINE = 'hsl(var(--border))', SOFT = 'hsl(var(--secondary))', GREEN = '#1f7a4d', AMBER = '#b45309', RED = '#b42318', BLUE = '#3d5a99', PURPLE = '#7a4b8c';
 const money = (n: number) => `$${Number.isInteger(Math.round(n * 100) / 100) ? Math.round(n) : n.toFixed(2)}`;
@@ -62,6 +64,7 @@ export function BeforeTheVisitList({ d }: { d: ReturnType<typeof useBeforeTheVis
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-[26px] font-light tracking-[-0.02em]">{need.length ? `${need.length} ${need.length === 1 ? 'visit needs' : 'visits need'} a decision` : 'Nothing needs you in the next 8 days'}</h2>
         <p className="text-[14px]" style={{ color: MUTED }}>Every visit in the next 8 days is checked before it happens. Nothing changes on a client’s booking or price until they’ve seen it, and changes we suggest are always free to move or cancel.</p></div>
         <a href="/settings/before-the-visit" className="inline-flex h-11 items-center rounded-full border bg-card px-4 text-[14px]" style={{ borderColor: LINE }}>Questions and rules</a></div>
+      {tenantId && <NotReady tenantId={tenantId} />}
       {isLoading && <p style={{ color: MUTED }}>Loading…</p>}
       {!isLoading && !rows.length && <p className="rounded-[18px] p-6 text-[14.5px]" style={{ background: SOFT, color: MUTED }}>No checks in the next 8 days. Turn on questions for a service in <a className="underline" href="/settings/before-the-visit">Before the visit settings</a>.</p>}
       {group('Needs you', need, solo ? 'A change to approve, a question, or a safety answer' : 'Doesn’t fit, a question, or a safety answer', true)}

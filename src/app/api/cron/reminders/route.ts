@@ -102,6 +102,9 @@ export async function GET(req: NextRequest) {
     try { const { certificationSweep } = await import('@/lib/certification-server'); await certificationSweep(db, tid, tDoc.data()); } catch (e) { console.error('[cron] certifications', tid, e); }
     // Forms or documents still left: one reminder the evening before they're due (lib/forms-remind).
     try { const { formsReminderSweep } = await import('@/lib/forms-remind'); await formsReminderSweep(db, tid, tDoc.data()); } catch (e) { console.error('[cron] forms reminder', tid, e); }
+    // Whatever a visit in the next two days still needs from the guest: asked two days before and the morning of it, only
+    // when something is left (lib/come-prepared-server).
+    try { const { comePreparedSweep } = await import('@/lib/come-prepared-server'); await comePreparedSweep(db, tid, tDoc.data()); } catch (e) { console.error('[cron] come prepared', tid, e); }
     // …and, for a service with its own rule, what happens once they're due and still not done (lib/forms-release).
     try { const { formsReleaseSweep } = await import('@/lib/forms-release'); await formsReleaseSweep(db, tid, tDoc.data()); } catch (e) { console.error('[cron] forms release', tid, e); }
     try {

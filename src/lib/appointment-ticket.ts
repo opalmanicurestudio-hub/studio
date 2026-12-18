@@ -403,7 +403,7 @@ export function appointmentTicketHtml(apt: TicketAppointment, ctx: TicketContext
 
   const statusLabel = isWalkIn
     ? posLabelW
-    : titleCase(apt.checkInStatus === 'arrived' ? 'checked in' : apt.status) || 'Confirmed';
+    : titleCase(apt.checkInStatus === 'arrived' ? 'checked in' : !apt.status || apt.status === 'confirmed' ? 'booked' : apt.status);
 
   // ── The turn (while turns are on) ────────────────────────────────────────
   const tr = ctx.turn && String(ctx.turn.person || '').trim() ? ctx.turn : null;

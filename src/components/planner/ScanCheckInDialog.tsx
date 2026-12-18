@@ -381,7 +381,7 @@ export function ScanCheckInDialog({
             <p className="break-words text-sm font-semibold leading-snug text-muted-foreground">{serviceOf(apt)}</p>
           </div>
           <Badge variant={cancelled ? 'destructive' : arrived ? 'secondary' : 'default'} className="shrink-0 text-[9px] font-black uppercase tracking-[0.2em]">
-            {titleCase(apt?.checkInStatus === 'arrived' ? 'checked in' : apt?.status) || 'Confirmed'}
+            {titleCase(apt?.checkInStatus === 'arrived' ? 'checked in' : !apt?.status || apt?.status === 'confirmed' ? 'booked' : apt?.status)}
           </Badge>
         </div>
 

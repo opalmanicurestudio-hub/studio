@@ -39,7 +39,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   const ana: any = rows.find((r: any) => r.id === 'n1');
   check('a visit in progress says until when', ana.over === 0 && ana.sub === 'With Jo Park, until 5:40 PM.' && ana.title === 'Ana Ruiz, gel manicure');
   const ahead = rows.filter((r: any) => r.kind === 'visit') as any[];
-  check('the rest of the day says where each stands', ahead[0].sub === 'With Jo Park. Confirmed.' && ahead[1].sub === 'With Sam Diaz. Not confirmed yet.' && ahead[2].request && ahead[2].sub === 'With Jo Park. Booking request, not accepted yet.');
+  check('the rest of the day says where each stands', ahead[0].sub === 'With Jo Park. Guest confirmed.' && ahead[1].sub === 'With Sam Diaz. Not confirmed yet.' && ahead[2].request && ahead[2].sub === 'With Jo Park. Booking request, not accepted yet.');
   check('visits left today (a request waiting for an answer isn’t one)', L.visitsLeft(v as any, now.getTime()) === 4);
   const st = (status: string, extra: any = {}) => L.dayRows([{ id: 'z', clientName: 'Zoe', serviceName: 'Pedicure', staffName: 'Jo Park', staffId: 'jo', startTime: at(14), endTime: at(15), status, ...extra }] as any, now.getTime())[0] as any;
   check('a client checked in late stays Now, not done', st('checked_in').kind === 'now' && st('arrived').sub === 'Here, booked for 2:00 PM with Jo Park.' && st('confirmed', { checkInStatus: 'arrived' }).kind === 'now');

@@ -5,7 +5,7 @@ export type ReadyKey = 'confirmed' | 'deposit' | 'forms' | 'photo' | 'card' | 'q
 export type ReadyRule = 'block' | 'remind' | 'off';
 export const READY_KEYS: ReadyKey[] = ['confirmed', 'deposit', 'forms', 'photo', 'card', 'questions'];
 export const READY_DEFAULTS: Record<ReadyKey, ReadyRule> = { confirmed: 'remind', deposit: 'block', forms: 'block', photo: 'remind', card: 'remind', questions: 'remind' };
-export const READY_LABEL: Record<ReadyKey, string> = { confirmed: 'Confirmed', deposit: 'Deposit', forms: 'Forms signed', photo: 'Photo from the client', card: 'Card on file', questions: 'Before-visit questions' };
+export const READY_LABEL: Record<ReadyKey, string> = { confirmed: 'Guest confirmed', deposit: 'Deposit', forms: 'Forms signed', photo: 'Photo from the client', card: 'Card on file', questions: 'Before-visit questions' };
 export const READY_HELP: Record<ReadyKey, string> = {
   confirmed: 'They replied to say they’re coming.',
   deposit: 'Only when the booking asked for one.',

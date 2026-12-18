@@ -605,7 +605,7 @@ function AppointmentDrawer({ apt, service, allServices, allStaff, allShifts, cur
   if (!apt) return null;
 
   const statusLabel: Record<string, string> = {
-    pending: 'Pending', confirmed: 'Confirmed', servicing: 'In Service',
+    pending: 'Pending', confirmed: 'Booked', servicing: 'In Service',
     ready_for_checkout: 'Ready for Checkout', completed: 'Completed',
     cancelled: 'Cancelled', no_show: 'No Show',
   };
@@ -828,7 +828,7 @@ function TechPeekSheet({ apt, tech, service, onClose }: any) {
             <div>
               <p className="font-semibold text-sm text-[#16171a]">{tech?.name?.split(' ')[0] || 'Tech'}</p>
               <p className={cn('text-[12px] font-semibold', stColor[st] || 'text-[#6d7075]')}>
-                {st === 'servicing' ? '● In Service' : st === 'confirmed' ? '● Confirmed' : st === 'completed' ? '✓ Done' : st}
+                {st === 'servicing' ? '● In Service' : st === 'confirmed' ? '● Booked' : st === 'completed' ? '✓ Done' : st}
               </p>
             </div>
             <div className="ml-auto text-right">
@@ -1011,7 +1011,7 @@ function DayTimeline({
   const statusTxt: Record<string, string> = {
     servicing: 'In Service', ready_for_checkout: 'Checkout Queue',
     completed: '✓ Done', no_show: 'No Show',
-    confirmed: 'Confirmed', pending: 'Pending',
+    confirmed: 'Booked', pending: 'Pending',
   };
 
   return (
@@ -3882,7 +3882,7 @@ function RenterRentTab({ tenantId, firestore, staffMember, renter }: any) {
                   </p>
                 </div>
                 <span className={cn('text-[11px] font-semibold px-2 py-0.5 rounded-full', r.status === 'checked_in' ? 'bg-[#f5f5f7] text-[#16171a]' : 'bg-emerald-100 text-emerald-700')}>
-                  {r.status === 'checked_in' ? 'Checked in' : 'Confirmed'}
+                  {r.status === 'checked_in' ? 'Checked in' : 'Booked'}
                 </span>
               </div>
             ))}

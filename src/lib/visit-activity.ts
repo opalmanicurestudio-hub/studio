@@ -4,6 +4,7 @@
 // words. Each line has a kind (its icon) and, when a team member did it, who (their photo). The activity log
 // (tenants/{t}/auditLogs for this visit) is the record of who did what; lines that say the same thing at the same minute
 // as a field on the visit are shown once. Their phone number is never part of a line.
+import { PREP_STEPS, prepAskLine } from './come-prepared-words';
 
 export type ActivityTone = 'plain' | 'good' | 'warn';
 export type ActivityKind = 'booked' | 'email' | 'text' | 'opened' | 'reply' | 'form' | 'arrived' | 'onTheWay' | 'started' | 'handoff' | 'assigned'
@@ -82,7 +83,12 @@ export function visitActivity(o: ActivityInput): ActivityItem[] {
   if (auto.cardReminderSentAt) add(auto.cardReminderSentAt, 'Card reminder sent', 'email');
   if (auto.photoReminderSentAt) add(auto.photoReminderSentAt, 'Photo reminder sent', 'email');
   if (auto.balanceNotifiedAt) add(auto.balanceNotifiedAt, 'Balance reminder sent', 'email');
-  if (a.lastRequirementsRequestedAt) add(a.lastRequirementsRequestedAt, 'Asked for what’s still needed', 'email');
+  // Asked for what's still needed: each ask the app made by itself (lib/come-prepared), when, what for and how, and the
+  // team's own (the line for the latest is the app's when it was one of those).
+  const prep = a.prepAsks && typeof a.prepAsks === 'object' ? a.prepAsks : {};
+  const prepAt = new Set<number>();
+  for (const step of PREP_STEPS) { const rec = prep[step]; if (!rec || rec.sent !== true) continue; const l = prepAskLine(step, rec); prepAt.add(ms(rec.at)); add(rec.at, l.title, 'email', l.detail); }
+  if (a.lastRequirementsRequestedAt && !prepAt.has(ms(a.lastRequirementsRequestedAt))) add(a.lastRequirementsRequestedAt, 'Asked for what’s still needed', 'email');
   if (a.requirementsCompletedAt) add(a.requirementsCompletedAt, 'Everything asked for is done', 'form', undefined, 'good');
   if (a.healthDisclosedAt) add(a.healthDisclosedAt, 'Health questions answered', 'form', undefined, 'good');
   if (a.cardUpdatedViaLinkAt) add(a.cardUpdatedViaLinkAt, 'Card added from their link', 'form', undefined, 'good');

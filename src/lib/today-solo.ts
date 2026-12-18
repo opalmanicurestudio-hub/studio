@@ -98,7 +98,7 @@ export function soloDay(today: DayVisit[], ahead: DayVisit[], now: number, o: { 
     const f = flagsOf(next); const n = Number(forms[next.id]) || 0; const moved = ms(next.expectedStartAt) > ms(next.startTime) + MIN ? ms(next.expectedStartAt) : 0;
     const unconfirmed = !next.clientConfirmedAt && needsConfirm(next); const missing = needsOf(next, forms);
     const flags: PanelFlag[] = [
-      ...(HERE.includes(st(next)) ? [{ text: 'Checked in', tone: 'good' as Tone }] : next.clientConfirmedAt ? [{ text: 'Confirmed', tone: 'good' as Tone }] : unconfirmed ? [{ text: 'Not confirmed yet', tone: 'warn' as Tone }] : []),
+      ...(HERE.includes(st(next)) ? [{ text: 'Checked in', tone: 'good' as Tone }] : next.clientConfirmedAt ? [{ text: 'Guest confirmed', tone: 'good' as Tone }] : unconfirmed ? [{ text: 'Not confirmed yet', tone: 'warn' as Tone }] : []),
       ...(n ? [{ text: n === 1 ? 'A form not filled in' : `${n} forms not filled in`, tone: 'warn' as Tone }] : []),
       ...(f.depositDue ? [{ text: Number(next.depositAmount) > 0 ? `${$(Number(next.depositAmount))} deposit not paid` : 'Deposit not paid', tone: 'warn' as Tone }]
         : ['paid', 'covered', 'applied'].includes(String(next.depositStatus || '').toLowerCase()) ? [{ text: Number(next.depositAmount) > 0 ? `${$(Number(next.depositAmount))} deposit paid` : 'Deposit paid', tone: 'good' as Tone }] : []),

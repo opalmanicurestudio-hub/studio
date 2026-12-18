@@ -501,7 +501,7 @@ const TOUR: Tab[] = [
     p: 'Who is in, what is next, what still needs a deposit, and which guests have already been reminded.',
     rows: [
       { a: '9:00 · Dana',    b: 'Gel manicure',      c: 'Deposit paid', tone: 'ok' },
-      { a: '10:30 · Priya',  b: 'Full set + art',    c: 'Confirmed',    tone: 'ok' },
+      { a: '10:30 · Priya',  b: 'Full set + art',    c: 'Booked',       tone: 'ok' },
       { a: '12:00 · —',      b: 'Cleanup + lunch',   c: 'Blocked',      tone: 'off' },
       { a: '1:00 · Marcus',  b: 'Pedicure',          c: 'Reminded',     tone: 'ok' },
       { a: '2:30 · Open',    b: 'Any available',     c: 'Bookable',     tone: 'p' },

@@ -9,7 +9,7 @@ import { tenantTimeZone, dayKey, addDays, wallToUtc, formatTime } from './tenant
 import { toMs } from './forms';
 
 const LIVE = ['confirmed', 'scheduled', 'deposit_pending'];
-const first = (n: any) => { const f = String(n || '').trim().split(/\s+/)[0] || ''; return /^(guest|client|customer|walk-?in)$/i.test(f) ? '' : f; };
+export const first = (n: any) => { const f = String(n || '').trim().split(/\s+/)[0] || ''; return /^(guest|client|customer|walk-?in)$/i.test(f) ? '' : f; };
 
 /** 6 PM, the evening before forms are due, on the business's clock. */
 export function remindAt(dueIso: string, zone: string): Date {
@@ -85,7 +85,7 @@ export async function formsReminderSweep(db: any, tenantId: string, tenant: any,
 const went = (r: any) => !!r && (r.ok === true || r.held === true);
 /** How this client wants reminders (set on their visit link), when the business lets them choose: 'sms', 'email', 'none'
  *  or both (a phone call isn't how forms are asked for, so it means both here). */
-const prefOf = (tenant: any, cl: any) => { const p = tenant?.notificationDefaults?.allowClientOverride === false ? 'both' : String(cl?.notificationPreferences?.reminderChannel || 'both'); return ['sms', 'email', 'none'].includes(p) ? p : 'both'; };
+export const prefOf = (tenant: any, cl: any) => { const p = tenant?.notificationDefaults?.allowClientOverride === false ? 'both' : String(cl?.notificationPreferences?.reminderChannel || 'both'); return ['sms', 'email', 'none'].includes(p) ? p : 'both'; };
 /** Can the one reminder reach this client at all: they haven't turned reminders off, and there's an email to send to,
  *  or a number while texting is on. (The visit link says "one reminder" only when this is true.) */
 export async function remindReachable(tenant: any, appt: any, cl: any): Promise<boolean> {

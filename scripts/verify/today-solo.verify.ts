@@ -44,7 +44,7 @@ const src = (p: string) => fs.readFileSync(path.resolve(__dirname, '../../src', 
   check('done by is never a time already past', S.soloDay(lone as any, [], at(17, 20).getTime(), o).line === 'Friday, November 27. One client today, and you’re done by 5:20 PM.');
 
   console.log('The next visit');
-  check('when, who, and whether it is ready', w.next?.head === 'Next, at 3:15 PM' && w.next?.title === 'Gia Ford, manicure' && w.next?.flags.map((f) => f.text).join() === 'Confirmed,$10.00 deposit paid' && w.next?.summary === 'Nothing for you to do.' && w.next?.tone === 'good');
+  check('when, who, and whether it is ready', w.next?.head === 'Next, at 3:15 PM' && w.next?.title === 'Gia Ford, manicure' && w.next?.flags.map((f) => f.text).join() === 'Guest confirmed,$10.00 deposit paid' && w.next?.summary === 'Nothing for you to do.' && w.next?.tone === 'good');
   const b = S.soloDay(day('between') as any, ahead as any, at(16, 10).getTime(), o);
   check('what is still missing, in plain words', b.next?.title === 'Priya Shah, pedicure' && b.next?.flags.map((f) => f.text).join() === 'Not confirmed yet,A form not filled in,$20.00 deposit not paid' && b.next?.summary === 'Still waiting on a confirmation, a form and a deposit.' && b.next?.tone === 'warn');
   check('check them in once due within the hour, with six seconds to undo', b.next?.actions[0].kind === 'undo' && (b.next?.actions[0] as any).op.visitId === 'priya');

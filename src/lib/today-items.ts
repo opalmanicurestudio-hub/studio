@@ -132,7 +132,7 @@ export function dayRows(visits: DayVisit[], now: number): DayRow[] {
   for (const v of ahead) {
     const st = stageOf(v); const f = flagsOf(v); const request = st === 'requested';
     // Confirmed means the client said so (lib/confirm-ask), not the booking's own status, which every booking starts with.
-    const how = request ? 'Booking request, not accepted yet' : f.runningLate ? 'Running late' : v.checkInStatus === 'on_my_way' ? 'On the way' : f.depositDue ? 'Deposit due' : v.clientConfirmedAt ? 'Confirmed' : needsConfirm(v) ? 'Not confirmed yet' : 'Booked';
+    const how = request ? 'Booking request, not accepted yet' : f.runningLate ? 'Running late' : v.checkInStatus === 'on_my_way' ? 'On the way' : f.depositDue ? 'Deposit due' : v.clientConfirmedAt ? 'Guest confirmed' : needsConfirm(v) ? 'Not confirmed yet' : 'Booked';
     rows.push({ kind: 'visit', id: v.id, at: ms(v.startTime), title: titleOf(v), sub: `With ${who(v)}. ${how}.`, request });
   }
   return rows;

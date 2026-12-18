@@ -251,6 +251,20 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     offsetAnchor: 'when the forms are due',
   },
   {
+    // Two days before a visit, and the morning of it, only when something is still left (lib/come-prepared).
+    id: 'visit_prepare', group: 'Reminders', label: 'Getting ready for their visit',
+    when: 'Two days before a visit, and the morning of it, only if something is still left: forms, a deposit, a card, a photo, questions, or confirming they’re coming.',
+    channels: ['email', 'sms'], canDisable: true,
+    tokens: ['{{client_first}}', '{{asks}}', '{{when}}', '{{link}}', '{{studio}}'],
+    requiredTokens: ['{{link}}'],
+    timingOwnedElsewhere: 'It goes two days before the visit and the morning of it, only when something is still left, and not when they were asked a few hours before. Turn it on or off under Automations \u2192 Ask for what\u2019s still needed before a visit.',
+    defaultSubject: 'Getting ready for your visit with {{studio}}',
+    defaultBody: 'Hi {{client_first}}, to be all set for your visit with {{studio}} on {{when}}, could you please {{asks}}? It takes a minute: {{link}}',
+    timing: 'before_event',
+    defaultOffsetHours: 48,
+    offsetAnchor: 'the visit',
+  },
+  {
     id: 'forms_done', group: 'Reminders', label: 'Forms done, thank you',
     when: 'A client who was reminded finishes everything their visit needs.',
     channels: ['email', 'sms'], canDisable: true,
