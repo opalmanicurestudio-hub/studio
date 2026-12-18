@@ -105,8 +105,8 @@ export function AgendaView({ date, appointments, clients, services, staff, selec
   hideProviders?: boolean;   // on a phone the planner's header has the bar of people
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;   // the business's forms rules (lib/forms), when there's an app context
-  const inv = useInventoryOptional(); const formDefs = inv?.consentForms;   // the forms themselves, so a change of wording or a deleted form counts
-  const everyone: any[] = (inv as any)?.staff || staff;   // the whole team (renters too), for whose visit it is
+  const formDefs = useInventoryOptional()?.consentForms;   // the forms themselves, so a change of wording or a deleted form counts
+  const everyone: any[] = (useInventoryOptional() as any)?.staff || staff;   // the whole team (renters too), for whose visit it is
   const rows: any[] = useDayRows({ date, appointments, staff, providerFilter, extras, withGaps: !!onBookAt });
   useNow(15000);   // keeps "N min over" and timers current
   const listRef = React.useRef<HTMLDivElement>(null);

@@ -8,6 +8,10 @@
 //   cancel (no fee). Their visit link shows the same choice. The appointment
 //   time itself is NOT changed — the new start is shown alongside it.
 // minutes = 0 → back on time: clears it. Staff only; who can decide applies.
+// A guest running late whose full visit is kept anyway (the running-late panel, lib/delay-plan "push"): { reason:
+// 'guest_late', afterId, freeAt } — the guests after that visit are the ones who move, from when the provider is free
+// again (checked here: that visit is theirs, today, and the time is after it starts and within the next 8 hours). The late
+// guest's own visit isn't touched by this.
 // Opened first (board MS-01, lib/send-first): { ..., preview: true } returns each affected client's message as it would
 // go (the business's "Provider running late" wording, lib/provider-late), how, and the new time it must give, with the
 // moment it was worked out (`at`). The send passes `at` back, so the times are the ones they saw, and `texts` (by visit)
@@ -29,6 +33,7 @@ import { MAX_TEXT, opensFirst, sameText } from '@/lib/send-first';
 import { textsOff } from '@/lib/delay-tick';
 import { reachFor } from '@/lib/reach-server';
 export const dynamic = 'force-dynamic';
+const ACTIVE_LATE = ['confirmed', 'pending_payment', 'deposit_pending', 'waiting', 'checked_in'];
 
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => ({}));
@@ -46,6 +51,8 @@ export async function POST(req: NextRequest) {
   // Sending running-late messages is the owner's choice for each role (lib/permissions "messages.timing"; the owner always).
   if (!overrun && !actorMay(auth.actor, 'messages.timing')) return NextResponse.json({ ok: false, error: 'Your role doesn’t allow sending this message. Please ask the owner.' }, { status: 403 });
   const preview = b.preview === true;
+  const guestLate = b.reason === 'guest_late' && /^[A-Za-z0-9_-]{1,120}$/.test(String(b.afterId || '')) ? String(b.afterId) : '';
+  if (b.reason === 'guest_late' && (!guestLate || minutes === 0)) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
   // Told ONCE per running-over service (several devices may notice at the same moment).
   const inServiceRef = overrun && b.inServiceId ? db.doc(`${T}/appointments/${String(b.inServiceId)}`) : null;
   if (inServiceRef) {
@@ -85,9 +92,23 @@ export async function POST(req: NextRequest) {
 
   // When they're free: finishing the current guest late, or starting late.
   const firstStart = upcoming.length ? Math.min(...upcoming.map((a: any) => Date.parse(a.startTime))) : now.getTime();
-  const freeAt = new Date(inService ? now.getTime() + minutes * 60000 : Math.max(now.getTime(), firstStart) + minutes * 60000);
+  let freeAt = new Date(inService ? now.getTime() + minutes * 60000 : Math.max(now.getTime(), firstStart) + minutes * 60000);
+  let movers = upcoming;
+  // (A late guest's full visit kept: only the guests after it, from when it ends.)
+  if (guestLate) {
+    const lateVisit = todays.find((a: any) => a.id === guestLate);
+    const free = Date.parse(String(b.freeAt || ''));
+    // (Free again at most 3 hours late, plus the visit's own length and an hour's cleanup: never hours past it.)
+    const lvStart = lateVisit ? Date.parse(lateVisit.startTime) : NaN;
+    const lvLen = lateVisit ? Math.max(15, Math.round((Date.parse(lateVisit.bookedEndTime || lateVisit.endTime || '') - lvStart) / 60000) || 60) : 0;
+    const cap = Math.max(now.getTime(), lvStart) + (180 + lvLen + 60) * 60000;
+    if (!lateVisit || !ACTIVE_LATE.includes(String(lateVisit.status || '')) || !Number.isFinite(free) || free <= lvStart || free > cap)
+      return NextResponse.json({ ok: false, error: 'That visit or its time has changed. Please look again.' }, { status: 409 });
+    freeAt = new Date(free);
+    movers = upcoming.filter((a: any) => a.id !== guestLate && Date.parse(a.startTime) > Date.parse(lateVisit.startTime));
+  }
   const durOf = (a: any) => Math.max(15, Math.round((Date.parse(a.endTime || a.startTime) - Date.parse(a.startTime)) / 60000) || 60);
-  const impact = providerDelayImpact(upcoming, freeAt, durOf);
+  const impact = providerDelayImpact(movers, freeAt, durOf);
 
   const base = linkOrigin(tenant, req.nextUrl.origin);
   const studio = tenant.name || tenant.businessName || 'the studio';

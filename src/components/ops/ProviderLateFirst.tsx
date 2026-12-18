@@ -11,7 +11,8 @@ import { isManagerRole } from '@/lib/permissions';
 import { OpenFirstSheet } from '@/components/messages/OpenFirstSheet';
 import { OpenFirstMany } from '@/components/messages/OpenFirstMany';
 
-export type LateAsk = { staffId: string; minutes: number; reason?: 'overrun'; inServiceId?: string };
+export type LateAsk = { staffId: string; minutes: number; reason?: 'overrun' | 'guest_late'; inServiceId?: string;
+  /** A late guest's full visit kept: the guests after this visit move, from when the provider is free again. */ afterId?: string; freeAt?: string };
 
 /** Does this person's provider-late message open first? The business's own manager test, the owner included. */
 export function lateOpensFirst(tenant: any, role: string | null | undefined, uid?: string | null): boolean {
@@ -29,7 +30,7 @@ export async function postProviderLate(body: any) {
 export function ProviderLateFirst({ tenantId, ask, onClose, onSent }: { tenantId: string; ask: LateAsk; onClose: () => void;
   /** The server's answer once sent (who moved, who was told), for the screen to say so its own way. */ onSent: (r: any) => void }) {
   const at = useRef<string | null>(null);
-  const body = { tenantId, staffId: ask.staffId, minutes: ask.minutes, ...(ask.reason ? { reason: ask.reason, inServiceId: ask.inServiceId } : {}) };
+  const body = { tenantId, staffId: ask.staffId, minutes: ask.minutes, ...(ask.reason === 'overrun' ? { reason: ask.reason, inServiceId: ask.inServiceId } : ask.reason === 'guest_late' ? { reason: ask.reason, afterId: ask.afterId, freeAt: ask.freeAt } : {}) };
   const load = async () => { const d = await postProviderLate({ ...body, preview: true }); if (d?.at) at.current = d.at; return d; };
   const send = async (texts: Record<string, string>, via?: string[]) => {
     const d = await postProviderLate({ ...body, texts, ...(at.current ? { at: at.current } : {}), ...(via ? { channels: via } : {}) });

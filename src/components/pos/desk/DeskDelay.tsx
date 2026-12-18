@@ -24,9 +24,14 @@ import { writeBatch, doc, collection, arrayUnion, increment } from 'firebase/fir
 import { nanoid } from 'nanoid';
 import { logAuditClient } from '@/lib/audit-client';
 import { Drawer, Btn, Pill } from './kit';
+import { arrivalOf, onTrip } from '@/lib/arrivals';
+import { useDelayPlan, DelayPlanView } from './DelayPlan';
+import { ProviderLateFirst, lateOpensFirst, postProviderLate, type LateAsk } from '@/components/ops/ProviderLateFirst';
 
 const toDate = (v: any): Date | null => { if (!v) return null; try { const d = v?.toDate ? v.toDate() : v instanceof Date ? v : typeof v === 'string' ? parseISO(v) : new Date(v); return isNaN(d.getTime()) ? null : d; } catch { return null; } };
 const hm = (d: Date) => format(d, 'h:mm a');
+// (The guests after them were asked about their new times, and keeping this visit then didn't save.)
+const KEEP_AFTER_TOLD = 'The guests after them were already asked about their new times. Keeping this visit didn’t save. Tap Keep it below to try again.';
 const DONE = ['cancelled', 'canceled', 'no_show', 'completed', 'expired', 'declined', 'draft', 'held', 'requested'];
 
 export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; appt: any | null; accent?: string | null; onClose: () => void; onReschedule?: (a: any) => void }) {
@@ -36,7 +41,12 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
   const [grace, setGrace] = useState<any>(null); const [graceOn, setGraceOn] = useState(false); // late-arrival grace allowance
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const [tellClient, setTellClient] = useState(true); const [sent, setSent] = useState<string | null>(null);
-  useEffect(() => { if (appt) { const now = Date.now(), st = toDate(appt.startTime)?.getTime() || now; setTellClient(true); setSent(null); const told = Number(appt.clientLateMinutes || (appt.checkInStatus === 'running_late' ? appt.lateTimeMinutes : 0)) || 0; if (told > 0) { setLate([5, 10, 15, 20, 30, 45].reduce((b, m) => (Math.abs(m - told) < Math.abs(b - told) ? m : b), 10)); setDrop([]); setAgreed(false); setApplyFee(true); setWaiveWhy(''); setErr(''); return; } setLate(Math.max(5, Math.round((now - st) / 60000 / 5) * 5 || 10)); setDrop([]); setAgreed(false); setApplyFee(true); setWaiveWhy(''); setErr(''); } }, [appt?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [pushAsk, setPushAsk] = useState<LateAsk | null>(null);   // telling the guests after them, opened first
+  const [keepRetry, setKeepRetry] = useState(false);   // they were told, and keeping this visit didn't save: keep it, only
+  useEffect(() => { if (appt) { const now = Date.now(), st = toDate(appt.startTime)?.getTime() || now; setTellClient(true); setSent(null); setPushAsk(null); setKeepRetry(false);
+    // (Their trip's estimate, when they're sharing it or told us: the minutes as it says, not the nearest round number.)
+    const tr = arrivalOf(appt, now, () => ''); if (onTrip(tr) && tr.vsStart !== null && tr.vsStart > 0) { setLate(Math.min(180, tr.vsStart)); setDrop([]); setAgreed(false); setApplyFee(true); setWaiveWhy(''); setErr(''); return; }
+    const told = Number(appt.clientLateMinutes || (appt.checkInStatus === 'running_late' ? appt.lateTimeMinutes : 0)) || 0; if (told > 0) { setLate([5, 10, 15, 20, 30, 45].reduce((b, m) => (Math.abs(m - told) < Math.abs(b - told) ? m : b), 10)); setDrop([]); setAgreed(false); setApplyFee(true); setWaiveWhy(''); setErr(''); return; } setLate(Math.max(5, Math.round((now - st) / 60000 / 5) * 5 || 10)); setDrop([]); setAgreed(false); setApplyFee(true); setWaiveWhy(''); setErr(''); } }, [appt?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const t = e.selectedTenant || {};
   const svc = (id: string) => (e.services || []).find((s: any) => s.id === id);
@@ -61,6 +71,19 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
     const fee = late > grace ? Number(((late / 60) * rate + premium).toFixed(2)) : 0;
     return { start, arrive, addOns, mins, next, fits, suggest, canCondense, others, grace, fee, autoCancel: t.autoCancelLateArrivals === true, padAfter };
   }, [appt, late, e.appointmentsFromInventory, e.staff, e.services]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // (Every hook runs before the closed panel returns early: the panel opens without React losing count.)
+  useEffect(() => {
+    setGrace(null); setGraceOn(false);
+    if (!appt?.clientId || !((model?.fee || 0) > 0)) return;
+    let live = true;
+    (async () => { const u = getAuth().currentUser; const tk = u ? await u.getIdToken() : '';
+      const g = await fetch('/api/grace', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) },
+        body: JSON.stringify({ tenantId: e.tenantId, action: 'check', event: 'late_arrival', clientId: appt.clientId, serviceId: appt.serviceId || null, staffId: appt.staffId || null }) }).then((x) => x.json()).catch(() => null);
+      if (live && g?.ok) setGrace(g); })();
+    return () => { live = false; };
+  }, [appt?.id, (model?.fee || 0) > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { plan } = useDelayPlan(e.tenantId, appt?.id || null, model ? model.arrive.toISOString() : null);
 
   if (!appt || !model) return <Drawer accent={accent} open={false} onClose={onClose} title="Running late">{null}</Drawer>;
   const first = String(appt.clientName || 'the guest').split(' ')[0];
@@ -90,6 +113,20 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
     if (r?.ok) setSent(`Offered ${String(toStaff.name).split(' ')[0]} at ${hm(model.arrive)} — ${first} can accept or decline on their link${tellClient ? '' : ' (not messaged — tell them yourself)'}. Nothing changes until they accept.`);
     else setErr(r?.error || 'That didn’t send — please try again.');
   };
+  // Keep the full visit and move who's next (lib/delay-plan "push"): the guests after them are told their new time first
+  // (each says yes on their link before anything moves), then this visit is kept, as Keep does.
+  const tellWhoIsNext = async (o: any) => {
+    if (!appt.staffId || !o?.freeAtMs || !e.firestore || !e.tenantId) return;
+    // (What Keep needs is checked first, so nobody is told about a move this visit then can't make.)
+    if (model.fee > 0 && !applyFee && !waiveWhy.trim()) { setErr('Add a reason for waiving the late fee.'); return; }
+    const ask: LateAsk = { staffId: appt.staffId, minutes: Math.max(1, late), reason: 'guest_late', afterId: appt.id, freeAt: new Date(o.freeAtMs).toISOString() };
+    if (lateOpensFirst(e.selectedTenant, e.role, e.currentUser?.uid)) { setPushAsk(ask); return; }
+    setBusy(true); setErr('');
+    const r = await postProviderLate({ tenantId: e.tenantId, ...ask });
+    setBusy(false);
+    if (!r?.ok) { setErr(String(r?.error || 'That didn’t send. Please try again.')); return; }
+    if (!(await decide('keep'))) { setErr(KEEP_AFTER_TOLD); setKeepRetry(true); }
+  };
   const askToMove = async () => {
     setBusy(true); setErr('');
     const r = await tellThem('move');
@@ -97,16 +134,6 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
     if (r?.ok) { setSent(`${first} has been asked to choose a new time${tellClient ? '' : ' (not messaged — tell them yourself)'}. Their slot stays on the planner until they move it.`); }
     else setErr(r?.error || 'That didn’t send — please try again.');
   };
-  useEffect(() => {
-    setGrace(null); setGraceOn(false);
-    if (!appt?.clientId || !(model.fee > 0)) return;
-    let live = true;
-    (async () => { const u = getAuth().currentUser; const tk = u ? await u.getIdToken() : '';
-      const g = await fetch('/api/grace', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) },
-        body: JSON.stringify({ tenantId: e.tenantId, action: 'check', event: 'late_arrival', clientId: appt.clientId, serviceId: appt.serviceId || null, staffId: appt.staffId || null }) }).then((x) => x.json()).catch(() => null);
-      if (live && g?.ok) setGrace(g); })();
-    return () => { live = false; };
-  }, [appt?.id, model.fee > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   // Grace: extra time to arrive (fee only if they're past the extended window) or the fee waived.
   const graceCovers = graceOn && grace?.rule && (grace.rule.permits !== 'extend_window' || late <= model.grace + (Number(grace.rule.extendMinutes) || 0));
   const useGrace = (on: boolean) => { setGraceOn(on); const covers = on && (grace?.rule?.permits !== 'extend_window' || late <= model.grace + (Number(grace?.rule?.extendMinutes) || 0));
@@ -158,7 +185,8 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
       }
       if (option !== 'note') await tellThem(option);
       onClose();
-    } catch { setErr('That didn’t save — please try again.'); } finally { setBusy(false); }
+      return true;
+    } catch { setErr('That didn’t save — please try again.'); return false; } finally { setBusy(false); }
   };
 
   const Box = ({ children, tone }: { children: React.ReactNode; tone?: 'warn' | 'ok' }) => <section className="space-y-2 rounded-3xl p-4" style={{ background: tone === 'warn' ? 'color-mix(in srgb, var(--warn) 8%, var(--card))' : 'var(--card)' }}>{children}</section>;
@@ -175,8 +203,17 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
           <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{tellClient ? `When you choose below, ${first} gets a text/email and their visit link updates — e.g. “${lateReplyText('keep', { first, studio: t.name || '', provider: provider?.name ? String(provider.name).split(' ')[0] : null, eta: hm(model.arrive) })}”` : `${first} won’t be messaged — tell them yourself.`}</p></Box>
         {!canDo('keep') && <Box tone="warn"><p className="text-[14px]">{canDo('move') ? 'You can offer them a new time. Keeping, shortening or switching is decided by a manager or their provider.' : 'You can view this. A manager or their provider decides.'}</p></Box>}
         <Box><H>When will they arrive?</H>
-          <div className="flex flex-wrap gap-1.5">{[5, 10, 15, 20, 30, 45].map((m) => <Btn key={m} quiet={late !== m} onClick={() => setLate(m)}>{m} min</Btn>)}</div>
+          <div className="flex flex-wrap gap-1.5">{Array.from(new Set([5, 10, 15, 20, 30, 45, late])).sort((x, y) => x - y).map((m) => <Btn key={m} quiet={late !== m} onClick={() => setLate(m)}>{m} minutes</Btn>)}</div>
           <p className="text-[14px]">Booked {hm(model.start)} → arriving about <b>{hm(model.arrive)}</b></p></Box>
+
+        {plan && plan.id === appt.id && plan.etaMs === Math.max(model.arrive.getTime(), model.start.getTime()) && plan.options.length > 0 && <DelayPlanView plan={plan} clock={(v) => format(new Date(v), 'h:mm a')} actions={{
+          keep: { label: 'Keep it', run: () => decide('keep'), disabled: busy || !canDo('keep') },
+          adjusted: { label: 'Use this, then confirm below', run: (o) => { setDrop(o.dropIds || []); setAgreed(false); }, disabled: busy || !canDo('condense') },
+          switch: { label: 'Offer them this provider', run: (o) => { if (o.toStaffId) void offerTo({ id: o.toStaffId, name: o.toStaffName || 'Another provider' }); }, disabled: busy || !canDo('switch') },
+          push: { label: 'Tell who’s next, then keep it', run: (o) => tellWhoIsNext(o), disabled: busy || !canDo('keep') || (typeof e.can === 'function' && !e.can('messages.timing')) },
+          reschedule: { label: 'Ask them to pick a new time', run: () => { void askToMove(); }, disabled: busy || !canDo('move') },
+        }} />}
+        {pushAsk && <ProviderLateFirst tenantId={e.tenantId} ask={pushAsk} onClose={() => setPushAsk(null)} onSent={async () => { setPushAsk(null); if (!(await decide('keep'))) { setErr(KEEP_AFTER_TOLD); setKeepRetry(true); } }} />}
 
         <Box tone={fullFits ? 'ok' : 'warn'}><H>What it affects</H>
           <p className="text-[14px]">Full service: {model.mins([])} min{model.addOns.length ? ` (incl. ${model.addOns.map((a) => a.s.name).join(', ')})` : ''} → finishes <b>{hm(endFor([]))}</b>{model.padAfter ? ` + ${model.padAfter} min clean-up` : ''}</p>
@@ -217,6 +254,7 @@ export function DeskDelay({ e, appt, accent, onClose, onReschedule }: { e: any; 
           {nextPhone && <Btn quiet onClick={() => { window.location.href = `sms:${nextPhone}?&body=${encodeURIComponent(`Hi ${nextName}, a quick heads-up from ${t.name || 'us'}: we may be running a few minutes behind for your ${hm(toDate(model.next.startTime)!)} appointment. We'll keep you posted.`)}`; }}>Text {nextName} a heads-up</Btn>}</Box>}
 
         {err && <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>{err}</p>}
+        {keepRetry && <Btn className="!h-11 !px-4" onClick={async () => { if (await decide('keep')) setKeepRetry(false); }} disabled={busy}>Keep it</Btn>}
         <p className="text-[12px]" style={{ color: 'var(--muted)' }}><Pill>Recorded</Pill> Every decision, fee or waiver is saved on the appointment and in the activity log.</p>
       </div>
     </Drawer>

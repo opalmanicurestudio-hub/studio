@@ -8,15 +8,25 @@
 import * as React from 'react';
 import { getAuth } from 'firebase/auth';
 import { payPost } from '@/components/pay/pay-client';
-import { arrivalMatches, sourceWords, versusWords, type Arrival, type ArrivalFilter } from '@/lib/arrivals';
+import { arrivalMatches, awayWords, sourceWords, versusWords, type Arrival, type ArrivalFilter } from '@/lib/arrivals';
 import type { ArrivalsAnswer, ArrivalRow } from '@/lib/arrivals-server';
 import { Btn, Empty, Icon, Pill, Seg } from './kit';
+import { useDelayPlan, DelayPlanView } from './DelayPlan';
 
 const VIEW_KEY = 'cf_desk_arrivals_view';
 const TONE: Record<Arrival['tone'], 'ok' | 'warn' | 'accent' | 'soft'> = { good: 'ok', warn: 'warn', info: 'accent', quiet: 'soft' };
 const FILTERS: [ArrivalFilter, string][] = [['all', 'All'], ['on_the_way', 'On the way'], ['late', 'Running late'], ['on_time', 'On time'], ['here', 'Here'], ['not_heard', 'Not heard from']];
 
-export function Arrivals({ tenantId, tz, onOpenVisit, onCount }: { tenantId: string; tz: string; onOpenVisit: (id: string) => void; onCount?: (n: number) => void }) {
+/** A guest running late: what still fits, and the running-late panel to decide it (lib/delay-plan). Asked for only when
+ *  their details are open. */
+function LateFits({ tenantId, id, etaMs, clock, onWorkOut }: { tenantId: string; id: string; etaMs: number | null; clock: (ms: number) => string; onWorkOut?: () => void }) {
+  // (Asked again when their estimate moves by a minute or more.)
+  const { plan } = useDelayPlan(tenantId, id, null, etaMs ? Math.round(etaMs / 60000) : null);
+  return plan && plan.options.length > 0 ? <DelayPlanView plan={plan} clock={clock} compact onWorkOut={onWorkOut} /> : null;
+}
+
+export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { tenantId: string; tz: string; onOpenVisit: (id: string) => void;
+  /** Open the running-late panel for this visit. */ onPlanLate?: (id: string) => void; onCount?: (n: number) => void }) {
   const [data, setData] = React.useState<ArrivalsAnswer | null>(null); const [err, setErr] = React.useState<string | null>(null);
   const [pic, setPic] = React.useState<string | null>(null); const [picFailed, setPicFailed] = React.useState(false);
   const [view, setView] = React.useState<'map' | 'list'>('list'); const [filter, setFilter] = React.useState<ArrivalFilter>('all');
@@ -65,8 +75,9 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onCount }: { tenantId: str
       <div className="teach-fade space-y-2.5 px-1 pb-1 pt-2 text-[13.5px]">
         <p><span style={{ color: 'var(--muted)' }}>Visit </span>{r.service ? `${r.service}, ` : ''}booked for {clock(r.startTime)}{r.provider ? ` with ${r.provider.name.split(' ')[0]}` : ''}{r.location ? `, ${r.location}` : ''}</p>
         {vs && <p className="font-semibold">{vs}<span className="font-normal" style={{ color: 'var(--muted)' }}> (an estimate)</span></p>}
-        {(r.arrival.minutesAway !== null || r.arrival.distance) && <p>{[r.arrival.minutesAway !== null ? `${r.arrival.minutesAway} ${r.arrival.minutesAway === 1 ? 'minute' : 'minutes'} away` : null, r.arrival.distance ? `${r.arrival.distance} by road` : null].filter(Boolean).join(', ')}</p>}
+        {(r.arrival.minutesAway !== null || r.arrival.distance) && <p>{[r.arrival.minutesAway !== null ? awayWords(r.arrival.minutesAway) : null, r.arrival.distance ? `${r.arrival.distance} by road` : null].filter(Boolean).join(', ')}</p>}
         {how && <p style={{ color: 'var(--muted)' }}>{how}</p>}
+        {r.arrival.state === 'late' && <LateFits tenantId={tenantId} id={r.id} etaMs={r.arrival.etaMs} clock={(v) => clock(v)} onWorkOut={onPlanLate ? () => onPlanLate(r.id) : undefined} />}
         {r.forms.length > 0 && <p><Icon name="list" size={15} className="mr-1 inline" style={{ color: 'var(--warn)' }} />Still to finish: {r.forms.join(', ')}</p>}
         {r.arrivalNote && <p style={{ color: 'var(--muted)' }}><Icon name="home" size={15} className="mr-1 inline" />{r.arrivalNote}</p>}
         <div className="flex flex-wrap gap-2 pt-1">

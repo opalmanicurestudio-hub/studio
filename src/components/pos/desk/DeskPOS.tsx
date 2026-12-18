@@ -1049,7 +1049,8 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
           onFullSheet={openTurns} onOpenVisit={(id) => openVisit(id)} onState={setRailState} />}
         {paneNow !== 'turns' && <>
         {lineOn && mode === 'desk' && books && <div className="mb-4"><Seg label="Front desk" value={deskTab} onChange={setDeskTab} options={[['now', 'Now'], ['coming', btv.need.length ? `Coming up, ${btv.need.length}` : 'Coming up'], ['arrivals', arrivingN ? `Arrivals, ${arrivingN}` : 'Arrivals']]} /></div>}
-        {lineOn && mode === 'desk' && books && deskTab === 'arrivals' ? <Arrivals tenantId={e.tenantId} tz={tz} onOpenVisit={(id: string) => openVisit(id)} />
+        {lineOn && mode === 'desk' && books && deskTab === 'arrivals' ? <Arrivals tenantId={e.tenantId} tz={tz} onOpenVisit={(id: string) => openVisit(id)}
+          onPlanLate={(id: string) => { const a = todaysAppts.find((x: any) => x.id === id); if (a) setLateFor({ key: `a:${id}`, kind: 'appt', appt: a } as Guest); }} />
         : lineOn && mode === 'desk' && books && deskTab === 'coming' ? <BeforeTheVisitList d={btv} /> : <>
         {needsOn && <WalkInMoments items={momentItems} now={now.getTime()} onCallAgain={callAgain} onTakeNext={takeNext} onLeft={markLeft} onOpen={(k) => setSel(k)} />}
         {needsOn && mayTiming && <RunningBehind tenantId={e.tenantId} margin={delayMargin} delays={delays} appts={todaysAppts} staff={e.staff || []} onOpenVisit={(id: string) => openVisit(id)} tenant={tenant} mayEdit={mayEdit} accent={accent} />}

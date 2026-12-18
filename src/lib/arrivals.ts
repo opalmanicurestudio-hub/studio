@@ -93,10 +93,12 @@ export function arrivalCardText(r: Arrival, clock: (ms: number) => string): stri
 }
 /** Their trip (a shared location, a marked spot, or what they told us) is what we know, not just a tap. */
 export const onTrip = (r: Arrival) => r.source === 'device' || r.source === 'pin' || r.source === 'manual';
+/** How far away in time, in words ("Less than a minute away", "12 minutes away"). */
+export const awayWords = (m: number) => (m < 1 ? 'Less than a minute away' : `${plural(m, 'minute')} away`);
 /** Everything about it, a line each, for the visit's page and a card's hover. */
 export function arrivalDetails(r: Arrival, start: number, now: number, clock: (ms: number) => string): string[] {
   return [versusWords(r, start, clock),
-    r.minutesAway !== null || r.distance ? [r.minutesAway !== null ? `${plural(r.minutesAway, 'minute')} away` : null, r.distance ? `${r.distance} by road` : null].filter(Boolean).join(', ') : null,
+    r.minutesAway !== null || r.distance ? [r.minutesAway !== null ? awayWords(r.minutesAway) : null, r.distance ? `${r.distance} by road` : null].filter(Boolean).join(', ') : null,
     sourceWords(r, now)].filter((x): x is string => !!x);
 }
 

@@ -21,8 +21,8 @@ export function NowFirst({ appointments, clients, services, staff, providerFilte
   onStart: (a: any) => void; onFinish: (a: any) => void; onToDesk: (a: any) => void; onRunningLate?: (next: any) => void; onOpen: (a: any) => void; onBook: () => void;
 }) {
   const tenantNow = useTenantOptional()?.selectedTenant;
-  const inv = useInventoryOptional(); const formDefs = inv?.consentForms;
-  const everyone: any[] = (inv as any)?.staff || staff || [];   // the whole team (renters too), for whose visit it is
+  const formDefs = useInventoryOptional()?.consentForms;
+  const everyone: any[] = (useInventoryOptional() as any)?.staff || staff || [];   // the whole team (renters too), for whose visit it is
   const [showDone, setShowDone] = React.useState(false); const [declining, setDeclining] = React.useState<string | null>(null);
   useNow(1000);   // the live timer
   const mine = appointments.filter((a) => !['cancelled', 'declined'].includes(String(a.status)) && (providerFilter === 'all' || providersOf(a).includes(providerFilter))).sort((x, y) => safe(x.startTime).getTime() - safe(y.startTime).getTime());
