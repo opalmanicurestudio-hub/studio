@@ -5,10 +5,12 @@
 // rows in the booking page's style. Wording works for in-person, virtual and mobile appointments alike.
 import React from 'react';
 import { PublicFrame, type PublicMood } from '@/components/public/kit';
-import { Calendar, Car, DoorOpen, MapPin, PlayCircle, XCircle } from 'lucide-react';
+import { Accessibility, Calendar, Car, CarFront, DoorOpen, Footprints, KeyRound, MapPin, PlayCircle, XCircle } from 'lucide-react';
 import { brandColor, studioPage, type VisitNotes } from '@/lib/studio-page';
 import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
 import { cleanLook, type PublicLook } from '@/lib/public-look';
+import { arrivalFor, whereInside, type GettingHere, type ParkingKey, type ResolvedArrival } from '@/lib/arrival-profile';
+import { WayInCard, WayInSheet, WAYIN_CSS } from '@/components/visit/WayIn';
 
 export type VisitBrand = { accent: string; mood?: PublicMood; logo?: string | null; studioName?: string | null; bookHref?: string | null; phone?: string | null;
   /** The business's time zone, when it has set one: the visit screens show their times in it (wallDate). */
@@ -127,16 +129,35 @@ export function VisitRows({ rows, label }: { rows: (VisitRow | false | null | un
 }
 
 const ico = (I: any) => <I className="h-[18px] w-[18px]" />;
-/** Getting here, in the business's own words (Settings › Booking page › Visit us): the address with directions, parking,
- *  the way in, and a video of the way in. Nothing shows when none of it is set. */
-export function VisitGettingHere({ address, notes }: { address?: string | null; notes?: VisitNotes | null }) {
-  const n: VisitNotes = notes || {};
-  return <VisitRows label="Getting here" rows={[
-    address && { key: 'a', icon: ico(MapPin), text: address, href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`, target: '_blank' },
-    n.parking && { key: 'p', icon: ico(Car), text: <span className="whitespace-pre-line">{n.parking}</span> },
-    n.entrance && { key: 'e', icon: ico(DoorOpen), text: <span className="whitespace-pre-line">{n.entrance}</span> },
-    typeof n.video === 'string' && /^https?:\/\//i.test(n.video) && { key: 'v', icon: ico(PlayCircle), text: 'Watch the way in', href: n.video, target: '_blank' },
-  ]} />;
+/** Getting here, in the business's own words: the address with directions (and the suite and floor), the way in to
+ *  watch (their own videos and photos, lib/arrival-profile), parking of each kind, the entrance and what to do once
+ *  inside. The visit's location says it first (Settings › Locations › Getting here), then every location's, then the
+ *  older Booking page › Visit us words. Nothing shows when none of it is set. */
+const PARK_ICON: Record<ParkingKey, React.ReactNode> = { guest: ico(Car), accessible: ico(Accessibility), overflow: ico(Car), dropOff: ico(CarFront), valet: ico(KeyRound) };
+export function VisitGettingHere({ address, notes, here }: { address?: string | null; notes?: VisitNotes | null; here?: GettingHere | null }) {
+  const a: ResolvedArrival = here?.arrival || arrivalFor(null, null, notes || null); const place = here?.place || null;
+  // (Directions to the location's own pin when it has one: the door, not the middle of a big building's lot.)
+  const to = here?.to && Number.isFinite(here.to.lat) && Number.isFinite(here.to.lng) ? `${here.to.lat},${here.to.lng}` : address || '';
+  const [open, setOpen] = React.useState(false);
+  const inside = whereInside(a);
+  const rows: (VisitRow | false | null | undefined | '')[] = [
+    address && { key: 'a', icon: ico(MapPin), text: <>{address}{inside && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{inside}</span>}</>, href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(to)}`, target: '_blank' },
+    !address && inside && { key: 'i', icon: ico(MapPin), text: inside },
+    ...a.parking.map((p) => ({ key: `p-${p.key}`, icon: PARK_ICON[p.key], text: <><span className="block text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>{p.label}</span><span className="whitespace-pre-line">{p.text}</span></> })),
+    a.entrance && { key: 'e', icon: ico(DoorOpen), text: <span className="whitespace-pre-line">{a.entrance}</span> },
+    a.inside && { key: 'in', icon: ico(Footprints), text: <span className="whitespace-pre-line">{a.inside}</span> },
+    a.videoLink && { key: 'v', icon: ico(PlayCircle), text: 'Watch the way in', href: a.videoLink, target: '_blank' },
+  ];
+  const media = a.videos.length + a.photos.length > 0;
+  if (!media && !rows.some(Boolean)) return null;
+  return (
+    <section aria-label="Getting here" className="space-y-2.5">
+      <VisitLabel>Getting here{place ? <span style={{ fontWeight: 400 }}>, {place}</span> : null}</VisitLabel>
+      {media && <WayInCard arrival={a} onOpen={() => setOpen(true)} />}
+      <VisitRows rows={rows} />
+      {open && <WayInSheet arrival={a} title={place || null} onClose={() => setOpen(false)} />}
+    </section>
+  );
 }
 
 /** Change or cancel, with until when it's free ("free until Thu 3:30 PM"), or that it now counts as late. */
@@ -199,7 +220,7 @@ export function VisitInput({ value, onChange, placeholder, multiline, label }: {
 
 // Every color is the mood's (paper, card, ink, muted, line, soft), so Soft, Crisp and Night all follow; Crisp tightens
 // the corners. 44px or more for everything tapped.
-export const VISIT_CSS = String.raw`
+export const VISIT_CSS = WAYIN_CSS + '\n' + String.raw`
 .v-mark{width:36px;height:36px;border-radius:11px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
 .v-chip{flex:none;border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:600;background:var(--soft);color:var(--ink)}
 .v-btn{display:inline-flex;width:100%;min-height:52px;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:0 22px;background:var(--accent);color:#fff;font-size:16px;font-weight:600;text-align:center;box-shadow:0 10px 24px -16px rgba(0,0,0,.45)}

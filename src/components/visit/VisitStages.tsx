@@ -12,6 +12,7 @@ import { format, isSameDay, addDays, differenceInCalendarDays, parseISO } from '
 import { Calendar, MessageSquare, Wifi, Phone, Heart, Bell, CalendarClock, Receipt, Sparkles, Star as StarIcon, UserRound } from 'lucide-react';
 import type { ServicePlace } from '@/lib/service-place';
 import type { VisitNotes } from '@/lib/studio-page';
+import type { GettingHere } from '@/lib/arrival-profile';
 import { PublicFrame } from '@/components/public/kit';
 import { VisitShell, VisitCard, VisitButton, VisitMuted, VisitRows, VisitCheck, VisitGettingHere, VisitChange, type VisitBrand } from '@/components/booking/VisitShell';
 import { DisruptionCard } from '@/components/booking/DisruptionCard';
@@ -95,9 +96,9 @@ export function ComeInSooner({ tenantId, token, on: on0 }: { tenantId: string; t
 }
 
 // ── Before the day ────────────────────────────────────────────────────────────
-export function TooEarlyView({ brand, first, startTime, serviceName, providerName, place, visit, address, freeUntil, onReschedule, onCancel, onMessage, calendarUrl, disruption, hasDeposit, onDisruptionCancel, sooner, notice, notify, stillToDo, creditToken }: {
+export function TooEarlyView({ brand, first, startTime, serviceName, providerName, place, visit, here, address, freeUntil, onReschedule, onCancel, onMessage, calendarUrl, disruption, hasDeposit, onDisruptionCancel, sooner, notice, notify, stillToDo, creditToken }: {
   brand: VisitBrand; first?: string | null; startTime: string; serviceName?: string | null; providerName?: string | null;
-  place?: ServicePlace | null; visit?: VisitNotes | null; address?: string | null; freeUntil?: string;
+  place?: ServicePlace | null; visit?: VisitNotes | null; here?: GettingHere | null; address?: string | null; freeUntil?: string;
   onReschedule?: () => void; onCancel?: () => void; onMessage?: () => void; calendarUrl?: string | null;
   disruption?: any; hasDeposit?: boolean; onDisruptionCancel?: (d: 'refund' | 'credit' | 'keep' | null, extra?: any) => Promise<any>;
   sooner?: { tenantId: string; token: string; on: boolean } | null; notice?: React.ReactNode; notify?: React.ReactNode;
@@ -121,7 +122,7 @@ export function TooEarlyView({ brand, first, startTime, serviceName, providerNam
         onMessage && { key: 'msg', icon: ico(MessageSquare), text: 'Message us', onClick: onMessage },
       ]} />
       {creditToken && <VisitCredit token={creditToken} />}
-      {isStudio && <VisitGettingHere address={address} notes={visit} />}
+      {isStudio && <VisitGettingHere address={address} notes={visit} here={here} />}
       {sooner && <ComeInSooner tenantId={sooner.tenantId} token={sooner.token} on={sooner.on} />}
       {notify}
       <VisitChange freeUntil={freeUntil} onReschedule={onReschedule} onCancel={onCancel} />

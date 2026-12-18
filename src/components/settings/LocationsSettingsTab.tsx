@@ -46,6 +46,8 @@ async function locApi(body: any) { const { getAuth } = await import('firebase/au
   return { status: r.status, body: await r.json().catch(() => ({})) }; }
 import { Location, LocationAddressParts, formatLocationAddress } from '@/lib/booth-rental-types';
 import { Button } from '@/components/ui/button';
+import { ArrivalEditor } from '@/components/settings/ArrivalEditor';
+import { ALL_LOCATIONS, arrivalOf, arrivalSummary } from '@/lib/arrival-profile';
 import { Card, CardContent, CardHeader, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -142,8 +144,13 @@ const EMPTY_FORM: LocationFormState = {
 
 export function LocationsSettingsTab() {
   const { firestore } = useFirebase();
-  const { selectedTenant } = useTenant();
+  const { selectedTenant, role, can } = useTenant() as any;
   const tenantId = selectedTenant?.id ?? null;
+  // Getting here (lib/arrival-profile): for one location, or every location. A manager or whoever runs the settings.
+  const [arrivalOpen, setArrivalOpen] = useState<{ key: string; name: string } | null>(null);
+  const [arrivalSaved, setArrivalSaved] = useState<Record<string, any>>({});
+  const arrivalEdit = !!can?.('settings.manage') || ['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase());
+  const arrivalAt = (key: string) => (key in arrivalSaved ? arrivalSaved[key] : arrivalOf(selectedTenant, key));
 
   const { locations, isLoading, selectedLocationId, setSelectedLocationId } = useLocation();
 
@@ -511,6 +518,7 @@ export function LocationsSettingsTab() {
                   {loc.id === selectedLocationId && locations.length > 1 && <span className="rounded-full px-2 py-0.5 text-[11.5px] font-medium" style={{ background: 'var(--soft)' }}>You’re viewing this one</span>}
                   {!loc.isActive && <span className="rounded-full px-2 py-0.5 text-[11.5px] font-medium" style={{ background: 'var(--soft)' }}>Paused</span>}</p>
                 {(loc.address || loc.addressParts) && <p className="text-[13.5px] cf-muted">{formatLocationAddress(loc.addressParts) || loc.address}</p>}
+                <p className="text-[13px] cf-muted">Getting here: {arrivalSummary(arrivalAt(loc.id))}</p>
                 <p className="text-[13px]">{loc.coordinates ? <span className="cf-muted">{moduleEnabled(selectedTenant, 'team') ? `Map pin set · staff clock in within ${r} m` : 'Map pin set'}</span> : <span className="font-medium text-amber-700">No map pin yet — tap Edit to add one</span>}</p>
                 {locations.length > 1 && tenantId && <p className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[12.5px]">
                   {([['Walk-in kiosk for this door', `/walk-in/${tenantId}?location=${loc.id}`], ['Time clock for this door', `/timeclock/${tenantId}?location=${loc.id}`]] as [string, string][]).map(([l, path]) => (
@@ -519,11 +527,19 @@ export function LocationsSettingsTab() {
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1.5">
                 <button type="button" onClick={() => openEdit(loc)} className="h-9 rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Edit</button>
+                {arrivalEdit && <button type="button" onClick={() => setArrivalOpen({ key: loc.id, name: loc.name || 'this location' })} className="h-11 rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Getting here</button>}
                 {loc.id !== selectedLocationId && <button type="button" onClick={() => setSelectedLocationId(loc.id)} className="text-[13px] underline underline-offset-4 cf-muted">Switch to this</button>}
               </div>
             </div>); })}
         </div>
       </section>
+      {(locations.length !== 1 || !!arrivalOf(selectedTenant, ALL_LOCATIONS)) && !isLoading && <section className="space-y-2" aria-labelledby="arrival-all">
+        <h2 id="arrival-all" className="text-[19px] font-semibold tracking-tight">{locations.length > 1 ? 'Getting here, for every location' : 'Getting here'}</h2>
+        <p className="text-[14.5px] cf-muted">{locations.length > 1 ? 'What guests see wherever a location hasn’t said anything of its own: parking, the way in, and your videos of it.' : 'Parking, the way in, and short videos of it, on each guest’s visit page.'} {arrivalSummary(arrivalAt(ALL_LOCATIONS))}.</p>
+        {arrivalEdit && tenantId && <button type="button" onClick={() => setArrivalOpen({ key: ALL_LOCATIONS, name: locations.length > 1 ? 'every location' : 'your business' })} className="inline-flex h-11 items-center rounded-full px-5 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Edit Getting here</button>}
+      </section>}
+      {arrivalOpen && tenantId && <ArrivalEditor tenantId={tenantId} keyId={arrivalOpen.key} name={arrivalOpen.name} initial={arrivalAt(arrivalOpen.key)}
+        onClose={() => setArrivalOpen(null)} onSaved={(p) => setArrivalSaved((x) => ({ ...x, [arrivalOpen.key]: p }))} />}
       <div className="space-y-2">
         <button type="button" onClick={openCreate} className="inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold" style={{ background: 'var(--accent)', color: 'hsl(var(--primary-foreground))' }}><Plus className="h-4 w-4" aria-hidden />Add a location</button>
         {allowance && (

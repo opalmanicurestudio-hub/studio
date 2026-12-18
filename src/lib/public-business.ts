@@ -15,6 +15,8 @@ export const PUBLIC_FIELDS = [
   // Who and where
   'name', 'businessName', 'logoUrl', 'brandColor', 'color', 'tagline', 'description', 'phone', 'email', 'website', 'address',
   'studioAddress', 'timezone', 'timeZone', 'twilioPhoneNumber',
+  // Getting here, for each location (lib/arrival-profile): only what guests are shown, the way in and its videos
+  'arrivalProfiles',
   // What kind of business, and which parts of the app are on
   'niche', 'businessType', 'businessSubtype', 'category', 'modules', 'menuSpanish', 'guestExperienceEnabled',
   // The booking page, the client portal and guest links
@@ -73,6 +75,7 @@ export const KNOWN_PRIVATE = [
 ] as const;
 
 export type PublicBusiness = { id: string } & Record<string, any>;
+
 
 /** The renter view adds these, whole: the document folders, the visit-readiness rules, and how the business is shaped
  *  (whether there's a front desk, and the owner's first name for "ask …" when there isn't), which the renter's portal

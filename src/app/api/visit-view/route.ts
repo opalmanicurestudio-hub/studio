@@ -77,7 +77,11 @@ export async function GET(req: NextRequest) {
   // How the business works (a front desk, or the one person who sees clients), so the page words things to match.
   const { shapeFromDb, publicShape } = await import('@/lib/business-shape');
   const shape = publicShape(await shapeFromDb(db, tenantId, tenant));
-  const full = { ...publicVisitCopy({ ...a, id, appointmentId: id, tenantId, checkInToken: token }), ...view, id, tenantId, aftercareUrl, pay, photosAsk, photosReply, shape };
+  // Where it is: the visit's own location (its name, and its address and pin once the business shares its address),
+  // only through this link, never on the business's public view (lib/visit-place).
+  const { visitPlace } = await import('@/lib/visit-place');
+  const visitLocation = await visitPlace(db, tenantId, tenant, a).catch(() => null);
+  const full = { ...publicVisitCopy({ ...a, id, appointmentId: id, tenantId, checkInToken: token }), ...view, id, tenantId, aftercareUrl, pay, photosAsk, photosReply, shape, visitLocation };
   // keep the copies in step as a courtesy for anything else that still reads them
   if (miss || copy.stage !== view.stage || copy.status !== view.status) await Promise.all([db.doc(`appointmentCheckIns/${token}`).set(view, { merge: true }), db.doc(`tenants/${tenantId}/appointmentCheckIns/${token}`).set(view, { merge: true })]).catch(() => {});
   return NextResponse.json({ ok: true, view: full }, noStore);

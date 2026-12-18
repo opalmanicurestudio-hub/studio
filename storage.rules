@@ -57,6 +57,16 @@ service firebase.storage {
           && underMb(folder == 'products' ? 110 : 30);
       }
 
+      // ── Getting here: short videos and photos of the way in (Settings › Locations, lib/arrival-profile). The team
+      // uploads them; guests watch them through the links saved on the business. A video up to 200 MB (a minute or two
+      // from a phone), a photo up to 15 MB. New files only (each upload has its own name), so a file guests watch can't
+      // be replaced; the server deletes the ones a location stops using.
+      match /arrival/{rest=**} {
+        allow get: if isTeam(t);
+        allow create: if isTeam(t)
+          && ((isImage() && underMb(15)) || (request.resource.contentType.matches('video/.*') && underMb(200)));
+      }
+
       // ── A renter's own page photos (profile, cover, gallery, services), from the renter portal.
       match /renters/{renterId}/{rest=**} {
         allow get: if isThisRenter(t, renterId);

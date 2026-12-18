@@ -35,6 +35,7 @@ import { type Appointment, type Client, type Service, type Tenant, type Staff, t
 import { useFirebase, useCollection, useMemoFirebase, useDoc } from '@/firebase';
 import { collection, query, where, doc } from 'firebase/firestore';
 import { studioPage } from '@/lib/studio-page';
+import { arrivalFor } from '@/lib/arrival-profile';
 import { FormsLeftCard, FormsLeftView, VisitNextCard, thingsLeft, type VisitFormsView } from '@/components/visit/VisitForms';
 import { PhotosAskCard, PhotosSentCard } from '@/components/visit/PhotosAskCard';
 import { PhotosReplyCard } from '@/components/visit/PhotosReplyCard';
@@ -694,7 +695,15 @@ export default function CheckInPage() {
     // Where it happens, getting here (the business's own notes) and until when changing it is free.
     const place = placeOf(service, appointmentData);
     const visitNotes = tenant ? studioPage(tenant).visit : null;
-    const address: string | null = (tenant as any)?.studioAddress || null;
+    // The visit's own location (api/visit-view, lib/visit-place): its name when the business has more than one, and its
+    // address and the pin directions point to, once the business shares its address. When directions go to its pin, the
+    // address shown is its own, so the row never names one place and points to another.
+    const here: any = (appointmentData as any)?.visitLocation || null;
+    // (The visit's own location's Getting here, then every location's, then the older Visit us words: lib/arrival-profile.)
+    const arrival = tenant ? arrivalFor(tenant, here?.id || null, visitNotes) : null;
+    // (A location whose address the business is still holding back shows none, never the main location's instead.)
+    const address: string | null = here?.many ? (here.address || null) : (here?.at ? here?.address : null) || (tenant as any)?.studioAddress || here?.address || null;
+    const gettingHere = { arrival, place: here?.many ? String(here.name || '') || null : null, to: here?.address ? here?.at || null : null };
     const freeUntil = appointmentData?.startTime ? freeUntilWords(tenant, service, deadlineStart(tenant, appointmentData, service).toISOString()) : '';
 
     if (isTooEarly) {
@@ -703,7 +712,7 @@ export default function CheckInPage() {
                 startTime={appointmentData!.startTime}
                 serviceName={service?.name || appointmentData?.serviceName || null}
                 first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null}
-                place={place} visit={visitNotes} address={address} freeUntil={freeUntil}
+                place={place} visit={visitNotes} here={gettingHere} address={address} freeUntil={freeUntil}
                 onReschedule={() => setShowRescheduleFlow(true)}
                 onCancel={() => setShowCancelFlow(true)}
                 onMessage={() => setShowMessages(true)}
@@ -723,6 +732,7 @@ export default function CheckInPage() {
         <DayOfView
             brand={brandOf(tenant, tenantId, (appointmentData as any)?.serviceId || null)}
             visit={visitNotes}
+            here={gettingHere}
             freeUntil={freeUntil}
             minutesAway={appointmentData?.startTime ? Math.round((safeDate(appointmentData.startTime).getTime() - Date.now()) / 60000) : null}
             pass={place?.kind && place.kind !== 'studio' ? null : <PassCode token={token} code={(appointmentData as any)?.shortCode || null} name={String(client?.name || appointmentData?.clientName || 'Your visit').split(' ')[0]}

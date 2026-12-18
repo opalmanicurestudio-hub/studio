@@ -12,6 +12,7 @@
 import type { ServicePlace } from '@/lib/service-place';
 import { inPerson, type PublicShape } from '@/lib/business-shape';
 import type { VisitNotes } from '@/lib/studio-page';
+import type { GettingHere } from '@/lib/arrival-profile';
 import React, { useState } from 'react';
 import { format } from 'date-fns';
 import { wallDate } from '@/lib/tenant-time';
@@ -45,11 +46,13 @@ const wontFit = (why: string | null | undefined, who: string) => why === 'policy
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 type LateAnswer = { kind: 'grace' | 'fits' | 'choices' | 'desk' | 'stands'; sent?: boolean; stands?: string; mins: number; grace: number; graceSet: boolean; etaAt: string | null; lateFee: number; why: string | null; wontFit: boolean };
 
-export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0, clientTrip = null, renterVisit = false }: {
+export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0, clientTrip = null, renterVisit = false }: {
     /** The business's header, color and mood. */
     brand: VisitBrand;
     /** Getting here, in the business's own words (Settings › Booking page › Visit us). */
     visit?: VisitNotes | null;
+    /** Getting here for the visit's location: the way in, parking, the suite, its name and pin (lib/arrival-profile). */
+    here?: GettingHere | null;
     /** Beside Change or cancel: "free until Thu 3:30 PM", 'late', or ''. */
     freeUntil?: string;
     /** The pass the desk scans. */
@@ -261,7 +264,7 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
 
             {pass && isStudio && <div className="v-grp"><div className="v-row"><span className="min-w-0 flex-1 py-3"><span className="block text-[15.5px] font-semibold">Your pass</span><span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{shape?.desk === false ? `Show it to ${told2}, or tap it to make it big.` : 'Show it at the desk, or tap it to make it big.'}</span></span>{pass}</div></div>}
 
-            {isStudio && <VisitGettingHere address={address} notes={visit} />}
+            {isStudio && <VisitGettingHere address={address} notes={visit} here={here} />}
 
             {trip && isStudio && selfCheckIn && <ShareTrip ids={trip} summary={clientTrip} startTime={startTime} zone={brand.zone} studio={brand.studioName || ''} who={who}
                 nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles} />}
