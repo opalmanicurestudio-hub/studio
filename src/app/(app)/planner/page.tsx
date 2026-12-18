@@ -1407,7 +1407,9 @@ function PlannerPageContent() {
     const blocked = startBlocker(appointment, (services || []).find((s: any) => s.id === appointment.serviceId), (clients || []).find((c: any) => c.id === appointment.clientId), undefined, selectedTenant);
     if (blocked) { toast({ variant: 'destructive', title: 'Not ready to start', description: `${blocked}. Open the visit to sort it out.` }); return; }
     const batch = writeBatch(firestore);
-    batch.update(doc(firestore, 'tenants', tenantId, 'appointments', id), { status: 'servicing', actualStartTime: now });
+    // (Who started it goes on the visit's activity timeline, lib/visit-activity.)
+    const startedBy = { id: String(me || '') || null, name: (allStaff || []).find((m: any) => m.id === me)?.name || currentUser?.displayName || null };
+    batch.update(doc(firestore, 'tenants', tenantId, 'appointments', id), { status: 'servicing', actualStartTime: now, startedBy });
     if (appointment.checkInToken) batch.set(doc(firestore, 'appointmentCheckIns', appointment.checkInToken), { status: 'servicing', tenantId }, { merge: true });
     if (appointment.staffId) batch.set(doc(firestore, 'tenants', tenantId, 'staff', appointment.staffId), { status: 'busy' }, { merge: true });
     batch.commit();

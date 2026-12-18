@@ -748,6 +748,9 @@ function SettingsPageImpl() {
               <a href="/settings/before-the-visit" className="cf-sheet flex items-center justify-between gap-3 px-5 py-4">
                 <span className="min-w-0"><span className="block text-[15px] font-medium">Before the visit</span><span className="block text-[13.5px] cf-muted">Quick questions before fills and touch-ups, so the right time is saved — with the price shown before clients agree.</span></span>
                 <span className="shrink-0 text-[14px] font-medium">Open →</span></a>
+              <a href="/settings/visit-checks" className="cf-sheet flex items-center justify-between gap-3 px-5 py-4">
+                <span className="min-w-0"><span className="block text-[15px] font-medium">Checks before starting</span><span className="block text-[13.5px] cf-muted">What your team looks at before starting a service, in your own words, kept with each visit.</span></span>
+                <span className="shrink-0 text-[14px] font-medium">Open →</span></a>
               <a href="/settings/forms" className="cf-sheet flex items-center justify-between gap-3 px-5 py-4">
                 <span className="min-w-0"><span className="block text-[15px] font-medium">Forms and documents</span><span className="block text-[13.5px] cf-muted">What each service needs from a client before the visit, when it’s due, and your forms.</span></span>
                 <span className="shrink-0 text-[14px] font-medium">Open →</span></a>

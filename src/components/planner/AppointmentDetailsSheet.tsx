@@ -101,7 +101,11 @@ import { useTenant } from '@/context/TenantContext';
 import { useToast } from '@/hooks/use-toast';
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { useFirebase, updateDocumentNonBlocking, useCollection, useMemoFirebase, useUser } from '@/firebase';
-import { collection, doc, increment, writeBatch, arrayUnion, deleteField, query, where, orderBy, limit } from 'firebase/firestore';
+import { collection, doc, increment, writeBatch, arrayUnion, deleteField, query, where, orderBy, limit, updateDoc } from 'firebase/firestore';
+import { TodayGoal, VisitCheckCard, FormulaHistory, AccessComfort, VisitActivity } from '@/components/visit/VisitRecord';
+import { goalPatch, accessPatch, formulaHistory, accessWords, accessOf, goalOf } from '@/lib/visit-record';
+import { checkFor, checkPatch, checkRecordOf, previousCheck, type VisitCheck } from '@/lib/visit-checks';
+import { visitActivity } from '@/lib/visit-activity';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AddAndConfigurePartsDialog } from './AddAndConfigurePartsDialog';
 import { RescheduleAppointmentDialog } from './RescheduleAppointmentDialog';
@@ -276,230 +280,7 @@ const resolveProviders = (appointment: any, service: any, addOns: Service[], sta
   return Array.from(map.values());
 };
 
-// ─── Timeline builder ─────────────────────────────────────────────────────────
-type TimelineEvent = {
-  id: string; timestamp: string; icon: any;
-  label: string; detail?: string; tone?: 'good' | 'warn' | 'bad';
-};
-const TIMELINE_TONE: Record<string, string> = {
-  good: 'text-green-600', warn: 'text-amber-600', bad: 'text-destructive', default: 'text-foreground/80',
-};
-const TIMELINE_BG: Record<string, string> = {
-  good: 'bg-green-500', warn: 'bg-amber-500', bad: 'bg-destructive', default: 'bg-slate-400',
-};
-
-const buildTimelineEvents = (opts: {
-  appointment: any; transactions: any[]; cancellationEvent: any;
-  depositDecision: any; auditLogEntries: any[]; staff: any[];
-  messages?: any[];
-  /** Activity-log entries for this appointment (tenants/{t}/auditLogs, targetId): who did what, and why. */
-  activity?: any[];
-}): TimelineEvent[] => {
-  const { appointment, transactions, cancellationEvent, depositDecision, auditLogEntries, staff } = opts;
-  if (!appointment) return [];
-  const events: TimelineEvent[] = [];
-  const push = (ts: any, icon: any, label: string, detail?: string, tone?: 'good' | 'warn' | 'bad') => {
-    if (!ts) return;
-    let iso: string;
-    try { iso = typeof ts === 'string' ? ts : safeDate(ts).toISOString(); } catch { return; }
-    events.push({ id: `${label}-${iso}-${events.length}`, timestamp: iso, icon, label, detail, tone });
-  };
-
-  // Resolve whether this appointment involves more than one staff member at
-  // all, so we can annotate session start/finish with who the lead was —
-  // useful once a mid-session handoff has happened and "the staff member"
-  // is no longer a single unambiguous answer.
-  const allStaffIdsInvolved = new Set<string>([
-    appointment.staffId,
-    ...Object.values(appointment.checkoutState?.serviceStaffOverrides || {}),
-  ].filter(Boolean) as string[]);
-  const isMultiProvider = allStaffIdsInvolved.size > 1;
-
-  if (appointment.createdAt) push(appointment.createdAt, Calendar, 'Appointment booked',
-    appointment.source === 'online' ? 'Online booking' : (appointment.isWalkIn || appointment.source === 'walk-in') ? 'Walk-in' : 'Manual entry');
-
-  // v16 — the communications journey, from messageLog: every email/text
-  // this appointment triggered, plus what the providers reported back
-  // (delivered / opened / clicked / bounced). This is the "they said they
-  // never got it" defense — the timeline shows exactly what happened.
-  (opts.messages || []).forEach((m: any) => {
-    const ch = m.channel === 'sms' ? 'Text' : 'Email';
-    const kindLabel = String(m.kind || 'message').replace(/_/g, ' ');
-    if (m.status === 'sent') {
-      push(m.sentAt, m.channel === 'sms' ? MessageSquare : Mail, `${ch} sent — ${kindLabel}`, m.to || undefined);
-    } else if (m.status === 'failed') {
-      push(m.sentAt, AlertCircle, `${ch} NOT sent — ${kindLabel}`, m.error || undefined, 'bad');
-    } else if (m.status === 'skipped_no_provider') {
-      push(m.sentAt, AlertCircle, `${ch} skipped — ${kindLabel}`, 'Provider not configured', 'warn');
-    }
-    if (m.deliveredAt) push(m.deliveredAt, CheckCircle2, `${ch} delivered`, m.to || undefined, 'good');
-    if (m.openedAt) push(m.openedAt, Activity, 'Email opened by client', undefined, 'good');
-    if (m.clickedAt) push(m.clickedAt, ExternalLink, 'Client tapped a link in the email', m.clickedUrl || undefined, 'good');
-    if (m.bouncedAt) push(m.bouncedAt, AlertCircle, `${ch} bounced / undelivered`, m.failureDetail || 'Check the address and resend', 'bad');
-  });
-
-  const auto = appointment.automationState || {};
-  if (auto.depositReminderSentAt) push(auto.depositReminderSentAt, Bell, 'Deposit reminder sent');
-  if (auto.formReminderSentAt) push(auto.formReminderSentAt, Bell, 'Consent form reminder sent');
-  if (auto.cardReminderSentAt) push(auto.cardReminderSentAt, Bell, 'Card-on-file reminder sent');
-  if (auto.photoReminderSentAt) push(auto.photoReminderSentAt, Bell, 'Reference photo reminder sent');
-  if (auto.balanceNotifiedAt) push(auto.balanceNotifiedAt, Bell, 'Outstanding balance notice sent');
-  if (appointment.healthDisclosedAt) push(appointment.healthDisclosedAt, HeartPulse, 'Intake completed');
-
-  // v4 — the client's own self-service journey through the check-in link:
-  // when they first opened it, and when they submitted whatever was
-  // requested. Previously none of this was visible anywhere — staff had no
-  // way to tell from the appointment record whether a client had even
-  // looked at the link, let alone acted on it.
-  // v5 — "request sent" is its own distinct moment from "client opened it"
-  // and "client finished it" — all three matter for staff to see at a
-  // glance whether a stalled request needs a nudge.
-  if (appointment.lastRequirementsRequestedAt) push(appointment.lastRequirementsRequestedAt, Send, 'Requirements requested — link sent to client');
-  if (appointment.completionLinkFirstViewedAt) push(appointment.completionLinkFirstViewedAt, ExternalLink, 'Client opened check-in link');
-  const LINK_NAME: Record<string, string> = { visit: 'visit link', before: 'Before your visit page', aftercare: 'aftercare page', feedback: 'How was your visit page' };
-  Object.entries(appointment.linkViews || {}).forEach(([k, v]: [string, any]) => {
-    if (k === 'visit' && appointment.completionLinkFirstViewedAt) return;
-    push(v?.first, ExternalLink, `Client opened their ${LINK_NAME[k] || 'link'}`, Number(v?.count) > 1 ? `${v.count} times` : undefined, 'good');
-  });
-  if (appointment.policyAcceptance?.acceptedAt) push(appointment.policyAcceptance.acceptedAt, FileSignature, 'Client agreed to the booking policy', appointment.policyAcceptance.policyVersion ? `Version ${appointment.policyAcceptance.policyVersion}` : undefined, 'good');
-  if (appointment.completionConsentsAt) {
-    const formNames = (appointment.signedForms || []).map((f: any) => f.formTitle).filter(Boolean);
-    const fileLabels = (appointment.requirementFiles || []).map((f: any) => f.label).filter(Boolean);
-    const parts = [
-      formNames.length ? `Signed: ${formNames.join(', ')}` : null,
-      fileLabels.length ? `Uploaded: ${fileLabels.join(', ')}` : null,
-    ].filter(Boolean);
-    push(appointment.completionConsentsAt, FileSignature, 'Forms/files submitted online', parts.join(' · ') || undefined, 'good');
-  }
-  // v5 — the definitive "request received" signal: everything requested
-  // (forms, files, card/deposit) is now actually done — not just the forms
-  // portion. Set once, in CompletionGateView, on whichever path finishes
-  // last (skip-card branch or the Stripe onComplete callback).
-  if (appointment.requirementsCompletedAt) push(appointment.requirementsCompletedAt, CheckCircle2, 'All requested items completed', undefined, 'good');
-  if (appointment.marketingConsentAnsweredAt) push(
-    appointment.marketingConsentAnsweredAt, Camera,
-    `Marketing consent — ${appointment.marketingConsentAnswer ? 'agreed' : 'declined'}`,
-  );
-  if (appointment.emergencyContactCapturedAt) push(appointment.emergencyContactCapturedAt, Phone, 'Emergency contact added');
-  if (appointment.cardUpdatedViaLinkAt) push(appointment.cardUpdatedViaLinkAt, CreditCard, 'Card updated via check-in link', undefined, 'good');
-  if (appointment.acknowledgedAt) push(
-    appointment.acknowledgedAt, Info, 'Confirmed pre-appointment instructions',
-    (appointment.acknowledgedItems || []).length > 0 ? (appointment.acknowledgedItems || []).join(' · ') : undefined,
-  );
-
-  // Provider assignments — both booking-time add-on assignments and
-  // mid-session handoffs, each carrying its own real timestamp so the
-  // timeline can reconstruct who actually worked the session and when,
-  // rather than only reflecting whatever the current-state overrides say.
-  (appointment.providerAssignments || []).forEach((pa: any) => {
-    if (pa.isMidServiceHandoff) {
-      push(
-        pa.assignedAt,
-        Repeat2,
-        `Mid-session handoff — ${pa.serviceName || 'Service'} to ${staffName(pa.staffId, staff)}`,
-        [pa.previousStaffId ? `From ${staffName(pa.previousStaffId, staff)}` : null, pa.reason ? `"${pa.reason}"` : null]
-          .filter(Boolean).join(' · ') || undefined,
-        'warn',
-      );
-    } else {
-      push(
-        pa.assignedAt,
-        Users,
-        `${pa.serviceName || 'Add-on'} assigned to ${staffName(pa.staffId, staff)}`,
-        pa.isConcurrent ? 'Running concurrently with lead service' : undefined,
-      );
-    }
-  });
-
-  const depositTxn = (transactions || []).find((t: any) =>
-    t.appointmentId === appointment.id && (t.category === 'Retainers' || /deposit/i.test(String(t.description || ''))));
-  if (depositTxn) push(depositTxn.date || depositTxn.createdAt, Wallet, 'Deposit collected', `$${safeNumber(depositTxn.amount).toFixed(2)}`, 'good');
-
-  if (appointment.checkInStatusTimestamp) push(appointment.checkInStatusTimestamp, MapPin, `Checked in — ${String(appointment.checkInStatus || '').replace(/_/g, ' ')}`);
-  if (appointment.suspectedNoShowAt) push(appointment.suspectedNoShowAt, AlertCircle, 'Flagged as suspected no-show', appointment.lateTimeMinutes ? `${appointment.lateTimeMinutes}m past start` : undefined, 'warn');
-  if (appointment.noShowEscalatedAt) push(appointment.noShowEscalatedAt, ShieldAlert, 'No-show escalated to manager', undefined, 'warn');
-  if (appointment.suspectedNoShowClearedAt) push(appointment.suspectedNoShowClearedAt, CheckCircle2, 'No-show flag cleared', appointment.suspectedNoShowClearedBy ? `by ${staffName(appointment.suspectedNoShowClearedBy, staff)}` : undefined, 'good');
-  if (appointment.noShowConfirmedAt) push(appointment.noShowConfirmedAt, UserX, 'No-show confirmed', appointment.noShowConfirmedBy ? `by ${staffName(appointment.noShowConfirmedBy, staff)}` : undefined, 'bad');
-
-  if (appointment.actualStartTime) push(appointment.actualStartTime, Play, 'Session started',
-    isMultiProvider ? `Lead: ${staffName(appointment.staffId, staff)}` : undefined);
-  if (appointment.actualEndTime) push(appointment.actualEndTime, Square, 'Session finished',
-    isMultiProvider ? `Lead: ${staffName(appointment.staffId, staff)}` : undefined, 'good');
-
-  if (appointment.lastRescheduledAt) push(appointment.lastRescheduledAt, RefreshCw,
-    `Rescheduled${appointment.rescheduleCount ? ` (×${appointment.rescheduleCount})` : ''}`,
-    appointment.lastRescheduledBy ? `by ${staffName(appointment.lastRescheduledBy, staff)}` : undefined);
-  if (appointment.incident?.date) push(appointment.incident.date, AlertCircle,
-    `Incident logged — ${appointment.incident.type}`, appointment.incident.severity,
-    appointment.incident.severity === 'Severe' ? 'bad' : 'warn');
-
-  // WHO DID WHAT — every activity-log entry for this appointment (deposits taken
-  // at the desk, waivers and their reasons, desk check-ins, late decisions,
-  // reschedules, removals…). The summary is the record; the actor is shown.
-  for (const a of (opts.activity || [])) {
-    const act = String(a.action || '');
-    const icon = /deposit|fee|charge|refund|credit/.test(act) ? Wallet : /reschedul|move|late/.test(act) ? CalendarClock : /check.?in|arriv/.test(act) ? UserCheck
-      : /cancel|remov|waiv|no.?show/.test(act) ? Ban : /link|sent|message/.test(act) ? Send : /book/.test(act) ? CalendarClock : Activity;
-    const tone: 'good' | 'warn' | 'bad' | undefined = /paid|confirmed|charged|arrived|check/.test(act) ? 'good' : /waiv|late|link|override/.test(act) ? 'warn' : /cancel|remov|declin|fail/.test(act) ? 'bad' : undefined;
-    const who = a.actor?.name ? `by ${a.actor.name}${a.actor.via ? ` · ${a.actor.via}` : ''}` : undefined;
-    push(a.at || a.createdAt, icon, String(a.summary || act.replace(/[._]/g, ' ')), who, tone);
-  }
-  const cancelAuditEntry = (auditLogEntries || []).find((a: any) => a.entityType === 'appointment_cancellation');
-  if (cancelAuditEntry) {
-    push(cancelAuditEntry.timestamp, Ban, cancelAuditEntry.summary || 'Appointment cancelled', undefined, 'bad');
-  } else if (appointment.cancelledAt) {
-    push(appointment.cancelledAt, Ban,
-      `Cancelled${appointment.cancellationReason ? ` — ${String(appointment.cancellationReason).replace(/_/g, ' ')}` : ''}`,
-      undefined, 'bad');
-  }
-
-  const chargeOutcomeKnown = !!cancellationEvent?.chargeStatus;
-  if (cancellationEvent) {
-    if (cancellationEvent.createdAt) push(cancellationEvent.createdAt, Send, 'Cancellation pipeline started');
-    if (cancellationEvent.processedAt) {
-      const map: Record<string, string> = { charged: 'Card charged', failed: 'Card charge failed', uncollected: 'No card on file — added to balance', waived: 'Fee waived', balance: 'Added to balance' };
-      push(cancellationEvent.processedAt,
-        cancellationEvent.chargeStatus === 'charged' ? CheckCircle2 : AlertTriangle,
-        map[cancellationEvent.chargeStatus] || 'Cancellation pipeline processed',
-        undefined,
-        cancellationEvent.chargeStatus === 'charged' ? 'good' : (cancellationEvent.chargeStatus === 'failed' || cancellationEvent.chargeStatus === 'uncollected') ? 'bad' : undefined);
-    }
-  }
-
-  if (appointment.depositForfeitedAt) push(appointment.depositForfeitedAt, Ban, 'Deposit forfeited', appointment.depositForfeitedReason, 'bad');
-  if (appointment.depositConvertedToCreditAt) push(appointment.depositConvertedToCreditAt, HeartHandshake, 'Deposit converted to store credit', undefined, 'good');
-  if (appointment.depositRefundedAt) push(appointment.depositRefundedAt, Wallet, 'Deposit refunded', `$${(safeNumber(appointment.depositRefundedAmountCents) / 100).toFixed(2)}`, 'good');
-  if (depositDecision?.decidedAt) push(depositDecision.decidedAt, Wallet, `Deposit decision: ${String(depositDecision.outcome || '').replace(/_/g, ' ')}`, depositDecision.amountDollars ? `$${safeNumber(depositDecision.amountDollars).toFixed(2)}` : undefined);
-  if (depositDecision?.resolvedAt) push(depositDecision.resolvedAt, CheckCircle2, `Refund decision resolved — ${String(depositDecision.outcome || '').replace(/_/g, ' ')}`, depositDecision.resolvedBy ? `by ${staffName(depositDecision.resolvedBy, staff)}` : undefined, 'good');
-  if (appointment.waivedAt) push(appointment.waivedAt, HeartHandshake, 'Cancellation fee waived', appointment.waivedBy ? `by ${staffName(appointment.waivedBy, staff)}` : undefined, 'good');
-  if (!appointment.isEscalated && appointment.resolvedAt) push(appointment.resolvedAt, CheckCircle2, 'Escalation resolved', appointment.resolvedBy ? `by ${staffName(appointment.resolvedBy, staff)}` : undefined, 'good');
-
-  // Session notes added inline
-  if (appointment.sessionNote?.addedAt) push(appointment.sessionNote.addedAt, StickyNote, 'Session note added', appointment.sessionNote.addedBy ? `by ${staffName(appointment.sessionNote.addedBy, staff)}` : undefined);
-
-  // v2 — visit outcome recorded (clinical/record-keeping data: what
-  // happened, satisfaction rating, retail sold, adverse reaction flag).
-  if (appointment.visitOutcome?.recordedAt) push(
-    appointment.visitOutcome.recordedAt,
-    HeartPulse,
-    'Visit outcome recorded',
-    appointment.visitOutcome.satisfactionRating ? `${appointment.visitOutcome.satisfactionRating}/5 satisfaction` : undefined,
-    appointment.visitOutcome.adverseReaction ? 'warn' : 'good',
-  );
-
-  (transactions || []).forEach((t: any) => {
-    if (t.appointmentId !== appointment.id) return;
-    if (t === depositTxn) return;
-    const isCancellationFeeTxn = String(t.category || '').toLowerCase().includes('cancellation');
-    if (isCancellationFeeTxn && chargeOutcomeKnown) return;
-    push(t.date || t.createdAt, DollarSign, t.description || t.category || 'Transaction',
-      `${t.type === 'income' ? '+' : (t.type === 'refund' || t.type === 'reversal' || t.category === 'Refunds') ? '−' : ''}$${Math.abs(safeNumber(t.amount)).toFixed(2)}`);
-  });
-
-  return events
-    .filter(e => e.timestamp)
-    .sort((a, b) => safeDate(a.timestamp).getTime() - safeDate(b.timestamp).getTime());
-};
+// (The visit's one activity timeline is lib/visit-activity, shown by components/visit/VisitRecord.)
 
 // ─── Requirement row ───────────────────────────────────────────────────────────
 type RowStatus = 'good' | 'warn' | 'bad' | 'neutral';
@@ -1819,6 +1600,14 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     return query(collection(firestore, `tenants/${tenantId}/auditLogs`), where('targetId', '==', appointment.id));
   }, [firestore, tenantId, appointment?.id]);
   const { data: activityDocs } = useCollection<any>(activityQuery);
+  // Their texts in while this visit was coming up (the Activity timeline, board VS-01), read once that row is open.
+  const textsQuery = useMemoFirebase(() => (firestore && tenantId && appointment?.clientId && openRows.history
+    ? query(collection(firestore, `tenants/${tenantId}/smsInbox`), where('clientId', '==', String(appointment.clientId))) : null), [firestore, tenantId, appointment?.clientId, openRows.history]);
+  const { data: textDocs } = useCollection<any>(textsQuery);
+  // The tips from its checkout (written per person, not per visit), read only once that row is open.
+  const sessionTxQuery = useMemoFirebase(() => (firestore && tenantId && appointment?.checkoutSessionId && openRows.history
+    ? query(collection(firestore, `tenants/${tenantId}/transactions`), where('checkoutSessionId', '==', String(appointment.checkoutSessionId))) : null), [firestore, tenantId, appointment?.checkoutSessionId, openRows.history]);
+  const { data: sessionTxDocs } = useCollection<any>(sessionTxQuery);
 
   // v16 — every email/text this appointment triggered, live. Single
   // equality filter — no composite index needed.
@@ -1832,11 +1621,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     [messageDocs],
   );
 
-  const timelineEvents = useMemo(() => buildTimelineEvents({
-    appointment, transactions: transactions || [], cancellationEvent,
-    depositDecision: latestDepositDecision, auditLogEntries: auditLogDocs || [], staff: staff || [],
-    messages, activity: activityDocs || [],
-  }), [appointment, transactions, cancellationEvent, latestDepositDecision, auditLogDocs, staff, messages, activityDocs]);
+  // (The activity timeline is worked out with the rest of the visit's record, below the early returns: lib/visit-activity.)
 
   // v18 — STATUS AT A GLANCE. The four questions the front desk asks about
   // every appointment, answered without opening a single drawer. Color is
@@ -2651,6 +2436,53 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
   const messagesSummary = messagesLine(messages, String(client?.name || appointment?.clientName || 'them').split(' ')[0]);
 
+  // ── The record of the work (board VS-01, round 1d): today's goal, the business's own check before starting (Settings,
+  // lib/visit-checks), formula history, access and comfort, and one activity timeline. The provider, or anyone who
+  // manages bookings, keeps them; staff only.
+  const live = !['cancelled', 'declined', 'no_show', 'expired'].includes(String(appointment?.status || ''));
+  const mayRecord = live && (mayManage || ownVisit);
+  const meWho = { id: myStaffId || currentUser?.uid || null, name: (staff || []).find((x: any) => x.id === myStaffId)?.name || currentUser?.displayName || null };
+  const saveVisit = async (patch: Record<string, any>, said: string): Promise<boolean> => {
+    if (!firestore || !tenantId || !appointment?.id) return false;
+    try { await updateDoc(doc(firestore, 'tenants', tenantId, 'appointments', appointment.id), patch); toast({ title: said }); return true; }
+    catch { toast({ title: 'That didn’t save. Try again.' }); return false; }
+  };
+  const saveClientAccess = async (x: any): Promise<boolean> => {
+    if (!firestore || !tenantId || !client?.id) return false;
+    try { await updateDoc(doc(firestore, 'tenants', tenantId, 'clients', client.id), accessPatch(x)); toast({ title: 'Saved for every visit' }); return true; }
+    catch { toast({ title: 'That didn’t save. Try again.' }); return false; }
+  };
+  const uploadVisitPhotos = async (files: FileList): Promise<string[]> => {
+    try { const fd = new FormData();
+      for (const f of Array.from(files).slice(0, 6)) { const small = await shrink(f); fd.append('files', new File([await (await fetch(small)).blob()], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' })); }
+      fd.append('tenantId', String(tenantId)); fd.append('appointmentId', String(appointment.id));
+      const tk = await getAuth().currentUser?.getIdToken().catch(() => '');
+      const r = await fetch('/api/upload/appointment-photos', { method: 'POST', body: fd, headers: tk ? { Authorization: `Bearer ${tk}` } : {} }).then((x) => x.json()).catch(() => null);
+      if (!r?.urls?.length) { toast({ title: 'That photo didn’t upload. Try again.' }); return []; }
+      return r.urls.filter((u: any) => typeof u === 'string');
+    } catch { toast({ title: 'That photo didn’t upload. Try again.' }); return []; }
+  };
+  const pastFormulas = formulaHistory(allClientVisits, appointment);
+  // The check this visit's service uses, as the business set it up; a check recorded before the business changed it
+  // still shows what was found.
+  // (A check recorded before the business changed its checks keeps its own items, so editing it never drops an answer.)
+  const checkRec = checkRecordOf(appointment); const checkNow = checkFor(selectedTenant, appointment?.serviceId);
+  const checkDef: VisitCheck | null = checkRec && (!checkNow || checkRec.checkId !== checkNow.id || checkRec.answers.some((x) => !checkNow.items.some((i) => i.id === x.id)))
+    ? { id: checkRec.checkId, name: checkRec.name || 'Check before starting', items: checkRec.answers.map((x) => ({ id: x.id || x.label, label: x.label, choices: checkNow?.items.find((i) => i.label === x.label)?.choices || [] })), goAhead: !!checkRec.okay || !!checkNow?.goAhead, photos: checkRec.photoUrls.length > 0 || checkNow?.photos !== false, services: 'all' }
+    : checkNow;
+  const activityItems = visitActivity({ appointment, messages, activity: activityDocs || [], staff: staff || [], clientName: client?.name || appointment?.clientName,
+    cancelRecord: (auditLogDocs || []).find((x: any) => x?.entityType === 'appointment_cancellation') || null,
+    // (Its own lines, and the tips from its checkout: those are written per person, not per visit, so only its providers' count.)
+    transactions: [...(transactions || []), ...((sessionTxDocs || []) as any[]).filter((t: any) => !(transactions || []).some((x: any) => x.id === t.id))].filter((t: any) => t?.appointmentId === appointment.id || (!!appointment.checkoutSessionId && t?.checkoutSessionId === appointment.checkoutSessionId && !t?.appointmentId && /tip|gratuity/i.test(String(t?.category || ''))
+      && (!t?.staffId || [appointment.staffId, ...((appointment.providerAssignments || []) as any[]).map((p: any) => p?.staffId)].includes(t.staffId)))), texts: textDocs || [], depositDecision: latestDepositDecision, cancellation: cancellationEvent, checkTitle: checkDef?.name });
+  const RecordTop = (live && (goalOf(appointment) || mayRecord || (appointment?.bookingAnswers?.lines || []).length || String(appointment?.notes || '').trim())) || checkRec || goalOf(appointment) ? (
+    <div className="space-y-3">
+      <TodayGoal key={`goal-${appointment.id}`} appointment={appointment} canEdit={mayRecord} onSave={(t) => saveVisit(goalPatch(t, meWho, new Date().toISOString()), t.trim() ? 'Today’s goal saved' : 'Today’s goal cleared')} />
+      {checkDef && <VisitCheckCard key={`check-${appointment.id}`} appointment={appointment} check={checkDef} previous={previousCheck(allClientVisits, appointment, checkDef.id)} canEdit={mayRecord}
+        onSave={(d) => saveVisit(checkPatch(checkDef, d, meWho, new Date().toISOString()), 'Check saved')} onAddPhotos={uploadVisitPhotos}
+        onOpenPhoto={(urls, i) => openLightbox(urls.map((u) => ({ url: u, name: 'Before' })), i)} />}
+    </div>) : null;
+
   // ── Sheet body ─────────────────────────────────────────────────────────────
   const SheetBody = (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -3012,9 +2844,12 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
         </div>
         <div className="space-y-2.5" aria-label="More about this visit">
+          {RecordTop}
           <TidyRow id="service" label="The service" summary={serviceSummary} open={!!openRows.service} onToggle={() => toggleRow('service')}>
         <div className="space-y-5">
         <ThisVisitFormula appointment={appointment} onClear={() => writeFormula(null)} />
+        <FormulaHistory items={pastFormulas} first={String(client?.name || appointment?.clientName || '')} canEdit={mayManage || ownVisit}
+          onFavorite={(id, on) => { if (firestore && tenantId) void updateDoc(doc(firestore, 'tenants', tenantId, 'appointments', id), { formulaFavorite: on }).then(() => toast({ title: on ? 'Marked as a favorite' : 'Not a favorite anymore' })).catch(() => toast({ title: 'That didn’t save. Try again.' })); }} />
         {appointment?.status === 'completed' && tenantId && <ProductsUsed tenantId={tenantId} visitId={String(appointment.id)} className="rounded-2xl p-4" style={{ background: 'var(--card)', border: '1px solid var(--line)' }} />}
         <Card className="rounded-[1.5rem] border bg-muted/5 shadow-inner overflow-hidden">
           <CardContent className="p-4 space-y-3">
@@ -3194,7 +3029,8 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
         </div>
             {['completed', 'cancelled'].includes(String(appointment?.status)) && <div><p className="rounded-2xl p-4 text-[14px]" style={{ background: 'var(--soft)' }}>Payments, receipts and refunds for this visit are on its ticket, under <button type="button" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" onClick={() => setOpenRows((o) => ({ ...o, history: true }))}>Messages and activity</button>.</p></div>}
           </TidyRow>
-          <TidyRow id="client" label={`About ${String(client?.name || appointment?.clientName || 'them').split(' ')[0]}`} summary="Notes, photos and preferences" open={!!openRows.client} onToggle={() => toggleRow('client')}>
+          <TidyRow id="client" label={`About ${String(client?.name || appointment?.clientName || 'them').split(' ')[0]}`} summary={accessOf(client) ? accessWords(accessOf(client), client?.name).replace(/\.$/, '') : 'Notes, photos and preferences'} open={!!openRows.client} onToggle={() => toggleRow('client')}>
+        <AccessComfort key={`access-${client?.id || ''}`} client={client} canEdit={mayManage || ownVisit} onSave={saveClientAccess} />
         <div className="space-y-5">
         <div className="space-y-3">
           <h3 className="text-[12px] font-semibold text-muted-foreground opacity-60 flex items-center gap-1.5">
@@ -3422,45 +3258,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
 
         </div>
         <div className="space-y-5">
-        <Accordion type="single" collapsible className="w-full">
-          <AccordionItem value="timeline" className="border rounded-2xl overflow-hidden bg-card shadow-inner">
-            <AccordionTrigger className="px-4 py-3 hover:no-underline">
-              <span className="flex items-center gap-2 font-semibold text-[12px] text-foreground/80">
-                <History className="w-3.5 h-3.5 text-primary" /> Activity Timeline
-                <Badge variant="outline" className="h-5 px-2 rounded-full text-[12px] font-semibold border ml-1">{timelineEvents.length}</Badge>
-              </span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1">
-              {timelineEvents.length === 0 ? (
-                <p className="text-[12px] font-bold text-muted-foreground opacity-40 text-center py-3">No recorded activity yet</p>
-              ) : (
-                <div className="border-l-2 border-dashed border-muted/40 ml-1.5 pl-4">
-                  {timelineEvents.map((ev) => {
-                    const Icon = ev.icon;
-                    const tone = TIMELINE_TONE[ev.tone || 'default'];
-                    const bg = TIMELINE_BG[ev.tone || 'default'];
-                    return (
-                      <div key={ev.id} className="relative pb-4 last:pb-0">
-                        <span className={cn('absolute -left-[1.45rem] top-0.5 w-3 h-3 rounded-full border border-white', bg)} />
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className={cn('text-[12px] font-semibold tracking-tight flex items-center gap-1.5', tone)}>
-                              <Icon className="w-3 h-3 shrink-0" /> {ev.label}
-                            </p>
-                            {ev.detail && <p className="text-[12px] font-bold text-muted-foreground tracking-tight opacity-60 mt-0.5">{ev.detail}</p>}
-                          </div>
-                          <span className="text-[12px] font-bold text-muted-foreground tracking-wide opacity-50 shrink-0 whitespace-nowrap">
-                            {fmtDT(ev.timestamp, 'MMM d, h:mm a')}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
+        <VisitActivity items={activityItems} staff={staff || []} />
 
         </div>
         <div className="space-y-5">
