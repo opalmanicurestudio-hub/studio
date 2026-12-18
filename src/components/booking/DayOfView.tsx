@@ -21,6 +21,8 @@ import { PubRule, PubWhy, PubPill } from '@/components/teach/Teach';
 import { GraceDial, LateTimeline } from '@/components/booking/LateVisuals';
 import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 import { VisitSteps, OnTheWayCard } from '@/components/visit/VisitHere';
+import { QuickUpdateCard } from '@/components/visit/QuickUpdate';
+import { quickUpdateOf, expectedStart } from '@/lib/new-time';
 
 const safeDate = (v: any): Date => { try { const d = v?.toDate ? v.toDate() : new Date(v); return isNaN(d.getTime()) ? new Date() : d; } catch { return new Date(); } };
 const LATE_CHOICES = [5, 10, 15, 20, 30, 45];
@@ -40,7 +42,7 @@ const wontFit = (why: string | null | undefined, who: string) => why === 'policy
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 type LateAnswer = { kind: 'grace' | 'fits' | 'choices' | 'desk' | 'stands'; sent?: boolean; stands?: string; mins: number; grace: number; graceSet: boolean; etaAt: string | null; lateFee: number; why: string | null; wontFit: boolean };
 
-export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape }: {
+export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0 }: {
     /** The business's header, color and mood. */
     brand: VisitBrand;
     /** Getting here, in the business's own words (Settings › Booking page › Visit us). */
@@ -72,7 +74,14 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     selfCheckIn?: boolean;
     /** Their provider is running late — they choose: keep, reschedule or cancel (no fee). */
     providerDelay?: { minutes: number; newStartAt: string; reply?: string | null } | null;
-    onProviderReply?: (choice: 'keep' | 'cancel') => Promise<any>;
+    /** Their answer to a proposed time: keep (accept the time their screen showed) or cancel. */
+    onProviderReply?: (choice: 'keep' | 'cancel', proposal?: string) => Promise<any>;
+    /** A new time agreed (lib/new-time-server): saved, or being confirmed by the business. */
+    timeChange?: { from?: string; to?: string; status?: string; creditCents?: number; at?: string } | null;
+    /** They asked the business for another time. */
+    changeRequestedAt?: string | null;
+    /** The thank-you credit the business's policy gives for accepting a later time (none on a renter's visit). */
+    creditOfferCents?: number;
     /** We offered another provider — they accept or decline. */
     providerOffer?: { toStaffName?: string | null; fromStaffName?: string | null; startAt: string; status: string } | null;
     onOfferReply?: (choice: 'accept' | 'decline') => Promise<any>;
@@ -111,17 +120,15 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const isStudio = !place || place.kind === 'studio';
     const who = provider?.name ? String(provider.name).split(' ')[0] : '';
     const lcOpen = lateChoices?.status === 'sent' && !lateChoices.choice;
-    const [pdBusy, setPdBusy] = useState<string | null>(null); const [pdMsg, setPdMsg] = useState<string | null>(null); const [pdConfirmCancel, setPdConfirmCancel] = useState(false);
-    const pdOpen = !!providerDelay && !providerDelay.reply;
     const [poBusy, setPoBusy] = useState<string | null>(null); const [poMsg, setPoMsg] = useState<string | null>(null);
     const poOpen = providerOffer?.status === 'pending';
     const poTime = providerOffer?.startAt ? format(at(providerOffer.startAt), 'h:mm a') : '';
     const poWho = String(providerOffer?.toStaffName || 'Another of our team').split(' ')[0];
     const poSend = async (c: 'accept' | 'decline') => { if (!onOfferReply) return; setPoBusy(c); const d = await onOfferReply(c); setPoBusy(null);
         setPoMsg(d?.ok ? (c === 'accept' ? `Done. ${poWho} will see you at ${poTime}.` : 'No problem. We’ll be in touch with what happens next.') : (d?.error || 'That didn’t send. Please try again.')); };
-    const pdTime = providerDelay?.newStartAt ? format(at(providerDelay.newStartAt), 'h:mm a') : '';
-    const pdSend = async (c: 'keep' | 'cancel') => { if (!onProviderReply) return; setPdBusy(c); const d = await onProviderReply(c); setPdBusy(null);
-        setPdMsg(d?.ok ? (c === 'keep' ? `Thanks. We’ll see you around ${pdTime}.${Number(d.creditCents) > 0 ? ` We’ve added $${(Number(d.creditCents) / 100).toFixed(2)} credit to your account as a thank-you.` : ''}` : `Canceled, with no fee.${d.depositRefund ? ' Your deposit will be returned.' : ''}`) : (d?.error || 'That didn’t send. Please try again.')); };
+    // The quick update card (lib/new-time): a new time proposed, their yes being confirmed, the new time saved, running a
+    // little behind, a message, another time asked for. "Saved" only ever comes from the saved booking.
+    const update = quickUpdateOf({ startTime, providerDelay, lateReply: reply, timeChange, changeRequestedAt, studioAskedToMove: reply?.kind === 'move', checkInStatus: status, lateTimeMinutes: lateMinutes, etaAt }, Date.now(), { creditOfferCents });
     // We've asked them to choose a new time → stop sharing the trip.
     React.useEffect(() => { if (askedToMove && watchRef.current !== null) stopTrip(true); }, [askedToMove]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -130,13 +137,19 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
     const canDraw = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs;
     const time = startTime ? format(at(startTime), 'h:mm') : '';
     const ampm = startTime ? format(at(startTime), 'a') : '';
+    // Running behind (no answer needed): the countdown and the line under the title go by when it now starts, beside the
+    // booked time. A proposed time they haven't accepted changes neither: their booked time stands until it's saved.
+    const expMs = startTime ? expectedStart({ startTime, lateReply: reply }) : NaN;
+    const later = Number.isFinite(expMs) && Number.isFinite(startMs) && expMs > startMs;
+    const away = later ? Math.round((expMs - Date.now()) / 60000) : minutesAway;
+    const expTime = later ? format(at(expMs), 'h:mm') : '';
     // Never a time that's already gone by: a few minutes past it, it's "starting now"; after that the title says "See you
     // soon" and the booked time is said as that.
-    const pastStart = minutesAway !== null && minutesAway !== undefined && minutesAway < -5;
+    const pastStart = away !== null && away !== undefined && away < -5;
     const told = status === 'on_my_way' || status === 'running_late';
     // The next thing to do: on the way first, then "I'm here" once they've said so or it's nearly time.
     const [toldNow, setToldNow] = useState(false);
-    const hereFirst = told || toldNow || (minutesAway !== null && minutesAway !== undefined && minutesAway <= 20);
+    const hereFirst = told || toldNow || (away !== null && away !== undefined && away <= 20);
     // Anything that didn't go through is said here, in amber, beside the buttons (no pop-ups).
     const [actErr, setActErr] = useState('');
     const failed = (d: any) => !d || d.ok === false;
@@ -152,8 +165,8 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
 
     return (
         <VisitShell brand={brand} chip={chip} kicker={`Hi ${first}`}
-            title={status === 'running_late' ? <>On your <b>way</b></> : time && pastStart ? <>See you <b>soon</b></> : time ? <>See you at <b>{time}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {ampm}</span></> : <>See you <b>today</b></>}
-            subtitle={[serviceName, who ? `with ${who}` : '', pastStart && time ? `booked for ${time} ${ampm}` : soonWords(minutesAway ?? null)].filter(Boolean).join(' · ')}>
+            title={status === 'running_late' ? <>On your <b>way</b></> : time && pastStart ? <>See you <b>soon</b></> : later ? <>See you at about <b>{expTime}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {format(at(expMs), 'a')}</span></> : time ? <>See you at <b>{time}</b><span className="text-[20px]" style={{ fontWeight: 400 }}> {ampm}</span></> : <>See you <b>today</b></>}
+            subtitle={[serviceName, who ? `with ${who}` : '', (pastStart || later) && time ? `booked for ${time} ${ampm}` : soonWords(away ?? null)].filter(Boolean).join(' · ')}>
             {isStudio && !askedToMove && <VisitSteps at={told || toldNow ? 'way' : null} who={who} />}
             {notice}
             <LateOptionsCard lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={who} startTime={startTime} endTime={endTime} zone={brand.zone} />
@@ -168,20 +181,12 @@ export const DayOfView = ({ brand, visit, freeUntil, pass, minutesAway, place, c
                     </div>
                 </>}
             </section>}
-            {providerDelay && (pdOpen || pdMsg) && <section className="pub-card space-y-3 p-5" style={accentCard} aria-live="polite">
-                <p className="pub-accent-text text-[13px] font-semibold">A quick update</p>
-                {pdMsg ? <p className="text-[15px]">{pdMsg}</p> : <>
-                    <p className="text-[15px]">{who || 'Your provider'} is running about <b>{providerDelay.minutes} minutes</b> behind, so your appointment would start around <b>{pdTime}</b>. Choose what works for you:</p>
-                    <VisitButton disabled={!!pdBusy} onClick={() => pdSend('keep')}>{pdBusy === 'keep' ? 'Sending…' : `Keep my appointment (about ${pdTime})`}</VisitButton>
-                    {onReschedule && <VisitButton quiet onClick={onReschedule}>Choose a new time, no fee</VisitButton>}
-                    {!pdConfirmCancel ? <button type="button" className="inline-flex min-h-11 w-full items-center justify-center text-[14px] underline underline-offset-2" style={{ color: 'var(--muted)' }} onClick={() => setPdConfirmCancel(true)}>Cancel, no fee</button>
-                        : <VisitButton quiet disabled={!!pdBusy} onClick={() => pdSend('cancel')}>{pdBusy === 'cancel' ? 'Canceling…' : 'Yes, cancel it (no fee)'}</VisitButton>}
-                </>}
-            </section>}
-            {reply?.message && <section className="pub-card space-y-3 p-5" style={askedToMove ? accentCard : undefined} aria-live="polite">
-                <p className="pub-accent-text text-[13px] font-semibold">{askedToMove ? 'Let’s find a new time' : `A message from ${brand.studioName || 'us'}`}</p>
+            <QuickUpdateCard update={update} zone={brand.zone} who={who} studio={brand.studioName || ''} onReschedule={onReschedule}
+                onAccept={onProviderReply ? (key) => onProviderReply('keep', key) : undefined} onCancel={onProviderReply ? () => onProviderReply('cancel') : undefined} />
+            {reply?.message && reply.kind === 'move' && <section className="pub-card space-y-3 p-5" style={accentCard} aria-live="polite">
+                <p className="pub-accent-text text-[13px] font-semibold">Let’s find a new time</p>
                 <p className="text-[15px]">{reply.message}</p>
-                {askedToMove && onReschedule && <VisitButton onClick={onReschedule}>Choose a new time</VisitButton>}
+                {onReschedule && <VisitButton onClick={onReschedule}>Choose a new time</VisitButton>}
             </section>}
             {!askedToMove && status === 'running_late' && !answer && <OnTheWayCard late who={who} lateMinutes={Number(lateMinutes) || null} eta={etaAt && safeDate(etaAt).getTime() > Date.now() ? format(at(etaAt), 'h:mm a') : null} />}
             {!askedToMove && status !== 'running_late' && (status === 'on_my_way' || toldNow) && <OnTheWayCard who={who} hint={isStudio && selfCheckIn ? 'Tap I’m here when you arrive.' : null} />}

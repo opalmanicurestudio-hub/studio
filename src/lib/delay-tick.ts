@@ -122,9 +122,10 @@ export async function tellClientDelay(db: any, tenantId: string, tenant: any, ap
     // Their visit page shows the same update. From the business's "offer a choice" point (default 15 min) it is the
     // usual provider-delay card — keep it / reschedule / cancel, no fee, plus any thank-you credit the business offers.
     // Below that it is a simple message from the studio.
-    const f: any = late >= choiceFrom ? { providerDelay: { minutes: late, newStartAt: new Date(expectedMs).toISOString(), at: new Date().toISOString(), by: by?.name || 'Automatic', reply: null }, providerLateMinutes: late }
-      : { lateReply: { kind: 'studio_delay', message, at: new Date().toISOString(), by: by?.name || 'Automatic' }, studioAskedToMove: false };
-    await db.doc(`${T}/appointments/${ap.id}`).set(f, { merge: true });
+    const { freshProposal, proposalResets } = await import('@/lib/new-time');
+    const f: any = late >= choiceFrom ? { providerDelay: freshProposal(ap.providerDelay, { minutes: late, newStartAt: new Date(expectedMs).toISOString(), at: new Date().toISOString(), by: by?.name || 'Automatic' }), providerLateMinutes: late, ...proposalResets(ap) }
+      : { lateReply: { kind: 'studio_delay', message, expectedAt: new Date(expectedMs).toISOString(), at: new Date().toISOString(), by: by?.name || 'Automatic' }, studioAskedToMove: false };
+    await db.doc(`${T}/appointments/${ap.id}`).set(late >= choiceFrom ? { ...f, newTimeAsk: null } : f, { merge: true });
     if (ap.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${ap.checkInToken}`).set(f, { merge: true }).catch(() => {}), db.doc(`${T}/appointmentCheckIns/${ap.checkInToken}`).set(f, { merge: true }).catch(() => {})]);
   } catch (e) { console.error('[delay] tell failed', e); }
   const via = sms && email ? 'both' : sms ? 'sms' : email ? 'email' : 'none';

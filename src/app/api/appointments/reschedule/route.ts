@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
     ...(applyFee ? { rescheduleFeeApplied: fee } : {}),
     rescheduleAuditTrail: FieldValue.arrayUnion({ id: auditId, fromTime: appt.startTime, toTime: start.toISOString(), at: nowIso, byId: actor.uid || null, byName: actor.name || null, feeApplied: applyFee ? fee : 0, ...(reason ? { overrode: reason, ...(why ? { why } : {}) } : {}) }),
   }, { merge: true });
-  if (appt.checkInToken) batch.set(db.doc(`appointmentCheckIns/${appt.checkInToken}`), { studioAskedToMove: false, lateReply: null, startTime: start.toISOString(), endTime: end.toISOString(), staffId, ...NEW_TIME_PAGE }, { merge: true });
+  if (appt.checkInToken) batch.set(db.doc(`appointmentCheckIns/${appt.checkInToken}`), { studioAskedToMove: false, lateReply: null, startTime: start.toISOString(), endTime: end.toISOString(), staffId, changeRequestedAt: null, ...NEW_TIME_PAGE }, { merge: true });
   if (appt.clientId) batch.set(db.doc(`${T}/clients/${appt.clientId}`), { ...(byStudio ? {} : { rescheduleCount: FieldValue.increment(1) }), ...(applyFee ? { outstandingBalance: FieldValue.increment(fee), unpaidFees: FieldValue.arrayUnion({ feeId: auditId, appointmentId, appointmentDate: nowIso, feeAmount: fee, reason: 'reschedule_fee' }) } : {}) }, { merge: true });
   await batch.commit();
 

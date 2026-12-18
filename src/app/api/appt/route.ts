@@ -225,6 +225,8 @@ export async function POST(req: NextRequest) {
       if (a.changeRequestedAt) return false;
       const nowIso = new Date().toISOString();
       await ref.set({ changeRequestedAt: nowIso, ...(note ? { changeRequestNote: note } : {}) }, { merge: true }).catch(() => {});
+      // (Their link shows that another time has been asked for.)
+      if (a.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${a.checkInToken}`).set({ changeRequestedAt: nowIso }, { merge: true }).catch(() => {}), db.doc(`tenants/${tenantId}/appointmentCheckIns/${a.checkInToken}`).set({ changeRequestedAt: nowIso }, { merge: true }).catch(() => {})]);
       const n = db.collection(`tenants/${tenantId}/notifications`).doc();
       await n.set({ id: n.id, userId: null, read: false, createdAt: nowIso, type: 'change_request', link: 'pos',
         message: `Action needed: ${a.clientName || 'A client'} has asked us to reschedule their ${a.serviceName || 'appointment'}${change.count ? ` (already rescheduled ${change.count} time${change.count === 1 ? '' : 's'})` : ' (inside your change cutoff)'}${note ? `. Their note: “${note}”` : ''}. Please reschedule it for them.` }).catch(() => {});
@@ -544,22 +546,16 @@ export async function POST(req: NextRequest) {
       const choice = String(body.choice || '');
       const nowIso = new Date().toISOString();
       if (choice === 'keep') {
-        // An optional thank-you credit for waiting (Booking policies) — issued once: the credit is named after this
-        // booking, so two replies at the same moment (or a retry) add it once.
-        const creditCents = Math.round((Number(tDoc.bookingPolicies?.providerDelayCredit) || 0) * 100);
-        let credited = 0;
-        if (creditCents > 0 && a.clientId && !pd.creditIssued) {
-          const r = await internalPost(internalOrigin(tDoc, req.nextUrl.origin), '/api/credits/issue', { tenantId, clientId: a.clientId, appointmentId: apptId, amountCents: creditCents, type: 'courtesy', source: 'provider_delay', reason: `Thank you for waiting (${pd.minutes} min delay)`, createdBy: 'system' }, { retries: 0 });
-          if (r.ok && r.data?.ok !== false) credited = creditCents;
-        }
-        const f = { providerDelay: { ...pd, reply: 'keep', replyAt: nowIso, ...(credited ? { creditIssued: credited } : {}) } };
-        await ref.set(f, { merge: true });
-        if (a.checkInToken) await Promise.all([db.doc(`appointmentCheckIns/${a.checkInToken}`).set(publicVisitCopy(f), { merge: true }).catch(() => {}), db.doc(`tenants/${tenantId}/appointmentCheckIns/${a.checkInToken}`).set(publicVisitCopy(f), { merge: true }).catch(() => {})]);
-        const n = db.collection(`tenants/${tenantId}/notifications`).doc();
-        await n.set({ id: n.id, userId: a.staffId || null, read: false, createdAt: nowIso, type: 'provider_delay_reply', link: 'pos', appointmentId: apptId, message: `${a.clientName || 'Your client'} is happy to wait. Please expect to see them at about ${new Date(pd.newStartAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone || undefined })}.` }).catch(() => {});
-        await (await import('@/lib/push')).pushNow(db, tenantId);   // buzz now, not in a minute
-        await logAuditAdmin(db, tenantId, { action: 'appointment.provider_delay_reply', targetType: 'appointment', targetId: apptId, summary: `${a.clientName || 'Client'} chose to keep it (provider running ~${pd.minutes} min behind)`, actor: { type: 'user', name: a.clientName || 'Client', role: 'client', via: 'visit link' } }).catch(() => {});
-        return NextResponse.json({ ok: true, choice, creditCents: credited });
+        // Their yes to the proposed time moves the booking itself, once it's checked again (lib/new-time-server): the
+        // planner, the front desk, the provider's day, reminders and this page all show the new time. When it no longer
+        // fits, their yes waits for the team to confirm, and the page says so (never "saved" before it is).
+        const { acceptNewTime } = await import('@/lib/new-time-server');
+        const r = await acceptNewTime(db, tenantId, tDoc, apptId, { proposal: typeof body.proposal === 'string' ? body.proposal : null, via: body.via === 'text' ? 'text' : 'link', deps: {
+          issueCredit: async (c) => { const x = await internalPost(internalOrigin(tDoc, req.nextUrl.origin), '/api/credits/issue', { ...c, type: 'courtesy', source: 'provider_delay', createdBy: 'system' }, { retries: 0 }); return x.ok && x.data?.ok !== false; },
+          push: async () => (await import('@/lib/push')).pushNow(db, tenantId),
+        } });
+        if (!r.ok) return NextResponse.json({ ok: false, error: r.error, ...(r.stale ? { stale: true } : {}) }, { status: r.status });
+        return NextResponse.json({ ...r, choice });
       }
       if (choice === 'cancel') {
         const depositPaid = a.depositStatus === 'paid' || Number(a.depositAmountCents) > 0 && a.status !== 'pending_payment';
@@ -662,7 +658,7 @@ export async function POST(req: NextRequest) {
           ...(feeIfMovedNow > 0 && !usingGrace ? { rescheduleFeeApplied: feeIfMovedNow, rescheduleFeePaid: !!feeIntent, ...(feeIntent ? { rescheduleFeeIntentId: feeIntent } : {}) } : {}),
           ...(usingGrace ? { rescheduleGraceUsed: true } : {}),
           // A new time is a fresh start: no longer late, no longer asked to move.
-          studioAskedToMove: false, lateReply: null, providerDelay: null, providerLateMinutes: 0, checkInStatus: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lateChoices: null, lateFit: null, bookedEndTime: null,
+          studioAskedToMove: false, lateReply: null, providerDelay: null, timeChange: null, changeRequestedAt: null, providerLateMinutes: 0, checkInStatus: null, lateTimeMinutes: null, clientCheckInStatus: null, clientLateMinutes: null, clientEtaAt: null, etaAt: null, clientLateNote: null, clientTrip: null, lateChoices: null, lateFit: null, bookedEndTime: null,
           startTime: newStart.toISOString(), endTime: newEnd.toISOString(),
           rescheduledAt: new Date().toISOString(), rescheduledBy: 'client_self_serve',
           ...(prepMove ? { ...bookingFieldsFor(a, prepMove, newStart.getTime()), endTime: newEnd.toISOString(), prep: { ...(a.prep || {}), status: 'moved', approvedAt: new Date().toISOString(), approvedBy: 'Client picked a new time' } } : {}),

@@ -73,8 +73,13 @@ export async function textReplyWork(db: any, t: string, tenant: any, client: any
   // Keeping their time while a provider-running-late message waits for their answer. (A "yes" is their confirmation too,
   // so one meant for a reminder still confirms the visit.)
   if (pdWaits(a) && !hereNow(a) && keepWords) {
-    const r = await post('/api/appt', { tenantId: t, apptId: a.id, k: a.checkInToken, action: 'provider_delay_reply', choice: 'keep' });
+    // A yes keeps the time they were texted. When a later time replaced one they hadn't answered, the yes may be to the
+    // earlier one: a person answers rather than moving them to a time they may not have seen.
+    if (a.providerDelay?.replaced) return notDone('keep', 'their yes may be to an earlier time we sent: a person answers');
+    const r = await post('/api/appt', { tenantId: t, apptId: a.id, k: a.checkInToken, action: 'provider_delay_reply', choice: 'keep', via: 'text', proposal: String(a.providerDelay.newStartAt || '') });
     if (!r.ok) return notDone('keep', 'their time couldn’t be kept from here: a person answers');
+    // (Their yes was kept, but the new time needs the team's OK first: a person answers, not a "you're all set".)
+    if (r.data?.confirming === true) return notDone('keep', 'their yes needs the team’s OK first: a person answers');
     if (!a.clientConfirmedAt) await db.doc(`${T}/appointments/${a.id}`).set({ clientConfirmedAt: new Date(now).toISOString(), clientConfirmedVia: 'text' }, { merge: true }).catch(() => {});
     return done('keep', await reply('text_kept', { new_time: clock(ms(a.providerDelay.newStartAt) || expectedStart(a)) }));
   }

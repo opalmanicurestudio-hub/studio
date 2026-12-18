@@ -380,6 +380,19 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // The provider (or the desk) can't keep the later time a client said yes to (lib/new-time-server): they choose a
+    // new time on their visit link, with no fee, since we asked.
+    id: 'new_time_not_kept', group: 'Booking', label: 'New time can’t be kept',
+    when: 'A client said yes to a later time while their provider was running behind, and your team couldn’t keep it after all.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'They would otherwise come at a time that’s no longer held for them.',
+    tokens: ['{{client_first}}', '{{new_time}}', '{{staff}}', '{{link}}', '{{studio}}'],
+    requiredTokens: ['{{link}}'],
+    defaultSubject: '{{studio}}: choosing a new time',
+    defaultBody: 'Hi {{client_first}}, we’re sorry: we can’t keep {{new_time}} for you after all. Please choose a new time on your visit link, with no fee, or cancel at no charge: {{link}}',
+    timing: 'immediate',
+  },
+  {
     id: 'visit_request', group: 'Booking', label: 'What’s still needed',
     when: 'Someone on your team sends a client what’s still needed before their visit, like forms, photos, a card or a deposit, from the visit.',
     channels: ['email', 'sms'], canDisable: false,

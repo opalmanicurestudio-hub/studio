@@ -21,6 +21,7 @@ import { verifyStaffActor } from '@/lib/staff-auth';
 import { actorMay } from '@/lib/permissions';
 import { linkOrigin } from '@/lib/app-origin';
 import { opsCan, opsLevelOf, providerDelayImpact, canSendOverrun } from '@/lib/appointment-ops';
+import { freshProposal, proposalResets } from '@/lib/new-time';
 
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { providerLateWords, providerLateSubject, lateClock, type ProviderLateFacts } from '@/lib/provider-late';
@@ -75,8 +76,8 @@ export async function POST(req: NextRequest) {
   if (minutes === 0 && preview) return NextResponse.json({ ok: true, at: now.toISOString(), guests: [] });
   if (minutes === 0) {
     for (const a of upcoming.filter((x: any) => x.providerDelay)) {
-      const f = { providerDelay: null, providerLateMinutes: 0 };
-      await db.doc(`${T}/appointments/${a.id}`).set(f, { merge: true }); await mirror(a, f);
+      const f = { providerDelay: null, providerLateMinutes: 0, ...(a.timeChange?.status === 'confirming' ? { timeChange: null } : {}) };
+      await db.doc(`${T}/appointments/${a.id}`).set({ ...f, newTimeAsk: null }, { merge: true }); await mirror(a, f);
     }
     await logAuditAdmin(db, tenantId, { action: 'provider.on_time', targetType: 'staff', targetId: staffId, summary: `${provider.name || 'Provider'} is back on time`, actor: { type: 'user', id: auth.actor.uid, name: auth.actor.name, role: auth.actor.role } }).catch(() => {});
     return NextResponse.json({ ok: true, affected: [] });
@@ -136,8 +137,9 @@ export async function POST(req: NextRequest) {
   const { brandedEmailHtml } = await import('@/lib/email-template');
   for (const { appt: a, delayMin, newStart } of impact) {
     const when = lateClock(newStart, tz);
-    const pd = { minutes: delayMin, newStartAt: newStart.toISOString(), at: nowIso, by: auth.actor.name, reply: null };
-    const f = { providerDelay: pd, providerLateMinutes: delayMin };
+    // (The new time replaces the last one whole: lib/new-time freshProposal.)
+    const pd = freshProposal(a.providerDelay, { minutes: delayMin, newStartAt: newStart.toISOString(), at: nowIso, by: auth.actor.name });
+    const f = { providerDelay: pd, providerLateMinutes: delayMin, ...proposalResets(a) };
     await db.doc(`${T}/appointments/${a.id}`).set(f, { merge: true }); await mirror(a, f);
     if (b.tell !== false) {
       const facts = factsOf(a, delayMin, newStart);

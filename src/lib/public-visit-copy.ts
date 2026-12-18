@@ -28,6 +28,10 @@ export const PUBLIC_VISIT_FIELDS = [
   // running late / provider delay / disruptions — the cards the client answers
   'disruption', 'providerDelay', 'providerLateMinutes', 'providerOffer', 'lateReply', 'lateChoices', 'lateTimeMinutes',
   'etaAt', 'studioAskedToMove', 'studioAskedToMoveAt', 'soonerOn', 'clientConfirmedAt', 'clientConfirmedVia',
+  // a new time agreed (lib/new-time-server: from, to, saved or being confirmed, any thank-you credit) and another time asked for
+  'timeChange', 'changeRequestedAt',
+  // a renter's own client (the business's thank-you credit isn't offered on a renter's visit)
+  'isRenterBooking',
   // cancelled / moved
   'cancelledAt', 'cancellationReason', 'cancelledBy', 'studioCancelled', 'rescheduledAt',
   // in person / video / phone

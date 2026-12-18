@@ -25,7 +25,9 @@ export type TodayOp = { type: 'check-in'; visitId: string } | { type: 'delay-tel
   /** Service credit for rebooked time waiting for the desk (lib/today-released): give it, or not. */
   | { type: 'credit-approve'; recordId: string; name: string } | { type: 'credit-decline'; recordId: string; name: string }
   /** A suggestion's message sent from its card (lib/suggestions, with approval): the saved wording, or words changed on the card. */
-  | { type: 'quick-send'; visitId: string; kind: 'where_are_you' | 'at_risk' | 'wait_outside' | 'ready_for_you'; text?: string; keep?: boolean };
+  | { type: 'quick-send'; visitId: string; kind: 'where_are_you' | 'at_risk' | 'wait_outside' | 'ready_for_you'; text?: string; keep?: boolean }
+  /** A guest said yes to a later time that needs the team's OK (lib/new-time-server): confirm it, or ask them for a new time. */
+  | { type: 'new-time-confirm'; visitId: string } | { type: 'new-time-decline'; visitId: string };
 export type TodayAction =
   | { kind: 'link'; label: string; href: string }
   /** `pending` shows for the six seconds, with Undo; `done` once it has happened. */
@@ -81,7 +83,10 @@ const HERE: Stage[] = ['arrived', 'waiting', 'in_service', 'ready_to_pay'];
 export type DayVisit = { id: string; clientName?: string; serviceName?: string; staffName?: string; staffId?: string; startTime: any; endTime?: any; status?: string; checkInStatus?: string; isRenterBooking?: boolean; total?: number; price?: number; depositStatus?: string;
   clientId?: string; serviceId?: string; checkInStatusTimestamp?: string; arrivedAt?: string; clientConfirmedAt?: string; approvalStatus?: string; depositAmount?: number;
   /** Set by the delay check (lib/delay-tick): when it is now expected to start, and whether the front desk should confirm telling the client. */
-  expectedStartAt?: string; delayToConfirm?: boolean; delayTold?: { min?: number; via?: string } | null; delay?: { clientEndAt?: string } | null };
+  expectedStartAt?: string; delayToConfirm?: boolean; delayTold?: { min?: number; via?: string } | null; delay?: { clientEndAt?: string } | null;
+  /** A later time the guest said yes to, waiting for the team (lib/new-time-server); what it runs into is kept apart from
+   *  what their link reads (newTimeAsk). */
+  providerDelay?: { newStartAt?: string; reply?: string | null; confirming?: { kind?: string } | null } | null; newTimeAsk?: { why?: string; kind?: string } | null };
 export type DayRow =
   | { kind: 'done'; count: number; amount: number; open: number }
   | { kind: 'now'; id: string; title: string; sub: string; over: number }
@@ -267,6 +272,21 @@ export function delayItems(visits: DayVisit[], now: number, o: DelayWords): Toda
           says: `Send ${call} this message? It goes by text, or by email when a text can’t reach them, with the link to their visit. “${message}”`,
           ...(o.canEdit !== false ? { edit: { label: `The message to ${call}`, text: message, ...(o.canKeep ? { keep: 'Also use this wording for late starts from now on' } : {}), ...(message.includes(newTime) ? { facts: [{ key: 'time', label: `The new time, ${newTime}`, value: newTime }] } : {}) } } : {}) },
         dismiss: { label: 'Don’t tell', pending: `Not telling ${call}`, op: { type: 'delay-skip' as const, visitId: v.id } } };
+    });
+}
+
+/** A guest said yes to a later time while their provider was running behind, but it no longer fits on its own: the
+ *  provider (or whoever may move visits) confirms it, or asks them for a new time with no fee. Nothing moved yet. */
+export function newTimeItems(visits: DayVisit[], now: number): TodayItem[] {
+  return visits.filter((v) => v.providerDelay?.reply === 'keep' && !!v.providerDelay?.confirming && ms(v.providerDelay?.newStartAt) > now - 15 * MIN)
+    .sort((a, b) => ms(a.providerDelay?.newStartAt) - ms(b.providerDelay?.newStartAt)).map((v) => {
+      const to = ms(v.providerDelay?.newStartAt); const call = firstName(v.clientName) || 'the client'; const own = v.providerDelay?.confirming?.kind === 'boundary'; const why = String(v.newTimeAsk?.why || '').trim();
+      return { id: `newtime_${v.id}`, stream: 'bookings' as Stream, soon: true, share: !own, forStaffId: v.staffId || null, at: to,
+        title: `${String(v.clientName || 'A client').trim()} said yes to ${timeOf(to)}`,
+        sub: `${why} Their visit stays at ${timeOf(ms(v.startTime))} until you confirm.`.trim(),
+        action: { kind: 'confirm' as const, label: `Confirm ${timeOf(to)}`, yes: 'Move it', done: `${call} is now at ${timeOf(to)}`, op: { type: 'new-time-confirm' as const, visitId: v.id },
+          says: `Move ${call}’s visit to ${timeOf(to)}? ${why} It moves on the planner and the front desk, and ${call} sees it on their visit link.` },
+        dismiss: { label: 'Ask for a new time', pending: `Asking ${call} for a new time`, op: { type: 'new-time-decline' as const, visitId: v.id } } };
     });
 }
 

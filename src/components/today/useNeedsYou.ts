@@ -19,7 +19,7 @@ import { opensFirst } from '@/lib/send-first';
 import { PLAYBOOKS } from '@/lib/opportunities';
 import { repairItems } from '@/lib/maintenance-routing';
 import { dayOffItems, dayOffSendItems } from '@/lib/today-timeoff';
-import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, gapItems, strandedItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
+import { requestItems, noteItems, caseItems, opportunityItems, pulseItems, delayItems, newTimeItems, gapItems, strandedItems, type TodayItem, type TodayOp, type DelayWords } from '@/lib/today-items';
 import { marksFor, isStartPage, type Claim, type Snooze, type DoneEntry, type DoneKind, type StartPage } from '@/lib/today-marks';
 import { cleanArrange, type Arrange } from '@/lib/today-arrange';
 import { isSolo } from '@/lib/today-solo';
@@ -265,6 +265,9 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
     const oppList = ((w.opps || []) as any[]).map((o) => ({ ...o, label: (PLAYBOOKS as any)[o.kind]?.label, reason: o.subject }));
     const list: TodayItem[] = [
       ...delayItems(visits.todays as any[], now, words),
+      // A guest's yes to a later time that needs the team's OK (lib/new-time-server).
+      // (Only for whoever can answer it: the visit's own provider where their role moves their own visits, or whoever may move any.)
+      ...newTimeItems((visits.todays as any[]).filter((v: any) => can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.manage') || (!!staffId && v.staffId === staffId && can(selectedTenant, { role, isOwner: isOwnerHere }, 'bookings.own'))), now),
       ...gapItems((w.gaps || []) as any[]),
       // What Needs attention on the Front desk listed: today's visits that need a decision, and the desk's follow-ups.
       ...(seesAll ? attentionItems(visits.todays as any[], now, { graceMinutes: grace, providerFirst: words.providerFirst, renters: renterIds }) : []),
@@ -422,6 +425,12 @@ export function useNeedsYou(via: 'today' | 'front desk' = 'today') {
       if (!sent?.ok) return again ? { ok: false, error: sent?.code === 'sending' ? String(sent.error) : 'Sending their choices didn’t finish. Try again; anyone who already has them isn’t texted twice.' } : { ok: true, said: `Approved, but sending the ${booked === 1 ? 'client' : `${booked} clients`} booked that day their choices didn’t finish. ${later}`, warn: true };
       const told = (Array.isArray(sent.affected) ? sent.affected : []).filter((e: any) => e?.notifiedAt).length;
       return { ok: true, said: told === booked ? `${head}${told === 1 ? 'The client' : `All ${told} clients`} booked that day ${told === 1 ? 'has' : 'have'} their choices.` : `${head}${told} of ${booked} clients have their choices; the rest have no phone or email, so they’re on the call list.`, warn: told !== booked };
+    }
+    if (op.type === 'new-time-confirm' || op.type === 'new-time-decline') {
+      // A guest's yes to a later time (api/appointments/new-time): moved now, or they're asked for a new time, no fee.
+      const r: any = await payPost('/api/appointments/new-time', { tenantId, appointmentId: op.visitId, decision: op.type === 'new-time-confirm' ? 'confirm' : 'decline' }).catch(() => null);
+      if (!r?.ok) { toast({ title: 'That didn’t go through', description: String(r?.error || 'Try again from the visit.') }); return { ok: false, error: String(r?.error || 'That didn’t go through.') }; }
+      return { ok: true };
     }
     if (op.type === 'quick-send') {
       // A suggestion's message, from its card (api/visits/quick-message): the saved wording, or the words changed on the card.

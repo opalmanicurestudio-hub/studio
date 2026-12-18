@@ -756,12 +756,15 @@ export default function CheckInPage() {
             etaAt={(appointmentData as any)?.etaAt || null}
             selfCheckIn={(tenant as any)?.bookingPolicies?.onlineCheckIn !== false}
             providerDelay={(appointmentData as any)?.providerDelay || null}
+            timeChange={(appointmentData as any)?.timeChange || null}
+            changeRequestedAt={(appointmentData as any)?.changeRequestedAt || null}
+            creditOfferCents={(appointmentData as any)?.isRenterBooking || (assignedStaff as any)?.isRenter === true ? 0 : Math.round((Number((tenant as any)?.bookingPolicies?.providerDelayCredit) || 0) * 100)}
             providerOffer={(appointmentData as any)?.providerOffer || null}
             disruption={(appointmentData as any)?.disruption || null}
             hasDeposit={(appointmentData as any)?.depositStatus === 'paid'}
             onDisruptionCancel={async (dep, extra) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(extra?.action ? { tenantId, apptId: appointmentData?.id, k: token, ...extra } : { action: 'disruption_reply', tenantId, apptId: appointmentData?.id, k: token, choice: extra?.choice || (dep === 'keep' ? 'keep' : 'cancel'), deposit: dep === 'keep' ? null : dep }) }); return await r.json(); } catch { return { ok: false }; } }}
             onOfferReply={async (choice) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'provider_offer_reply', tenantId, apptId: appointmentData?.id, k: token, choice }) }); return await r.json(); } catch { return { ok: false }; } }}
-            onProviderReply={async (choice) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'provider_delay_reply', tenantId, apptId: appointmentData?.id, k: token, choice }) }); return await r.json(); } catch { return { ok: false }; } }}
+            onProviderReply={async (choice, proposal) => { try { const r = await fetch('/api/appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'provider_delay_reply', tenantId, apptId: appointmentData?.id, k: token, choice, ...(proposal ? { proposal } : {}) }) }); return await r.json(); } catch { return { ok: false }; } }}
         />
     );
 }
