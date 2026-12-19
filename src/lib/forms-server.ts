@@ -9,7 +9,7 @@
 // Server side only.
 import { formVersion } from './forms';
 
-export type SignedFormIn = { formId: string; formTitle?: string | null; formData?: Record<string, any>; signedName?: string | null; acknowledged?: boolean; guardian?: { name?: string; relationship?: string; confirmed?: boolean } | null };
+export type SignedFormIn = { formId: string; formTitle?: string | null; formData?: Record<string, any>; signedName?: string | null; acknowledged?: boolean; guardian?: { name?: string; relationship?: string; confirmed?: boolean; onPaper?: boolean } | null };
 
 const str = (v: any, n: number) => String(v ?? '').trim().slice(0, n);
 
@@ -27,11 +27,14 @@ export async function recordSignedForms(db: any, tenantId: string, o: { clientId
   for (const f of forms) {
     const def = defs.get(f.formId) || null;
     const version = def ? formVersion(def) : null;
-    const g: Record<string, any> = f.guardian && str(f.guardian.name, 120) ? { guardianName: str(f.guardian.name, 120), guardianRelationship: str(f.guardian.relationship, 80), guardianSignedAt: at, ...(f.guardian.confirmed === true ? { guardianConfirmed: true } : {}) } : {};
+    // A parent or guardian who completed it: their name as typed, or (signed on paper, lib/paper-forms-server) their
+    // agreement ticked there, with their name on the page.
+    const g: Record<string, any> = f.guardian && str(f.guardian.name, 120) ? { guardianName: str(f.guardian.name, 120), guardianRelationship: str(f.guardian.relationship, 80), guardianSignedAt: at, ...(f.guardian.confirmed === true ? { guardianConfirmed: true } : {}) }
+      : f.guardian && f.guardian.onPaper === true && f.guardian.confirmed === true ? { guardianOnPaper: true, guardianConfirmed: true, guardianSignedAt: at } : {};
     const title = str(def?.title || f.formTitle, 200) || null;   // the form's own title first
     // Both flags written every time (true or false), so an owner un-ticking "sign every visit" takes effect at the next
     // signing instead of sticking for good.
-    out[f.formId] = { signedAt: at, version, formTitle: title, source: o.source, appointmentId: o.appointmentId || null, everyVisit: !!def?.requiresEveryAppointment, guardian: !!g.guardianName };
+    out[f.formId] = { signedAt: at, version, formTitle: title, source: o.source, appointmentId: o.appointmentId || null, everyVisit: !!def?.requiresEveryAppointment, guardian: !!(g.guardianName || g.guardianOnPaper) };
     // Answers too large for one record (several photos kept inside a form) are kept on the visit, not copied again.
     const data = f.formData && typeof f.formData === 'object' ? f.formData : {};
     const fits = JSON.stringify(data).length <= 400_000;

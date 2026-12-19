@@ -4,16 +4,20 @@
 //     boxes to tick, lines to write on and a box to sign. The printing is kept server only (tenants/{t}/private/
 //     paper_{printId}): which visit, which forms in which wording, how many pages each, and where every box is.
 //   fileScan: a photo of one signed page. Its code says whose it is; the photo is kept privately
-//     (tenants/{t}/completions/paper/…, opened only by the team, lib/private-storage) on the visit. Once every page of a
-//     form is in, a form to sign is signed on paper for this visit and on file (lib/forms-server recordSignedForms); a
-//     form that only asked "anything changed?" is checked like the visit link's (the answers on file stay); and the
-//     visit's request closes if that was the last thing. A form whose wording changed after it was printed is kept but
-//     not counted. Pages can be filed after the visit, never on one that didn't happen.
+//     (tenants/{t}/completions/paper/…, opened only by the team, lib/private-storage) on the visit, and the page is read
+//     (lib/paper-read: the scan screen straightens it, the boxes are read here against where they were printed). Once
+//     every page of a form is in: a form to sign is signed on paper for this visit and on file (lib/forms-server
+//     recordSignedForms), the boxes ticked its answers; a form that only asked "anything changed?" is checked like the
+//     visit link's (the answers on file stay); or it's held back and says why (paperVerdict). The visit's request
+//     closes if that was the last thing. A form whose wording changed after it was printed is kept but not counted.
+//     Pages can be filed after the visit, never on one that didn't happen.
+//   attestForm: the team files a form held back by something they can check by eye, once they have.
 // Only someone who may see the visit (its provider, the owner, or a role that sees every visit), told nothing about a
 // visit before that's checked; never a renter's guest on the host's side.
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { pageCodeText, parsePageCode, type PageCode } from '@/lib/paper-forms';
+import { pageCodeText, parsePageCode, type PageCode, type PaperHold } from '@/lib/paper-forms';
+import { PAGE, READ_W, READ_H, readPage, type PageRead } from '@/lib/paper-read';
 import { ENDED_VISIT } from '@/lib/forms-visit';
 import { actorMay } from '@/lib/permissions';
 import { tenantTimeZone } from '@/lib/tenant-time';
@@ -53,7 +57,7 @@ async function paperVisit(db: any, tenantId: string, apptId: string, actor: Requ
 }
 
 // ── The pages ──────────────────────────────────────────────────────────────────────────────────────────────────────
-export const PAGE = { w: 612, h: 792, m: 48, qr: 76, mark: 14 };
+export { PAGE };
 /** A box on the page someone ticks (a choice, or "nothing has changed"), or the box they sign in; in PDF points from
  *  the page's bottom left, kept with the printing so a photo can be read later. */
 export type PaperBox = { kind: 'tick' | 'sign'; fieldId: string; option?: string; x: number; y: number; w: number; h: number };
@@ -98,7 +102,8 @@ export async function paperPdf(o: { tenantId: string; printId: string; business:
     const newPage = () => {
       page = doc.addPage([PW, PH]); boxes = []; pagesOfForm.push({ page, boxes });
       // Corner squares, for straightening a photo of the page.
-      for (const [x, yy] of [[24, PH - 24 - MK], [PW - 24 - MK, PH - 24 - MK], [24, 24], [PW - 24 - MK, 24]]) page.drawRectangle({ x, y: yy, width: MK, height: MK, color: ink });
+      const I = PAGE.markInset;
+      for (const [x, yy] of [[I, PH - I - MK], [PW - I - MK, PH - I - MK], [I, I], [PW - I - MK, I]]) page.drawRectangle({ x, y: yy, width: MK, height: MK, color: ink });
       page.drawText(drawable(R, o.business), { x: M, y: PH - M - 4, size: 9, font: R, color: muted });
       let ty = PH - M - 26;
       for (const l of wrap(B, title, 16, W - QR - 16).slice(0, 3)) { page.drawText(l, { x: M, y: ty, size: 16, font: B, color: ink }); ty -= 20; }
@@ -178,11 +183,11 @@ export async function paperPdf(o: { tenantId: string; printId: string; business:
   return { bytes: await doc.save(), printed };
 }
 
-/** For the visits this person may handle (up to 12): how many forms each still has to sign or check, and the forms
- *  whose pages are only partly scanned. */
+/** For the visits this person may handle (up to 12): how many forms each still has to sign or check (none once the
+ *  visit's over), and the forms whose pages are only partly in or are held back (and why). */
 export async function paperLeft(db: any, tenantId: string, actor: RequestActor, ids: string[]): Promise<Out> {
   const { visitForms } = await import('@/lib/forms-visit'); const { signedOnVisit } = await import('@/lib/forms');
-  const left: Record<string, number> = {}; const partial: Record<string, { title: string; have: number; of: number }[]> = {};
+  const left: Record<string, number> = {}; const partial: Record<string, { title: string; have: number; of: number; key: string; hold?: PaperHold }[]> = {};
   for (const id of (Array.isArray(ids) ? ids : []).map(String).filter((x) => ID.test(x)).slice(0, 12)) {
     const v = await paperVisit(db, tenantId, id, actor, 'file').catch(() => null);
     if (!v || !v.ok) continue;
@@ -191,7 +196,8 @@ export async function paperLeft(db: any, tenantId: string, actor: RequestActor, 
     const vf = await visitForms(db, tenantId, v.a, { rec: rec && (!rec.status || rec.status === 'pending') ? rec : null });
     left[id] = ENDED_VISIT.includes(String(v.a.status || '')) ? 0 : vf.asks.filter((x) => x.ask === 'sign' || x.ask === 'sign_again' || x.ask === 'confirm').length;
     const scans: any = v.a.paperScans && typeof v.a.paperScans === 'object' ? v.a.paperScans : {};
-    const part = Object.values(scans).filter((x: any) => x && !x.completeAt && !done.has(String(x.formId || ''))).map((x: any) => ({ title: String(x.title || 'Form').slice(0, 120), have: Object.keys(x.pages || {}).length, of: Number(x.of) || 1 }));
+    const part = Object.entries(scans).filter(([, x]: [string, any]) => x && !x.changed && !done.has(String(x.formId || '')) && (!x.completeAt || x.hold))
+      .map(([key, x]: [string, any]) => ({ title: String(x.title || 'Form').slice(0, 120), have: Object.keys(x.pages || {}).length, of: Number(x.of) || 1, key, ...(x.completeAt && x.hold ? { hold: x.hold } : {}) }));
     if (part.length) partial[id] = part.slice(0, 12);
   }
   return { ok: true, left, partial };
@@ -218,79 +224,170 @@ export async function printForms(db: any, tenantId: string, actor: RequestActor,
   return { ok: true, bytes: pdf.bytes, printId, pages: pdf.printed.reduce((n, f) => n + f.pages.length, 0) };
 }
 
-/** A photo of one signed page: filed on the visit by its code. Once all of a form's pages are in, a form to sign is
- *  signed on paper for this visit and on file for the client; a form that only asked whether anything changed is
- *  checked, and the answers on file stay as they are. A page scanned again replaces the last photo, in the record too. */
-export async function fileScan(db: any, tenantId: string, actor: RequestActor, codeText: any, image: any, o: { now?: number } = {}): Promise<Out> {
-  const now = o.now ?? Date.now(); const nowIso = new Date(now).toISOString();
+/** A straightened page as sent by the scan screen (ink only, a PNG READ_W × READ_H), or null. */
+function inkFrom(read: any): Uint8Array | null {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(read || '')); if (!m || m[1].length > 2_000_000) return null;
+  try {
+    // Its size, from its header, before it's opened: only the straightened page's own size is ever opened.
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47 || buf.readUInt32BE(4) !== 0x0d0a1a0a || buf.toString('latin1', 12, 16) !== 'IHDR'
+      || buf.readUInt32BE(16) !== READ_W || buf.readUInt32BE(20) !== READ_H) return null;
+    const { PNG } = require('pngjs') as { PNG: any };
+    const png = PNG.sync.read(buf);
+    if (png.width !== READ_W || png.height !== READ_H) return null;
+    const out = new Uint8Array(READ_W * READ_H); for (let i = 0; i < out.length; i++) out[i] = png.data[i * 4] < 128 ? 0 : 255;
+    return out;
+  } catch { return null; }
+}
+
+/** A form with all its pages in: signed (with the answers its ticks give), checked ("Nothing has changed" ticked), or
+ *  held back and why. What the pages that were read say for certain comes first: an empty box to sign, a question
+ *  left unanswered, or "Nothing has changed" left empty, the team can't file by eye, even with another page unread.
+ *  Only then a page that couldn't be read, or a tick or signature too faint to be sure of, which the team can file
+ *  themselves once they've looked (`may`). `guardian`: a parent or guardian's agreement ticked, on a form that needs
+ *  one. */
+export function paperVerdict(pf: { ask: string }, def: any, reads: (PageRead | null | undefined)[], fieldsOf: (f: any) => any[]): { state: 'sign' | 'check' | 'hold'; hold?: PaperHold; answers: Record<string, any>; guardian?: boolean } {
+  const answers: Record<string, any> = {};
+  const got = reads.filter((r): r is PageRead => !!r && r.ok); const unread = !reads.length || got.length < reads.length;
+  const ticks = got.flatMap((r) => r.ticks); const signs = got.map((r) => r.sign).filter(Boolean) as { on: boolean | null }[];
+  const unclear: string[] = [], missing: string[] = [];
+  const tick = (id: string) => ticks.filter((t) => t.fieldId === id);
+  // The box to sign, if its page was read: ink, empty, or too faint to say.
+  const sign = signs.length ? (signs.some((x) => x.on === true) ? true : signs.some((x) => x.on === null) ? null : false) : (unread ? null : true);
+  const hold = (why: PaperHold['why'], may: boolean, labels: string[] = []) => ({ state: 'hold' as const, hold: { why, may, labels: labels.slice(0, 6) }, answers });
+  if (pf.ask === 'confirm') {
+    const same = tick('__same');
+    if (same.some((t) => t.on === false) || (!same.length && !unread)) return hold('not_ticked', false);
+    if (sign === false) return hold('unsigned', false);
+    if (unread) return hold('unreadable', true);
+    if (same.some((t) => t.on === null) || sign === null) return hold('unclear', true, [...(same.some((t) => t.on === null) ? ['“Nothing has changed”'] : []), ...(sign === null ? ['the signature'] : [])]);
+    return { state: 'check', answers };
+  }
+  for (const fd of fieldsOf(def)) {
+    if (fd.type !== 'multiple-choice' && fd.type !== 'checkboxes') continue;
+    const ts = tick(String(fd.id)); if (!ts.length) continue;
+    const label = `“${String(fd.label || 'A question').slice(0, 80)}”`; const on = ts.filter((t) => t.on === true).map((t) => t.option);
+    if (ts.some((t) => t.on === null) || (fd.type === 'multiple-choice' && on.length > 1)) { unclear.push(label); continue; }
+    if (!on.length) { if (fd.required !== false) missing.push(label); continue; }
+    answers[fd.id] = fd.type === 'multiple-choice' ? on[0] : on;
+  }
+  const read = tick('__read'), guard = tick('__guardian');
+  if (read.some((t) => t.on === false)) missing.push('“I’ve read this”'); else if (read.some((t) => t.on === null)) unclear.push('“I’ve read this”');
+  if (guard.some((t) => t.on === false)) missing.push('the parent or guardian’s agreement'); else if (guard.some((t) => t.on === null)) unclear.push('the parent or guardian’s agreement');
+  if (sign === false) return hold('unsigned', false);
+  if (missing.length) return hold('missing', false, missing);
+  if (unread) return hold('unreadable', true);
+  if (unclear.length || sign === null) return hold('unclear', true, [...unclear, ...(sign === null ? ['the signature'] : [])]);
+  return { state: 'sign', answers, guardian: guard.some((t) => t.on === true) };
+}
+
+/** A photo of one signed page: filed on the visit by its code, and read (lib/paper-read) when the scan screen could
+ *  straighten it. Once all of a form's pages are in, a form to sign is signed on paper for this visit and on file for
+ *  the client, with the answers its ticks give; a form that only asked whether anything changed is checked, and the
+ *  answers on file stay; or it's held back and says why. A page scanned again replaces the last photo, in the record
+ *  too. */
+export async function fileScan(db: any, tenantId: string, actor: RequestActor, codeText: any, image: any, o: { now?: number; read?: any } = {}): Promise<Out> {
+  const now = o.now ?? Date.now();
   const c = parsePageCode(codeText);
   if (!c) return no('That isn’t one of the printed form codes. Retake the photo with the code at the top of the page in view.', 400, { code: 'not_ours' });
   if (c.tenantId !== tenantId) return no('That page is from another business.', 400, { code: 'not_ours' });
   if (!sigOk(c)) return no('That page’s code couldn’t be checked. Print the form again.', 400, { code: 'bad_code' });
-  const pRef = db.doc(`${T(tenantId)}/private/paper_${c.printId}`);
-  const pr: any = (await pRef.get()).data();
+  const pr: any = (await db.doc(`${T(tenantId)}/private/paper_${c.printId}`).get()).data();
   const pf = pr?.forms?.[c.form];
   if (!pr || !pf || c.page > (pf.pages || []).length) return no('That printing isn’t on file any more. Print the form again.', 404);
   const v = await paperVisit(db, tenantId, String(pr.appointmentId || ''), actor, 'file'); if (!v.ok) return no(v.error, v.status);
-  const of = pf.pages.length; const key = `${c.printId}_${c.form}`; const check = pf.ask === 'confirm';
   const { savePrivateImage } = await import('@/lib/private-storage');
   let saved: { ref: string };
   try { saved = await savePrivateImage(tenantId, `tenants/${tenantId}/completions/paper/${v.a.id}/${c.printId}-${c.form}-${c.page}-${now.toString(36)}.jpg`, String(image || ''), 1_500_000); }
   catch (e: any) { return no(String(e?.message || 'That photo couldn’t be saved. Please take it again.'), 400); }
-  const { formVersion, signedOnVisit, fitOnVisit, toMs } = await import('@/lib/forms');
+  const ink = inkFrom(o.read);
+  const read: PageRead | null = ink ? readPage(ink, pf.pages[c.page - 1]?.boxes || []) : null;
+  return settle(db, tenantId, actor, v.a, c.printId, c.form, pf, { now, page: { n: c.page, ref: saved.ref, read } });
+}
+
+/** The team files a form held back by something they can check by eye (a page that couldn't be read, a tick or a
+ *  signature too faint to be sure of), once they've looked at it: by its printing and form. */
+export async function attestForm(db: any, tenantId: string, actor: RequestActor, key: any, o: { now?: number } = {}): Promise<Out> {
+  const m = /^([A-Za-z0-9]{8,24})_(\d{1,2})$/.exec(String(key || '')); if (!m) return no('Missing details.', 400);
+  const printId = m[1], form = Number(m[2]);
+  const pr: any = (await db.doc(`${T(tenantId)}/private/paper_${printId}`).get()).data(); const pf = pr?.forms?.[form];
+  if (!pr || !pf) return no('That printing isn’t on file any more. Print the form again.', 404);
+  const v = await paperVisit(db, tenantId, String(pr.appointmentId || ''), actor, 'file'); if (!v.ok) return no(v.error, v.status);
+  return settle(db, tenantId, actor, v.a, printId, form, pf, { now: o.now ?? Date.now(), attest: true });
+}
+
+/** One form of one printing on its visit: a new page in (or the team's say-so), then signed, checked, or held back. */
+async function settle(db: any, tenantId: string, actor: RequestActor, visit: any, printId: string, form: number, pf: any,
+  o: { now: number; page?: { n: number; ref: string; read: PageRead | null }; attest?: boolean }): Promise<Out> {
+  const nowIso = new Date(o.now).toISOString();
+  const of = pf.pages.length; const key = `${printId}_${form}`; const check = pf.ask === 'confirm';
+  const { formVersion, signedOnVisit, fitOnVisit, toMs, fieldsOf } = await import('@/lib/forms');
   const def: any = (await db.doc(`${T(tenantId)}/consentForms/${pf.formId}`).get().catch(() => null))?.data?.() || null;
   const changed = !def || formVersion({ id: pf.formId, ...def }) !== pf.version;
   const by = String(actor.name || '').trim().slice(0, 80) || null;
-  const aRef = db.doc(`${T(tenantId)}/appointments/${v.a.id}`);
+  const aRef = db.doc(`${T(tenantId)}/appointments/${visit.id}`);
   const out = await db.runTransaction(async (tx: any) => {
     const a: any = ((await tx.get(aRef)).data()) || {};
     const scans: any = (a.paperScans && typeof a.paperScans === 'object') ? a.paperScans : {};
     const cur: any = scans[key] || { formId: pf.formId, title: pf.title, of, version: pf.version, ask: pf.ask, pages: {} };
-    const again = !!cur.pages?.[String(c.page)];
-    const pages = { ...(cur.pages || {}), [String(c.page)]: { ref: saved.ref, at: nowIso, by } };
+    const prev = o.page ? cur.pages?.[String(o.page.n)] : null; const again = !!prev;
+    // A photo that couldn't be read never replaces one that could: only a clear photo can change what a page says.
+    const blurrier = !!(prev?.read?.ok && !o.page?.read?.ok);
+    const pages = o.page && !blurrier ? { ...(cur.pages || {}), [String(o.page.n)]: { ref: o.page.ref, at: nowIso, by, read: o.page.read } } : { ...(cur.pages || {}) };
     const all = Array.from({ length: of }, (_, i) => pages[String(i + 1)]).filter(Boolean); const refs = all.map((p: any) => p.ref);
     const complete = all.length === of;
     const list: any[] = Array.isArray(a.signedForms) ? a.signedForms : [];
     const signedHere = signedOnVisit(a).has(pf.formId);
     const checkedHere = Array.isArray(a.healthConfirmed) && a.healthConfirmed.map(String).includes(pf.formId);
-    // This printing's own signing on the visit, if it's there already (a page scanned again replaces its photo).
-    const mineAt = list.findIndex((f: any) => f && typeof f === 'object' && f.formId === pf.formId && f.via === 'paper' && f.paper?.printId === c.printId);
-    const patch: any = { paperScans: { ...scans, [key]: { ...cur, pages, ...(complete ? { completeAt: cur.completeAt || nowIso } : {}), ...(changed ? { changed: true } : {}) } } };
+    const mineAt = list.findIndex((f: any) => f && typeof f === 'object' && f.formId === pf.formId && f.via === 'paper' && f.paper?.printId === printId);
+    // What the pages say, and whether the team's say-so can stand in for what couldn't be read.
+    const verdict = complete && !changed ? paperVerdict(pf, def, all.map((p: any) => p.read), fieldsOf) : null;
+    const attested = !!o.attest && verdict?.state === 'hold' && verdict.hold?.may === true;
+    if (o.attest && !attested) return { refused: !complete ? 'pages' : changed ? 'changed' : 'not_this' };
+    const state = attested ? (check ? 'check' : 'sign') : verdict?.state || null;
+    const hold = state === 'hold' ? verdict!.hold! : null;
+    const scan = { ...cur, pages, ...(complete ? { completeAt: cur.completeAt || nowIso } : {}), ...(changed ? { changed: true } : {}), hold, ...(attested ? { attested: { by, at: nowIso } } : {}) };
+    const patch: any = { paperScans: { ...scans, [key]: scan } };
+    const paper = { pages: refs, by, printId, read: !attested, ...(attested ? { attestedBy: by } : {}) };
+    // A parent or guardian's agreement given on paper (their name is on the page): ticked, or checked by eye.
+    const guardian = def?.requiresGuardianSignature && (attested || verdict?.guardian) ? { guardian: { name: '', relationship: '', confirmed: true, onPaper: true } } : {};
     let entry: any = null; let signNow = false; let checkNow = false;
-    if (complete && !changed && !check && !signedHere) {
+    if (state === 'sign' && !signedHere) {
       signNow = true;
-      entry = { formId: pf.formId, formTitle: String(def?.title || pf.title || '').slice(0, 200), formData: {}, signedAt: nowIso, via: 'paper', paper: { pages: refs, by, printId: c.printId } };
+      entry = { formId: pf.formId, formTitle: String(def?.title || pf.title || '').slice(0, 200), formData: attested ? {} : verdict?.answers || {}, signedAt: nowIso, via: 'paper', paper, ...guardian };
       const fit = fitOnVisit([...list, entry], 1);
       patch.signedForms = fit.list;
       const { answersPath } = await import('@/lib/private-records');
-      for (const m of fit.moved.slice(0, 100)) tx.set(db.doc(answersPath(tenantId, v.a.id, String(m.formId))), m);
-    } else if (complete && !changed && mineAt >= 0) {
-      entry = { ...list[mineAt], paper: { ...(list[mineAt].paper || {}), pages: refs, by } };
+      for (const m of fit.moved.slice(0, 100)) tx.set(db.doc(answersPath(tenantId, visit.id, String(m.formId))), m);
+    } else if (state === 'sign' && mineAt >= 0) {
+      entry = { ...list[mineAt], formData: attested ? list[mineAt].formData : verdict!.answers, paper, ...guardian };
       patch.signedForms = list.map((f: any, i: number) => (i === mineAt ? entry : f));
-    } else if (complete && !changed && check && !signedHere && !checkedHere) {
+    } else if (state === 'check' && !signedHere && !checkedHere) {
       checkNow = true;
       const had: string[] = Array.isArray(a.healthConfirmed) ? a.healthConfirmed.map(String) : [];
       patch.healthConfirmed = [...new Set([...had, pf.formId])].slice(0, 30); patch.healthConfirmedAt = nowIso;
     }
     tx.set(aRef, patch, { merge: true });
-    return { again, complete, signNow, checkNow, entry, missing: of - all.length, signedHere, checkedHere, mine: mineAt >= 0 };
+    return { again, blurrier, complete, signNow, checkNow, entry, hold, attested, missing: of - all.length, signedHere, checkedHere, mine: mineAt >= 0, state };
   });
+  if (out.refused) return no(out.refused === 'pages' ? 'Not all of that form’s pages are in yet.' : out.refused === 'changed' ? 'That form’s wording changed after it was printed, so it needs signing again.'
+    : 'That form can’t be filed that way. Have them finish it, then scan the page again.', 409);
   // On file for the client (unless they've signed it again since), and the visit's request closes if that was the last
   // thing. Done again when a page is scanned again, so a slow moment the first time is put right.
   let left: number | null = null;
-  if (out.complete && !changed && (out.entry || out.checkNow || (check && out.checkedHere))) {
+  if (out.complete && !changed && (out.entry || out.checkNow || (out.state === 'check' && out.checkedHere))) {
     try {
-      if (v.a.clientId && out.entry) {
-        const cl: any = ((await db.doc(`${T(tenantId)}/clients/${v.a.clientId}`).get()).data()) || {};
+      if (visit.clientId && out.entry) {
+        const cl: any = ((await db.doc(`${T(tenantId)}/clients/${visit.clientId}`).get()).data()) || {};
         const onFile = cl.signedForms?.[pf.formId];
         if (!(toMs(onFile?.signedAt) > toMs(out.entry.signedAt))) {
           const { recordSignedForms } = await import('@/lib/forms-server'); const batch = db.batch();
-          await recordSignedForms(db, tenantId, { clientId: v.a.clientId, appointmentId: v.a.id, source: 'paper', at: out.entry.signedAt, batch, forms: [out.entry], extra: { via: 'paper', paper: out.entry.paper } }); await batch.commit();
+          await recordSignedForms(db, tenantId, { clientId: visit.clientId, appointmentId: visit.id, source: 'paper', at: out.entry.signedAt, batch, forms: [out.entry], extra: { via: 'paper', paper: out.entry.paper } }); await batch.commit();
         }
       }
-      if (v.a.clientId && out.checkNow) await db.doc(`${T(tenantId)}/clients/${v.a.clientId}`).set({ signedForms: { [pf.formId]: { confirmedAt: nowIso } } }, { merge: true });
+      if (visit.clientId && out.checkNow) await db.doc(`${T(tenantId)}/clients/${visit.clientId}`).set({ signedForms: { [pf.formId]: { confirmedAt: nowIso } } }, { merge: true });
       const { visitForms, closeIfDone } = await import('@/lib/forms-visit');
-      const fresh: any = { ...((await aRef.get()).data() || {}), id: v.a.id };
+      const fresh: any = { ...((await aRef.get()).data() || {}), id: visit.id };
       const r0 = fresh.checkInToken ? ((await db.doc(`${T(tenantId)}/bookingCompletions/${fresh.checkInToken}`).get().catch(() => null))?.data?.() || null) : null;
       const rec = r0 && (!r0.status || r0.status === 'pending') ? r0 : null;
       const tenant: any = ((await db.doc(T(tenantId)).get()).data()) || {};
@@ -300,11 +397,12 @@ export async function fileScan(db: any, tenantId: string, actor: RequestActor, c
     } catch (e) { console.error('[paper-forms] file', e); }
     if (out.signNow || out.checkNow) {
       const { logAuditAdmin } = await import('@/lib/audit');
-      await logAuditAdmin(db, tenantId, { action: out.signNow ? 'completion.form_signed' : 'completion.form_checked', targetType: 'appointment', targetId: v.a.id,
-        summary: `${v.a.clientName || 'A client'} ${out.signNow ? 'signed' : 'checked, with nothing changed,'} ${pf.title || 'a form'} on paper, scanned by ${by || 'the team'}`,
+      await logAuditAdmin(db, tenantId, { action: out.signNow ? 'completion.form_signed' : 'completion.form_checked', targetType: 'appointment', targetId: visit.id,
+        summary: `${visit.clientName || 'A client'} ${out.signNow ? 'signed' : 'checked, with nothing changed,'} ${pf.title || 'a form'} on paper, ${out.attested ? 'filed by' : 'scanned by'} ${by || 'the team'}${out.attested ? ' after checking it by eye' : ''}`,
         actor: { type: 'user', name: by || 'Team', role: String(actor.role || 'staff'), via: 'paper scan' } } as any).catch(() => {});
     }
   }
-  return { ok: true, first: first(v.a.clientName) || null, title: pf.title, page: c.page, of, missing: out.missing, signed: out.signNow, checked: out.checkNow, again: out.again,
-    changed: changed && out.complete, alreadySigned: out.complete && !changed && !out.signNow && !out.checkNow && !out.mine && (out.signedHere || out.checkedHere), left };
+  const already = out.complete && !changed && !out.signNow && !out.checkNow && !out.mine && (out.signedHere || out.checkedHere);
+  return { ok: true, first: first(visit.clientName) || null, title: pf.title, page: o.page?.n ?? null, of, key, missing: out.missing, signed: out.signNow, checked: out.checkNow, again: out.again,
+    changed: changed && out.complete, hold: already ? null : out.hold || null, attested: !!out.attested, alreadySigned: already, blurrier: !!out.blurrier, left };
 }

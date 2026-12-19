@@ -159,7 +159,7 @@ export function ClientFormsNeeded({ appointments, services, consentForms, consen
   const rows = upcoming.flatMap((a) => { const svc = services.find((s) => s.id === a.serviceId); const need = formsAskedFor(a, svc ? [svc] : []); const signed = signedOnVisit(a); const waived = waivedOnVisit(a);
     // A form that no longer exists can't be opened or signed, so it's never listed (once the forms have loaded).
     return need.filter((id) => !consentForms.length || consentForms.some((f) => f.id === id)).map((id) => { const sc = consents.find((c) => (c.formId || c.consentFormId) === id && !c.revokedAt);
-      const st = formStateOf(consentForms.find((f) => f.id === id) || null, sc ? { signedAt: sc.signedAt, version: sc.version || null, guardian: !!sc.guardianName } : null, rules, safe(a.startTime));
+      const st = formStateOf(consentForms.find((f) => f.id === id) || null, sc ? { signedAt: sc.signedAt, version: sc.version || null, guardian: !!(sc.guardianName || sc.guardianOnPaper) } : null, rules, safe(a.startTime));
       return { a, id, ok: signed.has(id) || st === 'current', waived: waived.has(id) && !signed.has(id) && st !== 'current' }; }); });
   const due = rows.filter((r) => !r.ok && !r.waived);
   return (

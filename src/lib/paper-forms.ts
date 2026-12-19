@@ -25,15 +25,31 @@ export function parsePageCode(text: unknown): PageCode | null {
   return { tenantId, printId, form, page, sig };
 }
 
+/** Why a form whose pages are all in isn't counted yet, and whether the team may say it's right themselves (`may`):
+ *  never for an empty box to sign, a question left unanswered or "Nothing has changed" left empty. */
+export type PaperHold = { why: 'unreadable' | 'unclear' | 'unsigned' | 'missing' | 'not_ticked'; may: boolean; labels: string[] };
+const list = (xs: string[]) => { const a = xs.filter(Boolean).slice(0, 4); return a.length <= 1 ? (a[0] || '') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`; };
+export function holdWords(h: PaperHold): string {
+  switch (h.why) {
+    case 'unreadable': return 'kept, but the page couldn’t be read clearly. Retake the photo flat, with all four corner squares in view, or file it yourself once you’ve checked it’s signed and filled in.';
+    case 'unclear': return `kept, but ${h.labels.length ? list(h.labels) : 'part of it'} can’t be read for sure. Retake the photo, or file it yourself once you’ve checked it.`;
+    case 'unsigned': return 'kept, but the box to sign is empty. Have them sign it, then scan the page again.';
+    case 'missing': return `kept, but ${list(h.labels)} ${h.labels.length > 1 ? 'aren’t' : 'isn’t'} filled in on the page. Have them finish it, then scan the page again.`;
+    default: return 'kept, but “Nothing has changed” isn’t ticked. Update the form with them, or have them do it on their visit link.';
+  }
+}
+
 /** What the scan screen says about one page, in a line. */
-export function scanWords(r: { ok: boolean; error?: string; first?: string | null; title?: string; page?: number; of?: number; missing?: number; signed?: boolean; checked?: boolean; changed?: boolean; again?: boolean; alreadySigned?: boolean }): string {
+export function scanWords(r: { ok: boolean; error?: string; first?: string | null; title?: string; page?: number; of?: number; missing?: number; signed?: boolean; checked?: boolean; changed?: boolean; again?: boolean; alreadySigned?: boolean; hold?: PaperHold | null; attested?: boolean; blurrier?: boolean }): string {
   if (!r.ok) return r.error || 'That page couldn’t be filed. Please try again.';
-  const what = `${r.title || 'Form'}${(r.of || 1) > 1 ? `, page ${r.page} of ${r.of}` : ''}`;
+  const what = `${r.title || 'Form'}${(r.of || 1) > 1 && r.page ? `, page ${r.page} of ${r.of}` : ''}`;
   const who = r.first ? ` for ${r.first}` : '';
   if (r.changed) return `${what}${who}: kept, but the form’s wording changed after it was printed, so it needs signing again.`;
-  if (r.signed) return `${what}${who}: filed, and marked as signed on paper.`;
-  if (r.checked) return `${what}${who}: filed, and marked as checked with nothing changed. Their answers on file stay as they are.`;
+  if (r.signed) return `${what}${who}: filed, and marked as signed on paper${r.attested ? ', as you checked it' : ''}.`;
+  if (r.checked) return `${what}${who}: filed, and marked as checked with nothing changed${r.attested ? ', as you checked it' : ''}. Their answers on file stay as they are.`;
   if (r.alreadySigned) return `${what}${who}: filed. They’d already done this form for this visit.`;
+  if (r.blurrier) return `${what}${who}: this photo couldn’t be read as clearly as the last one, so the last one stays.`;
+  if (r.hold) return `${what}${who}: ${holdWords(r.hold)}`;
   const more = Math.max(0, Number(r.missing) || 0);
   if (r.again && !more) return `${what}${who}: this photo replaces the last one.`;
   return `${what}${who}: filed. ${more} more ${more === 1 ? 'page' : 'pages'} of this form to go.`;

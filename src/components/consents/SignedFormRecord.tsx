@@ -48,9 +48,10 @@ export function SignedFormRecord({ record, form, compact, zone }: { record: any;
   const questions = [...fromForm, ...extra.map((k) => ({ id: k, type: kindOf(data[k]), label: human(k) }))];
   // Answers moved beside the visit and none here: say where they are, never a list of "No answer".
   const moved = !!record?.answersMoved && !Object.keys(data).some((k) => !/^__/.test(k));
-  // Signed on paper: the photos of its pages are the record (lib/paper-forms-server), not a list of "No answer".
+  // Signed on paper: the photos of its pages are the record (lib/paper-forms-server), with the ticks read from them;
+  // anything written stays on the pages, never a list of "No answer".
   const pages: string[] = Array.isArray(record?.paper?.pages) ? record.paper.pages.filter((x: any) => typeof x === 'string' && /^\/api\/files\/view\?/.test(x)).slice(0, 20) : [];
-  const paper = pages.length > 0 && !Object.keys(data).some((k) => !/^__/.test(k));
+  const paper = pages.length > 0; const ticked = paper && Object.keys(data).some((k) => !/^__/.test(k));
   const sigs = questions.filter((q: any) => q.type === 'signature'); const rest = questions.filter((q: any) => q.type !== 'signature');
   const at = toMs(record?.signedAt);
   const guardian = record?.guardian?.name ? record.guardian : record?.guardianName ? { name: record.guardianName, relationship: record.guardianRelationship } : null;
@@ -58,16 +59,17 @@ export function SignedFormRecord({ record, form, compact, zone }: { record: any;
     <div className={compact ? 'space-y-3 text-[13.5px]' : 'space-y-4 text-[14px]'} style={{ color: '#16171a' }}>
       {record?.answersMoved && <p style={{ color: MUTED }}>The answers to this form are kept beside the visit it was signed for.</p>}
       {paper && <div className="space-y-2">
-        <p style={{ color: MUTED }}>Signed on paper. {pages.length === 1 ? 'The page as it was scanned:' : `The ${pages.length} pages as they were scanned:`}</p>
+        <p style={{ color: MUTED }}>Signed on paper.{ticked ? ' The boxes they ticked are read from the pages; anything they wrote is on the pages.' : ''} {pages.length === 1 ? 'The page as it was scanned:' : `The ${pages.length} pages as they were scanned:`}</p>
         <div className="flex flex-wrap gap-3">{pages.map((x, k) => <button key={k} type="button" onClick={() => openPrivateFile(x)} aria-label={`Open page ${k + 1}`} className="block min-h-[44px] rounded-lg"><PrivateImg src={x} alt={`Page ${k + 1}`} className="h-44 w-auto rounded-lg border border-[#ececee] bg-white object-contain" /></button>)}</div>
-        {record?.paper?.by && <p className="text-[12.5px]" style={{ color: MUTED }}>Scanned by {record.paper.by}</p>}
+        {(record?.guardian?.onPaper || record?.guardianOnPaper) && <p>A parent or guardian agreed to it for them on paper; their name is on the page.</p>}
+        {record?.paper?.by && <p className="text-[12.5px]" style={{ color: MUTED }}>Scanned by {record.paper.by}{record.paper.attestedBy ? `, and filed by ${record.paper.attestedBy} after checking it by eye` : ''}</p>}
       </div>}
-      {rest.length > 0 && !moved && !paper && <div className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
+      {rest.length > 0 && !moved && (!paper || ticked) && <div className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
         {rest.map((q: any) => { const v = data[q.id];
           return (<div key={q.id} className="break-inside-avoid"><p className="text-[12.5px] font-medium" style={{ color: MUTED }}>{q.label || 'Question'}</p>
             {q.type === 'image-upload' && (Array.isArray(v) ? v.length > 0 : typeof v === 'string' && !!v)
               ? <div className="mt-1 flex flex-wrap gap-2">{(Array.isArray(v) ? v : [v]).filter((x) => typeof x === 'string' && x).slice(0, 8).map((x: string, k: number) => <PrivateImg key={k} src={x} alt={`${q.label || 'Photo'}${Array.isArray(v) && v.length > 1 ? ` ${k + 1}` : ''}`} className="h-24 w-24 rounded-lg object-cover" />)}</div>
-              : <p className="whitespace-pre-wrap">{said(v) || <span style={{ color: MUTED }}>No answer</span>}</p>}</div>); })}
+              : <p className="whitespace-pre-wrap">{said(v) || <span style={{ color: MUTED }}>{paper ? 'On the scanned page' : 'No answer'}</span>}</p>}</div>); })}
       </div>}
       {record?.acknowledged && <p>They ticked “I’ve read this”.</p>}
       {!paper && (sigs.length > 0 || record?.signedName || guardian) && <div className="space-y-2 pt-3 break-inside-avoid" style={{ borderTop: `1px solid ${LINE}` }}>

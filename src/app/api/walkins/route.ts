@@ -1522,7 +1522,7 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
       const form = defsHere.get(fid) || null;
       let entry = onFileEntry(c, fid);
       if (cid) { const sc: any = (await db.doc(`tenants/${tenantId}/clients/${cid}/signedConsents/${fid}`).get().catch(() => null))?.data?.() || null;
-        if (sc?.revokedAt) entry = null; else if (!entry && sc?.signedAt) entry = { signedAt: sc.signedAt, version: sc.version || null, guardian: !!sc.guardianName }; }
+        if (sc?.revokedAt) entry = null; else if (!entry && sc?.signedAt) entry = { signedAt: sc.signedAt, version: sc.version || null, guardian: !!(sc.guardianName || sc.guardianOnPaper) }; }
       if (!formOnFileEnough(formStateOf(form, entry, rules, new Date(), { firstVisit }))) due++;
     }
     formsDue = due;

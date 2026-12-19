@@ -28,7 +28,7 @@ export async function outstandingForms(db: any, tenantId: string, service: any, 
       let entry = onFileEntry(clientData, fid);
       if (!entry) {
         try { const sc = await db.doc(`tenants/${tenantId}/clients/${clientId}/signedConsents/${fid}`).get(); const d: any = sc?.exists ? sc.data() : null;
-          if (d?.signedAt && !d.revokedAt) entry = { signedAt: typeof d.signedAt === 'string' ? d.signedAt : new Date(toMs(d.signedAt)).toISOString(), version: d.version || null, guardian: !!d.guardianName };
+          if (d?.signedAt && !d.revokedAt) entry = { signedAt: typeof d.signedAt === 'string' ? d.signedAt : new Date(toMs(d.signedAt)).toISOString(), version: d.version || null, guardian: !!(d.guardianName || d.guardianOnPaper) };
         } catch { /* unreadable history means we ask again: asking twice is a small annoyance, skipping a waiver is not */ }
       }
       if (formOnFileEnough(formStateOf(defs.get(fid) || null, entry, rules, new Date(nowMs), { firstVisit }))) satisfied.add(fid);

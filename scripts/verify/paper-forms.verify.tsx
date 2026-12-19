@@ -11,6 +11,9 @@
 //    a file that missed it; a form that only asked whether anything changed is checked, and the answers on file stay; a
 //    form whose wording changed after it was printed is kept but not counted as signed; pages go in after the visit
 //    too, never on one that didn't happen
+//  - each page is read from its photo, straightened by its corner squares: the boxes ticked become the answers, and a
+//    form is held back (and says why) with the box to sign empty, a question unanswered or "Nothing has changed" left
+//    empty; a page that couldn't be read, or a tick too faint to be sure of, the team may file once they've looked
 //  - the record shows the pages as scanned, "signed on paper", never a list of "No answer"
 // Run: npx tsx --tsconfig tsconfig.json scripts/verify/paper-forms.verify.tsx
 import Module from 'module';
@@ -111,14 +114,30 @@ const IMG = 'data:image/jpeg;base64,' + Buffer.from('a page').toString('base64')
     const sig = createHmac('sha256', secret).update(`paper|${tenantId}|${printId}|${form}|${page}`).digest('base64url').slice(0, 16);
     return PF.pageCodeText({ tenantId, printId, form, page, sig });
   };
+  // A straightened page as the scan screen sends it (ink only): the corner squares, each box's outline, and whatever's
+  // ticked or signed in it.
+  const R = await import('../../src/lib/paper-read');
+  const { PNG } = require('pngjs');
+  const inkPage = (bx: any[], ticks: string[], sign: boolean, o: { marks?: number } = {}) => {
+    const S = R.READ_SCALE, W = R.READ_W, H = R.READ_H; const g = new Uint8Array(W * H).fill(255);
+    const fill = (x: number, y: number, w: number, h: number) => { for (let yy = Math.round(y * S); yy < Math.round((y + h) * S); yy++) for (let xx = Math.round(x * S); xx < Math.round((x + w) * S); xx++) if (xx >= 0 && yy >= 0 && xx < W && yy < H) g[yy * W + xx] = 0; };
+    R.markCenters().slice(0, o.marks ?? 4).forEach((m) => fill(m.x - 7, m.y - 7, 14, 14));
+    for (const b0 of bx) { const r = R.boxOnPage(b0); fill(r.x, r.y, r.w, 1); fill(r.x, r.y + r.h - 1, r.w, 1); fill(r.x, r.y, 1, r.h); fill(r.x + r.w - 1, r.y, 1, r.h);
+      if (b0.kind === 'tick' && ticks.includes(`${b0.fieldId}:${b0.option}`)) for (let k = 0; k < 7; k++) fill(r.x + 2 + k, r.y + 2 + k, 2, 2);
+      if (b0.kind === 'sign' && sign) for (let k = 0; k < 150; k++) fill(r.x + 20 + k, r.y + r.h / 2 + 10 * Math.sin(k / 9), 1.2, 1.2); }
+    return g;
+  };
+  const png = (g: Uint8Array) => { const im = new PNG({ width: R.READ_W, height: R.READ_H }); for (let i = 0; i < g.length; i++) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = g[i]; im.data[i * 4 + 3] = 255; } return `data:image/png;base64,${PNG.sync.write(im).toString('base64')}`; };
+  const inkPng = (bx: any[], ticks: string[], sign: boolean, o: { marks?: number } = {}) => png(inkPage(bx, ticks, sign, o));
   const ci = rec.forms.indexOf(fc), hi = rec.forms.indexOf(fh);
+  const cRead = (sign = true) => inkPng(fc.pages[0].boxes, ['__guardian:agree'], sign);
   const forged = code(pr.printId, ci, 1).replace(/\.[^.]+$/, '.AAAAAAAAAAAAAAAA');
   const bad: any = await P.fileScan(db, 't1', own, forged, IMG); const elsewhere: any = await P.fileScan(db, 't1', own, code(pr.printId, ci, 1, 't2'), IMG);
   const gone: any = await P.fileScan(db, 't1', own, code('ZZZZ9999ZZZZ', 0, 1), IMG); const junk: any = await P.fileScan(db, 't1', own, 'https://example.com', IMG);
   const nope: any = await P.fileScan(db, 't1', other, code(pr.printId, ci, 1), IMG);
   check('a made-up code, another business’s, a printing not on file, something that isn’t a code, or someone who can’t see the visit: refused, nothing kept', !bad.ok && bad.code === 'bad_code' && !elsewhere.ok && !gone.ok && gone.status === 404 && !junk.ok && junk.code === 'not_ours'
     && !nope.ok && nope.status === 403 && saved.length === 0, [bad, elsewhere, gone, junk, nope]);
-  const s1: any = await P.fileScan(db, 't1', own, code(pr.printId, ci, 1), IMG);
+  const s1: any = await P.fileScan(db, 't1', own, code(pr.printId, ci, 1), IMG, { read: cRead() });
   const a1: any = (await db.doc(`${T}/appointments/a1`).get()).data();
   const entry = (a1.signedForms || []).find((f: any) => f.formId === 'c1');
   check('a one-page form, scanned: kept privately on the visit, and signed on paper', s1.ok && s1.signed && s1.first === 'Dana' && saved.length === 1 && saved[0].startsWith('tenants/t1/completions/paper/a1/')
@@ -126,17 +145,18 @@ const IMG = 'data:image/jpeg;base64,' + Buffer.from('a page').toString('base64')
   const cl: any = (await db.doc(`${T}/clients/cl1`).get()).data(); const sc: any = (await db.doc(`${T}/clients/cl1/signedConsents/c1`).get()).data();
   check('…and on file for the client, as signed on paper in the form’s own wording', cl.signedForms?.c1?.source === 'paper' && cl.signedForms.c1.appointmentId === 'a1' && cl.signedForms.c1.version === fc.version && sc?.via === 'paper' && sc.paper?.pages?.length === 1);
   check('…and it’s in the business’s record of what happened', audit.some((e) => e.action === 'completion.form_signed' && /on paper/.test(e.summary)));
-  const s1b: any = await P.fileScan(db, 't1', own, code(pr.printId, ci, 1), IMG, { now: NOW + 60000 });
+  check('…with the parent or guardian’s agreement ticked on the page: on file as given on paper', entry?.guardian?.onPaper === true && cl.signedForms?.c1?.guardian === true);
+  const s1b: any = await P.fileScan(db, 't1', own, code(pr.printId, ci, 1), IMG, { now: NOW + 60000, read: cRead() });
   const a1b: any = (await db.doc(`${T}/appointments/a1`).get()).data(); const sc2: any = (await db.doc(`${T}/clients/cl1/signedConsents/c1`).get()).data();
   const newRef = (a1b.signedForms.find((f: any) => f.formId === 'c1')?.paper?.pages || [])[0];
   check('the same page again: the newer photo replaces the last one, in the record and on file too, and the form isn’t signed twice', s1b.ok && !s1b.signed && s1b.again && /replaces the last one/.test(PF.scanWords(s1b))
     && a1b.signedForms.filter((f: any) => f.formId === 'c1').length === 1 && newRef && newRef !== entry.paper.pages[0] && sc2?.paper?.pages?.[0] === newRef && audit.filter((e) => e.action === 'completion.form_signed').length === 1, [s1b, newRef]);
   // A slow moment the first time: the client's file never got it. Scanning the page again puts it right.
   const clNow: any = (await db.doc(`${T}/clients/cl1`).get()).data(); await db.doc(`${T}/clients/cl1`).set({ ...clNow, signedForms: { h1: clNow.signedForms.h1 } });
-  await P.fileScan(db, 't1', own, code(pr.printId, ci, 1), IMG, { now: NOW + 120000 });
+  await P.fileScan(db, 't1', own, code(pr.printId, ci, 1), IMG, { now: NOW + 120000, read: cRead() });
   check('…and if the client’s file missed it the first time, scanning again puts it on file', ((await db.doc(`${T}/clients/cl1`).get()).data() as any).signedForms?.c1?.source === 'paper');
   const hpages = fh.pages.length; let hl: any = null;
-  for (let p = 1; p <= hpages; p++) hl = await P.fileScan(db, 't1', front, code(pr.printId, hi, p), IMG);
+  for (let p = 1; p <= hpages; p++) hl = await P.fileScan(db, 't1', front, code(pr.printId, hi, p), IMG, { read: inkPng(fh.pages[p - 1].boxes, ['__same:same'], true) });
   const a1c: any = (await db.doc(`${T}/appointments/a1`).get()).data(); const cl3: any = (await db.doc(`${T}/clients/cl1`).get()).data();
   check('a form that only asked whether anything changed: checked like the visit link’s, and the answers on file stay as they are', hl.ok && hl.checked && !hl.signed && /answers on file stay/.test(PF.scanWords(hl))
     && a1c.healthConfirmed?.includes('h1') && !a1c.signedForms.some((f: any) => f.formId === 'h1') && cl3.signedForms?.h1?.formData?.q1 === 'No' && cl3.signedForms.h1.version === fh.version && !!cl3.signedForms.h1.confirmedAt
@@ -161,14 +181,15 @@ const IMG = 'data:image/jpeg;base64,' + Buffer.from('a page').toString('base64')
   const p2: any = await P.printForms(db, 't1', owner, 'a2');
   const r2: any = (await db.doc(`${T}/private/paper_${p2.printId}`).get()).data(); const of = r2.forms[0].pages.length;
   check('a long form runs over several pages, each with its own code', p2.ok && of >= 2 && (await PDFDocument.load(p2.bytes)).getPageCount() === of);
-  const first: any = await P.fileScan(db, 't1', owner, code(p2.printId, 0, 1), IMG);
+  const nRead = (p: number) => inkPng(r2.forms[0].pages[p - 1].boxes, [], true);
+  const first: any = await P.fileScan(db, 't1', owner, code(p2.printId, 0, 1), IMG, { read: nRead(1) });
   check('…one page in: filed, not signed yet, and it says how many are still to come', first.ok && !first.signed && first.missing === of - 1 && /more page/.test(PF.scanWords(first)));
   const part: any = await P.paperLeft(db, 't1', owner, ['a2']);
   check('…the visit says the form is partly scanned', part.partial?.a2?.[0]?.have === 1 && part.partial.a2[0].of === of);
   const a2b: any = (await db.doc(`${T}/appointments/a2`).get()).data(); await db.doc(`${T}/appointments/a2`).set({ ...a2b, status: 'completed' });
   const doneLeft: any = await P.paperLeft(db, 't1', owner, ['a2']);
   check('…the visit finishes before the rest are scanned: nothing more to print, but the pages still go in', doneLeft.left?.a2 === 0 && doneLeft.partial?.a2?.length === 1);
-  let end: any = null; for (let p = of; p >= 2; p--) end = await P.fileScan(db, 't1', owner, code(p2.printId, 0, p), IMG);
+  let end: any = null; for (let p = of; p >= 2; p--) end = await P.fileScan(db, 't1', owner, code(p2.printId, 0, p), IMG, { read: nRead(p) });
   const a2: any = (await db.doc(`${T}/appointments/a2`).get()).data(); const tok: any = (await db.doc(`${T}/bookingCompletions/tokPAPER2`).get()).data();
   check('…every page in, in any order: signed on paper with every page, nothing left, and the request to finish forms closes', end.ok && end.signed && end.left === 0 && a2.signedForms?.[0]?.paper?.pages?.length === of && tok.status !== 'pending', [end, tok?.status]);
 
@@ -178,6 +199,77 @@ const IMG = 'data:image/jpeg;base64,' + Buffer.from('a page').toString('base64')
   const a4: any = (await db.doc(`${T}/appointments/a4`).get()).data(); await db.doc(`${T}/appointments/a4`).set({ ...a4, signedForms: [{ formId: 'n1', via: 'visit_link', signedAt: at(1), formData: {} }] });
   const p4l: any = await P.paperLeft(db, 't1', owner, ['a4']);
   check('a form partly scanned, then signed on their phone: no longer shown as partly scanned', p4l.ok && !p4l.partial?.a4 && p4l.left.a4 === 0);
+
+  console.log('Reading the pages');
+  // The straightening itself: a page photographed upside down, tilted and leaning back, on a dark table.
+  const bxH = fh.pages[0].boxes.length ? fh.pages[0].boxes : [];
+  const sheetBoxes = [{ kind: 'tick', fieldId: 'q1', option: 'Yes', x: 48, y: 600, w: 11, h: 11 }, { kind: 'tick', fieldId: 'q1', option: 'No', x: 48, y: 584, w: 11, h: 11 }, { kind: 'sign', fieldId: 'signature', x: 48, y: 300, w: 280, h: 56 }];
+  const flat = inkPage(sheetBoxes, ['q1:No'], true);
+  const PW = 1500, PH = 1900; const corners = [{ x: 1310, y: 1760 }, { x: 230, y: 1700 }, { x: 160, y: 260 }, { x: 1380, y: 150 }];
+  const toPhoto = R.solveH([{ x: 0, y: 0 }, { x: 612, y: 0 }, { x: 612, y: 792 }, { x: 0, y: 792 }], corners)!; const back = R.solveH(corners, [{ x: 0, y: 0 }, { x: 612, y: 0 }, { x: 612, y: 792 }, { x: 0, y: 792 }])!;
+  const photo = new Uint8Array(PW * PH);
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) { const q = R.applyH(back, { x, y }); const u = Math.round(q.x * R.READ_SCALE), v = Math.round(q.y * R.READ_SCALE);
+    photo[y * PW + x] = u >= 0 && v >= 0 && u < R.READ_W && v < R.READ_H ? Math.round(40 + flat[v * R.READ_W + u] * 0.75 * (0.8 + 0.2 * x / PW)) : 35; }
+  const n33 = 33; const qr = R.codeCorners(n33).map((c) => { const q = R.applyH(toPhoto, c); return { x: q.x + 1.2, y: q.y - 0.8 }; });
+  const loc = R.locatePage(photo, PW, PH, qr, n33);
+  const flatAgain = loc ? R.inkOnly(R.warpPage(photo, PW, PH, loc.H), R.READ_W, R.READ_H) : new Uint8Array(0);
+  const readBack = R.readPage(flatAgain, sheetBoxes as any);
+  check('a photo of a page, upside down, tilted and leaning, on a dark table: straightened by its corner squares, and its boxes read', !!loc && loc.marks === 4 && readBack.ok
+    && JSON.stringify(readBack.ticks.map((t) => t.on)) === '[false,true]' && readBack.sign?.on === true, [loc?.marks, readBack]);
+  check('…a page without its corner squares in view isn’t read at all (never guessed)', !R.readPage(inkPage(sheetBoxes, [], true, { marks: 2 }), sheetBoxes as any).ok && R.readPage(new Uint8Array(10), sheetBoxes as any).ok === false);
+  check('…and a box with nothing in it reads as empty, a faint mark as too faint to say', R.readPage(inkPage(sheetBoxes, [], false), sheetBoxes as any).ticks.every((t) => t.on === false) && R.readPage(inkPage(sheetBoxes, [], false), sheetBoxes as any).sign?.on === false);
+  // Forms to fill in, on another visit: the boxes they tick become their answers.
+  await db.doc(`${T}/consentForms/c1`).set(consent);
+  await db.doc(`${T}/clients/cl4`).set({ name: 'Kim Vo' });
+  const fillIn = async (id: string) => { await db.doc(`${T}/appointments/${id}`).set(visit({ clientId: 'cl4', clientName: 'Kim Vo' })); const pp: any = await P.printForms(db, 't1', own, id); const rr: any = (await db.doc(`${T}/private/paper_${pp.printId}`).get()).data(); return { printId: pp.printId, forms: rr.forms }; };
+  const v5 = await fillIn('a5'); const h5 = v5.forms.findIndex((f: any) => f.formId === 'h1'), c5 = v5.forms.findIndex((f: any) => f.formId === 'c1');
+  const hb = (pr0: any, i: number) => pr0.forms[i].pages[0].boxes;
+  const noAns: any = await P.fileScan(db, 't1', own, code(v5.printId, h5, 1), IMG, { read: inkPng(hb(v5, h5), ['q2:None'], true) });
+  check('a question left unanswered: kept, not counted, and it says which (and it can’t be filed anyway)', noAns.ok && !noAns.signed && noAns.hold?.why === 'missing' && noAns.hold.may === false && noAns.hold.labels.includes('“Any skin conditions?”')
+    && /but “Any skin conditions\?” isn’t filled in on the page\. Have them finish it/.test(PF.scanWords(noAns)) && !!noAns.key && !(await P.attestForm(db, 't1', own, noAns.key)).ok, noAns);
+  const two: any = await P.fileScan(db, 't1', own, code(v5.printId, h5, 1), IMG, { read: inkPng(hb(v5, h5), ['q1:Yes', 'q1:No', 'q2:None'], true) });
+  check('…two ticked where it asks for one: too unclear to count, but the team may file it once they’ve looked', two.ok && !two.signed && two.hold?.why === 'unclear' && two.hold.may === true);
+  const good: any = await P.fileScan(db, 't1', own, code(v5.printId, h5, 1), IMG, { read: inkPng(hb(v5, h5), ['q1:No', 'q2:Latex', 'q2:None'], true) });
+  const a5: any = (await db.doc(`${T}/appointments/a5`).get()).data(); const e5 = (a5.signedForms || []).find((f: any) => f.formId === 'h1'); const sc5: any = (await db.doc(`${T}/clients/cl4/signedConsents/h1`).get()).data();
+  check('…ticked and signed: signed on paper, and the boxes they ticked are their answers, on the visit and on file', good.ok && good.signed && e5?.formData?.q1 === 'No' && JSON.stringify(e5.formData.q2) === '["Latex","None"]' && e5.paper?.read === true
+    && sc5?.formData?.q1 === 'No' && JSON.stringify(sc5.formData.q2) === '["Latex","None"]', [good, e5?.formData]);
+  const unsigned: any = await P.fileScan(db, 't1', own, code(v5.printId, c5, 1), IMG, { read: inkPng(hb(v5, c5), ['__guardian:agree'], false) });
+  const noAttest: any = await P.attestForm(db, 't1', own, unsigned.key);
+  check('the box to sign left empty: kept, not counted, and the team can’t file it (have them sign it)', unsigned.ok && !unsigned.signed && unsigned.hold?.why === 'unsigned' && /box to sign is empty/.test(PF.scanWords(unsigned)) && !noAttest.ok && noAttest.status === 409);
+  const noGuard: any = await P.fileScan(db, 't1', own, code(v5.printId, c5, 1), IMG, { read: inkPng(hb(v5, c5), [], true) });
+  check('…a parent or guardian’s agreement left unticked where the form needs it: not answered', noGuard.hold?.why === 'missing' && noGuard.hold.labels.includes('the parent or guardian’s agreement'));
+  const blurry: any = await P.fileScan(db, 't1', own, code(v5.printId, c5, 1), IMG);
+  check('…a photo that can’t be read never replaces one that could: what the page said stands, and still can’t be filed by eye', blurry.ok && blurry.blurrier && blurry.hold?.why === 'missing' && /last one stays/.test(PF.scanWords(blurry))
+    && !(await P.attestForm(db, 't1', own, blurry.key)).ok, blurry);
+  const V = (r: any[]) => P.paperVerdict({ ask: 'sign' }, { requiresGuardianSignature: false }, r, F.fieldsOf);
+  const okRead = (sign: boolean | null, ticks: any[] = []) => ({ ok: true, marks: 4, ticks, sign: { on: sign } });
+  check('what the pages that were read say for certain comes first: an empty box to sign on page 2 can’t be filed by eye, even with page 1 unread', V([null, okRead(false)]).hold?.why === 'unsigned' && V([null, okRead(false)]).hold?.may === false
+    && V([null, okRead(true)]).hold?.why === 'unreadable' && V([null, okRead(true)]).hold?.may === true
+    && P.paperVerdict({ ask: 'confirm' }, {}, [null, { ok: true, marks: 4, ticks: [{ fieldId: '__same', option: 'same', on: false }], sign: null }], F.fieldsOf).hold?.why === 'not_ticked');
+  // A page that couldn't be read, on another printing: filed by the team once they've looked.
+  await db.doc(`${T}/clients/cl5`).set({ name: 'Lena Cho' });
+  await db.doc(`${T}/appointments/a7`).set(visit({ clientId: 'cl5', clientName: 'Lena Cho' }));
+  const p7: any = await P.printForms(db, 't1', own, 'a7'); const r7: any = (await db.doc(`${T}/private/paper_${p7.printId}`).get()).data(); const c7 = r7.forms.findIndex((f: any) => f.formId === 'c1');
+  const small = (() => { const im = new PNG({ width: 100, height: 100 }); im.data.fill(255); return `data:image/png;base64,${PNG.sync.write(im).toString('base64')}`; })();
+  const unread: any = await P.fileScan(db, 't1', own, code(p7.printId, c7, 1), IMG, { read: small });
+  const lp: any = await P.paperLeft(db, 't1', own, ['a7']); const held = lp.partial?.a7?.find((x: any) => x.key === unread.key);
+  check('a page that couldn’t be read (a picture of the wrong size is never even opened): kept, not counted, and the visit says why, with the team able to file it once they’ve looked', unread.ok && !unread.signed && unread.hold?.why === 'unreadable' && unread.hold.may === true && held?.hold?.why === 'unreadable'
+    && /buf\.readUInt32BE\(16\) !== READ_W/.test(read('src/lib/paper-forms-server.ts')), unread);
+  const byEye: any = await P.attestForm(db, 't1', own, unread.key);
+  const a7: any = (await db.doc(`${T}/appointments/a7`).get()).data(); const e7 = (a7.signedForms || []).find((f: any) => f.formId === 'c1'); const cl5: any = (await db.doc(`${T}/clients/cl5`).get()).data();
+  check('…filed by the team: signed on paper, and the record says who checked it by eye', byEye.ok && byEye.signed && byEye.attested && /as you checked it/.test(PF.scanWords(byEye)) && e7?.paper?.attestedBy === 'Mia Lee' && e7.paper.read === false
+    && audit.some((e) => /after checking it by eye/.test(e.summary)) && !(await P.paperLeft(db, 't1', own, ['a7'])).partial?.a7, [byEye, e7?.paper]);
+  check('…and a form that needs a parent or guardian is on file with their agreement given on paper, so it isn’t asked for again', e7?.guardian?.onPaper === true && cl5.signedForms?.c1?.guardian === true
+    && ((await db.doc(`${T}/clients/cl5/signedConsents/c1`).get()).data() as any)?.guardianOnPaper === true
+    && ['src/components/clients/ClientTabs.tsx', 'src/components/planner/AppointmentDetailsSheet.tsx', 'src/app/api/walkins/route.ts', 'src/lib/walkin-forms-server.ts'].every((f) => /guardian: !!\((sc|d)\.guardianName \|\| (sc|d)\.guardianOnPaper\)/.test(read(f))), cl5.signedForms?.c1);
+  check('…never by someone who can’t see the visit', (await P.attestForm(db, 't1', other, unread.key)).status === 403 && !(await P.attestForm(db, 't1', own, 'nonsense')).ok);
+  // A form on file to check: "Nothing has changed" left empty.
+  await db.doc(`${T}/appointments/a6`).set(visit({ startTime: at(60 * 48), endTime: at(60 * 49) }));
+  const p6: any = await P.printForms(db, 't1', own, 'a6'); const r6: any = (await db.doc(`${T}/private/paper_${p6.printId}`).get()).data(); const h6 = r6.forms.findIndex((f: any) => f.formId === 'h1');
+  const notTicked: any = h6 >= 0 ? await P.fileScan(db, 't1', own, code(p6.printId, h6, 1), IMG, { read: inkPng(r6.forms[h6].pages[0].boxes, [], true) }) : null;
+  const a6: any = (await db.doc(`${T}/appointments/a6`).get()).data();
+  check('a form to check with “Nothing has changed” left empty: not checked, it says to update it with them, and the team can’t file it', r6.forms[h6]?.ask === 'confirm' && notTicked?.ok && notTicked.hold?.why === 'not_ticked' && !(a6.healthConfirmed || []).includes('h1')
+    && /isn’t ticked/.test(PF.scanWords(notTicked)) && !(await P.attestForm(db, 't1', own, notTicked.key)).ok, notTicked);
 
   console.log('The record');
   const { SignedFormRecord } = await import('../../src/components/consents/SignedFormRecord');
@@ -189,7 +281,8 @@ const IMG = 'data:image/jpeg;base64,' + Buffer.from('a page').toString('base64')
   check('the route: the team, in the app or the staff portal (their own guests there), and only route fields exported', !/actor\.portal/.test(route) && (route.match(/^export /gm) || []).length === 2 && /export const dynamic/.test(route) && /export async function POST/.test(route));
   check('print and scan from their Here for you card, the planner’s side panel, and Front desk › Arrivals (one guest, or a whole stack)', /<PaperForms tenantId=\{tenantId\} visit=\{v\}/.test(read('src/components/visit/HereForYou.tsx'))
     && /mayPaper && .*<PaperForms/.test(read('src/components/planner/VisitPanel.tsx')) && /<PaperForms tenantId=\{tenantId\} visit=\{\{ id: r\.id/.test(read('src/components/pos/desk/Arrivals.tsx')) && /<ScanSheet tenantId=\{tenantId\}/.test(read('src/components/pos/desk/Arrivals.tsx')));
-  check('photos: from the camera, or several chosen at once; the code read here (the browser’s own reader, else jsQR), cleaned up, kept small', /capture="environment"/.test(ui) && /accept="image\/\*" multiple/.test(ui) && /BarcodeDetector/.test(ui) && /import\('jsqr'\)/.test(ui) && /1700/.test(ui) && /1_900_000/.test(ui) && /1_500_000/.test(srv));
+  check('photos: from the camera, or several chosen at once; the code read here (jsQR, the browser’s own reader last), straightened by its corner squares, the ink sent for the boxes to be read, kept small', /capture="environment"/.test(ui) && /accept="image\/\*" multiple/.test(ui)
+    && /BarcodeDetector/.test(ui) && /import\('jsqr'\)/.test(ui) && /locatePage\(/.test(ui) && /marksInPlace\(ink\) >= 3/.test(ui) && /read: page\.read/.test(ui) && /2000/.test(ui) && /1_900_000/.test(ui) && /1_500_000/.test(srv) && /png\.width !== READ_W/.test(srv));
   check('the code’s check uses a secret, compared in constant time', /createHmac\('sha256'/.test(srv) && /timingSafeEqual/.test(srv));
   const words = [ui, srv].join('\n');
   check('plain words: no capitals-only labels, no “min”, no heavy type, no shadows on buttons', !/uppercase|font-black|shadow-/.test(ui) && !/\b\d+ min\b|\bmin\)/.test(words) && !/[✓]/.test(words));

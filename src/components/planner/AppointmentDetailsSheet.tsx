@@ -1781,7 +1781,7 @@ export const AppointmentDetailsSheet: React.FC<any> = ({
     const isFormSatisfied = (formId: string) => {
       if (aptSignedIds.includes(formId) || waived.has(formId)) return true;
       const sc = signedConsents?.find((x: any) => x.formId === formId);
-      const entry = onFileEntry(client, formId) || (sc?.signedAt && !sc.revokedAt ? { signedAt: sc.signedAt, version: sc.version || null, guardian: !!sc.guardianName } : null);
+      const entry = onFileEntry(client, formId) || (sc?.signedAt && !sc.revokedAt ? { signedAt: sc.signedAt, version: sc.version || null, guardian: !!(sc.guardianName || sc.guardianOnPaper) } : null);
       return formOnFileEnough(formStateOf((consentForms || []).find((f: any) => f.id === formId) || null, entry, rules, new Date(), { firstVisit: firstVisitOf(appointment, client) }));
     };
     const pendingForms = requiredForms.filter(rf => !isFormSatisfied(rf.id));
