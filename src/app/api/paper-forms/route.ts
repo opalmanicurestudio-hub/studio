@@ -6,9 +6,14 @@
 //   POST { tenantId, action: 'scan', code, image, read? } → a photo of one signed page, filed on its visit by the code on
 //                                                          it; `read`: the page straightened, ink only, for its boxes
 //   POST { tenantId, action: 'attest', key }           → a form held back by something checked by eye, filed
+//   POST { tenantId, action: 'written', id, formId }   → a form signed on paper: what's written on it, to type in
+//   POST { tenantId, action: 'read_written', id, formId } → that, read from its pages for the team to check (an AI
+//                                                          credit; off until the owner turns it on); nothing saved
+//   POST { tenantId, action: 'save_written', id, formId, answers, fromReading? } → saved on the visit and the file
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
+import { limitByKey } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +31,15 @@ export async function POST(req: NextRequest) {
   }
   if (b.action === 'scan') {
     const r: any = await P.fileScan(db, tenantId, w.actor, b.code, b.image, { read: b.read });
+    return NextResponse.json(r, { status: r.ok ? 200 : r.status, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (b.action === 'written' || b.action === 'read_written' || b.action === 'save_written') {
+    const H = await import('@/lib/paper-handwriting'); const id = String(b.id || ''), formId = String(b.formId || '');
+    if (b.action === 'read_written') {
+      const limited = await limitByKey('paper-read', `${tenantId}|${w.actor.staffId}`, 60, 'That’s a lot of reading this hour. Type in what they wrote instead.'); if (limited) return limited;
+    }
+    const r: any = b.action === 'written' ? await H.writtenForm(db, tenantId, w.actor, id, formId) : b.action === 'read_written' ? await H.readWritten(db, tenantId, w.actor, id, formId)
+      : await H.saveWritten(db, tenantId, w.actor, id, formId, b.answers, { fromReading: b.fromReading === true });
     return NextResponse.json(r, { status: r.ok ? 200 : r.status, headers: { 'Cache-Control': 'no-store' } });
   }
   if (b.action === 'attest') {

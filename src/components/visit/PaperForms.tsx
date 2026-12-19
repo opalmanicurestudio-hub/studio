@@ -12,6 +12,7 @@ import { getAuth } from 'firebase/auth';
 import { PAPER_PREFIX, holdWords, scanWords, type PaperHold } from '@/lib/paper-forms';
 import { READ_H, READ_W, inkOnly, locatePage, marksInPlace, warpPage, type Hm, type Pt } from '@/lib/paper-read';
 import { qrMatrix } from '@/lib/scan-codes';
+import { PrivateImg, openPrivateFile } from '@/components/shared/private-file';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', AMBER = '#b45309';
 const pill = 'min-h-[44px] rounded-xl px-3 text-[14px] font-semibold disabled:opacity-60';
@@ -41,7 +42,8 @@ async function printPages(tenantId: string, id: string): Promise<string | null> 
 }
 
 export function PaperForms({ tenantId, visit, onChanged, desk = false }: { tenantId: string; visit: any; onChanged?: () => void; /** The front desk's own buttons. */ desk?: boolean }) {
-  const [info, setInfo] = React.useState<{ left: number; partial: { title: string; have: number; of: number; key: string; hold?: PaperHold }[] } | null>(null);
+  const [info, setInfo] = React.useState<{ left: number; partial: { title: string; have: number; of: number; key: string; hold?: PaperHold }[]; written: { formId: string; title: string }[] } | null>(null);
+  const [typing, setTyping] = React.useState<string | null>(null);
   const [filing, setFiling] = React.useState(''); const [filed, setFiled] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false); const [err, setErr] = React.useState(''); const [scan, setScan] = React.useState(false);
   const [n, setN] = React.useState(0);
@@ -49,10 +51,10 @@ export function PaperForms({ tenantId, visit, onChanged, desk = false }: { tenan
   const scans = visit?.paperScans && typeof visit.paperScans === 'object' ? Object.values(visit.paperScans).map((x: any) => Object.keys(x?.pages || {}).length).join('.') : '';
   React.useEffect(() => {
     let live = true;
-    void call({ tenantId, action: 'left', ids: [visit.id] }).then((d) => { if (live && d?.ok && d.left && visit.id in d.left) setInfo({ left: Number(d.left[visit.id]) || 0, partial: Array.isArray(d.partial?.[visit.id]) ? d.partial[visit.id] : [] }); else if (live) setInfo(null); });
+    void call({ tenantId, action: 'left', ids: [visit.id] }).then((d) => { if (live && d?.ok && d.left && visit.id in d.left) setInfo({ left: Number(d.left[visit.id]) || 0, partial: Array.isArray(d.partial?.[visit.id]) ? d.partial[visit.id] : [], written: Array.isArray(d.written?.[visit.id]) ? d.written[visit.id] : [] }); else if (live) setInfo(null); });
     return () => { live = false; };
   }, [tenantId, visit?.id, signed, scans, n]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!info || (info.left === 0 && !info.partial.length)) return null;
+  if (!info || (info.left === 0 && !info.partial.length && !info.written.length)) return null;
   const b = desk ? { className: 'inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold disabled:opacity-60', style: { background: 'var(--soft)' } as React.CSSProperties }
     : { className: pill, style: { background: '#fff', color: INK, border: `1px solid ${LINE}` } as React.CSSProperties };
   const print = async () => { setBusy(true); setErr(''); const e = await printPages(tenantId, visit.id); setBusy(false); if (e) setErr(e); };
@@ -66,13 +68,18 @@ export function PaperForms({ tenantId, visit, onChanged, desk = false }: { tenan
         <p className="text-[13.5px]" style={{ color: p.hold ? (desk ? 'var(--warn)' : AMBER) : desk ? 'var(--muted)' : MUTED }}>{filed[p.key] || (p.hold ? `${p.title}: ${holdWords(p.hold)}` : `${p.title}: ${p.have} of ${p.of} pages scanned.`)}</p>
         {p.hold?.may && !filed[p.key] && <button type="button" disabled={filing === p.key} onClick={() => void attest(p.key)} className={b.className} style={b.style}>{filing === p.key ? 'Filing it…' : 'I’ve checked it, file it'}</button>}
       </div>)}
+      {info.written.map((w) => <div key={w.formId} className="space-y-1.5">
+        <p className="text-[13.5px]" style={{ color: desk ? 'var(--muted)' : MUTED }}>{w.title}: signed on paper. What they wrote isn’t typed in yet.</p>
+        <button type="button" onClick={() => setTyping(w.formId)} className={b.className} style={b.style}>Type in what they wrote</button>
+      </div>)}
       <div className="flex flex-wrap gap-2">
         {info.left > 0 && <button type="button" disabled={busy} onClick={() => void print()} className={b.className} style={b.style}>
           {busy ? 'Making the pages…' : `Print their forms (${info.left})`}</button>}
-        <button type="button" onClick={() => setScan(true)} className={b.className} style={b.style}>Scan signed pages</button>
+        {(info.left > 0 || info.partial.length > 0) && <button type="button" onClick={() => setScan(true)} className={b.className} style={b.style}>Scan signed pages</button>}
       </div>
       {err && <p role="alert" className="text-[13.5px]" style={{ color: desk ? 'var(--warn)' : AMBER }}>{err}</p>}
       {scan && <ScanSheet tenantId={tenantId} onClose={() => { setScan(false); setN((x) => x + 1); onChanged?.(); }} />}
+      {typing && <WrittenSheet tenantId={tenantId} visitId={visit.id} formId={typing} onClose={(saved) => { setTyping(null); if (saved) { setN((x) => x + 1); onChanged?.(); } }} />}
     </div>);
 }
 
@@ -207,6 +214,63 @@ export function ScanSheet({ tenantId, onClose }: { tenantId: string; onClose: ()
             {r.key && <button type="button" disabled={filing === i || !!busy} onClick={() => void attest(i)} className={pill} style={{ background: '#fff', color: INK, border: `1px solid ${LINE}` }}>{filing === i ? 'Filing it…' : 'I’ve checked it, file it'}</button>}
           </li>)}
         </ul>}
+      </div>
+    </div>);
+}
+
+type Field = { id: string; label: string; long: boolean };
+/** What they wrote on a form signed on paper, typed in by the team (or read from its pages for them to check first),
+ *  beside the scanned pages. Nothing is saved until "Save". */
+export function WrittenSheet({ tenantId, visitId, formId, onClose }: { tenantId: string; visitId: string; formId: string; onClose: (saved: boolean) => void }) {
+  const [form, setForm] = React.useState<{ title: string; fields: Field[]; pages: string[]; reading: boolean; readingWhy: string | null; changed: boolean } | null>(null);
+  const [vals, setVals] = React.useState<Record<string, string>>({}); const [read, setRead] = React.useState(false);
+  const [busy, setBusy] = React.useState(''); const [said, setSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    void call({ tenantId, action: 'written', id: visitId, formId }).then((d) => {
+      if (!live) return;
+      if (d?.ok) { setForm({ title: String(d.title || 'Form'), fields: Array.isArray(d.fields) ? d.fields : [], pages: Array.isArray(d.pages) ? d.pages : [], reading: !!d.reading, readingWhy: d.readingWhy || null, changed: !!d.changed }); setVals(d.now && typeof d.now === 'object' ? d.now : {}); }
+      else setSaid({ ok: false, text: String(d?.error || 'That form couldn’t be opened. Try again.') });
+    });
+    return () => { live = false; };
+  }, [tenantId, visitId, formId]);
+  React.useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(false); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [busy, onClose]);
+  const readIt = async () => {
+    setBusy('read'); setSaid(null);
+    const d = await call({ tenantId, action: 'read_written', id: visitId, formId }); setBusy('');
+    if (!d?.ok) { setSaid({ ok: false, text: String(d?.error || 'Their handwriting couldn’t be read just now.') }); return; }
+    if (d.nothing) { setSaid({ ok: false, text: 'Nothing written could be read for sure, so no credit was used. Type it in from the pages.' }); return; }
+    const got: Record<string, string> = d.answers || {};
+    setVals((v) => { const n = { ...v }; for (const [k, x] of Object.entries(got)) if (!String(n[k] || '').trim()) n[k] = x; return n; }); setRead(true);
+    setSaid({ ok: true, text: 'Read from the pages into the empty boxes; anything already typed stays. Check each answer against the page, and fix anything that’s off, before you save.' });
+  };
+  const save = async () => {
+    setBusy('save'); setSaid(null);
+    const d = await call({ tenantId, action: 'save_written', id: visitId, formId, answers: vals, fromReading: read }); setBusy('');
+    if (d?.ok) onClose(true); else setSaid({ ok: false, text: String(d?.error || 'That didn’t save. Try again.') });
+  };
+  const field = 'w-full rounded-xl px-3 py-2.5 text-[15px] outline-none';
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center" style={{ background: 'rgba(22,23,26,.45)' }} role="dialog" aria-modal="true" aria-label="Type in what they wrote" onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(false); }}>
+      <div className="max-h-[92vh] w-full max-w-lg overflow-auto rounded-t-[24px] bg-white p-5 sm:rounded-[24px]" style={{ color: INK }}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0"><h2 className="text-[19px] font-semibold">Type in what they wrote</h2>{form && <p className="mt-0.5 text-[14px]" style={{ color: MUTED }}>{form.title}, signed on paper</p>}</div>
+          <button type="button" onClick={() => onClose(false)} disabled={!!busy} aria-label="Close" className="-mr-2 -mt-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-[20px] disabled:opacity-60" style={{ color: MUTED }}>×</button>
+        </div>
+        {form && form.pages.length > 0 && <div className="mt-3 flex gap-2 overflow-x-auto pb-1">{form.pages.map((x, k) => <button key={k} type="button" onClick={() => openPrivateFile(x)} aria-label={`Open page ${k + 1}`} className="block min-h-[44px] shrink-0 rounded-lg"><PrivateImg src={x} alt={`Page ${k + 1}`} className="h-36 w-auto rounded-lg border border-[#ececee] bg-white object-contain" /></button>)}</div>}
+        {form?.reading && <button type="button" disabled={!!busy} onClick={() => void readIt()} className={`mt-3 ${pill}`} style={{ background: '#fff', color: INK, border: `1px solid ${LINE}` }}>{busy === 'read' ? 'Reading the pages…' : 'Read it for me (1 AI credit)'}</button>}
+        {form && !form.reading && form.readingWhy === 'off' && <p className="mt-3 text-[13.5px]" style={{ color: MUTED }}>The owner can turn on reading handwriting in Settings › Forms.</p>}
+        {form?.changed && <p className="mt-3 text-[13.5px] leading-snug" style={{ color: MUTED }}>This form’s wording changed after it was printed, so what you type in is kept with this visit, not on their file. They’ll be asked to sign the new wording next time.</p>}
+        {said && <p role={said.ok ? 'status' : 'alert'} className="mt-3 text-[14px] leading-snug" style={{ color: said.ok ? MUTED : AMBER }}>{said.text}</p>}
+        {form && <div className="mt-4 space-y-3">
+          {form.fields.map((f) => <label key={f.id} className="block space-y-1.5"><span className="text-[14px] font-medium">{f.label}</span>
+            {f.long ? <textarea value={vals[f.id] || ''} onChange={(e) => setVals((v) => ({ ...v, [f.id]: e.target.value }))} rows={3} className={field} style={{ border: `1px solid ${LINE}` }} />
+              : <input value={vals[f.id] || ''} onChange={(e) => setVals((v) => ({ ...v, [f.id]: e.target.value }))} className={`${field} min-h-[44px]`} style={{ border: `1px solid ${LINE}` }} />}</label>)}
+        </div>}
+        {form && <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" disabled={!!busy} onClick={() => void save()} className={pill} style={{ background: INK, color: '#fff' }}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
+          <button type="button" disabled={!!busy} onClick={() => onClose(false)} className={pill} style={{ background: '#fff', color: INK, border: `1px solid ${LINE}` }}>Not now</button>
+        </div>}
       </div>
     </div>);
 }

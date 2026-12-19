@@ -24,6 +24,7 @@ import { makeDb, check, failures, FV } from './fake-db';
 
 (globalThis as any).React = React;
 const db: any = makeDb(); const saved: string[] = []; const audit: any[] = [];
+const aiCalls: any[] = []; const downloads: string[] = []; let aiReply = ''; let creditsOk = true; let refunds = 0; let taken = 0;
 const M: any = Module as any; const load = M._load;
 const fake = (request: string, fns: any) => { const mock = { __esModule: true, ...fns, default: fns }; const c = M._cache?.[request]; if (c) { c.exports = mock; c.loaded = true; } return mock; };
 M._load = function (request: string, ...rest: any[]) {
@@ -31,7 +32,11 @@ M._load = function (request: string, ...rest: any[]) {
   if (request === 'firebase-admin/firestore') return { getFirestore: () => db, FieldValue: FV };
   if (request === '@/lib/notify' || request === './notify') return { sendNotification: async () => ({ ok: true }) };
   if (request === '@/lib/audit' || request === './audit' || /\/src\/lib\/audit(\.ts)?$/.test(request)) return fake(request, { logAuditAdmin: async (_d: any, _t: string, e: any) => { audit.push(e); } });
-  if (request === '@/lib/private-storage' || /\/src\/lib\/private-storage(\.ts)?$/.test(request)) return fake(request, { savePrivateImage: async (t: string, path: string) => { saved.push(path); return { ref: `/api/files/view?t=${t}&p=${encodeURIComponent(path)}`, path }; } });
+  if (request === '@/lib/private-storage' || /\/src\/lib\/private-storage(\.ts)?$/.test(request)) return fake(request, { savePrivateImage: async (t: string, path: string) => { saved.push(path); return { ref: `/api/files/view?t=${t}&p=${encodeURIComponent(path)}`, path }; },
+    privateBucket: async () => ({ file: (p: string) => ({ download: async () => { downloads.push(p); return [Buffer.from('a scanned page')]; } }) }) });
+  if (request === '@/lib/ai' || /\/src\/lib\/ai(\.ts)?$/.test(request)) return fake(request, { aiConfigured: () => true, askAI: async (o: any) => { aiCalls.push(o); return { ok: true, text: aiReply, costUsd: 0 }; },
+    parseJson: (t: string) => { try { return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { return null; } } });
+  if (request === '@/lib/ai-credits' || /\/src\/lib\/ai-credits(\.ts)?$/.test(request)) return fake(request, { takeCredits: async () => { if (!creditsOk) return { ok: false, error: 'You’ve used this month’s AI credits.' }; taken++; return { ok: true, left: 40 }; }, refundCredits: async () => { refunds++; } });
   return load.call(this, request, ...rest);
 };
 const read = (p: string) => readFileSync(p, 'utf8');
@@ -270,6 +275,65 @@ const IMG = 'data:image/jpeg;base64,' + Buffer.from('a page').toString('base64')
   const a6: any = (await db.doc(`${T}/appointments/a6`).get()).data();
   check('a form to check with “Nothing has changed” left empty: not checked, it says to update it with them, and the team can’t file it', r6.forms[h6]?.ask === 'confirm' && notTicked?.ok && notTicked.hold?.why === 'not_ticked' && !(a6.healthConfirmed || []).includes('h1')
     && /isn’t ticked/.test(PF.scanWords(notTicked)) && !(await P.attestForm(db, 't1', own, notTicked.key)).ok, notTicked);
+
+  console.log('What they wrote by hand');
+  const H = await import('../../src/lib/paper-handwriting');
+  const wl: any = await P.paperLeft(db, 't1', own, ['a5', 'a7']);
+  check('a form signed on paper with answers written by hand (or a guardian’s name) not typed in yet: the visit says so', wl.ok && wl.written?.a5?.some((w: any) => w.formId === 'h1') && wl.written?.a7?.some((w: any) => w.formId === 'c1') && wl.reading === false, wl.written);
+  const wf: any = await H.writtenForm(db, 't1', own, 'a5', 'h1');
+  check('…the questions written by hand, the name by the signature, its scanned pages; ticks, photos and wording aren’t asked again', wf.ok && wf.fields.some((f: any) => f.id === 'q3' && f.long) && wf.fields.some((f: any) => f.id === H.SIGNED_NAME)
+    && !wf.fields.some((f: any) => ['q1', 'q2', 'q4', 'p', 's'].includes(f.id)) && wf.pages.length === 1 && wf.reading === false && wf.readingWhy === 'off');
+  const off: any = await H.readWritten(db, 't1', own, 'a5', 'h1');
+  check('reading handwriting is off until the owner turns it on: nothing sent, no credit used', !off.ok && off.status === 409 && /Settings › Forms/.test(off.error) && aiCalls.length === 0 && taken === 0 && F.formRulesOf({}).readHandwriting === false);
+  const t0: any = (await db.doc(T).get()).data(); await db.doc(T).set({ ...t0, formRules: { readHandwriting: true } });
+  await db.doc(T).set({ ...t0, formRules: { readHandwriting: true }, privacy: { healthMode: true } });
+  const priv: any = await H.readWritten(db, 't1', own, 'a5', 'h1');
+  check('…and never in health privacy mode until the signed agreement is confirmed', !priv.ok && /health privacy mode/.test(priv.error) && aiCalls.length === 0 && taken === 0);
+  await db.doc(T).set({ ...t0, formRules: { readHandwriting: true } });
+  creditsOk = false; const broke: any = await H.readWritten(db, 't1', own, 'a5', 'h1'); creditsOk = true;
+  check('…no credits left: nothing sent', !broke.ok && broke.status === 402 && aiCalls.length === 0);
+  aiReply = JSON.stringify({ answers: { q3: '  Bit sensitive on the left  ', [H.SIGNED_NAME]: 'Kim Vo', q1: 'Yes', bogus: 'x' } });
+  const before = JSON.stringify(((await db.doc(`${T}/appointments/a5`).get()).data() as any).signedForms);
+  const rd: any = await H.readWritten(db, 't1', own, 'a5', 'h1');
+  check('turned on: its scanned pages read for the team to check, one credit, only the written answers back (never a tick, never anything not asked), and nothing saved yet', rd.ok && rd.answers.q3 === 'Bit sensitive on the left' && rd.answers[H.SIGNED_NAME] === 'Kim Vo' && !('q1' in rd.answers) && !('bogus' in rd.answers)
+    && taken === 1 && aiCalls.length === 1 && aiCalls[0].images?.length === 1 && downloads.every((d) => d.startsWith('tenants/t1/completions/paper/a5/')) && /Copy what is written exactly as written/.test(aiCalls[0].system) && /"q3"/.test(aiCalls[0].system)
+    && JSON.stringify(((await db.doc(`${T}/appointments/a5`).get()).data() as any).signedForms) === before, rd);
+  aiReply = 'I can’t read this.'; const none: any = await H.readWritten(db, 't1', own, 'a5', 'h1');
+  check('…nothing readable: the credit is given back', none.ok && none.nothing && refunds === 1);
+  const sv: any = await H.saveWritten(db, 't1', own, 'a5', 'h1', { q3: 'Bit sensitive on the left', [H.SIGNED_NAME]: 'Kim Vo', q1: 'Yes', bogus: 'x' }, { fromReading: true });
+  const a5w: any = (await db.doc(`${T}/appointments/a5`).get()).data(); const e5w = a5w.signedForms.find((f: any) => f.formId === 'h1'); const sc5w: any = (await db.doc(`${T}/clients/cl4/signedConsents/h1`).get()).data();
+  check('saved once the team has checked it: on the visit beside the ticked answers (which stay as read), and on file, marked as typed in from paper and by whom', sv.ok && e5w.formData.q3 === 'Bit sensitive on the left' && e5w.formData.q1 === 'No' && !('bogus' in e5w.formData) && e5w.signedName === 'Kim Vo'
+    && e5w.paper?.written?.by === 'Mia Lee' && e5w.paper.written.read === true && sc5w?.formData?.q3 === 'Bit sensitive on the left' && sc5w.signedName === 'Kim Vo' && audit.some((e) => e.action === 'completion.paper_written' && /after checking a reading/.test(e.summary)), [sv, e5w]);
+  const gv: any = await H.saveWritten(db, 't1', own, 'a7', 'c1', { [H.GUARDIAN_NAME]: 'Lee Vo', [H.GUARDIAN_REL]: 'Mother' });
+  const e5g = ((await db.doc(`${T}/appointments/a7`).get()).data() as any).signedForms.find((f: any) => f.formId === 'c1'); const sc5g: any = (await db.doc(`${T}/clients/cl5/signedConsents/c1`).get()).data();
+  check('…a parent or guardian’s name typed in from the page goes with their agreement given on paper', gv.ok && e5g.guardian?.name === 'Lee Vo' && e5g.guardian.relationship === 'Mother' && e5g.guardian.onPaper === true && sc5g?.guardianName === 'Lee Vo');
+  // A page scanned again later: what the team typed in stays, on the visit and on file.
+  const r5: any = (await db.doc(`${T}/private/paper_${v5.printId}`).get()).data();
+  const re5: any = await P.fileScan(db, 't1', own, code(v5.printId, h5, 1), IMG, { now: NOW + 300000, read: inkPng(hb(v5, h5), ['q1:Yes', 'q2:Latex'], true) });
+  const e5r = ((await db.doc(`${T}/appointments/a5`).get()).data() as any).signedForms.find((f: any) => f.formId === 'h1'); const sc5r: any = (await db.doc(`${T}/clients/cl4/signedConsents/h1`).get()).data();
+  check('a page scanned again after it’s typed in: the ticks update, and what the team typed in stays (on the visit and on file)', re5.ok && e5r.formData.q1 === 'Yes' && e5r.formData.q3 === 'Bit sensitive on the left' && e5r.signedName === 'Kim Vo' && !!e5r.paper?.written
+    && sc5r?.formData?.q3 === 'Bit sensitive on the left' && sc5r.formData.q1 === 'Yes' && Array.isArray(r5.forms[h5].written) && r5.forms[h5].written.some((f: any) => f.id === 'q3'), [re5, e5r]);
+  const g7: any = await P.fileScan(db, 't1', own, code(p7.printId, c7, 1), IMG, { now: NOW + 360000, read: inkPng(r7.forms[c7].pages[0].boxes, ['__guardian:agree'], true) });
+  const e7r = ((await db.doc(`${T}/appointments/a7`).get()).data() as any).signedForms.find((f: any) => f.formId === 'c1');
+  check('…and a parent or guardian’s typed-in name stays too', g7.ok && e7r.guardian?.name === 'Lee Vo' && e7r.guardian.relationship === 'Mother', e7r?.guardian);
+  // The form's wording changes after it was printed: what's typed in stays with the visit, never filed as signing the new words.
+  await db.doc(`${T}/clients/cl6`).set({ name: 'Hana Kim' }); await db.doc(`${T}/appointments/a8`).set(visit({ clientId: 'cl6', clientName: 'Hana Kim' }));
+  const p8: any = await P.printForms(db, 't1', own, 'a8'); const r8: any = (await db.doc(`${T}/private/paper_${p8.printId}`).get()).data(); const h8 = r8.forms.findIndex((f: any) => f.formId === 'h1');
+  await P.fileScan(db, 't1', own, code(p8.printId, h8, 1), IMG, { read: inkPng(r8.forms[h8].pages[0].boxes, ['q1:No', 'q2:None'], true) });
+  const v8before: any = (await db.doc(`${T}/clients/cl6`).get()).data();
+  const hNow: any = (await db.doc(`${T}/consentForms/h1`).get()).data(); await db.doc(`${T}/consentForms/h1`).set({ ...hNow, title: 'Health questions' });
+  const wf8: any = await H.writtenForm(db, 't1', own, 'a8', 'h1'); const sv8: any = await H.saveWritten(db, 't1', own, 'a8', 'h1', { q3: 'Nothing else' });
+  const v8after: any = (await db.doc(`${T}/clients/cl6`).get()).data(); const e8 = ((await db.doc(`${T}/appointments/a8`).get()).data() as any).signedForms.find((f: any) => f.formId === 'h1');
+  check('the form reworded after it was printed: typed in against the questions as printed, kept with the visit, and their file still holds the version they signed', wf8.ok && wf8.changed === true && wf8.fields.some((f: any) => f.id === 'q3')
+    && sv8.ok && sv8.visitOnly && e8.formData.q3 === 'Nothing else' && v8after.signedForms.h1.version === v8before.signedForms.h1.version && /kept with this visit, not on their file/.test(read('src/components/visit/PaperForms.tsx')), [sv8, v8after.signedForms?.h1?.version, v8before.signedForms?.h1?.version]);
+  await db.doc(`${T}/consentForms/h1`).set(hNow);
+  check('a reading fills only the empty boxes: anything already typed stays', /if \(!String\(n\[k\] \|\| ''\)\.trim\(\)\) n\[k\] = x/.test(read('src/components/visit/PaperForms.tsx')));
+  const wl2: any = await P.paperLeft(db, 't1', own, ['a5', 'a7']);
+  check('…and the visit no longer asks for them', !wl2.written?.a5 && !wl2.written?.a7);
+  check('never for someone who can’t see the visit', (await H.writtenForm(db, 't1', other, 'a5', 'h1')).status === 403 && (await H.readWritten(db, 't1', other, 'a5', 'h1')).status === 403 && (await H.saveWritten(db, 't1', other, 'a5', 'h1', {})).status === 403 && aiCalls.length === 2);
+  const fs = read('src/components/settings/FormsSettings.tsx');
+  check('the owner turns it on in Settings › Forms (off until then), with what it costs and the privacy mode said', /Read handwriting on forms signed on paper/.test(fs) && /Uses an AI credit a form/.test(fs) && /saveRules\(\{ readHandwriting: v \}\)/.test(fs) && /disabled=\{!maySettings\} checked=\{!!fr\.readHandwriting\}/.test(fs)
+    && /opts\.images\?\.length/.test(read('src/lib/ai.ts')) && /Read it for me \(1 AI credit\)/.test(read('src/components/visit/PaperForms.tsx')));
 
   console.log('The record');
   const { SignedFormRecord } = await import('../../src/components/consents/SignedFormRecord');

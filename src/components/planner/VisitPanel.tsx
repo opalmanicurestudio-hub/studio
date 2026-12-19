@@ -33,7 +33,7 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
   const mine = !!me && !!prov && [prov.id, prov.userId, prov.uid, prov.authUid].includes(me.startsWith('portal:') ? me.split(':')[2] : me);
   // (Its forms to the counter screen: its provider, or a role the owner allows (lib/counter-forms-server mayPutForms).)
   const mayCounter = mine || (!!tenantCtx?.can?.('forms.counter') && !!tenantCtx?.can?.('bookings.all'));
-  const mayPaper = (mine || !!tenantCtx?.can?.('bookings.all')) && !['declined', 'expired', 'released', 'cancelled', 'canceled', 'no_show', 'completed', 'paid', 'checked_out'].includes(String(a.status || ''));
+  const mayPaper = (mine || !!tenantCtx?.can?.('bookings.all')) && !['declined', 'expired', 'released', 'cancelled', 'canceled', 'no_show'].includes(String(a.status || ''));
   const st = stateOf(a, service); const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
   const elapsed = a.status === 'servicing' && a.actualStartTime ? differenceInMinutes(new Date(), safe(a.actualStartTime)) : null;
   // Last time: the client's most recent finished visit before this one.

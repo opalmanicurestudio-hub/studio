@@ -12,6 +12,7 @@ import { useTenant } from '@/context/TenantContext';
 import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
 import { SettingsPage, Toggle } from '@/components/settings/settings-ui';
 import { formRulesOf, formsRuleOf, asksInspirationPhotos, LASTS_CHOICES, type FormsDue } from '@/lib/forms';
+import { privacyOf } from '@/lib/health-privacy';
 import { DUE_CHOICES, IF_CHOICES, dueLabel, docTypesOf, needsLine, asksAnything, formKind, ifNotDoneOf, needsPatch, automationNote, ifNotDoneHelp, clientReads, type IfNotDone, type Decide } from '@/lib/forms-settings';
 
 const rid = () => Math.random().toString(36).slice(2, 10);
@@ -110,8 +111,10 @@ export function FormsSettings() {
                 <Select label="A signed form lasts" disabled={!maySettings} value={fr.lastsMonths} onChange={(v) => void saveRules({ lastsMonths: v })} options={LASTS_CHOICES.map((m) => ({ value: m as number, label: m === 0 ? 'Until its wording changes' : `Until its wording changes, or ${m} months` }))} /></Line>
               <Line><div className="min-w-0 flex-1"><p className="text-[17px]">Forms on file</p><p className="mt-0.5 text-[13px] cf-muted">For forms set to ask “anything changed?” in the form builder</p></div>
                 <Select label="Forms on file" disabled={!maySettings} value={fr.health} onChange={(v) => void saveRules({ health: v })} options={[{ value: 'changed' as const, label: 'Ask “anything changed?” each booking' }, { value: 'every' as const, label: 'Ask them in full each booking' }]} /></Line>
-              <Line last><div className="min-w-0 flex-1"><p className="text-[17px]">Signing for someone under 18</p><p className="mt-0.5 text-[13px] cf-muted">Asks for the guardian’s name and how they’re related</p></div>
+              <Line><div className="min-w-0 flex-1"><p className="text-[17px]">Signing for someone under 18</p><p className="mt-0.5 text-[13px] cf-muted">Asks for the guardian’s name and how they’re related</p></div>
                 <Toggle label="Signing for someone under 18" disabled={!maySettings} checked={fr.guardian} onChange={(v) => void saveRules({ guardian: v })} /></Line>
+              <Line last><div className="min-w-0 flex-1"><p className="text-[17px]">Read handwriting on forms signed on paper</p><p className="mt-0.5 text-[13px] cf-muted">What they wrote is read from the scanned pages for you to check before it’s saved. Uses an AI credit a form{privacyOf(selectedTenant).modelAllowed ? '' : '. Off in health privacy mode until your signed agreement is confirmed'}</p></div>
+                <Toggle label="Read handwriting on forms signed on paper" disabled={!maySettings} checked={!!fr.readHandwriting} onChange={(v) => void saveRules({ readHandwriting: v })} /></Line>
             </Group>
             {!maySettings && <Foot>Only the owner can change these.</Foot>}
           </section>

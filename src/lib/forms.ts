@@ -22,8 +22,10 @@ export type FormRules = {
   health: 'changed' | 'every';
   /** Signing for someone under 18 asks for the guardian's name and how they're related. */
   guardian: boolean;
+  /** Forms signed on paper: what they wrote can be read for the team to check (uses AI credits; off until turned on). */
+  readHandwriting?: boolean;
 };
-export const FORM_RULES_DEFAULT: FormRules = { lastsMonths: 12, health: 'changed', guardian: true };
+export const FORM_RULES_DEFAULT: FormRules = { lastsMonths: 12, health: 'changed', guardian: true, readHandwriting: false };
 export const LASTS_CHOICES = [0, 6, 12, 18, 24] as const;
 
 export function formRulesOf(tenant: any): FormRules {
@@ -33,6 +35,7 @@ export function formRulesOf(tenant: any): FormRules {
     lastsMonths: (LASTS_CHOICES as readonly number[]).includes(m) ? m : FORM_RULES_DEFAULT.lastsMonths,
     health: r.health === 'every' ? 'every' : 'changed',
     guardian: r.guardian !== false,
+    readHandwriting: r.readHandwriting === true,
   };
 }
 

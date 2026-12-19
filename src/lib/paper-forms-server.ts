@@ -42,7 +42,7 @@ export function mayHandlePaper(actor: RequestActor, visit: any): boolean {
 const NOT_HELD = ['declined', 'expired', 'released', 'cancelled', 'canceled', 'no_show'];
 /** A visit whose forms can be printed (going ahead) or filed (it happened, or is still to): the business's own guest,
  *  and only for someone who may see it, before anything else about it is said. */
-async function paperVisit(db: any, tenantId: string, apptId: string, actor: RequestActor, mode: 'print' | 'file' = 'print'): Promise<{ ok: true; a: any } | { ok: false; error: string; status: number }> {
+export async function paperVisit(db: any, tenantId: string, apptId: string, actor: RequestActor, mode: 'print' | 'file' = 'print'): Promise<{ ok: true; a: any } | { ok: false; error: string; status: number }> {
   const noAccess = { ok: false as const, error: 'Only their provider, or someone who sees every visit, can do that.', status: 403 };
   if (!ID.test(apptId)) return { ok: false, error: 'Missing details.', status: 400 };
   const a: any = (await db.doc(`${T(tenantId)}/appointments/${apptId}`).get()).data();
@@ -62,7 +62,7 @@ export { PAGE };
  *  the page's bottom left, kept with the printing so a photo can be read later. */
 export type PaperBox = { kind: 'tick' | 'sign'; fieldId: string; option?: string; x: number; y: number; w: number; h: number };
 export type PaperPage = { boxes: PaperBox[] };
-export type PrintedForm = { formId: string; title: string; version: string; ask: string; pages: PaperPage[] };
+export type PrintedForm = { formId: string; title: string; version: string; ask: string; pages: PaperPage[]; written?: { id: string; label: string; long: boolean }[] };
 
 /** Text the page's font can draw: curly quotes and accents stay; anything it can't becomes the nearest plain letter. */
 function drawable(font: PDFFont, s: string): string {
@@ -184,10 +184,13 @@ export async function paperPdf(o: { tenantId: string; printId: string; business:
 }
 
 /** For the visits this person may handle (up to 12): how many forms each still has to sign or check (none once the
- *  visit's over), and the forms whose pages are only partly in or are held back (and why). */
+ *  visit's over), the forms whose pages are only partly in or are held back (and why), and the forms signed on paper
+ *  with what they wrote not typed in yet (lib/paper-handwriting; `reading`: it can be read for them). */
 export async function paperLeft(db: any, tenantId: string, actor: RequestActor, ids: string[]): Promise<Out> {
   const { visitForms } = await import('@/lib/forms-visit'); const { signedOnVisit } = await import('@/lib/forms');
   const left: Record<string, number> = {}; const partial: Record<string, { title: string; have: number; of: number; key: string; hold?: PaperHold }[]> = {};
+  const written: Record<string, { formId: string; title: string }[]> = {};
+  const H = await import('@/lib/paper-handwriting'); const { fieldsOf } = await import('@/lib/forms'); const defs = new Map<string, any>();
   for (const id of (Array.isArray(ids) ? ids : []).map(String).filter((x) => ID.test(x)).slice(0, 12)) {
     const v = await paperVisit(db, tenantId, id, actor, 'file').catch(() => null);
     if (!v || !v.ok) continue;
@@ -199,8 +202,17 @@ export async function paperLeft(db: any, tenantId: string, actor: RequestActor, 
     const part = Object.entries(scans).filter(([, x]: [string, any]) => x && !x.changed && !done.has(String(x.formId || '')) && (!x.completeAt || x.hold))
       .map(([key, x]: [string, any]) => ({ title: String(x.title || 'Form').slice(0, 120), have: Object.keys(x.pages || {}).length, of: Number(x.of) || 1, key, ...(x.completeAt && x.hold ? { hold: x.hold } : {}) }));
     if (part.length) partial[id] = part.slice(0, 12);
+    // Signed on paper with answers written by hand (or a parent or guardian's name) not typed in yet.
+    const todo: { formId: string; title: string }[] = [];
+    for (const w of H.writtenToDo(v.a)) {
+      if (!defs.has(w.formId)) defs.set(w.formId, (await db.doc(`${T(tenantId)}/consentForms/${w.formId}`).get().catch(() => null))?.data?.() || null);
+      const entry = v.a.signedForms.find((f: any) => f?.formId === w.formId && f?.via === 'paper');
+      if (H.writtenFields(defs.get(w.formId) || {}, entry, fieldsOf).some((f) => f.id !== H.SIGNED_NAME)) todo.push(w);
+    }
+    if (todo.length) written[id] = todo;
   }
-  return { ok: true, left, partial };
+  const reading = Object.keys(written).length ? (await H.readingOn(db, tenantId)).on : false;
+  return { ok: true, left, partial, written, reading };
 }
 
 /** Print the forms a visit still has left: the pages, and the printing kept so their photos can be filed. */
@@ -219,6 +231,9 @@ export async function printForms(db: any, tenantId: string, actor: RequestActor,
   const forms = asks.map((x) => { const def = vf.defs.find((d: any) => d.id === x.formId); return def ? { def, ask: x.ask, since: day(x.since), version: formVersion(def) } : null; }).filter(Boolean) as any[];
   const printId = randomBytes(9).toString('base64url').replace(/[^A-Za-z0-9]/g, 'x').slice(0, 12);
   const pdf = await paperPdf({ tenantId, printId, business: String(tenant.name || tenant.businessName || ''), guest: String(v.a.clientName || 'Guest').slice(0, 80), visitWords, forms });
+  // What's written by hand on each, as printed (lib/paper-handwriting), so it's typed in against the questions they saw.
+  const { writtenFields } = await import('@/lib/paper-handwriting'); const { fieldsOf } = await import('@/lib/forms');
+  for (const pf of pdf.printed) { const f = forms.find((x: any) => String(x.def.id) === pf.formId); if (f && pf.ask !== 'confirm') pf.written = writtenFields(f.def, null, fieldsOf); }
   await db.doc(`${T(tenantId)}/private/paper_${printId}`).set({ appointmentId: apptId, clientId: v.a.clientId || null, at: new Date(now).toISOString(), by: String(actor.name || '').slice(0, 80) || null, staffId: actor.staffId || null,
     forms: pdf.printed });
   return { ok: true, bytes: pdf.bytes, printId, pages: pdf.printed.reduce((n, f) => n + f.pages.length, 0) };
@@ -348,7 +363,7 @@ async function settle(db: any, tenantId: string, actor: RequestActor, visit: any
     const hold = state === 'hold' ? verdict!.hold! : null;
     const scan = { ...cur, pages, ...(complete ? { completeAt: cur.completeAt || nowIso } : {}), ...(changed ? { changed: true } : {}), hold, ...(attested ? { attested: { by, at: nowIso } } : {}) };
     const patch: any = { paperScans: { ...scans, [key]: scan } };
-    const paper = { pages: refs, by, printId, read: !attested, ...(attested ? { attestedBy: by } : {}) };
+    const paper = { pages: refs, by, printId, version: pf.version, read: !attested, ...(attested ? { attestedBy: by } : {}) };
     // A parent or guardian's agreement given on paper (their name is on the page): ticked, or checked by eye.
     const guardian = def?.requiresGuardianSignature && (attested || verdict?.guardian) ? { guardian: { name: '', relationship: '', confirmed: true, onPaper: true } } : {};
     let entry: any = null; let signNow = false; let checkNow = false;
@@ -360,7 +375,11 @@ async function settle(db: any, tenantId: string, actor: RequestActor, visit: any
       const { answersPath } = await import('@/lib/private-records');
       for (const m of fit.moved.slice(0, 100)) tx.set(db.doc(answersPath(tenantId, visit.id, String(m.formId))), m);
     } else if (state === 'sign' && mineAt >= 0) {
-      entry = { ...list[mineAt], formData: attested ? list[mineAt].formData : verdict!.answers, paper, ...guardian };
+      // A page scanned again changes only what the ticks say and the photos: what the team typed in stays.
+      const old = list[mineAt]; const prev = old.formData && typeof old.formData === 'object' ? old.formData : {};
+      const tickIds = new Set(fieldsOf(def).filter((f: any) => f.type === 'multiple-choice' || f.type === 'checkboxes').map((f: any) => String(f.id)));
+      const typed = Object.fromEntries(Object.entries(prev).filter(([k]) => !tickIds.has(k)));
+      entry = { ...old, formData: attested ? prev : { ...typed, ...verdict!.answers }, paper: { ...paper, ...(old.paper?.written ? { written: old.paper.written } : {}) }, ...(old.guardian?.name ? {} : guardian) };
       patch.signedForms = list.map((f: any, i: number) => (i === mineAt ? entry : f));
     } else if (state === 'check' && !signedHere && !checkedHere) {
       checkNow = true;
