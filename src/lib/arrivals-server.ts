@@ -78,7 +78,7 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
   const sharing = visits.filter((a: any) => { const tl = tripLine(a.clientTrip, endedAt); return !!tripLine(a.clientTrip, now) && !!tl && (tl.source === 'device' || tl.source === 'pin') && arrivalOf(a, now, clock).state !== 'here'; }).slice(0, MAX_PINS);
   const spots = new Map<string, TripPoint>();
   await Promise.all(sharing.map(async (a: any) => { const p: any = (await db.doc(`${T(tenantId)}/private/trip_${a.id}`).get().catch(() => null))?.data?.();
-    if (p && !p.ended && !(Number.isFinite(ms(p.endsAt)) && ms(p.endsAt) <= endedAt) && okPoint(p.point)) spots.set(a.id, { lat: Number(p.point.lat), lng: Number(p.point.lng) }); }));
+    if (p && !p.ended && !p.etaOnly && !(Number.isFinite(ms(p.endsAt)) && ms(p.endsAt) <= endedAt) && okPoint(p.point)) spots.set(a.id, { lat: Number(p.point.lat), lng: Number(p.point.lng) }); }));
   const phones = new Map<string, string>(); const photos = new Map<string, string>();
   // (Their photo, for the desk's map and list: only a web address on the client's own record, never sent to the map service.)
   await Promise.all(visits.filter((a: any) => a.clientId).slice(0, 60).map(async (a: any) => { const c: any = (await db.doc(`${T(tenantId)}/clients/${a.clientId}`).get().catch(() => null))?.data?.(); const ph = String(c?.phone || a.clientPhone || '').trim(); if (ph) phones.set(a.id, ph);

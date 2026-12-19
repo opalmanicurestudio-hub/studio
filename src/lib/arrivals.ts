@@ -29,6 +29,8 @@ export type Arrival = {
   lastAt: number | null;
   /** Their location is being shared now (live, not stale). */
   live: boolean;
+  /** Their phone shares only when they'll arrive, not where they are (lib/trip TripSummary shares 'eta'). */
+  etaOnly?: boolean;
   /** For a card: a few words. */
   chip: string;
   /** How the chip is colored: good (here, on time, early), warn (late, waiting on someone), info, quiet. */
@@ -51,11 +53,12 @@ export function arrivalOf(a: any, now: number, clock: (ms: number) => string): A
   if (tl) {
     const eta = ms(t.etaAt); const vs = Number.isFinite(eta) && Number.isFinite(start) ? Math.round((eta - start) / MIN) : null;
     const live = tl.source === 'device' && now - ms(t.at) <= 3 * MIN;
-    const common = { etaMs: Number.isFinite(eta) ? eta : null, vsStart: vs, source: tl.source, minutesAway: tl.minutes, distance: distanceWords(t.distanceM), lastAt: ms(t.at), live };
+    // (Sharing only their arrival time: how far away isn't the team's to see either.)
+    const common = { etaMs: Number.isFinite(eta) ? eta : null, vsStart: vs, source: tl.source, minutesAway: tl.minutes, distance: t?.shares === 'eta' ? null : distanceWords(t.distanceM), lastAt: ms(t.at), live, etaOnly: t?.shares === 'eta' };
     if (vs !== null && vs > 2) return { ...common, state: 'late', chip: `Running about ${plural(vs, 'minute')} late`, tone: 'warn' };
     if (vs !== null && vs <= -5) return { ...common, state: 'early', chip: 'Arriving early', tone: 'good' };
     if (tl.minutes !== null) return { ...common, state: tl.source === 'manual' ? 'told' : 'on_the_way', chip: tl.minutes < 1 ? 'Arriving now' : `On the way, ${plural(tl.minutes, 'minute')}`, tone: 'good' };
-    return { ...common, state: tl.source === 'manual' ? 'told' : 'on_the_way', chip: tl.source === 'device' ? 'Sharing location' : 'On the way', tone: 'info' };
+    return { ...common, state: tl.source === 'manual' ? 'told' : 'on_the_way', chip: tl.source === 'device' ? (t?.shares === 'eta' ? 'Sharing arrival time' : 'Sharing location') : 'On the way', tone: 'info' };
   }
   if (ci === 'running_late') {
     const eta = ms(a?.etaAt || a?.clientEtaAt); const mins = Number(a?.lateTimeMinutes) || (Number.isFinite(eta) && Number.isFinite(start) ? Math.round((eta - start) / MIN) : 0);
@@ -80,6 +83,7 @@ export function versusWords(r: Arrival, start: number, clock: (ms: number) => st
 /** How we know, in words. */
 export function sourceWords(r: Arrival, now: number): string | null {
   const ago = r.lastAt ? (now - r.lastAt < 45000 ? 'just now' : `${plural(Math.max(1, Math.round((now - r.lastAt) / MIN)), 'minute')} ago`) : null;
+  if (r.source === 'device' && r.etaOnly) return r.live ? `Sharing their arrival time (not where they are), updated ${ago}` : `Shared their arrival time, last update ${ago}`;
   if (r.source === 'device') return r.live ? `Sharing their location, updated ${ago}` : `Shared their location, last update ${ago}`;
   if (r.source === 'pin') return `Marked a spot on the map${ago ? `, ${ago}` : ''}`;
   if (r.source === 'manual') return `Told us${ago ? `, ${ago}` : ''}`;

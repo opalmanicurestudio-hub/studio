@@ -25,6 +25,7 @@ import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/component
 import { VisitSteps, OnTheWayCard } from '@/components/visit/VisitHere';
 import { QuickUpdateCard } from '@/components/visit/QuickUpdate';
 import { ShareTrip } from '@/components/visit/ShareTrip';
+import { Directions } from '@/components/visit/Directions';
 import { distanceWords, type TripSummary } from '@/lib/trip';
 import { quickUpdateOf, expectedStart } from '@/lib/new-time';
 
@@ -262,12 +263,16 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
                 <PubRule icon="bell">{who || 'The team'} can already see you’re on your way, so there’s no need to call.</PubRule>
             </section>}
 
+            {isStudio && !askedToMove && !hereNow && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow} />}
+
             {pass && isStudio && <div className="v-grp"><div className="v-row"><span className="min-w-0 flex-1 py-3"><span className="block text-[15.5px] font-semibold">Your pass</span><span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{shape?.desk === false ? `Show it to ${told2}, or tap it to make it big.` : 'Show it at the desk, or tap it to make it big.'}</span></span>{pass}</div></div>}
 
             {isStudio && <VisitGettingHere address={address} notes={visit} here={here} />}
 
             {trip && isStudio && selfCheckIn && <ShareTrip ids={trip} summary={clientTrip} startTime={startTime} zone={brand.zone} studio={brand.studioName || ''} who={who}
-                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles} />}
+                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles}
+                onWay={status === 'on_my_way' || status === 'running_late' || !!told || toldNow}
+                sayOnWay={async () => { const d: any = await onMyWay(); if (failed(d)) return false; setToldNow(true); return true; }} />}
 
             <VisitChange freeUntil={freeUntil} onReschedule={onReschedule} onCancel={onCancel} />
             <VisitRows rows={[

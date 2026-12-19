@@ -11,6 +11,7 @@ import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
 import { cleanLook, type PublicLook } from '@/lib/public-look';
 import { arrivalFor, whereInside, type GettingHere, type ParkingKey, type ResolvedArrival } from '@/lib/arrival-profile';
 import { WayInCard, WayInSheet, WAYIN_CSS } from '@/components/visit/WayIn';
+import { NAV_EVENT, NAV_KEY, isNavApp, navUrl, type NavApp } from '@/lib/nav-apps';
 
 export type VisitBrand = { accent: string; mood?: PublicMood; logo?: string | null; studioName?: string | null; bookHref?: string | null; phone?: string | null;
   /** The business's time zone, when it has set one: the visit screens show their times in it (wallDate). */
@@ -138,10 +139,16 @@ export function VisitGettingHere({ address, notes, here }: { address?: string | 
   const a: ResolvedArrival = here?.arrival || arrivalFor(null, null, notes || null); const place = here?.place || null;
   // (Directions to the location's own pin when it has one: the door, not the middle of a big building's lot.)
   const to = here?.to && Number.isFinite(here.to.lat) && Number.isFinite(here.to.lng) ? `${here.to.lat},${here.to.lng}` : address || '';
+  // (In the maps app they chose to remember on this phone, lib/nav-apps; Google Maps otherwise.)
+  const [app, setApp] = React.useState<NavApp>('google');
+  React.useEffect(() => {
+    const read = () => { try { const v = localStorage.getItem(NAV_KEY); setApp(isNavApp(v) ? v : 'google'); } catch { /* fine */ } };
+    read(); window.addEventListener(NAV_EVENT, read); return () => window.removeEventListener(NAV_EVENT, read);
+  }, []);
   const [open, setOpen] = React.useState(false);
   const inside = whereInside(a);
   const rows: (VisitRow | false | null | undefined | '')[] = [
-    address && { key: 'a', icon: ico(MapPin), text: <>{address}{inside && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{inside}</span>}</>, href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(to)}`, target: '_blank' },
+    address && { key: 'a', icon: ico(MapPin), text: <>{address}{inside && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{inside}</span>}</>, href: navUrl(app, { at: here?.to || null, address }) || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(to)}`, target: '_blank' },
     !address && inside && { key: 'i', icon: ico(MapPin), text: inside },
     ...a.parking.map((p) => ({ key: `p-${p.key}`, icon: PARK_ICON[p.key], text: <><span className="block text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>{p.label}</span><span className="whitespace-pre-line">{p.text}</span></> })),
     a.entrance && { key: 'e', icon: ico(DoorOpen), text: <span className="whitespace-pre-line">{a.entrance}</span> },

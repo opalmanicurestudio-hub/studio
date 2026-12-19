@@ -32,6 +32,11 @@ export type TripSummary = {
   etaMin?: number | null; distanceKm?: number | null;
   /** Why it ended: arrived, canceled, expired, stopped. */
   endedWhy?: string | null;
+  /** What a phone sharing shares with the business: its live trip on a map ('live'), or only when it'll arrive ('eta':
+   *  the phone's location works out the time on the server and is never shown to the team). */
+  shares?: 'live' | 'eta' | null;
+  /** How much of the time left is traffic, in seconds, when the map service says (more than the usual drive). */
+  trafficS?: number | null;
 };
 
 const MIN = 60000;
@@ -129,6 +134,7 @@ export function tripLine(tr: any, now: number): { text: string; minutes: number 
   const source: TripSource = tr.source === 'pin' ? 'pin' : tr.source === 'manual' ? 'manual' : 'device';
   const text = source === 'manual' ? `Told us ${away || 'they’re on the way'}${land ? `, ${land}` : ''}`
     : source === 'pin' ? `Marked a spot ${away || ''}${dist ? ` (${dist})` : ''}${land ? `, ${land}` : ''}`.replace(/\s+/g, ' ').trim()
+    : tr.shares === 'eta' ? `Sharing their arrival time${away ? `, ${away}` : ', travel time not available'}`
     : `Sharing location${away ? `, ${away}` : ', travel time not available'}${dist ? ` (${dist})` : ''}`;
   return { text, minutes: left, source };
 }

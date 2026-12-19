@@ -80,7 +80,8 @@ export async function POST(req: NextRequest) {
 
     // ── THEIR TRIP (lib/trip-server; opt-in, theirs to stop). Their phone's location while they share it, a spot they
     // marked on the map, or what they told us (about when, where they are). Routed by road for the travel time; the
-    // appointment keeps only how far, how long and when, never where they are.
+    // appointment keeps only how far, how long and when, never where they are (and only when, for a phone sharing just
+    // its arrival time: etaOnly on its first reading).
     if (body.trip !== undefined) {
       const { updateTrip } = await import('@/lib/trip-server');
       const tn: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
@@ -89,7 +90,7 @@ export async function POST(req: NextRequest) {
       const input: any = tr === null || tr === 'stop' || tr?.stop ? { stop: true, share }
         : tr?.told ? { told: { minutes: tr.told.minutes ?? null, etaAt: typeof tr.told.etaAt === 'string' ? tr.told.etaAt : null, landmark: typeof tr.told.landmark === 'string' ? tr.told.landmark : null }, share }
         : tr?.pick ? { pick: { x: Number(tr.pick.x), y: Number(tr.pick.y), z: Number(tr.pick.z) }, landmark: typeof tr.landmark === 'string' ? tr.landmark : undefined, share }
-        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true };
+        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true, etaOnly: tr?.etaOnly === true };
       const r = await updateTrip(db, tenantId, tn, apptId, appt, input);
       if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
       // Close now: a quiet heads-up to the desk and their provider, once (lib/arrival-alerts-server). Never a check-in.

@@ -42,7 +42,7 @@ export async function businessPlace(db: any, tenantId: string, tenant: any, appt
 
 /** Travel time (seconds), distance (meters) and the route line by road, with live traffic. Null when the map service
  *  can't answer (no key, no road between them, down or slow): nothing is shown then, never a guess. */
-export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: typeof fetch } = {}): Promise<{ durationS: number; distanceM: number; geometry: string } | null> {
+export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: typeof fetch } = {}): Promise<{ durationS: number; distanceM: number; geometry: string; trafficS?: number | null } | null> {
   const token = String(process.env.MAPBOX_TOKEN || '').trim();
   if (!token || !okPoint(from) || !okPoint(to)) return null;
   const url = `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${from.lng.toFixed(5)},${from.lat.toFixed(5)};${to.lng.toFixed(5)},${to.lat.toFixed(5)}?geometries=polyline&overview=simplified&alternatives=false&access_token=${encodeURIComponent(token)}`;
@@ -54,7 +54,9 @@ export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: t
     const j: any = await r.json(); const rt = j?.code === 'Ok' ? j.routes?.[0] : null;
     if (!rt) console.warn('[trip] no route', String(j?.code || ''), String(j?.message || '').slice(0, 120));
     if (!rt || !Number.isFinite(Number(rt.duration)) || !Number.isFinite(Number(rt.distance))) return null;
-    return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: String(rt.geometry || '').slice(0, 6000) };
+    // (Traffic: how much longer than the usual drive at this time, when the map service says.)
+    const typical = Number(rt.duration_typical); const traffic = Number.isFinite(typical) ? Math.max(0, Math.round(Number(rt.duration) - typical)) : null;
+    return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: String(rt.geometry || '').slice(0, 6000), trafficS: traffic };
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
@@ -103,7 +105,8 @@ export type TripInput =
   | { stop: true; share?: string | null }
   /** Their phone's location: `start` on the first reading of a new session (a code the phone made); every later reading
    *  carries the same code and counts only while that session is still sharing. A marked spot ('pin') needs neither. */
-  | { point: TripPoint; source: 'device' | 'pin'; share?: string | null; start?: boolean; landmark?: string | null }
+  | { point: TripPoint; source: 'device' | 'pin'; share?: string | null; start?: boolean; landmark?: string | null;
+      /** On the first reading of a session: share only when they'll arrive, never where they are. Kept for the session. */ etaOnly?: boolean }
   /** A tap on the picking map (centered on the business at zoom z, PICK's size): the spot they marked. */
   | { pick: { x: number; y: number; z: number }; landmark?: string | null; share?: string | null }
   | { told: { minutes?: number | null; etaAt?: string | null; landmark?: string | null }; share?: string | null };
@@ -204,24 +207,31 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
   // (A new session no sooner than 20 seconds after the last reading: starting over and over isn't a way around the limit.)
   if (device && input.start && !live && priv && !priv.ended && priv.share && now - ms(priv.at) < 20000) return { ok: false, error: 'One moment, then tap Share my location again.', status: 429 };
   // At most one reading every 20 seconds from a phone.
-  if (live && now - ms(priv.at) < 20000) return { ok: true, trip: prev0, map: priv.routedAt && hasRouteKey() ? tripMapKey(tenantId, apptId, share!, now) : null, place: placeOut, throttled: true };
+  // (The phone sharing only its arrival time still gets its own distance back.)
+  if (live && now - ms(priv.at) < 20000) return { ok: true, trip: prev0 && priv.etaOnly && Number.isFinite(Number(priv.distanceM)) ? { ...prev0, distanceM: Number(priv.distanceM) } : prev0, map: priv.routedAt && hasRouteKey() ? tripMapKey(tenantId, apptId, share!, now) : null, place: placeOut, throttled: true };
   // A new route when it's due (lib/trip shouldReroute); otherwise the last one, counted down from the route's own time.
-  let route: { durationS: number; distanceM: number; geometry: string } | null = null; let routedAt: string | null = null; let routeS: number | null = null;
+  // What this session shares: set by its first reading, kept for the rest of it (a later reading can't widen it).
+  const etaOnly = device ? (input.start && !live ? input.etaOnly === true : priv?.etaOnly === true) : false;
+  let route: { durationS: number; distanceM: number; geometry: string; trafficS?: number | null } | null = null; let routedAt: string | null = null; let routeS: number | null = null;
   if (place && (!live || shouldReroute({ point: priv.point, routedAt: priv.routedAt }, point, now))) {
     const r = await roadRoute(point, place.at, { fetcher: o.fetcher }); if (r) { route = r; routedAt = nowIso; routeS = r.durationS; }
   } else if (place && live && priv.routedAt && Number.isFinite(Number(priv.routeS))) {
     routeS = Number(priv.routeS); routedAt = String(priv.routedAt);
-    route = { durationS: Math.max(0, routeS - Math.round((now - ms(routedAt)) / 1000)), distanceM: Number(priv.distanceM), geometry: String(priv.geometry || '') };
+    route = { durationS: Math.max(0, routeS - Math.round((now - ms(routedAt)) / 1000)), distanceM: Number(priv.distanceM), geometry: String(priv.geometry || ''), trafficS: Number.isFinite(Number(priv.trafficS)) ? Number(priv.trafficS) : null };
   }
   const eta = route ? now + route.durationS * 1000 : NaN;
-  return commit({
+  // (The phone sharing it still sees how far it has to go: that answer is only theirs.)
+  const mineToo = (ans: TripAnswer): TripAnswer => (etaOnly && ans.ok && ans.trip && route && Number.isFinite(route.distanceM) && !ans.ended ? { ...ans, trip: { ...ans.trip, distanceM: route.distanceM } } : ans);
+  return mineToo(await commit({
     session: device ? { share: share!, start: !!input.start && !live } : undefined, closes: device ? null : closes,
-    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, home: place?.at || null },
+    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), home: place?.at || null },
     trip: (prev) => ({ status: device ? 'sharing' : 'told', source: input.source as 'device' | 'pin', at: nowIso, ...(device && input.start && !live ? { startedAt: nowIso, endsAt: tripEndsAt(start, now) } : timesFor(prev)),
-      etaAt: route ? new Date(eta).toISOString() : null, durationS: route ? route.durationS : null, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, routedAt,
+      // (Sharing only the arrival time: how far away stays off the visit, which the team can read.)
+      etaAt: route ? new Date(eta).toISOString() : null, durationS: route ? route.durationS : null, distanceM: route && Number.isFinite(route.distanceM) && !etaOnly ? route.distanceM : null, routedAt,
       landmark: input.landmark !== undefined ? clean(input.landmark) : prev?.landmark || null, arriving: route ? arrivingOf(eta, start) : null,
-      etaMin: route ? Math.max(1, Math.ceil(route.durationS / 60)) : null, distanceKm: route && Number.isFinite(route.distanceM) ? Math.round(route.distanceM / 100) / 10 : null, endedWhy: null }),
-  });
+      etaMin: route ? Math.max(1, Math.ceil(route.durationS / 60)) : null, distanceKm: route && Number.isFinite(route.distanceM) && !etaOnly ? Math.round(route.distanceM / 100) / 10 : null, endedWhy: null,
+      shares: device ? (etaOnly ? 'eta' : 'live') : null, trafficS: route?.trafficS ?? null }),
+  }));
 }
 
 /** Sharing ends now (they're checked in, or the visit was canceled): the spot is removed, and so is the summary (the
