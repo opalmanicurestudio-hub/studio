@@ -41,7 +41,7 @@ function RoleEditor({ id, def, count, canEdit, onDone, others }: { id: string | 
           <p className="text-[13px] font-semibold uppercase tracking-wide cf-muted">{g.group}</p>
           {g.items.map((it) => { const off = !!it.needs && !owner && !caps.includes(it.needs); const on = !off && (owner || caps.includes(it.id)); return (
             <div key={it.id} className="flex items-center justify-between gap-3 py-2">
-              <div className="min-w-0"><p className="text-[15px]">{it.label}</p>{(off || it.hint) && <p className="text-[13px] cf-muted">{off ? 'Turn on “Message clients from the business” first.' : it.hint}</p>}</div>
+              <div className="min-w-0"><p className="text-[15px]">{it.label}</p>{(off || it.hint) && <p className="text-[13px] cf-muted">{off ? `Turn on “${CAPS.flatMap((x) => x.items).find((x) => x.id === it.needs)?.label || 'the one above'}” first.` : it.hint}</p>}</div>
               <Toggle checked={on} disabled={locked || off} label={it.label} onChange={(v) => flip(it.id, v)} />
             </div>); })}
         </div>))}

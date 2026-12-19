@@ -11,7 +11,7 @@
 // "Trainer", "Artist", "Server"); the capabilities are the same everywhere, so screens never check a trade word.
 
 export type Cap =
-  | 'bookings.all' | 'bookings.manage' | 'bookings.own' | 'checkout.take' | 'checkout.discount' | 'checkout.refund'
+  | 'bookings.all' | 'bookings.manage' | 'bookings.own' | 'forms.counter' | 'checkout.take' | 'checkout.discount' | 'checkout.refund'
   | 'clients.contact' | 'clients.notes' | 'clients.export' | 'clients.delete' | 'clients.message'
   | 'messages.timing' | 'messages.links' | 'messages.money' | 'messages.written'
   | 'team.view' | 'team.manage' | 'team.pay' | 'team.announce' | 'schedule.manage' | 'time.approve' | 'hiring.manage'
@@ -23,6 +23,8 @@ export const CAPS: { group: string; items: { id: Cap; label: string; hint?: stri
     { id: 'bookings.all', label: 'See everyone’s bookings', hint: 'Otherwise only their own' },
     { id: 'bookings.manage', label: 'Book, move and cancel any visit' },
     { id: 'bookings.own', label: 'Move and cancel their own visits', hint: 'Their own clients only' },
+    // (A guest's own provider always can, for their own guests: lib/counter-forms.)
+    { id: 'forms.counter', label: 'Put any guest’s forms on the counter screen', hint: 'A guest’s own provider always can', needs: 'bookings.all' },
     { id: 'checkout.take', label: 'Take payments' },
     { id: 'checkout.discount', label: 'Give discounts and change prices' },
     { id: 'checkout.refund', label: 'Refund payments' },
@@ -73,7 +75,8 @@ export type RoleDef = { name: string; caps: Cap[]; base?: string; about?: string
 const MESSAGES: Cap[] = ['messages.timing', 'messages.links', 'messages.money', 'messages.written'];
 const FRONT: Cap[] = ['bookings.all', 'bookings.manage', 'bookings.own', 'checkout.take', 'clients.contact', 'clients.message', ...MESSAGES, 'team.view'];
 const PROVIDER: Cap[] = ['bookings.own', 'checkout.take', 'clients.contact', 'clients.message', ...MESSAGES, 'team.view'];
-const MANAGER: Cap[] = ALL_CAPS.filter((c) => !['money.manage', 'settings.manage', 'clients.delete', 'clients.export'].includes(c));
+// (Putting any guest's forms on the counter screen is off for every everyday role until the owner turns it on.)
+const MANAGER: Cap[] = ALL_CAPS.filter((c) => !['money.manage', 'settings.manage', 'clients.delete', 'clients.export', 'forms.counter'].includes(c));
 
 /** Built-in roles. `staff` is the everyday provider role (and what anyone with an unknown role gets). */
 export const BUILT_IN: Record<string, RoleDef> = {
@@ -117,6 +120,8 @@ const clean = (caps: any): Cap[] => Array.isArray(caps) ? caps.filter((c: any) =
  *  Until the owner sets them, each keeps what that role could already do: moving and canceling their own visits was
  *  always allowed, and every message went with "Message clients from the business". */
 export const LATER_CAPS: Cap[] = ['bookings.own', ...MESSAGES];
+/** Permissions added after a saved Admin role may have been saved: it gets them until the owner switches them off. */
+export const ADMIN_LATER: Cap[] = ['forms.counter'];
 function withLater(caps: Cap[], seen: any): Cap[] {
   const knew = new Set<string>(Array.isArray(seen) ? seen.map(String) : []); const set = new Set<Cap>(caps);
   for (const c of LATER_CAPS) if (!knew.has(c) && (c === 'bookings.own' || set.has('clients.message'))) set.add(c);
@@ -134,6 +139,9 @@ export function rolesFor(tenant: any): Record<string, RoleDef & { builtIn: boole
   for (const [id, d] of Object.entries(BUILT_IN)) {
     const o = own[id] || {};
     let caps: Cap[] = id === 'owner' ? ALL_CAPS : o.caps ? withLater(clean(o.caps), o.seen) : d.caps;
+    // (Admin is everything the owner can do: a permission added since it was saved comes with it, unless the owner has
+    // seen it and switched it off. Only those added later, never anything the owner switched off before.)
+    if (id === 'admin' && o.caps) { const knew = new Set<string>(Array.isArray(o.seen) ? o.seen.map(String) : []); caps = [...new Set<Cap>([...caps, ...ADMIN_LATER.filter((c) => !knew.has(c))])]; }
     // Until a business changes a role, its privacy choices (Settings → privacy) shape the everyday roles.
     if (!o.caps && ['staff', 'assistant', 'front_desk'].includes(id)) caps = withPrivacy(caps, tenant?.staffPrivacy);
     out[id] = { ...d, name: String(o.name || names[id] || d.name), caps: id === 'owner' ? caps : withNeeds(caps), builtIn: true };
@@ -175,13 +183,17 @@ export function roleIdFrom(name: string, taken: string[] = []): string {
   return id;
 }
 
+/** Permissions that only let someone help a guest in front of them (forms on the counter screen), never act on the team
+ *  or the business: a role that has one can still be given by someone who doesn't. */
+const NARROW: Cap[] = ['forms.counter'];
 /** Roles a person may hand out: only the owner gives owner/admin; nobody gives a role with more than they have. */
 export function assignableRoles(tenant: any, who: { role?: string | null; isOwner?: boolean; isTenantOwner?: boolean } | string | null | undefined): string[] {
   const mine = typeof who === 'object' && who && (who.isOwner || who.isTenantOwner) ? ALL_CAPS : capsFor(tenant, typeof who === 'string' ? who : who?.role);
   const owner = (typeof who === 'object' && !!who && !!(who.isOwner || who.isTenantOwner)) || (typeof who === 'string' ? who : who?.role) === 'owner';
+  const wide = (c: Cap) => !NARROW.includes(c);
   return Object.entries(rolesFor(tenant)).filter(([id, d]) => {
     if (id === 'owner') return owner;
-    if (id === 'admin') return owner || mine.length === ALL_CAPS.length;
-    return d.caps.every((c) => mine.includes(c));
+    if (id === 'admin') return owner || ALL_CAPS.filter(wide).every((c) => mine.includes(c));
+    return d.caps.filter(wide).every((c) => mine.includes(c));
   }).map(([id]) => id);
 }

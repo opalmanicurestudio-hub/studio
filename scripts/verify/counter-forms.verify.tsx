@@ -76,8 +76,25 @@ const T = 'tenants/t1';
 
   console.log('Putting them on the screen');
   const notMine: any = await C.sendToCounter(db, 't1', other, 'a1', null);
-  const byDesk: any = await C.sendToCounter(db, 't1', desk, 'a1', null);
-  check('only their own provider: not another provider, and not the owner or the front desk for someone else’s guest', !notMine.ok && notMine.status === 403 && !byDesk.ok && byDesk.status === 403 && byDesk.error === 'Only their provider can put their forms on the counter screen.');
+  const front: any = { staffId: 'fd1', name: 'Jo Park', role: 'front_desk', isManager: false, isOwner: false, portal: false, caps: ['bookings.all', 'bookings.manage'] };
+  const frontLet: any = { ...front, caps: [...front.caps, 'forms.counter'] }; const letNoSee: any = { ...front, caps: ['forms.counter'] };
+  const byFront: any = await C.sendToCounter(db, 't1', front, 'a1', null);
+  check('only their own provider: not another provider, and not the front desk, until the owner lets that role (and it sees every visit); the owner always can', !notMine.ok && notMine.status === 403 && !byFront.ok && byFront.status === 403 && /unless the owner lets your role do it/.test(byFront.error)
+    && C.mayPutForms(frontLet, { staffId: 'p1' }) && !C.mayPutForms(letNoSee, { staffId: 'p1' }) && C.mayPutForms(desk, { staffId: 'p1' }) && C.mayPutForms(own, { staffId: 'p1' }) && !C.mayPutForms(other, { staffId: 'p1' }), byFront);
+  const P = await import('../../src/lib/permissions');
+  check('…a role permission in Settings › Roles, off for every everyday role (manager and front desk too) until the owner turns it on, and it needs “See everyone’s bookings”', P.ALL_CAPS.includes('forms.counter')
+    && !P.capsFor({}, 'manager').includes('forms.counter') && !P.capsFor({}, 'front_desk').includes('forms.counter') && !P.capsFor({}, 'staff').includes('forms.counter') && P.capsFor({}, 'owner').includes('forms.counter')
+    && !P.LATER_CAPS.includes('forms.counter' as any) && P.CAPS.flatMap((g) => g.items).find((x) => x.id === 'forms.counter')?.needs === 'bookings.all'
+    && /Turn on “\$\{CAPS\.flatMap/.test(read('src/app/(app)/settings/roles/page.tsx')));
+  const savedAdmin = { roles: { admin: { name: 'Admin', caps: P.ALL_CAPS.filter((c) => c !== 'forms.counter'), seen: P.ALL_CAPS.filter((c) => c !== 'forms.counter') } } };
+  const deskLet = { roles: { front_desk: { name: 'Front desk', caps: [...P.capsFor({}, 'front_desk'), 'forms.counter'], seen: P.ALL_CAPS } } };
+  const oldAdmin = { roles: { admin: { name: 'Admin', caps: P.ALL_CAPS.filter((c) => !['money.manage', 'settings.manage', 'clients.delete', 'forms.counter'].includes(c)) } } };
+  const offAdmin = { roles: { admin: { name: 'Admin', caps: P.ALL_CAPS.filter((c) => c !== 'forms.counter'), seen: P.ALL_CAPS } } };
+  check('…an admin saved before it existed gets it (and can still make admins), but nothing the owner switched off comes back, even on one saved before roles remembered what was shown', P.capsFor(savedAdmin, 'admin').includes('forms.counter') && P.assignableRoles(savedAdmin, 'admin').includes('admin')
+    && P.capsFor(oldAdmin, 'admin').includes('forms.counter') && !P.capsFor(oldAdmin, 'admin').includes('money.manage') && !P.capsFor(oldAdmin, 'admin').includes('settings.manage') && !P.capsFor(oldAdmin, 'admin').includes('clients.delete')
+    && !P.capsFor(offAdmin, 'admin').includes('forms.counter'));
+  check('…a manager can still give a front desk role that has it, and a provider still can’t give the front desk role', true
+    && P.assignableRoles(deskLet, 'manager').includes('front_desk') && !P.assignableRoles(deskLet, 'staff').includes('front_desk'));
   await db.doc(`${T}/appointments/r1`).set(visit({ staffId: 'rr', clientName: 'Gia Park' }));
   await db.doc(`${T}/appointments/tm`).set(visit({ startTime: at(60 * 30), endTime: at(60 * 31) }));
   await db.doc(`${T}/appointments/cx`).set(visit({ status: 'cancelled' }));
@@ -206,7 +223,7 @@ const T = 'tenants/t1';
   check('their provider hasn’t chosen it: nothing opens (the link goes to their phone as before)', !(await C.counterAtCheckIn(db, 't1', 'f2f2f2f2f2f2.K4', 'a9')));
   const ch: any = await C.setCounterChoice(db, 't1', own, true); const meNow: any = await C.counterForMe(db, 't1', own, ['a9', 'r1']);
   check('a provider makes the choice for their own guests; their screens see it, and how many forms their own guest has left (never anyone else’s)', ch.ok && (((await db.doc(`${T}/staff/p1`).get()).data() as any).counterForms.atCheckIn === true)
-    && meNow.screen && meNow.atCheckIn && meNow.left.a9 >= 1 && !('r1' in meNow.left) && !('a9' in ((await C.counterForMe(db, 't1', other, ['a9'])) as any).left), meNow);
+    && meNow.screen && meNow.atCheckIn && meNow.left.a9 >= 1 && !('r1' in meNow.left) && !('a9' in ((await C.counterForMe(db, 't1', other, ['a9'])) as any).left) && ('a9' in ((await C.counterForMe(db, 't1', frontLet, ['a9'])) as any).left), meNow);
   check('…not at a screen that isn’t on for forms, or with a wrong key', !(await C.counterAtCheckIn(db, 't1', 'ee00ee00ee00.X', 'a9')) && !(await C.counterAtCheckIn(db, 't1', 'f2f2f2f2f2f2.WRONG', 'a9')));
   const opened = await C.counterAtCheckIn(db, 't1', 'f2f2f2f2f2f2.K4', 'a9');
   const a9: any = (await db.doc(`${T}/appointments/a9`).get()).data(); const shows9: any = await C.counterNow(db, 't1', 'f2f2f2f2f2f2.K4');
@@ -236,8 +253,8 @@ const T = 'tenants/t1';
     && /autoComplete=\{forChild \|\| shared \? 'off' : 'name'\}/.test(read('src/components/booking/FormRunner.tsx')) && /I’ll finish them later/.test(cf) && /You’re <b>all set<\/b>/.test(cf));
   const hf = read('src/components/visit/HereForYou.tsx'); const vp = read('src/components/planner/VisitPanel.tsx'); const cb = read('src/components/visit/CounterButton.tsx');
   const wk = read('src/app/api/walkins/route.ts'); const al = read('src/components/staff-portal/AlertSettings.tsx');
-  check('their provider’s one tap: on their Here for you card and the planner (their own visits), and Front desk › Arrivals for their own guests only', /<CounterButton tenantId=\{tenantId\} visit=\{v\} \/>/.test(hf) && /\{mine && <CounterButton/.test(vp)
-    && /Forms to the counter screen \(\$\{info\.left\} left\)/.test(cb) && /Which screen\?/.test(cb) && /Take them off the screen/.test(cb) && /r\.counter\?\.mine && \(r\.counter\.on \|\| \(r\.counter\.left \?\? 0\) > 0\)/.test(ar) && /C\.sendToCounter\(db, tenantId, w\.actor, id, screen\)/.test(da));
+  check('their provider’s one tap: on their Here for you card and the planner (their own visits), and Front desk › Arrivals for their own guests only', /<CounterButton tenantId=\{tenantId\} visit=\{v\} \/>/.test(hf) && /\{mayCounter && <CounterButton/.test(vp) && /const mayCounter = mine \|\| \(!!tenantCtx\?\.can\?\.\('forms\.counter'\) && !!tenantCtx\?\.can\?\.\('bookings\.all'\)\)/.test(vp)
+    && /Forms to the counter screen \(\$\{info\.left\} left\)/.test(cb) && /Which screen\?/.test(cb) && /Take them off the screen/.test(cb) && /r\.counter\?\.may && \(r\.counter\.on \|\| \(r\.counter\.left \?\? 0\) > 0\)/.test(ar) && /C\.sendToCounter\(db, tenantId, w\.actor, id, screen\)/.test(da));
   check('their own choice: a switch on their alerts page (and in Settings for an owner who provides), opened at kiosk check-in with the screen’s key, only when they used their visit’s own QR or booking code (a phone number alone proves little), and the link still goes to their phone', /<CounterChoiceRow tenantId=\{tenantId\}/.test(al) && /<CounterChoiceRow/.test(read('src/components/settings/CounterScreens.tsx'))
     && /Open my guests’ forms on the counter screen/.test(cb) && /formsOnScreen = await counterAtCheckIn\(db, tenantId, screenKey/.test(wk) && /if \(formsDue > 0 && a\.checkInToken\) \{/.test(wk)
     && /const screenKey = !phone && typeof body\?\.deviceKey === 'string'/.test(wk) && /const screenKey = screenOn && \(scanToken \|\| \(codeMode && bookingCode\)\) \? readDeviceKey\(\) : '';/.test(ks)

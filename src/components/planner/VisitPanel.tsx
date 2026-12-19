@@ -23,13 +23,15 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
   onStart: (a: any) => void; onFinish: (a: any) => void; onToDesk: (a: any) => void; onRunningLate?: (a: any) => void; onOpen: (a: any) => void; onClose?: () => void; actions?: VisitActions;
 }) {
   useNow(1000);   // the live timer
-  const tenantNow = useTenantOptional()?.selectedTenant;
+  const tenantCtx = useTenantOptional(); const tenantNow = tenantCtx?.selectedTenant;
   const me = String(useUser()?.user?.uid || '');
   const formDefs = useInventoryOptional()?.consentForms;
   const [confirmDecline, setConfirmDecline] = React.useState(false); const [showMore, setShowMore] = React.useState(false);
   const a = appointment; const client = clients.find((c) => c.id === a.clientId); const service = services.find((s) => s.id === a.serviceId); const prov = staff.find((s) => s.id === a.staffId);
   // (This person is the visit's provider: they answer "They're here", and may put its forms on the counter screen.)
   const mine = !!me && !!prov && [prov.id, prov.userId, prov.uid, prov.authUid].includes(me.startsWith('portal:') ? me.split(':')[2] : me);
+  // (Its forms to the counter screen: its provider, or a role the owner allows (lib/counter-forms-server mayPutForms).)
+  const mayCounter = mine || (!!tenantCtx?.can?.('forms.counter') && !!tenantCtx?.can?.('bookings.all'));
   const st = stateOf(a, service); const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
   const elapsed = a.status === 'servicing' && a.actualStartTime ? differenceInMinutes(new Date(), safe(a.actualStartTime)) : null;
   // Last time: the client's most recent finished visit before this one.
@@ -74,7 +76,7 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
       {isWaitingHere(a) && (a.tenantId || (tenantNow as any)?.id) && (
         // Here and waiting: their provider answers the nudge here (lib/arrival-nudge); anyone else sees what they said.
         <div className="space-y-2.5"><HereReply tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} label={`Answer for ${client?.name || a.clientName || 'your guest'}`} mine={mine} />
-          {mine && <CounterButton tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} />}</div>)}
+          {mayCounter && <CounterButton tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} />}</div>)}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{actions}</div>
       {extra.some(([, f]) => f) && <div><button type="button" aria-expanded={showMore} onClick={() => setShowMore((v) => !v)} className="inline-flex min-h-11 items-center text-[13px] font-semibold underline underline-offset-2" style={muted}>{showMore ? 'Fewer actions' : 'More actions'}</button>
         {showMore && <div className="mt-2 flex flex-wrap gap-2">{extra.filter(([, f]) => f).map(([l, f]) => <button key={l} type="button" onClick={f} className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{l}</button>)}</div>}</div>}

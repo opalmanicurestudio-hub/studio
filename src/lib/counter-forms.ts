@@ -1,7 +1,7 @@
 // src/lib/counter-forms.ts — FORMS ON THE COUNTER SCREEN (the arrival brief, part 7: "which forms are left, and where to
 // finish them"). A guest who has just arrived can finish what's left on their own phone (their visit link), or on the
-// screen at the counter: the check-in tablet, once a manager has turned it on for this with their PIN. Only the
-// guest's own provider puts their forms there: with one tap (their Here for you card, the planner, Front desk ›
+// screen at the counter: the check-in tablet, once a manager has turned it on for this with their PIN. The guest's
+// own provider puts their forms there (and anyone whose role the owner has allowed, Settings › Roles): with one tap (their Here for you card, the planner, Front desk ›
 // Arrivals), or ahead of time, by choosing to have them open on the screen when their guests check in there (for a
 // solo provider with a client, nothing to stop for). One guest's forms on one screen at a time, for 15 minutes at
 // most, and only their first name shows. The same list and the same form screen as the visit link (components/visit/VisitForms), saved the same way

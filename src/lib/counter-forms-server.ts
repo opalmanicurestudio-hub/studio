@@ -2,7 +2,8 @@
 // screens are the check-in tablets a manager turned on with their PIN (api/front-door 'device-enable'): each keeps a
 // random key, stored here only as a hash. Which guest's forms are on which screen is kept server only
 // (tenants/{t}/private/counterForms), and the screen proves it is that screen with its key every time it asks:
-//   - only the visit's own provider puts their forms on a screen: with a tap (sendToCounter), or ahead of time by their
+//   - the visit's own provider puts their forms on a screen (or someone whose role the owner lets: mayPutForms): with a
+//     tap (sendToCounter), or the provider ahead of time by their
 //     own choice (setCounterChoice), so they open as the guest checks in at the screen (counterAtCheckIn); the provider
 //     or the desk can take them off (takeOffCounter); counterForMe tells the provider's screens what's left
 //   - the screen asks what's waiting for it (counterNow): the guest's first name, their provider's, and the forms still
@@ -122,12 +123,19 @@ async function putOnScreen(db: any, tenantId: string, apptId: string, a0: any, s
   });
 }
 
-/** Their provider puts a guest's forms on a screen with one tap (which one, when there's more than one in use; the
- *  answer lists them). Only the visit's own provider: the forms are part of their visit. */
+/** May this person put this visit's forms on a counter screen: its own provider always; anyone else only when the
+ *  owner has let their role (lib/permissions 'forms.counter', with seeing every visit); the owner always can. */
+export function mayPutForms(actor: RequestActor, visit: any): boolean {
+  if (actor.staffId && String(visit?.staffId || '') === actor.staffId) return true;
+  return actorMay(actor, 'forms.counter') && (actor.isOwner || actorMay(actor, 'bookings.all'));
+}
+
+/** Their provider (or someone whose role the owner has let) puts a guest's forms on a screen with one tap (which one,
+ *  when there's more than one in use; the answer lists them). */
 export async function sendToCounter(db: any, tenantId: string, actor: RequestActor, apptId: string, deviceId: string | null, o: { now?: number } = {}): Promise<Out> {
   const now = o.now ?? Date.now();
   const v = await counterVisit(db, tenantId, apptId, now); if (!v.ok) return v;
-  if (!actor.staffId || String(v.a.staffId || '') !== actor.staffId) return no('Only their provider can put their forms on the counter screen.', 403);
+  if (!mayPutForms(actor, v.a)) return no('Only their provider can put their forms on the counter screen, unless the owner lets your role do it (Settings › Roles).', 403);
   const screens = await counterScreens(db, tenantId);
   if (!screens.length) return no('No counter screen is on yet. Open the check-in screen on the tablet, and a manager taps Use this screen for guests’ forms.', 409);
   // (Screens that have asked for forms in the last day come first: one no longer in use doesn't get in the way. One
@@ -157,8 +165,8 @@ export async function counterAtCheckIn(db: any, tenantId: string, deviceKey: any
   return r.ok;
 }
 
-/** For the provider's own screens: how many forms each of their guests here still has (only their own visits), whether
- *  a counter screen is on, and their own choice. */
+/** For the provider's own screens: how many forms each of their guests here still has (only visits this person may put
+ *  on the screen), whether a counter screen is on, and their own choice. */
 export async function counterForMe(db: any, tenantId: string, actor: RequestActor, ids: string[], o: { now?: number } = {}): Promise<Out> {
   const now = o.now ?? Date.now();
   const screens = await counterScreens(db, tenantId);
@@ -166,7 +174,7 @@ export async function counterForMe(db: any, tenantId: string, actor: RequestActo
   const left: Record<string, number> = {};
   if (screens.length) for (const id of ids.filter((x) => ID.test(x)).slice(0, 12)) {
     const v = await counterVisit(db, tenantId, id, now).catch(() => null);
-    if (!v || !v.ok || String(v.a.staffId || '') !== actor.staffId) continue;
+    if (!v || !v.ok || !mayPutForms(actor, v.a)) continue;
     left[id] = (await stillToDo(db, tenantId, v.a)).asks.length;
   }
   return { ok: true, screen: screens.length > 0, atCheckIn: opensAtCheckIn(me), left };

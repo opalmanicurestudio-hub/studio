@@ -85,7 +85,7 @@ check('…every place the planner offers running late', (src('src/app/(app)/plan
 
 console.log('Settings, Roles');
 const page = readFileSync('src/app/(app)/settings/roles/page.tsx', 'utf8'), route = readFileSync('src/app/api/team/roles/route.ts', 'utf8');
-check('a message kind is greyed out, saying so, until “Message clients” is on', /const off = !!it\.needs && !owner && !caps\.includes\(it\.needs\)/.test(page) && /Turn on “Message clients from the business” first\./.test(page) && /disabled=\{locked \|\| off\}/.test(page));
+check('a message kind is greyed out, saying so, until “Message clients” is on', /const off = !!it\.needs && !owner && !caps\.includes\(it\.needs\)/.test(page) && /Turn on “\$\{CAPS\.flatMap\(\(x\) => x\.items\)\.find\(\(x\) => x\.id === it\.needs\)\?\.label/.test(page) && CAPS.flatMap((x) => x.items).some((x) => x.id === 'clients.message' && x.label === 'Message clients from the business') && /disabled=\{locked \|\| off\}/.test(page));
 check('saving keeps what was shown, so a later permission keeps its starting point', /caps, seen: ALL_CAPS/.test(route));
 check('turning “Message clients” on with no kind on turns them all on', /c === 'clients\.message' && !KINDS\.some\(\(k\) => x\.includes\(k\)\) \? KINDS : \[\]/.test(page));
 
