@@ -55,8 +55,10 @@ const at = (m: number) => new Date(NOW + m * 60000).toISOString();
   await db.doc(T).set({ ...tenant, arrivalProfiles: { _all: { entrance: 'Side door' } }, addressPolicy: { mode: 'on_confirm' } });
   await put('bea', { status: 'pending' });
   const pv2: any = await quickSend(db, { tenantId: 't1', id: 'bea', kind: 'way_in', actor: { uid: 'd1', name: 'Jo Park' }, origin: 'https://app.example.com', preview: true });
-  check('…the address only as the business shares it (not before they’re confirmed, when it says so), and no gap where parking isn’t set', pv2.body.ok && !/12 Pine/.test(pv2.body.text) && !/ {2}/.test(pv2.body.text)
-    && /how to find us: Juniper Nails\. The entrance: Side door\. More on your visit page/.test(pv2.body.text), pv2.body.text);
+  check('…held by the address setting (not before they’re confirmed, when it says so): it waits, saying when', pv2.status === 409 && /isn’t shared yet: it goes once their visit is confirmed/.test(pv2.body.reason), pv2.body);
+  await put('bea', { status: 'confirmed' });
+  const pv2b: any = await quickSend(db, { tenantId: 't1', id: 'bea', kind: 'way_in', actor: { uid: 'd1', name: 'Jo Park' }, origin: 'https://app.example.com', preview: true });
+  check('…confirmed: the address, and no gap where parking isn’t set', pv2b.body.ok && /how to find us: 12 Pine St, Springfield, IL\. The entrance: Side door\. More on your visit page/.test(pv2b.body.text) && !/ {2}/.test(pv2b.body.text), pv2b.body.text);
   // A long entrance: the text keeps its first sentence (the email has every word).
   const longWay = 'Come in through the glass doors next to the bakery on Oak Avenue. Then take the elevator on your left to the second floor, turn right, and look for the door with the green sign. If the elevator is out, the stairs are behind the bakery counter.';
   await db.doc(T).set({ ...tenant, arrivalProfiles: { _all: { entrance: longWay, parking: { guest: 'Spots marked Juniper behind the building. More on the street after 6 PM.', accessible: 'Two spots by the front doors.' } } } });

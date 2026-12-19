@@ -9,15 +9,13 @@
 // scripts/verify/public-business.verify.ts fails if a public page reads the record itself again, or touches a detail
 // that's on neither this list nor its known-private list.
 import { accessLockOf } from '@/lib/tenant-access';
+import { publicHeld } from '@/lib/address-privacy';
 
 /** Shown whole: these are what guests already see (contact details, look, the booking page, policies and fees). */
 export const PUBLIC_FIELDS = [
   // Who and where
   'name', 'businessName', 'logoUrl', 'brandColor', 'color', 'tagline', 'description', 'phone', 'email', 'website', 'address',
   'studioAddress', 'timezone', 'timeZone', 'twilioPhoneNumber',
-  // Getting here, for each location (lib/arrival-profile): only what guests are shown, the way in and its videos (its
-  // door on the map is taken out below: that goes only with a guest's own visit link, lib/visit-place)
-  'arrivalProfiles',
   // What kind of business, and which parts of the app are on
   'niche', 'businessType', 'businessSubtype', 'category', 'modules', 'menuSpanish', 'guestExperienceEnabled',
   // The booking page, the client portal and guest links
@@ -71,11 +69,19 @@ export const KNOWN_PRIVATE = [
   'userId', 'ownerName', 'roles', 'staffPrivacy', 'agents', 'addons', 'voiceAgent', 'reconnect', 'tmhr', 'restocking',
   'subscriptionStatus', 'accessLocked', 'accessLockedAt', 'suspended', 'gracePeriodEndsAt', 'teamSize', 'movingIn', 'shape',
   'outreachRules',
+  // (Getting here, for each location: only with a guest's own visit link, api/visit-view, and only once the address
+  // setting lets them see where it is, lib/address-privacy.)
+  'arrivalProfiles',
+  // (The address setting and the message settings are applied here on the server, lib/address-privacy: a public page
+  // gets addressHeld, never the settings.)
+  'addressPolicy', 'messagePolicy', 'messageQuietHours', 'publicOrigin',
   // (Booking rules by kind of client, RX-01 S3c: the server's booking plan reads them; the page's preview needs a client.)
   'bookingRules',
 ] as const;
 
 export type PublicBusiness = { id: string } & Record<string, any>;
+/** Worked out for the public view, not stored: the area and when, while the address is held (lib/address-privacy). */
+export const PUBLIC_DERIVED = ['addressHeld'] as const;
 
 
 /** The renter view adds these, whole: the document folders, the visit-readiness rules, and how the business is shaped
@@ -113,9 +119,7 @@ export function publicBusiness(id: string, t: any, now = Date.now()): PublicBusi
   const out: PublicBusiness = { id };
   if (!t || typeof t !== 'object') return out;
   for (const k of PUBLIC_FIELDS) if (plain(t[k])) put(out, k, t[k]);
-  // (Getting here without its door on the map: where the door is follows the business's address setting.)
-  if (out.arrivalProfiles && typeof out.arrivalProfiles === 'object') out.arrivalProfiles = Object.fromEntries(Object.entries(out.arrivalProfiles as Record<string, any>)
-    .map(([k, p]) => [k, p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries(p).filter(([kk]) => kk !== 'pin')) : p]));
+
   for (const [k, drop] of Object.entries(PUBLIC_OMIT)) {
     const v = t[k]; if (v === undefined) continue;
     // (A plain value, kept as stored by an older version of the setting, is shown as it is.)
@@ -137,6 +141,17 @@ export function publicBusiness(id: string, t: any, now = Date.now()): PublicBusi
     if (Object.keys(o).length) out[k] = o;
   }
   if (accessLockOf(t, now).locked) { out.accessLocked = true; out.suspended = true; }
+  // The address held back (Settings › Messages › Sharing your address, for someone who works from home, say): the street,
+  // the business's own address line and its words about the way in stay off every public page; the area, and when the
+  // full address is shared, go instead (lib/address-privacy).
+  const held = publicHeld(t);
+  if (held) {
+    delete out.studioAddress;
+    if (out.address && typeof out.address === 'object') { const a: any = out.address; out.address = Object.fromEntries(Object.entries({ city: a.city, state: a.state }).filter(([, v]) => typeof v === 'string' && v)); }
+    else delete out.address;
+    const st: any = (out.bookingPageSettings as any)?.studio; if (st && typeof st === 'object' && 'visit' in st) { const { visit: _v, ...rest } = st; (out.bookingPageSettings as any).studio = rest; }
+    out.addressHeld = held;
+  }
   return out;
 }
 

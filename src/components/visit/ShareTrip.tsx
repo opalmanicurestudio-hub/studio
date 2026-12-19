@@ -30,7 +30,7 @@ const SESSION_KEY = (id: string) => `cf_trip_${id}`;
 const KEEP_HOURS = 12;   // (a saved session older than this is cleared from the phone, whatever visit it was for)
 const MINUTES = [5, 10, 15, 20, 30, 45];
 
-export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, active, onMiles, onNear, onWay, sayOnWay }: {
+export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, active, onMiles, onNear, onWay, sayOnWay, held }: {
   ids: Ids;
   /** The trip as their visit link last read it (any of their devices). */
   summary: TripSummary | null;
@@ -51,6 +51,9 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
   onNear?: (at: string | null) => void;
   /** Whether the business already knows they're on their way, and how to tell it (choosing "Just that I'm on my way"). */
   onWay?: boolean; sayOnWay?: () => Promise<boolean>;
+  /** The business's address setting is holding the place back for now (lib/address-privacy): when it opens ("2 hours
+   *  before your visit"). Sharing where they are, or marking a spot on its map, waits till then; telling us when doesn't. */
+  held?: string | null;
 }) {
   const at = (v: any) => wallDate(new Date(v), zone || undefined);
   const [mine, setMine] = useState<TripSummary | null>(null); const [map, setMap] = useState<{ e: number; k: string } | null>(null);
@@ -138,7 +141,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
   // Opened again with this phone's session still sharing (a reload, the link opened again): it picks up by itself, the same
   // session, until it ends. (Only this phone's own session, and only while the visit is still on.)
   useEffect(() => {
-    if (!active || watchRef.current !== null || !(state === 'live' || state === 'stale') || trip?.source !== 'device') return;
+    if (held || !active || watchRef.current !== null || !(state === 'live' || state === 'stale') || trip?.source !== 'device') return;
     const k = kept(); if (k) start(k.etaOnly, { code: k.code });
   }, [state, trip?.source, ids.appointmentId, active]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sharing from somewhere this page doesn't know: another phone, or the same phone in another app (on an iPhone, the
@@ -193,7 +196,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
       <label className="block space-y-1.5"><span className="text-[14px] font-semibold">Where are you? <span style={{ color: 'var(--muted)', fontWeight: 400 }}>Optional</span></span>
         <input value={landmark} onChange={(e) => setLandmark(e.target.value.slice(0, 120))} placeholder="Like: just passed the bridge" className="v-field h-12 w-full" /></label>
       <VisitButton disabled={busy} onClick={sendTold}>{busy ? 'Sending…' : 'Send'}</VisitButton>
-      {!pickOpen ? <button type="button" className={quietBtn} style={{ color: 'var(--muted)' }} onClick={() => { setPickOpen(true); setPickOk(true); }}>Or mark where you are on a map</button>
+      {held ? null : !pickOpen ? <button type="button" className={quietBtn} style={{ color: 'var(--muted)' }} onClick={() => { setPickOpen(true); setPickOk(true); }}>Or mark where you are on a map</button>
         : <div className="space-y-2">
           <p className="text-[14px]">Tap where you are. Zoom out if you can’t see it.</p>
           {pickOk ? <img src={`/api/trip-map?t=${encodeURIComponent(ids.tenantId)}&a=${encodeURIComponent(ids.appointmentId)}&ck=${encodeURIComponent(ids.token)}&pick=1&z=${zoom}`} alt={`Map around ${studio || 'the business'}. Tap where you are.`}
@@ -256,13 +259,14 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
       {(state === 'off' || state === 'ended' || state === 'told') && !watching && active && !tell && <>
         <p className="text-[14.5px]">{nudge ? 'On your way? ' : ''}What should {studio || 'they'} see while you’re coming?</p>
         <div role="radiogroup" aria-label="What to share" className="space-y-2">
-          {CHOICES.map((c) => <button key={c.id} type="button" role="radio" aria-checked={choice === c.id} onClick={() => pick(c.id)}
+          {CHOICES.filter((c) => !held || c.id === 'none').map((c) => <button key={c.id} type="button" role="radio" aria-checked={choice === c.id} onClick={() => pick(c.id)}
             className="v-pill pub-press flex w-full min-h-[56px] flex-col items-start justify-center gap-0.5 rounded-2xl px-4 py-2.5 text-left"
             style={{ borderRadius: 16, ...(choice === c.id ? { boxShadow: 'inset 0 0 0 2px var(--accent-text, var(--accent))', background: 'var(--card)', color: 'var(--ink)' } : {}) }}>
             <span className="text-[15px] font-semibold">{c.title}</span><span className="text-[13.5px] font-normal" style={{ color: 'var(--muted)' }}>{c.sub}</span></button>)}
         </div>
-        {choice === 'eta' && <VisitButton onClick={() => start(true)}>Share my arrival time</VisitButton>}
-        {choice === 'live' && <VisitButton onClick={() => start(false)}>Share my live trip</VisitButton>}
+        {held && <PubRule icon="clock" tone="soft" title={`Sharing your trip opens ${held}`}>Until then, you can let them know you’re on your way, and about when.</PubRule>}
+        {!held && choice === 'eta' && <VisitButton onClick={() => start(true)}>Share my arrival time</VisitButton>}
+        {!held && choice === 'live' && <VisitButton onClick={() => start(false)}>Share my live trip</VisitButton>}
         {choice === 'none' && !onWay && sayOnWay && <VisitButton disabled={busy} onClick={tellOnWay}>{busy ? 'Sending…' : 'Let them know I’m on my way'}</VisitButton>}
         {choice === 'none' && <VisitButton quiet onClick={() => { setTell(true); setErr(null); }}>{state === 'told' ? 'Change what I told you' : 'Tell them about when (optional)'}</VisitButton>}
         {choice && choice !== 'none' && privacy}

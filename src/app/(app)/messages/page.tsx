@@ -178,7 +178,7 @@ export default function MessageSettingsPage() {
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-sm font-black"><MapPin className="h-3.5 w-3.5" /> Sharing your address</p>
               <p className="mt-0.5 text-[11px] font-bold leading-relaxed text-muted-foreground">
-                When a message may print your street address. Held back, it shows the area instead and says when the full address arrives — never a blank line.
+                When guests may see your street address: in messages, on your booking page and on their visit page. Held back, they see the area instead and when the full address comes. Until then, the map, directions, your parking and entrance details, and sharing their trip wait too. Working from home? Shortly before keeps it private until close to each visit.
               </p>
             </div>
 

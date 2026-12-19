@@ -178,7 +178,7 @@ const src = (p: string) => fs.readFileSync(p, 'utf8');
   const NOT_FIELDS = new Set(['id', 'charAt', 'slice', 'split', 'replace', 'startsWith', 'toLowerCase', 'toUpperCase', 'toISOString', 'toLocaleDateString', 'toLocaleTimeString', 'getTime', 'length', 'exists', 'data', 'const', 'import',
     'closest', 'tagName', 'stop', 'date', 'label', 'price', 'tierId', 'drawImage', 'imageSmoothingEnabled', 'marks', 'note', 'view', 'w', 'h', 'colors', 'example', 'app', 'A', 'Every', 'Health', 'Only', 'Rewards', 'Two', 'Unknown',
     'perks', 'points', 'upgrade', 'earlyDays', 'waitlistFirst', 'bonusCents', 'buyCents', 'wait', 'spaces', 'nextPin']);
-  const known = new Set<string>([...PB.PUBLIC_FIELDS, ...Object.keys(PB.PUBLIC_PICKS), ...Object.keys(PB.PUBLIC_OMIT), ...PB.KNOWN_PRIVATE, ...NOT_FIELDS]);
+  const known = new Set<string>([...PB.PUBLIC_FIELDS, ...Object.keys(PB.PUBLIC_PICKS), ...Object.keys(PB.PUBLIC_OMIT), ...PB.KNOWN_PRIVATE, ...PB.PUBLIC_DERIVED, ...NOT_FIELDS]);
   const unknown = new Map<string, string>();
   // (Comments left out: they name things, they don't read them.)
   const code = (f: string) => src(f).split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, '$1').replace(/^\s*\*.*$/, '')).join('\n');

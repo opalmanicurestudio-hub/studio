@@ -84,7 +84,8 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
 
   console.log('Guests');
   const { publicBusiness, PUBLIC_FIELDS } = await import('../../src/lib/public-business');
-  check('it’s on the business’s public view (only guest-facing details are kept in it)', (PUBLIC_FIELDS as readonly string[]).includes('arrivalProfiles') && !!publicBusiness('t1', (await db.doc('tenants/t1').get()).data()).arrivalProfiles?.loc2);
+  check('it goes only with a guest’s own visit link now (api/visit-view), never on the business’s public view', !(PUBLIC_FIELDS as readonly string[]).includes('arrivalProfiles') && !publicBusiness('t1', (await db.doc('tenants/t1').get()).data()).arrivalProfiles
+    && /const visitArrival = visitLocation\?\.held \? null : arrivalFor\(tenant, visitLocation\?\.id \|\| a\.locationId \|\| null, studioPage\(tenant\)\.visit \|\| null\);/.test(readFileSync('src/app/api/visit-view/route.ts', 'utf8')));
   check('…but no location’s address or pin: those go only with a guest’s own visit link', !/places|publicPlaces/.test(read('src/app/api/public/business/route.ts')) && !/publicPlaces/.test(read('src/lib/public-business.ts')));
   const { visitPlace } = await import('../../src/lib/visit-place');
   await db.doc('tenants/t5/locations/l1').set({ name: 'Downtown', addressParts: { street: '12 Elm St', street2: 'Suite 210', city: 'Springfield', state: 'IL', zip: '62701' }, coordinates: { lat: 39.8, lng: -89.6 } });
@@ -92,7 +93,7 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   await db.doc('tenants/t5/locations/l3').set({ name: 'Closed one', isActive: false });
   const soon = new Date(Date.now() + 3 * 3600e3).toISOString(); const later = new Date(Date.now() + 72 * 3600e3).toISOString();
   const vp = await visitPlace(db, 't5', {}, { locationId: 'l1', status: 'confirmed', startTime: later });
-  check('the visit’s own location: its name, address and pin, and that the business has more than one', JSON.stringify(vp) === JSON.stringify({ id: 'l1', name: 'Downtown', many: true, address: '12 Elm St, Suite 210, Springfield, IL 62701', at: { lat: 39.8, lng: -89.6 } }));
+  check('the visit’s own location: its name, address and pin, and that the business has more than one', JSON.stringify(vp) === JSON.stringify({ id: 'l1', name: 'Downtown', many: true, address: '12 Elm St, Suite 210, Springfield, IL 62701', at: { lat: 39.8, lng: -89.6 }, held: null }));
   const v2 = await visitPlace(db, 't5', {}, { locationId: 'l2', status: 'confirmed', startTime: later });
   check('…no pin when it hasn’t one (never the middle of the ocean)', v2?.address === '9 Oak Ave' && v2?.at === null);
   const held = await visitPlace(db, 't5', { addressPolicy: { mode: 'before_event', offsetHours: 24 } }, { locationId: 'l1', status: 'confirmed', startTime: later });
@@ -102,10 +103,10 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   await db.doc('tenants/t6/locations/only').set({ name: 'Main', address: '1 Main St' });
   const one = await visitPlace(db, 't6', {}, { status: 'confirmed', startTime: later });
   check('…a business with one location: that one, and not “more than one”; none: nothing', one?.id === 'only' && one.many === false && (await visitPlace(db, 't7', {}, { locationId: 'x' })) === null);
-  check('…sent with the visit through its link, named so it never clashes with how the visit happens (in person, video, phone)', /const visitLocation = await visitPlace\(db, tenantId, tenant, a\)\.catch\(\(\) => null\);/.test(read('src/app/api/visit-view/route.ts')) && /photosReply, shape, visitLocation \};/.test(read('src/app/api/visit-view/route.ts')));
+  check('…sent with the visit through its link, named so it never clashes with how the visit happens (in person, video, phone)', /const visitLocation = await visitPlace\(db, tenantId, tenant, a\)\.catch\(\(\) => null\);/.test(read('src/app/api/visit-view/route.ts')) && /photosReply, shape, visitLocation, visitArrival \};/.test(read('src/app/api/visit-view/route.ts')));
   const page = read('src/app/check-in/[token]/page.tsx'); const shell = read('src/components/booking/VisitShell.tsx'); const way = read('src/components/visit/WayIn.tsx');
   check('the visit page: their own location’s Getting here, its name when there’s more than one, and its pin', /const here: any = \(appointmentData as any\)\?\.visitLocation \|\| null;/.test(page) && /arrivalFor\(tenant, here\?\.id \|\| null, visitNotes\)/.test(page)
-    && /const gettingHere = \{ arrival, place: here\?\.many \? /.test(page) && /to: here\?\.address \? here\?\.at \|\| null : null/.test(page) && /const address: string \| null = here\?\.many \? \(here\.address \|\| null\) :/.test(page) && (page.match(/here=\{gettingHere\}/g) || []).length === 2);
+    && /const gettingHere = \{ arrival, place: here\?\.many \? /.test(page) && /to: !held && here\?\.address \? here\?\.at \|\| null : null, held \}/.test(page) && /const address: string \| null = held \? null : here\?\.many \? \(here\.address \|\| null\) :/.test(page) && (page.match(/here=\{gettingHere\}/g) || []).length === 2);
   check('…directions to the location’s own pin when it has one', /const to = here\?\.to && Number\.isFinite\(here\.to\.lat\)/.test(shell) && /destination=\$\{encodeURIComponent\(to\)\}/.test(shell));
   check('…the way in to tap, playing right there: a full screen to close by button or Escape, videos with controls that never start on their own', /<WayInCard arrival=\{a\} onOpen=\{\(\) => setOpen\(true\)\} \/>/.test(shell) && /role="dialog" aria-modal="true"/.test(way)
     && /e\.key === 'Escape'/.test(way) && /window\.history\.pushState\(\{ \.\.\.\(window\.history\.state \|\| \{\}\), wayIn: true \}, ''\)/.test(way) && /window\.addEventListener\('popstate', pop\)/.test(way) && /if \(e\.key !== 'Tab' \|\| !box\.current\) return;/.test(way) && /<video src=\{v\.url\} controls playsInline preload="metadata"/.test(way) && !/autoPlay/.test(way) && /aria-label="Close" className="grid h-11 w-11/.test(way));
@@ -142,7 +143,7 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   const noneHeld = await visitPlace(db, 't9', { name: 'Juniper Nails', studioAddress: '1 Main St', addressPolicy: { mode: 'on_confirm' }, arrivalProfiles: { [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'here' } } } }, { status: 'requested', startTime: later });
   check('…a business with no locations: its own address and the door set for it, held back like its address', none?.address === '1 Main St' && JSON.stringify(none?.at) === JSON.stringify({ lat: 40.1, lng: -88.2 }) && none?.many === false && noneHeld?.at === null && noneHeld?.address === null);
   const pubDoor = publicBusiness('t8', { arrivalProfiles: { a: { suite: '210', pin: { lat: 39.7, lng: -89.5, how: 'map' } } } });
-  check('the door never shows on the business’s public view (it follows the address setting, with the visit link)', pubDoor.arrivalProfiles?.a?.suite === '210' && !('pin' in (pubDoor.arrivalProfiles?.a || {})));
+  check('the door never shows on the business’s public view (it follows the address setting, with the visit link)', !pubDoor.arrivalProfiles);
   check('…a business with no locations keeps its older video link once it sets a door', arrivalFor({ arrivalProfiles: { [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'map' } } } }, ALL_LOCATIONS, { video: 'https://video.test/x' }).videoLink === 'https://video.test/x');
   const { businessPlace } = await import('../../src/lib/trip-server');
   const bp = await businessPlace(db, 't8', t8, { locationId: 'a' }); const bq = await businessPlace(db, 't8', t8, { locationId: 'b' });

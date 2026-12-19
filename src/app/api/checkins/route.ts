@@ -108,6 +108,11 @@ export async function POST(req: NextRequest) {
       const tn: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
       const tr = body.trip;
       const share = typeof tr?.share === 'string' ? tr.share : null;
+      // (Sharing where they are, or marking a spot on the map, opens only once the address may be shown to them: a
+      // route to it, or a map around it, would show where it is. Telling us when they'll arrive needs no place.)
+      const locating = !(tr === null || tr === 'stop' || tr?.stop || tr?.told);
+      if (locating) { const { placeHeld } = await import('@/lib/visit-place'); const held = await placeHeld(db, tenantId, tn, appt);
+        if (held) return NextResponse.json({ ok: false, error: `Sharing your trip opens ${held.when}. You can tell us when you’ll arrive instead.`, held }, { status: 409 }); }
       const input: any = tr === null || tr === 'stop' || tr?.stop ? { stop: true, share }
         : tr?.told ? { told: { minutes: tr.told.minutes ?? null, etaAt: typeof tr.told.etaAt === 'string' ? tr.told.etaAt : null, landmark: typeof tr.told.landmark === 'string' ? tr.told.landmark : null }, share }
         : tr?.pick ? { pick: { x: Number(tr.pick.x), y: Number(tr.pick.y), z: Number(tr.pick.z) }, landmark: typeof tr.landmark === 'string' ? tr.landmark : undefined, share }

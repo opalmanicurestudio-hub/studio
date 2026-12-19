@@ -129,7 +129,9 @@ export function arrivalFor(tenant: any, locationId: string | null | undefined, l
 
 /** Getting here for one visit: what its location says, the location's name (when the business has more than one), and
  *  the pin directions point to (the location's door, lib/public-business publicPlaces). */
-export type GettingHere = { arrival: ResolvedArrival | null; place?: string | null; to?: { lat: number; lng: number } | null };
+export type GettingHere = { arrival: ResolvedArrival | null; place?: string | null; to?: { lat: number; lng: number } | null;
+  /** Held by the address setting (lib/address-privacy): when the address will be shared, and the area to say instead. */
+  held?: { when: string; area: string | null; opensAt: string | null } | null };
 
 /** "Suite 210, 2nd floor" for the address's second line. */
 export function whereInside(a: Pick<ResolvedArrival, 'suite' | 'floor'>): string | null {

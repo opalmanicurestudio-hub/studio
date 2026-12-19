@@ -3,10 +3,13 @@
 // public view: its name when the business has more than one, its address, and the pin their directions point to (the
 // door set in Getting here, else the location's own pin, from Settings › Locations). The business's choice about sharing its address (Settings › Messages › Address:
 // always, once confirmed, or shortly before) holds here too: until then, the name only.
-import { resolveAddressForMessage, resolveAddressPolicy } from './message-policy';
 import { ALL_LOCATIONS, entrancePin } from './arrival-profile';
+import { placeShown, policyFor } from './address-privacy';
 
-export type VisitPlace = { id: string; name: string; many: boolean; address: string | null; at: { lat: number; lng: number } | null };
+export type VisitPlace = { id: string; name: string; many: boolean; address: string | null; at: { lat: number; lng: number } | null;
+  /** Held by the address setting (the location's own, else the business's, lib/address-privacy): when it will be shared,
+   *  the area to say instead, and the moment it opens when there's one. Nothing about the place goes to the guest then. */
+  held?: { when: string; area: string | null; opensAt: string | null } | null };
 
 /** One line from a location's address parts (or the line kept with it). */
 export function placeLine(d: any): string | null {
@@ -16,7 +19,6 @@ export function placeLine(d: any): string | null {
 }
 const pinOf = (d: any) => { const lat = Number(d?.coordinates?.lat), lng = Number(d?.coordinates?.lng);
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0) ? { lat, lng } : null; };
-const LIVE = ['confirmed', 'scheduled', 'checked_in', 'in_progress', 'in-progress', 'servicing'];
 
 /** The visit's location (or the business's only one), or null when the business has none. */
 // (The visit page asks every few seconds: a business's locations are read at most once a minute here.)
@@ -33,21 +35,34 @@ async function locationsOf(db: any, tenantId: string, now: number) {
  *  no locations and no pin for directions (visitPlace has nothing then). */
 export function ownAddressFor(tenant: any, a: any, now = Date.now()): string | null {
   const full = String(tenant?.studioAddress || '').trim().slice(0, 200) || null; if (!full) return null;
-  const start = Date.parse(String(a?.startTime || ''));
-  return resolveAddressForMessage(resolveAddressPolicy(tenant), { fullAddress: full, confirmed: LIVE.includes(String(a?.status || 'confirmed')), eventStartIso: Number.isFinite(start) ? new Date(start).toISOString() : null, now: new Date(now) }).revealed ? full : null;
+  return placeShown(policyFor(tenant, null), a, now).shown ? full : null;
 }
 
 export async function visitPlace(db: any, tenantId: string, tenant: any, a: any, now = Date.now()): Promise<VisitPlace | null> {
   const docs = (await locationsOf(db, tenantId, now)).filter((x: any) => x.data.isActive !== false || x.id === a?.locationId);
   const mine = docs.find((x: any) => x.id === a?.locationId) || (docs.length === 1 ? docs[0] : null);
-  const start = Date.parse(String(a?.startTime || ''));
-  const shown = (full: string | null) => resolveAddressForMessage(resolveAddressPolicy(tenant), { fullAddress: full || 'x', confirmed: LIVE.includes(String(a?.status || 'confirmed')), eventStartIso: Number.isFinite(start) ? new Date(start).toISOString() : null, now: new Date(now) }).revealed;
+  // (The location's own setting wins: a team member who works from home, say.)
+  const ps = placeShown(policyFor(tenant, mine?.data || null), a, now);
+  const shown = (_full: string | null) => ps.shown;
+  const held = ps.shown ? null : { when: ps.when, area: ps.area, opensAt: ps.opensAt };
   if (!mine) {
     // (No locations at all: the business's own address, and the door set for it, when there is one.)
-    const door = docs.length ? null : entrancePin(tenant, null, true); if (!door) return null;
-    const full = String(tenant?.studioAddress || '').trim().slice(0, 200) || null; const ok = shown(full);
-    return { id: ALL_LOCATIONS, name: String(tenant?.name || tenant?.businessName || 'Us').slice(0, 80), many: false, address: ok ? full : null, at: ok ? door : null };
+    const door = docs.length ? null : entrancePin(tenant, null, true);
+    const full = String(tenant?.studioAddress || '').trim().slice(0, 200) || null;
+    // (Its address alone is a place too: a business that keeps it private shows it to a guest only from here.)
+    if (!door && !full) return null;
+    const ok = shown(full);
+    return { id: ALL_LOCATIONS, name: String(tenant?.name || tenant?.businessName || 'Us').slice(0, 80), many: false, address: ok ? full : null, at: ok ? door : null, held };
   }
   const full = placeLine(mine.data); const ok = shown(full);
-  return { id: mine.id, name: String(mine.data.name || 'Location').slice(0, 80), many: docs.length > 1, address: ok ? full : null, at: ok ? entrancePin(tenant, mine.id, docs.length === 1) || pinOf(mine.data) : null };
+  return { id: mine.id, name: String(mine.data.name || 'Location').slice(0, 80), many: docs.length > 1, address: ok ? full : null, at: ok ? entrancePin(tenant, mine.id, docs.length === 1) || pinOf(mine.data) : null, held };
+}
+
+/** Held from this visit's guest now (lib/address-privacy): what the guest-facing map, directions, trip sharing and the
+ *  way in check first. With no place on file, the business's own setting still holds (a pin alone is a place). */
+export async function placeHeld(db: any, tenantId: string, tenant: any, a: any, now = Date.now()): Promise<{ when: string; area: string | null; opensAt: string | null } | null> {
+  const vp = await visitPlace(db, tenantId, tenant, a, now).catch(() => null);
+  if (vp) return vp.held || null;
+  const ps = placeShown(policyFor(tenant, null), a, now);
+  return ps.shown ? null : { when: ps.when, area: ps.area, opensAt: ps.opensAt };
 }

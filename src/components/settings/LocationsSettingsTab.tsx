@@ -148,6 +148,32 @@ export function LocationsSettingsTab() {
   const tenantId = selectedTenant?.id ?? null;
   // Getting here (lib/arrival-profile): for one location, or every location. A manager or whoever runs the settings.
   const [arrivalOpen, setArrivalOpen] = useState<{ key: string; name: string } | null>(null);
+  // A location's own address setting (lib/address-privacy): someone who works from home, say. Like the business's, or
+  // its own: once each visit is confirmed, or only shortly before it.
+  const [privOpen, setPrivOpen] = useState<string | null>(null); const [privBusy, setPrivBusy] = useState(false); const [privErr, setPrivErr] = useState('');
+  const [privDraft, setPrivDraft] = useState<{ mode: 'inherit' | 'always' | 'on_confirm' | 'before_event'; hours: string; area: string }>({ mode: 'inherit', hours: '2', area: '' });
+  const privLine = (l: any) => { const m = l?.addressPolicy?.mode; const h = Number(l?.addressPolicy?.offsetHours) || 24;
+    return m === 'on_confirm' ? 'kept private until each visit is confirmed' : m === 'before_event' ? `kept private until ${h} ${h === 1 ? 'hour' : 'hours'} before each visit` : m === 'always' ? 'always shared with guests' : 'shared the way your Messages setting says'; };
+  const openPriv = (l: any) => { const p = l?.addressPolicy || {}; setPrivErr(''); setPrivDraft({ mode: ['always', 'on_confirm', 'before_event'].includes(p.mode) ? p.mode : 'inherit', hours: String(Number(p.offsetHours) || 2), area: String(p.areaLabel || '') }); setPrivOpen(l.id); };
+  const savePriv = async (l: any) => {
+    if (!tenantId) return; const n = Math.round(Number(privDraft.hours));
+    if (privDraft.mode === 'before_event' && !(n >= 1 && n <= 720)) { setPrivErr('Choose between 1 and 720 hours.'); return; }
+    setPrivBusy(true); setPrivErr('');
+    try {
+      const pol = privDraft.mode === 'inherit' ? null : { mode: privDraft.mode, ...(privDraft.mode === 'before_event' ? { offsetHours: n } : {}), areaLabel: privDraft.area.trim().slice(0, 80) };
+      await updateDoc(doc(firestore, 'tenants', tenantId, 'locations', l.id), { addressPolicy: pol, updatedAt: new Date().toISOString() });
+      // (With one location, it's where the business is: its own setting, the one its booking page, messages and phone
+      // assistant follow, is the same, so the street is never shown anywhere else.)
+      // (Counted as the business does: switched-off locations don't take visits.)
+      if (pol && locations.filter((x: any) => x.isActive !== false).length === 1 && (l as any).isActive !== false) {
+        const { staffAuthHeader } = await import('@/lib/staff-fetch');
+        const r = await fetch('/api/message-settings', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await staffAuthHeader()) },
+          body: JSON.stringify({ tenantId, updates: { addressPolicy: { ...pol, offsetHours: pol.mode === 'before_event' ? n : (Number((selectedTenant as any)?.addressPolicy?.offsetHours) || 24) } } }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok || d?.ok === false) { setPrivErr(String(d?.error || 'Saved for this location, but your business’s setting didn’t save. Set it in Messages.')); return; }
+      }
+      setPrivOpen(null);
+    } catch { setPrivErr('That didn’t save. Please try again.'); } finally { setPrivBusy(false); }
+  };
   const [arrivalSaved, setArrivalSaved] = useState<Record<string, any>>({});
   const arrivalEdit = !!can?.('settings.manage') || ['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase());
   const arrivalAt = (key: string) => (key in arrivalSaved ? arrivalSaved[key] : arrivalOf(selectedTenant, key));
@@ -519,6 +545,20 @@ export function LocationsSettingsTab() {
                   {!loc.isActive && <span className="rounded-full px-2 py-0.5 text-[11.5px] font-medium" style={{ background: 'var(--soft)' }}>Paused</span>}</p>
                 {(loc.address || loc.addressParts) && <p className="text-[13.5px] cf-muted">{formatLocationAddress(loc.addressParts) || loc.address}</p>}
                 <p className="text-[13px] cf-muted">Getting here: {arrivalSummary(arrivalAt(loc.id))}</p>
+                <p className="text-[13px] cf-muted">Address: {privLine(loc)}</p>
+                {privOpen === loc.id && <div role="group" aria-label={`Address for ${loc.name}`} className="mt-2 space-y-2.5 rounded-2xl p-3.5" style={{ background: 'var(--soft)' }}>
+                  <p className="text-[13.5px]">When guests see this location’s address, map, directions and way in. While it’s private they see the area, and when the full address comes.{locations.filter((x: any) => x.isActive !== false).length === 1 ? ' With one location, this is also your business’s address setting (Messages), so your booking page, messages and phone assistant keep it private too.' : ''}</p>
+                  <div className="grid gap-1.5">
+                    {([['inherit', 'Like the rest of your business'], ['always', 'Always'], ['on_confirm', 'Once their visit is confirmed'], ['before_event', 'Shortly before their visit']] as const).map(([m, label]) => (
+                      <button key={m} type="button" aria-pressed={privDraft.mode === m} onClick={() => setPrivDraft((d) => ({ ...d, mode: m }))} className="min-h-[44px] rounded-xl px-3 text-left text-[14px]"
+                        style={privDraft.mode === m ? { background: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--card)' }}>{label}</button>))}
+                  </div>
+                  {privDraft.mode === 'before_event' && <label className="flex items-center gap-2 text-[14px]"><input inputMode="numeric" value={privDraft.hours} onChange={(e) => setPrivDraft((d) => ({ ...d, hours: e.target.value.replace(/[^0-9]/g, '') }))} className="h-11 w-20 rounded-xl border px-3" aria-label="Hours before the visit" />hours before each visit</label>}
+                  {privDraft.mode !== 'inherit' && privDraft.mode !== 'always' && <label className="block space-y-1 text-[13.5px]"><span>Say this instead</span><input value={privDraft.area} onChange={(e) => setPrivDraft((d) => ({ ...d, area: e.target.value }))} placeholder="Like: North Springfield" className="h-11 w-full rounded-xl border px-3" /></label>}
+                  {privErr && <p role="alert" className="text-[13px]" style={{ color: 'var(--warn)' }}>{privErr}</p>}
+                  <div className="flex gap-2"><button type="button" disabled={privBusy} onClick={() => void savePriv(loc)} className="h-11 rounded-full px-5 text-[14px] font-semibold" style={{ background: 'var(--ink)', color: 'var(--card)' }}>{privBusy ? 'Saving…' : 'Save'}</button>
+                    <button type="button" onClick={() => setPrivOpen(null)} className="h-11 rounded-full px-4 text-[14px]" style={{ background: 'var(--card)' }}>Cancel</button></div>
+                </div>}
                 <p className="text-[13px]">{loc.coordinates ? <span className="cf-muted">{moduleEnabled(selectedTenant, 'team') ? `Map pin set · staff clock in within ${r} m` : 'Map pin set'}</span> : <span className="font-medium text-amber-700">No map pin yet — tap Edit to add one</span>}</p>
                 {locations.length > 1 && tenantId && <p className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[12.5px]">
                   {([['Walk-in kiosk for this door', `/walk-in/${tenantId}?location=${loc.id}`], ['Time clock for this door', `/timeclock/${tenantId}?location=${loc.id}`]] as [string, string][]).map(([l, path]) => (
@@ -528,6 +568,7 @@ export function LocationsSettingsTab() {
               <div className="flex shrink-0 flex-col items-end gap-1.5">
                 <button type="button" onClick={() => openEdit(loc)} className="h-9 rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Edit</button>
                 {arrivalEdit && <button type="button" onClick={() => setArrivalOpen({ key: loc.id, name: loc.name || 'this location' })} className="h-11 rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Getting here</button>}
+                {arrivalEdit && <button type="button" onClick={() => (privOpen === loc.id ? setPrivOpen(null) : openPriv(loc))} aria-expanded={privOpen === loc.id} className="h-11 rounded-full px-4 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Address privacy</button>}
                 {loc.id !== selectedLocationId && <button type="button" onClick={() => setSelectedLocationId(loc.id)} className="text-[13px] underline underline-offset-4 cf-muted">Switch to this</button>}
               </div>
             </div>); })}

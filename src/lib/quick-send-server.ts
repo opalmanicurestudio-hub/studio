@@ -115,6 +115,9 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
     if (!link) return bad('This visit has no client link yet.', 409);
     const { visitPlace, ownAddressFor } = await import('@/lib/visit-place'); const { arrivalFor, whereInside } = await import('@/lib/arrival-profile');
     const vp = await visitPlace(db, tenantId, t, a).catch(() => null);
+    // (Held by the address setting: the way in would show where it is, so it waits too.)
+    const { placeHeld } = await import('@/lib/visit-place'); const held = await placeHeld(db, tenantId, t, a);
+    if (held) return bad(`Their address isn’t shared yet: it goes ${held.when.replace('your visit', 'their visit').replace('once your', 'once their')} (your address setting).`, 409);
     const address = vp ? vp.address : ownAddressFor(t, a);
     const arr = arrivalFor(t, vp?.id || a.locationId || null);
     // (A renter's own client hears from the renter.)

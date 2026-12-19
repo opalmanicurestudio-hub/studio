@@ -79,12 +79,12 @@ const read = (p: string) => readFileSync(p, 'utf8');
   const st = read('src/components/visit/ShareTrip.tsx');
   check('three choices, said plainly: just that I’m on my way, my arrival time only, my live trip', /role="radiogroup" aria-label="What to share"/.test(st) && /'Just that I’m on my way'/.test(st) && /'My arrival time only'/.test(st) && /'My live trip'/.test(st)
     && /the time, not where you are/.test(st));
-  check('…the arrival time starts sharing that way, on its first reading', /\{choice === 'eta' && <VisitButton onClick=\{\(\) => start\(true\)\}>Share my arrival time<\/VisitButton>\}/.test(st) && /\.\.\.\(first \? \{ start: true, etaOnly, \.\.\.\(takeover \? \{ takeover: true \} : \{\}\) \} : \{\}\)/.test(st));
+  check('…the arrival time starts sharing that way, on its first reading', /\{!held && choice === 'eta' && <VisitButton onClick=\{\(\) => start\(true\)\}>Share my arrival time<\/VisitButton>\}/.test(st) && /\.\.\.\(first \? \{ start: true, etaOnly, \.\.\.\(takeover \? \{ takeover: true \} : \{\}\) \} : \{\}\)/.test(st));
   check('…who sees it, for the arrival time: only when they’ll arrive', /only when you’ll arrive \(never where you are\)/.test(st));
   check('…traffic, when there is some, and “only you see this map”', /About \{traffic\} \{traffic === 1 \? 'minute' : 'minutes'\} of traffic/.test(st) && /Only you see this map\./.test(st));
   check('…back after a while away: sharing picks up by itself, the same session (no tap), kept on this phone', !/Keep sharing/.test(st) && !/paused/.test(st)
     && /localStorage\.setItem\(SESSION_KEY\(ids\.appointmentId\)/.test(st) && /const k = kept\(\); if \(k\) start\(k\.etaOnly, \{ code: k\.code \}\);/.test(st)
-    && /if \(!active \|\| watchRef\.current !== null \|\| !\(state === 'live' \|\| state === 'stale'\) \|\| trip\?\.source !== 'device'\) return;/.test(st)
+    && /if \(held \|\| !active \|\| watchRef\.current !== null \|\| !\(state === 'live' \|\| state === 'stale'\) \|\| trip\?\.source !== 'device'\) return;/.test(st)
     && /document\.addEventListener\('visibilitychange', back\)/.test(st) && /const cur = session\.current; if \(!cur\) return;\s*start\(cur\.etaOnly, \{ code: cur\.code \}\);/.test(st)
     && /Location update unavailable/.test(st) && /It picks up again by itself when you come back to it\./.test(st));
   check('…the screen kept awake while sharing, let go when it stops; each reading says how sure the phone is', /wakeLock\.request\('screen'\)/.test(st) && /void keepAwake\(\);/.test(st)

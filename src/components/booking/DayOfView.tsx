@@ -346,7 +346,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
             {isStudio && <VisitGettingHere address={address} notes={visit} here={here} />}
 
             {trip && isStudio && selfCheckIn && <ShareTrip ids={trip} summary={clientTrip} startTime={startTime} zone={brand.zone} studio={brand.studioName || ''} who={who}
-                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles} onNear={setNearMine}
+                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles} onNear={setNearMine} held={here?.held?.when || null}
                 onWay={status === 'on_my_way' || status === 'running_late' || !!told || toldNow}
                 sayOnWay={async () => { const d: any = await onMyWay(); if (failed(d)) return false; setToldNow(true); return true; }} />}
 

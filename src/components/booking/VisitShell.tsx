@@ -147,6 +147,12 @@ export function VisitGettingHere({ address, notes, here }: { address?: string | 
     read(); window.addEventListener(NAV_EVENT, read); return () => window.removeEventListener(NAV_EVENT, read);
   }, []);
   const [open, setOpen] = React.useState(false);
+  // Held by the business's address setting (lib/address-privacy, someone who works from home, say): the area and when.
+  if (here?.held) return (
+    <section aria-label="Getting here" className="space-y-2.5">
+      <VisitLabel>Getting here</VisitLabel>
+      <VisitRows rows={[{ key: 'held', icon: ico(MapPin), text: <>{here.held.area ? <span className="block font-semibold">{here.held.area}</span> : null}<span className="block">The full address, the map and directions appear here {here.held.when}.</span></> }]} />
+    </section>);
   const inside = whereInside(a);
   const rows: (VisitRow | false | null | undefined | '')[] = [
     address && { key: 'a', icon: ico(MapPin), text: <>{address}{inside && <span className="block text-[13.5px]" style={{ color: 'var(--muted)' }}>{inside}</span>}</>, href: navUrl(app, { at: here?.to || null, address }) || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(to)}`, target: '_blank' },

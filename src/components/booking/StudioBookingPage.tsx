@@ -120,7 +120,9 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
   const splashAt = useRef(typeof performance !== 'undefined' ? performance.now() : 0);
   const [lift, setLift] = useState(splash ? 0.6 : 0);
   const endSplash = () => { const gone = (performance.now() - splashAt.current) / 1000; if (gone < 0.6) setLift(gone); endSplash0(); };
-  const addr = addressLine(tenant?.address);
+  // (The address held back by the business's setting, lib/address-privacy: the area, and when the full address is sent.)
+  const heldAddr: { area: string | null; when: string } | null = tenant?.addressHeld || null;
+  const addr = heldAddr ? '' : addressLine(tenant?.address);
   const [allWork, setAllWork] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
   // Scrolls a section to just under the header and the bar of sections.
@@ -401,6 +403,7 @@ export function StudioBookingPage({ tenant, services, staff, accent, onBook, foc
     if (id === 'visit') return <Section id="visit" eyebrow="Visit us" title={<>Find <b>us</b></>}>
       <div className="grid gap-3 md:grid-cols-2">
         <div className="pub-card space-y-3 p-5 text-[15px]">
+          {heldAddr && <p className="flex gap-3"><MapPin className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" aria-hidden /><span>{heldAddr.area ? <><b className="font-semibold">{heldAddr.area}</b><br /></> : null}The full address is sent {heldAddr.when}.</span></p>}
           {addr && <p className="flex gap-3"><MapPin className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" aria-hidden /><span>{addr}<br /><a href={`https://maps.google.com/?q=${encodeURIComponent(addr)}`} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-[14px] font-medium underline underline-offset-4" style={{ color: 'var(--accent-text, var(--accent))' }}>Get directions</a></span></p>}
           {tenant?.phone && <p className="flex items-center gap-3"><Phone className="h-4 w-4 shrink-0 text-stone-500" aria-hidden /><a href={`tel:${String(tenant.phone).replace(/[^\d+]/g, '')}`} className="inline-flex min-h-11 items-center underline underline-offset-4">{tenant.phone}</a></p>}
           {tenant?.email && <p className="flex items-center gap-3"><Mail className="h-4 w-4 shrink-0 text-stone-500" aria-hidden /><a href={`mailto:${tenant.email}`} className="inline-flex min-h-11 items-center underline underline-offset-4">{tenant.email}</a></p>}

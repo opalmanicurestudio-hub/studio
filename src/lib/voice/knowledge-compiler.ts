@@ -29,6 +29,7 @@
  * derivations the agent will speak — what you see is what it says.
  */
 
+import { publicHeld } from '@/lib/address-privacy';
 import type { Firestore } from 'firebase-admin/firestore';
 import { noShowWords } from '@/lib/booth-no-show';
 import { onTeam } from '@/lib/team-member';
@@ -158,9 +159,12 @@ export async function compileKnowledgeBase(
     if (lines.length > 0) sections.push(`HOURS:\n${lines.join('\n')}`);
   }
 
-  // LOCATION — whatever the tenant doc carries (tolerant)
-  const addr =
-    typeof tenant?.address === 'string'
+  // LOCATION — whatever the tenant doc carries (tolerant). Held by the business's address setting (lib/address-privacy,
+  // someone who works from home): the area only, and when the full address is sent; never the street to a caller.
+  const heldAddr = publicHeld(tenant);
+  const addr = heldAddr
+    ? `${heldAddr.area ? `${heldAddr.area}. ` : ''}The full street address is private: it is sent to a booked client ${heldAddr.when}. Never give a street address to a caller.`
+    : typeof tenant?.address === 'string'
       ? tenant.address
       : tenant?.address?.formatted ||
         [tenant?.address?.street, tenant?.address?.city, tenant?.address?.state]

@@ -139,7 +139,10 @@ export async function welcomeFor(db: any, t: string, slug: string, now = Date.no
     ...(care ? [{ icon: 'care', title: 'Caring for it at home', sub: 'A short guide is sent to your phone afterwards.' }] : []),
   ];
   // Where, and the one policy line a first-timer wants to know.
-  const parts = tenant.studioAddressParts || {}; const address = String(tenant.studioAddress || [parts.street, [parts.city, parts.state].filter(Boolean).join(', '), parts.zip].filter(Boolean).join(' ') || '').trim() || null;
+  // (Held by the business's address setting, lib/address-privacy: the area, and when the full address is sent.)
+  const { publicHeld } = await import('@/lib/address-privacy'); const held = publicHeld(tenant);
+  const parts = tenant.studioAddressParts || {}; const address = held ? [held.area, `The full address is sent ${held.when}.`].filter(Boolean).join('. ')
+    : String(tenant.studioAddress || [parts.street, [parts.city, parts.state].filter(Boolean).join(', '), parts.zip].filter(Boolean).join(' ') || '').trim() || null;
   let policy: string | null = null; try { const { resolvePolicy } = await import('@/lib/booking-policies'); const p: any = resolvePolicy(tenant, svc || {}); const h = Number(p?.cancel?.windowHours?.value) || 0; if (h > 0) policy = `Move or cancel up to ${h} hours before.`; } catch { /* no line */ }
   // Real proof only: "loved it" answers this year, and one review the business has chosen to show.
   let loved = 0; try { loved = rows(await db.collection(`${T(t)}/appointments`).where('feedback.rating', '==', 'loved').get()).filter((a: any) => now - ms(a.feedback?.at || a.startTime) < 365 * DAY).length; } catch { /* none */ }

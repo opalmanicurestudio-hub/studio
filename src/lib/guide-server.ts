@@ -31,6 +31,9 @@ export async function guideRoute(db: any, tenantId: string, tenant: any, apptId:
   const point = { lat: Number(from?.lat), lng: Number(from?.lng) };
   if (!okPoint(point)) return { ok: false, error: 'Your location didn’t come through. Please try again.', status: 400 };
   if (!hasRouteKey()) return { ok: false, error: 'Directions aren’t available right now. Open them in your maps app instead.', status: 503 };
+  // (Held by the address setting: directions open when the address does, lib/address-privacy.)
+  const { placeHeld } = await import('@/lib/visit-place'); const held = await placeHeld(db, tenantId, tenant, appt, now);
+  if (held) return { ok: false, error: `Directions open ${held.when}.`, status: 409 };
   const place = await businessPlace(db, tenantId, tenant, appt);
   if (!place) return { ok: false, error: 'Directions aren’t set up for this business yet. Open them in your maps app instead.', status: 409 };
   // How often, claimed in one step (two phones, or a phone asking twice, can't go past it).

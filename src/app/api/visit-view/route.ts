@@ -81,7 +81,11 @@ export async function GET(req: NextRequest) {
   // only through this link, never on the business's public view (lib/visit-place).
   const { visitPlace } = await import('@/lib/visit-place');
   const visitLocation = await visitPlace(db, tenantId, tenant, a).catch(() => null);
-  const full = { ...publicVisitCopy({ ...a, id, appointmentId: id, tenantId, checkInToken: token }), ...view, id, tenantId, aftercareUrl, pay, photosAsk, photosReply, shape, visitLocation };
+  // Getting here for it (parking, the entrance, the suite, photos and videos, lib/arrival-profile): only through this
+  // link, and only once the address setting lets them see where it is (lib/address-privacy).
+  const { arrivalFor } = await import('@/lib/arrival-profile'); const { studioPage } = await import('@/lib/studio-page');
+  const visitArrival = visitLocation?.held ? null : arrivalFor(tenant, visitLocation?.id || a.locationId || null, studioPage(tenant).visit || null);
+  const full = { ...publicVisitCopy({ ...a, id, appointmentId: id, tenantId, checkInToken: token }), ...view, id, tenantId, aftercareUrl, pay, photosAsk, photosReply, shape, visitLocation, visitArrival };
   // keep the copies in step as a courtesy for anything else that still reads them
   if (miss || copy.stage !== view.stage || copy.status !== view.status) await Promise.all([db.doc(`appointmentCheckIns/${token}`).set(view, { merge: true }), db.doc(`tenants/${tenantId}/appointmentCheckIns/${token}`).set(view, { merge: true })]).catch(() => {});
   return NextResponse.json({ ok: true, view: full }, noStore);

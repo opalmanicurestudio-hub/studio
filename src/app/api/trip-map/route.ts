@@ -8,11 +8,13 @@
 //     the piece of their route around the turn, heading up. Signed by the server with the route (lib/guide-server), so
 //     only turns of routes it gave out are drawn; only on the visit's day; at most 150 an hour for a visit.
 // No picture (404) when there's no map service, no route or no pin for the business: the card shows none then.
+// None either (403) while the business's address setting holds the place from this guest (lib/address-privacy).
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessPlace, tripMapKeyOk, turnPicKeyOk } from '@/lib/trip-server';
 import { PICK } from '@/lib/trip';
 import { claimTurnPic, guideOpen } from '@/lib/guide-server';
+import { placeHeld } from '@/lib/visit-place';
 import { createHash } from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +39,7 @@ export async function GET(req: NextRequest) {
     const a: any = (await db.doc(`tenants/${tenantId}/appointments/${apptId}`).get()).data() || null;
     if (!a || !guideOpen(a, Date.now())) return none(410);
     const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+    if (await placeHeld(db, tenantId, tenant, a)) return none(403);
     const place = await businessPlace(db, tenantId, tenant, a);
     if (!place) return none();
     cacheKey = `guide|${apptId}|${c}|${b}|${createHash('sha1').update(path).digest('hex').slice(0, 16)}`;
@@ -50,6 +53,7 @@ export async function GET(req: NextRequest) {
     const a: any = (await db.doc(`tenants/${tenantId}/appointments/${apptId}`).get()).data() || null;
     if (!a || a.checkInToken !== ck) return none(403);
     const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+    if (await placeHeld(db, tenantId, tenant, a)) return none(403);
     const place = await businessPlace(db, tenantId, tenant, a);
     if (!place) return none();
     cacheKey = `pick|${tenantId}|${pt(place.at)}|${z}`;
@@ -59,6 +63,9 @@ export async function GET(req: NextRequest) {
     // (The key belongs to the phone's sharing session, so it stops working once that session ends.)
     if (!tr || tr.ended || !tripMapKeyOk(tenantId, apptId, tr.share, q.get('e'), q.get('k'))) return none(403);
     if (!tr.point || !tr.home) return none();
+    const a: any = (await db.doc(`tenants/${tenantId}/appointments/${apptId}`).get()).data() || null;
+    const tenant: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+    if (!a || await placeHeld(db, tenantId, tenant, a)) return none(403);
     // The route (blue), where they were last (blue pin), the business (dark pin).
     const path = tr.geometry ? `path-5+2563eb-0.85(${encodeURIComponent(String(tr.geometry))}),` : '';
     const marks = `${path}pin-s+2563eb(${pt(tr.point)}),pin-l+16171a(${pt(tr.home)})`;

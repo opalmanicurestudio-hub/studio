@@ -710,11 +710,13 @@ export default function CheckInPage() {
     // address and the pin directions point to, once the business shares its address. When directions go to its pin, the
     // address shown is its own, so the row never names one place and points to another.
     const here: any = (appointmentData as any)?.visitLocation || null;
-    // (The visit's own location's Getting here, then every location's, then the older Visit us words: lib/arrival-profile.)
-    const arrival = tenant ? arrivalFor(tenant, here?.id || null, visitNotes) : null;
+    // (The visit's own location's Getting here, then every location's, then the older Visit us words: lib/arrival-profile,
+    // sent with this link by api/visit-view. Held by the address setting, none of it: lib/address-privacy.)
+    const held: { when: string; area: string | null; opensAt: string | null } | null = here?.held || null;
+    const arrival = held ? null : (appointmentData as any)?.visitArrival || (tenant ? arrivalFor(tenant, here?.id || null, visitNotes) : null);
     // (A location whose address the business is still holding back shows none, never the main location's instead.)
-    const address: string | null = here?.many ? (here.address || null) : (here?.at ? here?.address : null) || (tenant as any)?.studioAddress || here?.address || null;
-    const gettingHere = { arrival, place: here?.many ? String(here.name || '') || null : null, to: here?.address ? here?.at || null : null };
+    const address: string | null = held ? null : here?.many ? (here.address || null) : (here?.at ? here?.address : null) || (tenant as any)?.studioAddress || here?.address || null;
+    const gettingHere = { arrival, place: here?.many ? String(here.name || '') || null : null, to: !held && here?.address ? here?.at || null : null, held };
     const freeUntil = appointmentData?.startTime ? freeUntilWords(tenant, service, deadlineStart(tenant, appointmentData, service).toISOString()) : '';
 
     if (isTooEarly) {
