@@ -11,7 +11,8 @@
 // (and swept by the five-minute job when a page was simply closed).
 import { createHmac, timingSafeEqual } from 'crypto';
 import { entrancePin } from '@/lib/arrival-profile';
-import { arrivingOf, okPoint, pointAt, PICK, shouldReroute, tripEndsAt, tripOverFor, type TripPoint, type TripSummary } from '@/lib/trip';
+import { arrivingOf, metersBetween, okPoint, pointAt, PICK, shouldReroute, tripEndsAt, tripOverFor, type TripPoint, type TripSummary } from '@/lib/trip';
+import { dwellStep, zoneOf, zonesOf, type Zone } from '@/lib/zones';
 import { bizLocationsOf } from '@/lib/here-server';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 
@@ -106,12 +107,14 @@ export type TripInput =
   /** Their phone's location: `start` on the first reading of a new session (a code the phone made); every later reading
    *  carries the same code and counts only while that session is still sharing. A marked spot ('pin') needs neither. */
   | { point: TripPoint; source: 'device' | 'pin'; share?: string | null; start?: boolean; landmark?: string | null;
-      /** On the first reading of a session: share only when they'll arrive, never where they are. Kept for the session. */ etaOnly?: boolean }
+      /** On the first reading of a session: share only when they'll arrive, never where they are. Kept for the session. */ etaOnly?: boolean;
+      /** How sure the phone is of the reading, in meters (lib/zones: a reading less sure than the business allows counts for nothing). */ acc?: number | null }
   /** A tap on the picking map (centered on the business at zoom z, PICK's size): the spot they marked. */
   | { pick: { x: number; y: number; z: number }; landmark?: string | null; share?: string | null }
   | { told: { minutes?: number | null; etaAt?: string | null; landmark?: string | null }; share?: string | null };
 export type TripAnswer =
-  | { ok: true; trip: TripSummary | null; map: { e: number; k: string } | null; place: { name: string; address: string | null } | null; throttled?: boolean; ended?: boolean }
+  | { ok: true; trip: TripSummary | null; map: { e: number; k: string } | null; place: { name: string; address: string | null } | null; throttled?: boolean; ended?: boolean;
+      /** Which circle this phone's reading is in (lib/zones), and whether it has just stayed in the arrival circle long enough. */ zone?: Zone | null; arrivedNow?: boolean }
   | { ok: false; error: string; status: number };
 
 const clean = (s: any) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
@@ -187,7 +190,9 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
     if (!Number.isFinite(eta) && !landmark) return { ok: false, error: 'Tell us about when you’ll arrive, or where you are.', status: 400 };
     if (await tooSoon()) return { ok: false, error: 'One moment, then try again.', status: 429 };
     return commit({ priv: null, closes, trip: (prev) => ({ status: 'told', source: 'manual', at: nowIso, ...timesFor(prev), etaAt: Number.isFinite(eta) ? new Date(eta).toISOString() : null, durationS: null, distanceM: null, routedAt: null, landmark,
-      arriving: Number.isFinite(eta) ? arrivingOf(eta, start) : null, etaMin: Number.isFinite(eta) ? Math.max(0, Math.round((eta - now) / 60000)) : null, distanceKm: null, endedWhy: null }) });
+      arriving: Number.isFinite(eta) ? arrivingOf(eta, start) : null, etaMin: Number.isFinite(eta) ? Math.max(0, Math.round((eta - now) / 60000)) : null, distanceKm: null, endedWhy: null,
+      // (Nothing left over from a phone that was sharing before: the visit is written over field by field.)
+      shares: null, trafficS: null, nearAt: null }) });
   }
   if ('pick' in input) {
     const { x, y, z } = input.pick; const zoom = Math.round(Number(z));
@@ -207,8 +212,8 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
   // (A new session no sooner than 20 seconds after the last reading: starting over and over isn't a way around the limit.)
   if (device && input.start && !live && priv && !priv.ended && priv.share && now - ms(priv.at) < 20000) return { ok: false, error: 'One moment, then tap Share my location again.', status: 429 };
   // At most one reading every 20 seconds from a phone.
-  // (The phone sharing only its arrival time still gets its own distance back.)
-  if (live && now - ms(priv.at) < 20000) return { ok: true, trip: prev0 && priv.etaOnly && Number.isFinite(Number(priv.distanceM)) ? { ...prev0, distanceM: Number(priv.distanceM) } : prev0, map: priv.routedAt && hasRouteKey() ? tripMapKey(tenantId, apptId, share!, now) : null, place: placeOut, throttled: true };
+  // (The phone sharing only its arrival time still gets its own distance back, and its own arrival.)
+  if (live && now - ms(priv.at) < 20000) return { ok: true, trip: prev0 && priv.etaOnly ? { ...prev0, ...(Number.isFinite(Number(priv.distanceM)) && priv.distanceM !== null ? { distanceM: Number(priv.distanceM) } : {}), nearAt: priv.arrivedAt ? String(priv.arrivedAt) : null } : prev0, map: priv.routedAt && hasRouteKey() ? tripMapKey(tenantId, apptId, share!, now) : null, place: placeOut, throttled: true };
   // A new route when it's due (lib/trip shouldReroute); otherwise the last one, counted down from the route's own time.
   // What this session shares: set by its first reading, kept for the rest of it (a later reading can't widen it).
   const etaOnly = device ? (input.start && !live ? input.etaOnly === true : priv?.etaOnly === true) : false;
@@ -220,17 +225,34 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
     route = { durationS: Math.max(0, routeS - Math.round((now - ms(routedAt)) / 1000)), distanceM: Number(priv.distanceM), geometry: String(priv.geometry || ''), trafficS: Number.isFinite(Number(priv.trafficS)) ? Number(priv.trafficS) : null };
   }
   const eta = route ? now + route.durationS * 1000 : NaN;
+  // Which circle the phone is in (lib/zones), and how long it has stayed in the arrival one: only a phone sharing now,
+  // only a reading sure enough. Stayed long enough: once a visit, the visit page welcomes them (when the business does).
+  const zr = zonesOf(tenant);
+  const zone: Zone | null = device && place ? zoneOf(metersBetween(point, place.at), input.acc, zr) : null;
+  const since0 = live && typeof priv?.arrivalSince === 'number' && Number.isFinite(priv.arrivalSince) && priv.arrivalSince > 0 ? priv.arrivalSince : null;
+  const dwell = zone ? dwellStep(since0, zone, now, zr) : { since: null, arrived: false };
+  // (Once a session: kept on the private record, whether or not the business welcomes guests on their page; a sure
+  // reading outside the close circle means they've left, and it goes.)
+  const keptArrival = live && !!priv?.arrivedAt && zone !== 'away' ? String(priv.arrivedAt) : null;
+  const arrivedAt = keptArrival || (dwell.arrived ? nowIso : null);
+  const arrivedNow = dwell.arrived && !keptArrival;
+  // Sharing only the arrival time: the circles are the guest's own (their page's welcome). The team learns nothing from
+  // them: no "close by", no "looks to have arrived", nothing on the visit.
+  const teamSees = device && !etaOnly;
   // (The phone sharing it still sees how far it has to go: that answer is only theirs.)
-  const mineToo = (ans: TripAnswer): TripAnswer => (etaOnly && ans.ok && ans.trip && route && Number.isFinite(route.distanceM) && !ans.ended ? { ...ans, trip: { ...ans.trip, distanceM: route.distanceM } } : ans);
+  const mineToo = (ans0: TripAnswer): TripAnswer => { const ans: TripAnswer = ans0.ok && !ans0.ended ? { ...ans0, zone: teamSees ? zone : null, arrivedNow: teamSees && arrivedNow } : ans0;
+    return etaOnly && ans.ok && ans.trip && !ans.ended ? { ...ans, trip: { ...ans.trip, ...(route && Number.isFinite(route.distanceM) ? { distanceM: route.distanceM } : {}), nearAt: arrivedAt } } : ans; };
   return mineToo(await commit({
     session: device ? { share: share!, start: !!input.start && !live } : undefined, closes: device ? null : closes,
-    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), home: place?.at || null },
+    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), arrivalSince: dwell.since, arrivedAt, home: place?.at || null },
     trip: (prev) => ({ status: device ? 'sharing' : 'told', source: input.source as 'device' | 'pin', at: nowIso, ...(device && input.start && !live ? { startedAt: nowIso, endsAt: tripEndsAt(start, now) } : timesFor(prev)),
       // (Sharing only the arrival time: how far away stays off the visit, which the team can read.)
       etaAt: route ? new Date(eta).toISOString() : null, durationS: route ? route.durationS : null, distanceM: route && Number.isFinite(route.distanceM) && !etaOnly ? route.distanceM : null, routedAt,
       landmark: input.landmark !== undefined ? clean(input.landmark) : prev?.landmark || null, arriving: route ? arrivingOf(eta, start) : null,
       etaMin: route ? Math.max(1, Math.ceil(route.durationS / 60)) : null, distanceKm: route && Number.isFinite(route.distanceM) && !etaOnly ? Math.round(route.distanceM / 100) / 10 : null, endedWhy: null,
-      shares: device ? (etaOnly ? 'eta' : 'live') : null, trafficS: route?.trafficS ?? null }),
+      shares: device ? (etaOnly ? 'eta' : 'live') : null, trafficS: route?.trafficS ?? null,
+      // (A new session starts without one; "right away" in Settings can arrive on its first reading.)
+      nearAt: teamSees ? arrivedAt : null, welcome: zr.welcome }),
   }));
 }
 

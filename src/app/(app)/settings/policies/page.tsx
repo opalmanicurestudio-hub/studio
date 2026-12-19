@@ -8,6 +8,7 @@
 // reschedule and every email use. The preview shows exactly what clients read.
 
 import { approachOf, approachWho, APPROACH } from '@/lib/arrival-alerts';
+import { zonesOf, distanceHint, ZONE_CHOICES } from '@/lib/zones';
 import { SettingsPage } from '@/components/settings/settings-ui';
 import Link from 'next/link';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -395,6 +396,20 @@ export default function BookingPoliciesPage() {
             <Row label="When a guest is close" note={`Guests can share their trip on their visit link. When one is this close, ${othersTake ? 'the desk and their provider get' : 'you get'} a quiet note in the app, never a sound, with any forms still to finish. It never checks them in.`}>
               <Choice field="bookingPolicies.approachAlert" value={t.bookingPolicies?.approachAlert !== false} label="When a guest is close" options={[[true, approachWho(!othersTake)], [false, 'Off']]} />
               {t.bookingPolicies?.approachAlert !== false && <Num field="bookingPolicies.approachAlertMinutes" value={approachOf(t).minutes} unit="minutes away" label="How close" min={APPROACH.min} max={APPROACH.max} />}
+            </Row>
+            <Row label="Arrival circles" icon="pin" note={`Two circles around where directions take guests, for a guest sharing their trip from their phone. Inside the wider one counts as close, whatever the minutes. Staying in the smaller one counts as arrived: ${othersTake ? 'the desk and their provider get' : 'you get'} a quiet note that they may be parking. Only readings the phone is sure of count, so passing by or a wandering reading doesn’t. It never checks anyone in.`}>
+              <div className="w-full space-y-2">
+                <p className="text-xs font-medium">Close</p>
+                <Choice field="bookingPolicies.zones.approachM" value={zonesOf(t).approachM} label="Close circle" options={ZONE_CHOICES.approachM.map((m) => [m, `Within ${distanceHint(m)}`] as [number, string])} />
+                <p className="text-xs font-medium">Arrived</p>
+                <Choice field="bookingPolicies.zones.arrivalM" value={zonesOf(t).arrivalM} label="Arrived circle" options={ZONE_CHOICES.arrivalM.map((m) => [m, `Within ${distanceHint(m)}`] as [number, string])} />
+                <p className="text-xs font-medium">How long they stay in it first</p>
+                <Choice field="bookingPolicies.zones.dwellS" value={zonesOf(t).dwellS} label="Time in the arrived circle" options={ZONE_CHOICES.dwellS.map((n) => [n, n === 0 ? 'Right away' : n < 60 ? `${n} seconds` : `${n / 60} ${n === 60 ? 'minute' : 'minutes'}`] as [number, string])} />
+                <p className="text-xs font-medium">How sure the phone must be</p>
+                <Choice field="bookingPolicies.zones.accuracyM" value={zonesOf(t).accuracyM} label="How sure the phone must be" options={ZONE_CHOICES.accuracyM.map((m) => [m, `Within ${distanceHint(m)}`] as [number, string])} />
+                <p className="text-xs font-medium">Their visit page</p>
+                <Choice field="bookingPolicies.arrivalWelcome" value={t.bookingPolicies?.arrivalWelcome !== false} label="Welcome on their visit page" options={[[true, 'Welcome them and ask them to let you know once parked'], [false, 'Nothing on their page']]} />
+              </div>
             </Row>
             <Row label="If a change fee can’t be charged" note="Cancel and reschedule fees inside your window are charged to the client’s card on file straight away. When there’s no card, or it’s declined:">
               <Choice field="bookingPolicies.unpaidFeeRule" value={t.bookingPolicies?.unpaidFeeRule || 'next_visit'} label="Unpaid change fee" options={[['next_visit', 'Add it to their next visit'], ['before_booking', 'They pay it before booking again'], ['with_deposit', 'Collect it with their next booking’s deposit'], ['keep_booking', 'Don’t make the change']]} />

@@ -76,7 +76,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
 
   console.log('Where it shows');
   const ck = read('src/app/api/checkins/route.ts'); const pol = read('src/app/(app)/settings/policies/page.tsx'); const dv = read('src/components/booking/DayOfView.tsx');
-  check('asked each time their trip changes (not when it ended), and never in the way of the trip’s own answer', /if \(!r\.ended && r\.trip\) \{ try \{ const \{ alertApproaching \} = await import\('@\/lib\/arrival-alerts-server'\); await alertApproaching\(db, tenantId, tn, apptId\); \} catch/.test(ck));
+  check('asked each time their trip changes (not when it ended), and never in the way of the trip’s own answer', /if \(!r\.ended && r\.trip\) \{ try \{ const \{ alertApproaching, alertArrived \} = await import\('@\/lib\/arrival-alerts-server'\); await alertApproaching\(db, tenantId, tn, apptId, Date\.now\(\), \{ zone: r\.zone \|\| null \}\);[^\n]*\} catch/.test(ck));
   check('however they check in, the notes are cleared (the provider’s nudge runs on every check-in)', /const \{ clearApproachNotes \} = await import\('@\/lib\/arrival-alerts-server'\); await clearApproachNotes\(db, tenantId, appointmentId\)/.test(read('src/lib/arrival-nudge-server.ts')));
   check('it never buzzes a phone: not a kind that pushes', !/guest_approaching:/.test(read('src/lib/push-tier.ts')) && /Never here, on purpose: guest_approaching/.test(read('src/lib/push-tier.ts')));
   check('…and the team is read only when there’s someone to tell (not on every reading)', (() => { const sv = read('src/lib/arrival-alerts-server.ts'); return sv.indexOf("if (!close) return") < sv.indexOf("collection(`${T(tenantId)}/staff`)"); })());

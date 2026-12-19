@@ -55,6 +55,8 @@ export function arrivalOf(a: any, now: number, clock: (ms: number) => string): A
     const live = tl.source === 'device' && now - ms(t.at) <= 3 * MIN;
     // (Sharing only their arrival time: how far away isn't the team's to see either.)
     const common = { etaMs: Number.isFinite(eta) ? eta : null, vsStart: vs, source: tl.source, minutesAway: tl.minutes, distance: t?.shares === 'eta' ? null : distanceWords(t.distanceM), lastAt: ms(t.at), live, etaOnly: t?.shares === 'eta' };
+    // (Their phone has stayed in the arrival circle, lib/zones: close enough to be parking. Never a check-in.)
+    if (live && t?.status === 'sharing' && t?.nearAt) return { ...common, state: 'on_the_way', chip: 'Looks to be here, may be parking', tone: 'good' };
     if (vs !== null && vs > 2) return { ...common, state: 'late', chip: `Running about ${plural(vs, 'minute')} late`, tone: 'warn' };
     if (vs !== null && vs <= -5) return { ...common, state: 'early', chip: 'Arriving early', tone: 'good' };
     if (tl.minutes !== null) return { ...common, state: tl.source === 'manual' ? 'told' : 'on_the_way', chip: tl.minutes < 1 ? 'Arriving now' : `On the way, ${plural(tl.minutes, 'minute')}`, tone: 'good' };

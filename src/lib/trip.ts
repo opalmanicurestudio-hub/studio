@@ -37,6 +37,10 @@ export type TripSummary = {
   shares?: 'live' | 'eta' | null;
   /** How much of the time left is traffic, in seconds, when the map service says (more than the usual drive). */
   trafficS?: number | null;
+  /** When their phone had stayed in the arrival circle long enough (lib/zones): the desk sees "looks to be here". */
+  nearAt?: string | null;
+  /** …and whether their visit page welcomes them then (the business's choice, Settings › Policies). */
+  welcome?: boolean;
 };
 
 const MIN = 60000;

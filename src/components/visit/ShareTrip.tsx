@@ -8,8 +8,10 @@
 // Three choices, said plainly (the navigation and arrival brief, part 3): just that they're on their way (no location;
 // they can tell us about when), only their arrival time (their phone works it out on the server, and the team sees the
 // time, never where they are or how far), or their live trip on a map. Said up front: who sees it, why, and when it ends
-// (check-in, canceled, stopped, or a set time at the latest); that it updates only while the page is open. Back on the
-// page after a while away (a maps app, a reload), sharing picks up again only with a tap. No travel time, distance or
+// (check-in, canceled, stopped, or a set time at the latest); that it updates while the page is open, with the screen
+// kept awake. Back on the page after a while away (a maps app, a call, a reload, the link opened again), the same session
+// picks up again by itself until it ends; meanwhile the team keeps the last arrival time, said with how old it is (a phone
+// freezes a web page that isn't on screen, so nothing can be sent from it then). No travel time, distance or
 // place is ever shown that the map service didn't give; traffic only when it says so.
 import React, { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
@@ -22,11 +24,13 @@ import { agoWords, distanceWords, durationWords, PICK, SEND_EVERY_MS, tripEndsAt
 type Ids = { tenantId: string; token: string; appointmentId: string };
 type Phase = 'idle' | 'asking' | 'denied' | 'unsupported' | 'nofix' | 'lost';
 type Choice = 'none' | 'eta' | 'live';
-/** This phone's sharing session for a visit, kept for this tab only, so sharing can pick up again after a reload. */
+/** This phone's sharing session for a visit, kept on the phone until it ends, so sharing picks up again by itself when
+ *  the page is open again (a reload, the link opened again). */
 const SESSION_KEY = (id: string) => `cf_trip_${id}`;
+const KEEP_HOURS = 12;   // (a saved session older than this is cleared from the phone, whatever visit it was for)
 const MINUTES = [5, 10, 15, 20, 30, 45];
 
-export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, active, onMiles, onWay, sayOnWay }: {
+export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, active, onMiles, onNear, onWay, sayOnWay }: {
   ids: Ids;
   /** The trip as their visit link last read it (any of their devices). */
   summary: TripSummary | null;
@@ -42,6 +46,9 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
   active: boolean;
   /** Miles by road, for "you look a way off, check in anyway?". */
   onMiles?: (miles: number | null) => void;
+  /** Since when their phone has been at the business (lib/zones), for the page's welcome. Their own, even when the team
+   *  only sees their arrival time. */
+  onNear?: (at: string | null) => void;
   /** Whether the business already knows they're on their way, and how to tell it (choosing "Just that I'm on my way"). */
   onWay?: boolean; sayOnWay?: () => Promise<boolean>;
 }) {
@@ -52,15 +59,28 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
   const [mapOpen, setMapOpen] = useState(false); const [tell, setTell] = useState(false); const [mins, setMins] = useState<number | null>(null);
   const [landmark, setLandmark] = useState(''); const [zoom, setZoom] = useState(PICK.zoom); const [pickOpen, setPickOpen] = useState(false); const [pickOk, setPickOk] = useState(true);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [now, setNow] = useState(() => Date.now());
-  const [choice, setChoice] = useState<Choice | null>(null); const [paused, setPaused] = useState<{ code: string; etaOnly: boolean } | null>(null);
-  const watchRef = useRef<number | null>(null); const lastSent = useRef(0);
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const watchRef = useRef<number | null>(null); const lastSent = useRef(0); const pollRef = useRef<any>(null);
   // This phone's sharing session: a code made when it starts; readings answered after a stop (or for an older session) are ignored.
-  const session = useRef<{ code: string; sent: boolean } | null>(null);
+  const session = useRef<{ code: string; sent: boolean; etaOnly: boolean } | null>(null);
+  // (The screen kept awake while sharing and on screen, where the phone allows it.)
+  // (Asked for once at a time; a lock that arrives after sharing stopped is let go at once.)
+  const awake = useRef<any>(null); const awaking = useRef(false);
+  const keepAwake = async () => {
+    if (awake.current || awaking.current || typeof document === 'undefined' || document.visibilityState !== 'visible' || !(navigator as any).wakeLock) return;
+    awaking.current = true;
+    try { const l = await (navigator as any).wakeLock.request('screen');
+      if (!session.current) { l?.release?.(); return; }
+      awake.current = l; l?.addEventListener?.('release', () => { if (awake.current === l) awake.current = null; });
+    } catch { /* not on this phone */ } finally { awaking.current = false; }
+  };
+  const letSleep = () => { try { awake.current?.release?.(); } catch { /* fine */ } awake.current = null; };
 
   const trip = mine && (!summary || Date.parse(mine.at) >= Date.parse(summary.at)) ? mine : summary;
   const state = tripStateOf(trip, now);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 20000); return () => clearInterval(t); }, []);
   useEffect(() => { onMiles?.(trip?.distanceM != null && state === 'live' ? trip.distanceM / 1609.344 : null); }, [trip?.distanceM, state]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onNear?.(trip?.status === 'sharing' && trip?.source === 'device' && trip?.nearAt ? trip.nearAt : null); }, [trip?.nearAt, trip?.status, trip?.source]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const post = async (body: any, from?: string) => {
     try { const r = await fetch('/api/checkins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...ids, trip: body }) });
@@ -69,51 +89,76 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
       if (d.trip !== undefined) setMine(d.trip); if (d.map !== undefined) setMap(d.map); if (d.place) setPlace(d.place); return d;
     } catch { return { ok: false, lost: true, error: 'Connection lost. Trying again…' }; }
   };
-  const clearWatch = () => { if (watchRef.current !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(watchRef.current); watchRef.current = null; setWatching(false); };
-  const forgetSession = () => { try { sessionStorage.removeItem(SESSION_KEY(ids.appointmentId)); } catch { /* fine */ } setPaused(null); };
-  const stop = async (send = true) => { const code = session.current?.code || paused?.code || null; session.current = null; forgetSession(); clearWatch(); setPhase('idle'); setMapOpen(false); setMap(null);
+  // (Stopping the watch also stops the regular reading and lets the screen sleep.)
+  const clearWatch = () => { if (watchRef.current !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(watchRef.current); watchRef.current = null;
+    if (pollRef.current) clearInterval(pollRef.current); pollRef.current = null; setWatching(false); letSleep(); };
+  const kept = (): { code: string; etaOnly: boolean } | null => { try { const v = JSON.parse(localStorage.getItem(SESSION_KEY(ids.appointmentId)) || 'null'); return v && typeof v.code === 'string' ? { code: v.code, etaOnly: v.etaOnly === true } : null; } catch { return null; } };
+  const forgetSession = () => { try { localStorage.removeItem(SESSION_KEY(ids.appointmentId)); } catch { /* fine */ } letSleep(); };
+  const stop = async (send = true) => { const code = session.current?.code || kept()?.code || null; session.current = null; forgetSession(); clearWatch(); setPhase('idle'); setMapOpen(false); setMap(null);
     if (send) { setBusy(true); await post({ stop: true, share: code }); setBusy(false); } };
   const newCode = () => { const b = new Uint8Array(12); (globalThis.crypto || (window as any).crypto).getRandomValues(b); return Array.from(b, (x) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[x % 64]).join(''); };
-  /** Starts sharing (only the arrival time, or the live trip), or picks up this tab's session again after a while away. */
+  /** Starts sharing (only the arrival time, or the live trip), or picks this phone's session up again after a while away. */
   const start = (etaOnly: boolean, again?: { code: string }) => {
     setErr(null); setTell(false);
     if (typeof navigator === 'undefined' || !navigator.geolocation) { setPhase('unsupported'); return; }
-    const mineNow = { code: again?.code || newCode(), sent: !!again }; session.current = mineNow; setPaused(null);
-    try { sessionStorage.setItem(SESSION_KEY(ids.appointmentId), JSON.stringify({ code: mineNow.code, etaOnly })); } catch { /* only this page */ }
-    setPhase('asking'); setWatching(true); lastSent.current = 0;
-    watchRef.current = navigator.geolocation.watchPosition(async (pos) => {
+    if (watchRef.current !== null) clearWatch();
+    const mineNow = { code: again?.code || newCode(), sent: !!again, etaOnly }; session.current = mineNow;
+    try { localStorage.setItem(SESSION_KEY(ids.appointmentId), JSON.stringify({ code: mineNow.code, etaOnly, t: Date.now() })); } catch { /* only while this page is open */ }
+    setPhase(again ? 'idle' : 'asking'); setWatching(true); lastSent.current = 0; void keepAwake();
+    const onPos = async (pos: GeolocationPosition) => {
       if (session.current !== mineNow || Date.now() - lastSent.current < SEND_EVERY_MS) return; lastSent.current = Date.now();
       const first = !mineNow.sent;
-      const d: any = await post({ lat: pos.coords.latitude, lng: pos.coords.longitude, share: mineNow.code, ...(first ? { start: true, etaOnly } : {}) }, mineNow.code);
+      const d: any = await post({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null, share: mineNow.code, ...(first ? { start: true, etaOnly } : {}) }, mineNow.code);
       if (d?.stale) return;
       if (d?.lost) { setPhase('lost'); return; }
       setPhase('idle');
       if (!d?.ok) { if (first) lastSent.current = 0; setErr(d?.error || null); return; }
       mineNow.sent = true;
       if (d.ended || d.trip?.status === 'ended') { session.current = null; forgetSession(); clearWatch(); }
-    }, (e) => {
-      if (e.code === 1) { clearWatch(); setPhase('denied'); return; }
+    };
+    const onErr = (e: GeolocationPositionError) => {
+      if (session.current !== mineNow) return;
+      // (Location turned off: sharing ends here, and if anything was shared the business is told it ended.)
+      if (e.code === 1) { const code = mineNow.sent ? mineNow.code : null; session.current = null; forgetSession(); clearWatch(); setPhase('denied'); if (code) void post({ stop: true, share: code }); return; }
       setPhase('nofix');
-    }, { enableHighAccuracy: true, maximumAge: 20000, timeout: 30000 });
+    };
+    watchRef.current = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 20000, timeout: 30000 });
+    // (A phone that has stopped moving, parked say, may not offer a new reading by itself: one is asked for regularly,
+    // so staying in the arrival circle still counts.)
+    pollRef.current = setInterval(() => { if (session.current === mineNow && document.visibilityState === 'visible') navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }); }, SEND_EVERY_MS);
   };
   // Over (they're here, or asked to choose a new time): sharing stops, and the spot goes with it.
   useEffect(() => { if (!active && watchRef.current !== null) stop(true); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => clearWatch(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { session.current = null; clearWatch(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // (Saved sessions left on this phone from visits whose page wasn't opened again are cleared after a while.)
+  useEffect(() => { try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i) || ''; if (!k.startsWith('cf_trip_')) continue;
+    const v = JSON.parse(localStorage.getItem(k) || 'null'); if (!v || !(Number(v.t) > Date.now() - KEEP_HOURS * 3600000)) localStorage.removeItem(k); } } catch { /* fine */ } }, []);
   // The server says it ended (they checked in at the desk, it ran out): stop watching.
   useEffect(() => { if (state === 'ended' && watchRef.current !== null) clearWatch(); if (state === 'ended' || state === 'off') forgetSession(); }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Back on this page with this tab's session still sharing (after a maps app, or a reload): offered to pick up, never on its own.
+  // Opened again with this phone's session still sharing (a reload, the link opened again): it picks up by itself, the same
+  // session, until it ends. (Only this phone's own session, and only while the visit is still on.)
   useEffect(() => {
-    if (watchRef.current !== null || !(state === 'live' || state === 'stale') || trip?.source !== 'device') return;
-    try { const v = JSON.parse(sessionStorage.getItem(SESSION_KEY(ids.appointmentId)) || 'null'); if (v && typeof v.code === 'string') setPaused({ code: v.code, etaOnly: v.etaOnly === true }); } catch { /* none */ }
-  }, [state, trip?.source, ids.appointmentId]);
+    if (!active || watchRef.current !== null || !(state === 'live' || state === 'stale') || trip?.source !== 'device') return;
+    const k = kept(); if (k) start(k.etaOnly, { code: k.code });
+  }, [state, trip?.source, ids.appointmentId, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Back on screen (from a maps app, a call, a locked phone): a fresh reading straight away, the watch started again where
+  // the phone dropped it, and the screen kept awake again.
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState !== 'visible') return;
+      const cur = session.current; if (!cur) return;
+      start(cur.etaOnly, { code: cur.code });
+    };
+    document.addEventListener('visibilitychange', back); return () => document.removeEventListener('visibilitychange', back);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sendTold = async () => { if (mins === null && !landmark.trim()) { setErr('Pick about when you’ll arrive, or say where you are.'); return; }
-    const code = session.current?.code || paused?.code || null; session.current = null; forgetSession();   // (a session still starting is closed with it)
+    const code = session.current?.code || kept()?.code || null; session.current = null; forgetSession();   // (a session still starting is closed with it)
     setBusy(true); setErr(null); clearWatch(); const d: any = await post({ told: { minutes: mins, landmark: landmark.trim() || null }, share: code }); setBusy(false);
     if (!d?.ok) { setErr(d?.error || null); return; } setTell(false); setPickOpen(false); };
   const sendPick = async (ev: React.MouseEvent<HTMLImageElement>) => {
     const r = ev.currentTarget.getBoundingClientRect(); const x = ((ev.clientX - r.left) / r.width) * PICK.w, y = ((ev.clientY - r.top) / r.height) * PICK.h;
-    const code = session.current?.code || paused?.code || null; session.current = null; forgetSession();
+    const code = session.current?.code || kept()?.code || null; session.current = null; forgetSession();
     setBusy(true); setErr(null); clearWatch(); const d: any = await post({ pick: { x: Math.round(x), y: Math.round(y), z: zoom }, landmark: landmark.trim() || undefined, share: code }); setBusy(false);
     if (!d?.ok) { setErr(d?.error || null); return; } setTell(false); setPickOpen(false); };
 
@@ -132,7 +177,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
   const privacy = (
     <div className="space-y-2.5 rounded-2xl p-3.5" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }}>
       <PubRule icon="person" tone="soft" title="Who sees it">{choice === 'eta' || trip?.shares === 'eta' ? `${sees}, only when you’ll arrive (never where you are), to get ready for you.` : `${sees}, to get ready for you.`}</PubRule>
-      <PubRule icon="shield" tone="soft" title="When it ends">When you check in, cancel or stop it{until ? `, and by ${until} at the latest` : ''}. It updates only while this page is open; your phone may pause it in the background.</PubRule>
+      <PubRule icon="shield" tone="soft" title="When it ends">When you check in, cancel or stop it{until ? `, and by ${until} at the latest` : ''}. It updates while this page is open, and keeps your screen on. Your phone pauses it while you’re in another app; it picks up again by itself when you come back here.</PubRule>
     </div>);
 
   const tellForm = (
@@ -179,7 +224,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
         </div>
         : <p className="text-[14.5px]">{etaMode ? 'Sharing your arrival time.' : 'Sharing your location.'} Travel time isn’t available right now, but {studio || 'they'} can see you’re on your way.</p>)}
       {state === 'live' && trip && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Updated {agoWords(Date.parse(trip.at), now)}{place ? `, to ${place.name}${place.address ? `, ${place.address}` : ''}` : ''}.{etaMode ? ` ${studio || 'They'} ${studio ? 'sees' : 'see'} when you’ll arrive, not where you are.` : ''}</p>}
-      {state === 'stale' && trip && <PubRule icon="hourglass" tone="warn" title={`Last update ${agoWords(Date.parse(trip.at), now)}`}>{watching ? 'Keep this page open so it can update.' : paused ? 'Sharing paused while you were away. Tap Keep sharing to pick it up.' : 'Sharing paused. Location update unavailable from this page.'}</PubRule>}
+      {state === 'stale' && trip && <PubRule icon="hourglass" tone="warn" title={`Last update ${agoWords(Date.parse(trip.at), now)}`}>{watching ? 'Keep this page open so it can update. It picks up again by itself when you come back to it.' : 'Location update unavailable from this page. It picks up again when the page is open on the phone that’s sharing.'}</PubRule>}
       {phase === 'lost' && <PubRule icon="info" tone="warn" title="Connection lost">Trying again. What you see is from the last update.</PubRule>}
       {phase === 'nofix' && <PubRule icon="info" tone="warn" title="Can’t find your location right now">Trying again. You can also tell us when you’ll arrive instead.</PubRule>}
       {sharingNow && mapSrc && <div className="space-y-2">
@@ -216,7 +261,6 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
       </>}
 
       {tell ? tellForm : <div className="space-y-2.5">
-        {paused && !watching && sharingNow && active && <VisitButton onClick={() => start(paused.etaOnly, { code: paused.code })}>Keep sharing</VisitButton>}
         {(sharingNow || state === 'told' || watching) && <button type="button" disabled={busy} className={quietBtn + ' w-full'} style={{ color: 'var(--muted)' }} onClick={() => stop(true)}>{state === 'told' ? 'Clear it' : 'Stop sharing'}</button>}
         {sharingNow && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{etaMode ? `${sees} can see when you’ll arrive` : `${sees} can see this`}{until ? ` until you check in, or ${until}` : ''}.</p>}
       </div>}

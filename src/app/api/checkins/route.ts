@@ -90,11 +90,13 @@ export async function POST(req: NextRequest) {
       const input: any = tr === null || tr === 'stop' || tr?.stop ? { stop: true, share }
         : tr?.told ? { told: { minutes: tr.told.minutes ?? null, etaAt: typeof tr.told.etaAt === 'string' ? tr.told.etaAt : null, landmark: typeof tr.told.landmark === 'string' ? tr.told.landmark : null }, share }
         : tr?.pick ? { pick: { x: Number(tr.pick.x), y: Number(tr.pick.y), z: Number(tr.pick.z) }, landmark: typeof tr.landmark === 'string' ? tr.landmark : undefined, share }
-        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true, etaOnly: tr?.etaOnly === true };
+        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true, etaOnly: tr?.etaOnly === true, acc: Number.isFinite(Number(tr?.acc)) ? Number(tr.acc) : null };
       const r = await updateTrip(db, tenantId, tn, apptId, appt, input);
       if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
       // Close now: a quiet heads-up to the desk and their provider, once (lib/arrival-alerts-server). Never a check-in.
-      if (!r.ended && r.trip) { try { const { alertApproaching } = await import('@/lib/arrival-alerts-server'); await alertApproaching(db, tenantId, tn, apptId); } catch { /* a heads-up never breaks the trip */ } }
+      // (Their phone inside the approaching circle counts as close too; one that's stayed in the arrival circle, lib/zones,
+      // sends the "looks to have arrived" note.)
+      if (!r.ended && r.trip) { try { const { alertApproaching, alertArrived } = await import('@/lib/arrival-alerts-server'); await alertApproaching(db, tenantId, tn, apptId, Date.now(), { zone: r.zone || null }); if (r.arrivedNow) await alertArrived(db, tenantId, tn, apptId); } catch { /* a heads-up never breaks the trip */ } }
       return NextResponse.json({ ok: true, sharing: !r.ended && r.trip?.status === 'sharing', trip: r.trip, map: r.map, place: r.place, ...(r.throttled ? { throttled: true } : {}), ...(r.ended ? { ended: true } : {}) });
     }
 

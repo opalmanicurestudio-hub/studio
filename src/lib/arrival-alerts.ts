@@ -17,9 +17,10 @@ export function approachOf(tenant: any): { on: boolean; minutes: number } {
 }
 
 /** The note, for the desk ("Ana is about 5 minutes away for the 11:15 with Mia.") or their provider ("…for your 11:15."). */
-export function approachWords(x: { client: string; minutes: number; start: string; provider: string | null; forProvider: boolean; forms: string[] }): string {
+export function approachWords(x: { client: string; minutes: number | null; start: string; provider: string | null; forProvider: boolean; forms: string[] }): string {
   const who = x.client.trim().split(/\s+/)[0] || 'Your guest';
-  const when = x.minutes < 1 ? 'is arriving now' : `is about ${x.minutes} ${x.minutes === 1 ? 'minute' : 'minutes'} away`;
+  // (No travel time, but their phone is inside the approaching circle: close by, said without a number.)
+  const when = x.minutes === null ? 'is close by' : x.minutes < 1 ? 'is arriving now' : `is about ${x.minutes} ${x.minutes === 1 ? 'minute' : 'minutes'} away`;
   const visit = x.forProvider ? `your ${x.start}` : `the ${x.start}${x.provider ? ` with ${x.provider}` : ''}`;
   const forms = x.forms.length ? ` Still to finish: ${x.forms.join(', ')}.` : '';
   return `${who} ${when} for ${visit}.${forms}`;

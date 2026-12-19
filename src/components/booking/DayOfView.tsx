@@ -19,7 +19,7 @@ import { wallDate } from '@/lib/tenant-time';
 import { MessageSquare, Bell, User } from 'lucide-react';
 import { DisruptionCard } from '@/components/booking/DisruptionCard';
 import { VisitShell, VisitRows, VisitButton, VisitGettingHere, VisitChange, type VisitBrand } from '@/components/booking/VisitShell';
-import { PubRule, PubWhy, PubPill } from '@/components/teach/Teach';
+import { PubIcon, PubRule, PubWhy, PubPill } from '@/components/teach/Teach';
 import { GraceDial, LateTimeline } from '@/components/booking/LateVisuals';
 import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 import { VisitSteps, OnTheWayCard } from '@/components/visit/VisitHere';
@@ -112,7 +112,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     const [answer, setAnswer] = useState<LateAnswer | null>(null); const [busy, setBusy] = useState(false);
     // Their trip (components/visit/ShareTrip): miles by road while it's live, for "you look a way off, check in anyway?".
     const [miles, setMiles] = useState<number | null>(null); const [confirmHere, setConfirmHere] = useState(false); const [tripNudge, setTripNudge] = useState(false);
-    const [hereNow, setHereNow] = useState(false);
+    const [hereNow, setHereNow] = useState(false); const [nearLater, setNearLater] = useState(false); const [nearMine, setNearMine] = useState<string | null>(null);
     React.useEffect(() => { if (openLate) setLateOpen(true); }, [openLate]);
     const askedToMove = reply?.kind === 'move' || disruption?.status === 'pending';
     const isStudio = !place || place.kind === 'studio';
@@ -159,6 +159,10 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     const checkIn = async () => { if (miles != null && miles > 0.6) { setConfirmHere(true); return; } await arrive(); };
     const sayOnWay = async () => { setBusy(true); setActErr(''); const d: any = await onMyWay(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } { setToldNow(true); if (trip) setTripNudge(true); } };
     const accentCard = { boxShadow: 'inset 0 0 0 2px var(--accent-text, var(--accent))' };
+    // Their phone has stayed in the arrival circle (lib/zones) and the business welcomes guests: the welcome takes the
+    // place of the usual buttons until they check in, or say not yet. (Sharing only their arrival time, only their own
+    // phone knows: ShareTrip's onNear.)
+    const welcomeOn = isStudio && !askedToMove && !hereNow && !nearLater && status !== 'arrived' && clientTrip?.status === 'sharing' && !!(clientTrip?.nearAt || nearMine) && clientTrip?.welcome !== false;
     const chip = askedToMove ? 'Needs you' : status === 'running_late' ? 'Running late' : status === 'on_my_way' ? 'On the way' : 'Today';
 
     return (
@@ -167,6 +171,12 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
             subtitle={[serviceName, who ? `with ${who}` : '', (pastStart || later) && time ? `booked for ${time} ${ampm}` : soonWords(away ?? null)].filter(Boolean).join(' · ')}>
             {isStudio && !askedToMove && <VisitSteps at={told || toldNow || tripOn ? 'way' : null} who={who} />}
             {notice}
+            {welcomeOn && <section className="pub-card space-y-3 p-5" aria-live="polite" aria-label="Welcome" style={accentCard}>
+                <div className="flex items-center gap-3"><PubIcon name="pin" tone="accent" size={40} motion /><p className="text-[19px] font-semibold">Welcome!</p></div>
+                <p className="text-[15px]">It looks like you’re here. {selfCheckIn ? 'Once you’ve parked, let us know you’re here.' : shape?.desk === false ? `Once you’ve parked, please let ${told2} know you’re here.` : 'Once you’re inside, please check in at the front desk.'}</p>
+                {selfCheckIn ? <div className="grid grid-cols-2 gap-2"><VisitButton good disabled={busy} onClick={arrive}>{busy ? 'Checking you in…' : 'I’m here'}</VisitButton><VisitButton quiet onClick={() => setNearLater(true)}>Not yet</VisitButton></div>
+                    : <VisitButton quiet onClick={() => setNearLater(true)}>Not here yet</VisitButton>}
+            </section>}
             <LateOptionsCard lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={who} startTime={startTime} endTime={endTime} zone={brand.zone} />
             {onDisruptionCancel && <DisruptionCard disruption={disruption} hasDeposit={!!hasDeposit} onReschedule={onReschedule} onCancel={onDisruptionCancel} />}
             {providerOffer && (poOpen || poMsg) && <section className="pub-card space-y-3 p-5" style={accentCard} aria-live="polite">
@@ -189,7 +199,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
             {!askedToMove && status === 'running_late' && !answer && <OnTheWayCard late who={who} lateMinutes={Number(lateMinutes) || null} eta={etaAt && safeDate(etaAt).getTime() > Date.now() ? format(at(etaAt), 'h:mm a') : null} />}
             {!askedToMove && status !== 'running_late' && (status === 'on_my_way' || toldNow) && <OnTheWayCard who={who} hint={isStudio && selfCheckIn ? 'Tap I’m here when you arrive.' : null} />}
 
-            {!askedToMove && <section className="space-y-2.5">
+            {!askedToMove && !welcomeOn && <section className="space-y-2.5">
                 {place?.kind === 'online' ? (place.meetingLink
                     ? <VisitButton href={place.meetingLink} target="_blank">Join your appointment</VisitButton>
                     : <p className="v-note">This is an online appointment. Your link will be here before it starts.</p>)
@@ -263,14 +273,14 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
                 <PubRule icon="bell">{who || 'The team'} can already see you’re on your way, so there’s no need to call.</PubRule>
             </section>}
 
-            {isStudio && !askedToMove && !hereNow && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow} />}
+            {isStudio && !askedToMove && !hereNow && !welcomeOn && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow} />}
 
             {pass && isStudio && <div className="v-grp"><div className="v-row"><span className="min-w-0 flex-1 py-3"><span className="block text-[15.5px] font-semibold">Your pass</span><span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{shape?.desk === false ? `Show it to ${told2}, or tap it to make it big.` : 'Show it at the desk, or tap it to make it big.'}</span></span>{pass}</div></div>}
 
             {isStudio && <VisitGettingHere address={address} notes={visit} here={here} />}
 
             {trip && isStudio && selfCheckIn && <ShareTrip ids={trip} summary={clientTrip} startTime={startTime} zone={brand.zone} studio={brand.studioName || ''} who={who}
-                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles}
+                nudge={tripNudge} active={!askedToMove && !hereNow && status !== 'arrived'} onMiles={setMiles} onNear={setNearMine}
                 onWay={status === 'on_my_way' || status === 'running_late' || !!told || toldNow}
                 sayOnWay={async () => { const d: any = await onMyWay(); if (failed(d)) return false; setToldNow(true); return true; }} />}
 

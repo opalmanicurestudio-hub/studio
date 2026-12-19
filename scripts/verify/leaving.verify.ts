@@ -4,7 +4,8 @@
 //    (else its address), their choice remembered on this phone only if they ask; opening directions shares nothing
 //  - three choices for what the business sees: just that they're on their way, only their arrival time, or their live
 //    trip; the arrival time only never puts where they are, or how far, in front of the team
-//  - traffic, when the map service says; sharing picks up again after a while away only with a tap
+//  - traffic, when the map service says; sharing never waits on a tap: it picks up again by itself, the same session,
+//    when they're back on the page (or open it again), and keeps the screen awake while it's on screen
 // Run: npx tsx --tsconfig tsconfig.json scripts/verify/leaving.verify.ts
 import Module from 'module';
 import { readFileSync } from 'fs';
@@ -71,7 +72,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   const r3: any = await updateTrip(db, 't1', tenant, 'a1', await appt(), { point: { lat: 40.05, lng: -75.05 }, source: 'device', share: S2, start: true }, { now: now + 3 * 60000, fetcher });
   const live = await arrivalsFor(db, 't1', desk, { now: now + 3 * 60000 + 1000 });
   check('their live trip: shared as that, with how far, and on the arrivals map', r3.ok && (await appt()).clientTrip.shares === 'live' && (await appt()).clientTrip.distanceM === 6900 && !!live.rows.find((x) => x.id === 'a1')?.point);
-  check('the check-in route passes the choice through, on the first reading only', /start: tr\?\.start === true, etaOnly: tr\?\.etaOnly === true \}/.test(read('src/app/api/checkins/route.ts')) && /etaOnly = device \? \(input\.start && !live \? input\.etaOnly === true : priv\?\.etaOnly === true\) : false/.test(read('src/lib/trip-server.ts')));
+  check('the check-in route passes the choice through, on the first reading only', /start: tr\?\.start === true, etaOnly: tr\?\.etaOnly === true, acc: /.test(read('src/app/api/checkins/route.ts')) && /etaOnly = device \? \(input\.start && !live \? input\.etaOnly === true : priv\?\.etaOnly === true\) : false/.test(read('src/lib/trip-server.ts')));
   delete process.env.MAPBOX_TOKEN;
 
   console.log('On their visit page');
@@ -81,11 +82,18 @@ const read = (p: string) => readFileSync(p, 'utf8');
   check('…the arrival time starts sharing that way, on its first reading', /\{choice === 'eta' && <VisitButton onClick=\{\(\) => start\(true\)\}>Share my arrival time<\/VisitButton>\}/.test(st) && /\.\.\.\(first \? \{ start: true, etaOnly \} : \{\}\)/.test(st));
   check('…who sees it, for the arrival time: only when they’ll arrive', /only when you’ll arrive \(never where you are\)/.test(st));
   check('…traffic, when there is some, and “only you see this map”', /About \{traffic\} \{traffic === 1 \? 'minute' : 'minutes'\} of traffic/.test(st) && /Only you see this map\./.test(st));
-  check('…back after a while away: sharing picks up only with a tap, the same session', /Keep sharing<\/VisitButton>/.test(st) && /start\(paused\.etaOnly, \{ code: paused\.code \}\)/.test(st) && /sessionStorage\.setItem\(SESSION_KEY\(ids\.appointmentId\)/.test(st) && /Location update unavailable/.test(st));
+  check('…back after a while away: sharing picks up by itself, the same session (no tap), kept on this phone', !/Keep sharing/.test(st) && !/paused/.test(st)
+    && /localStorage\.setItem\(SESSION_KEY\(ids\.appointmentId\)/.test(st) && /const k = kept\(\); if \(k\) start\(k\.etaOnly, \{ code: k\.code \}\);/.test(st)
+    && /if \(!active \|\| watchRef\.current !== null \|\| !\(state === 'live' \|\| state === 'stale'\) \|\| trip\?\.source !== 'device'\) return;/.test(st)
+    && /document\.addEventListener\('visibilitychange', back\)/.test(st) && /const cur = session\.current; if \(!cur\) return;\s*start\(cur\.etaOnly, \{ code: cur\.code \}\);/.test(st)
+    && /Location update unavailable/.test(st) && /It picks up again by itself when you come back to it\./.test(st));
+  check('…the screen kept awake while sharing, let go when it stops; each reading says how sure the phone is', /wakeLock\.request\('screen'\)/.test(st) && /void keepAwake\(\);/.test(st)
+    && /const forgetSession = \(\) => \{ try \{ localStorage\.removeItem\(SESSION_KEY\(ids\.appointmentId\)\); \} catch \{ \/\* fine \*\/ \} letSleep\(\); \};/.test(st)
+    && /acc: Number\.isFinite\(pos\.coords\.accuracy\) \? Math\.round\(pos\.coords\.accuracy\) : null/.test(st));
   check('“Just that I’m on my way” takes off a spot they marked; telling the business is its own button (choosing alone sends nothing)', /if \(c === 'none' && state === 'told' && trip\?\.source === 'pin'\) await stop\(true\); \};/.test(st) && !/const pick = async[^\n]*sayOnWay/.test(st)
     && /\{choice === 'none' && !onWay && sayOnWay && <VisitButton disabled=\{busy\} onClick=\{tellOnWay\}>/.test(st) && /Let them know I’m on my way/.test(st)
     && /sayOnWay=\{async \(\) => \{ const d: any = await onMyWay\(\); if \(failed\(d\)\) return false; setToldNow\(true\); return true; \}\}/.test(day) );
-  check('…forgotten when it stops or ends', /const forgetSession = \(\) => \{ try \{ sessionStorage\.removeItem/.test(st) && /session\.current = null; forgetSession\(\); clearWatch\(\);/.test(st) && (st.match(/session\.current = null; forgetSession\(\);/g) || []).length >= 3);
+  check('…forgotten when it stops or ends', /const forgetSession = \(\) => \{ try \{ localStorage\.removeItem/.test(st) && /session\.current = null; forgetSession\(\); clearWatch\(\);/.test(st) && (st.match(/session\.current = null; forgetSession\(\);/g) || []).length >= 3);
 
   if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
   console.log('\nAll passed'); process.exit(0);
