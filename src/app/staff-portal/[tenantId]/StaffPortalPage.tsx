@@ -169,6 +169,7 @@ import { PortalCalls, useMyCalls } from '@/components/staff-portal/PortalCalls';
 import { ForgotClockOut } from '@/components/staff-portal/ForgotClockOut';
 import { MyDetails } from '@/components/staff-portal/MyDetails';
 import { AlertSettings } from '@/components/staff-portal/AlertSettings';
+import { PortalAttention } from '@/components/today/BetweenBrief';
 import { PayHome } from '@/components/pay/PayHome';
 import { PayTabs } from '@/components/pay/PayTabs';
 import { PortalSplash, shouldShowSplash } from '@/components/staff-portal/PortalSplash';
@@ -4528,6 +4529,7 @@ function StaffDashboard({ staffMember, tenantId, firestore, onSignOut }: any) {
             <button type="button" onClick={() => { updateDoc(doc(firestore, `tenants/${tenantId}/notifications`, n.id), { read: true, ackAt: new Date().toISOString() }).catch(() => {}); }} className="h-9 shrink-0 rounded-full px-4 text-[13px] font-bold text-white" style={{ background: accentColor }}>Got it</button>
           </div>))}
         {navKey === 'today' && !isRenter && <HereForYou tenantId={tenantId} visits={todaysMine} serviceOf={(v: any) => (services || []).find((x: any) => x.id === v.serviceId)?.name || ''} />}
+        {navKey === 'today' && !isRenter && <PortalAttention tenantId={tenantId} />}
         {navKey === 'today' && <PushPrompt tenantId={tenantId} />}
         {navKey === 'today' && !isRenter && isFoodBusiness(portalTenant) && <FloorLinks job={(staffMember as any).job || null} curbside={curbsideOn(portalTenant)} />}
         {!isRenterSignIn(staffMember) && navKey === 'today' && <StaffOverruns tenantId={tenantId} />}

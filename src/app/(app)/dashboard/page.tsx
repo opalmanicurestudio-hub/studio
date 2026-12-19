@@ -53,6 +53,7 @@ import { shapeLine, dayBar, salesDay, morningRows, whileClosed } from '@/lib/day
 import { todayIn } from '@/lib/tenant-time';
 import { takesBookings } from '@/lib/business-shape';
 import { HandledForYou, useSentToday } from '@/components/today/HandledForYou';
+import { BetweenBrief, CalmLine, useAttention } from '@/components/today/BetweenBrief';
 import { FromYourTeam } from '@/components/today/FromYourTeam';
 import { MaintenanceToday } from '@/components/today/MaintenanceToday';
 import { can as canDo } from '@/lib/permissions';
@@ -252,6 +253,8 @@ export default function DashboardPage() {
   const router = useRouter(); const tid: string | null = selectedTenant?.id || null; const startKey = tid ? `cf.start.${tid}` : '';
   // What went out on its own today (design board N, part three), for a manager or the front desk.
   const sentToday = useSentToday(tid || undefined, seesAll);
+  // Protected Attention: a calm line while you're with a client, and the briefing once their visit is over.
+  const [attention, reloadAttention] = useAttention(tid || undefined);
   const startTried = React.useRef(false);
   // (Opened to switch rush mode on, at /dashboard?rush=1, or with rush mode on for this device: Today it is. The
   // address is read once the page is in, when it's up to date.)
@@ -603,6 +606,8 @@ export default function DashboardPage() {
               </SideCard>
             )}
             {tenantId && !seesAll && <TidyPanel tenantId={tenantId} compact frameClassName={tidyFrame} frameStyle={glass} />}
+            <CalmLine a={attention} />
+            {tid && <BetweenBrief tenantId={tid} a={attention} sent={sentToday} onSeen={reloadAttention} />}
             {soloView ? (<>
               <SoloNowCard v={soloView} run={run} />
               <SoloNextCard v={soloView} run={run} />

@@ -1,4 +1,5 @@
-// Checks Protected Attention, round 1 (lib/attention, lib/attention-server, lib/push, api/cron/push, Alerts):
+// Checks Protected Attention, rounds 1 and 2 (lib/attention, lib/attention-server, lib/push, api/cron/push, api/attention,
+// Alerts, Today's calm line and briefing):
 // - While someone's visit is in service, each kind of alert follows the level they chose: right away, between clients
 //   (one buzz once that client's visit is over) or quiet. On unless they turn it off; someone's safety always buzzes;
 //   the floor and family plans come right away unless they choose otherwise.
@@ -69,6 +70,7 @@ const messaging = { sendEachForMulticast: async (m: any) => { sentLog.push(m); r
   // Straight on to the next client before the summary went out: nothing is dropped.
   await db.doc(`${T}/appointments/a1`).set({ status: 'completed' }, { merge: true });
   await db.doc(`${T}/appointments/a2`).set({ staffId: 's1', status: 'servicing', clientName: 'Ana Ruiz', startTime: iso(-1), endTime: iso(59) });
+  await N('n6', { userId: 's1', type: 'sms', pushedAt: iso(0) });
   await C.holdFor(db, 't1', 's1', { id: 'a2', clientName: 'Ana Ruiz' }, { id: 'n6', type: 'sms', level: 'between' });
   const carried: any = (await get(`${T}/private/attention`))?.s1;
   check('…straight on to the next client, what waited carries on (and the summary names no one client)', carried.visitId === 'a2' && carried.held.length === 4 && carried.client === null);
@@ -82,10 +84,40 @@ const messaging = { sendEachForMulticast: async (m: any) => { sentLog.push(m); r
   const before = sentLog.length;
   n = await C.releaseHeld(db, messaging, 't1', await get(T), 'https://app.test');
   const sum = sentLog.slice(before);
-  check('once the visit is over: one buzz for what waited between clients (the quiet ones aren’t in it), then cleared', n === 1 && sum.length === 1 && sum[0].tokens[0] === 'tok-s1' && sum[0].notification.title === 'While you were with your client'
-    && sum[0].notification.body === '3 things came in: 2 from clients, 1 about your schedule. Tap to see them.' && /\/dashboard$/.test(sum[0].webpush.fcmOptions.link) && !(await get(`${T}/private/attention`))?.s1, sum[0]?.notification);
+  check('once the visit is over: one buzz for what waited between clients (the quiet ones aren’t in it), then cleared (kept only as the last briefing)', n === 1 && sum.length === 1 && sum[0].tokens[0] === 'tok-s1' && sum[0].notification.title === 'While you were with your client'
+    && sum[0].notification.body === '3 things came in: 2 from clients, 1 about your schedule. Tap to see them.' && /\/dashboard$/.test(sum[0].webpush.fcmOptions.link) && !(await get(`${T}/private/attention`))?.s1?.held && (await get(`${T}/private/attention`))?.s1?.last?.ids?.length === 4, sum[0]?.notification);
   n = await C.releaseHeld(db, messaging, 't1', await get(T), 'https://app.test');
   check('…and only once', n === 0 && sentLog.length === before + 1);
+
+  console.log('The briefing between clients (round 2)');
+  let me1: any = await C.attentionFor(db, 't1', 's1');
+  check('once the visit is over: what came in while they were with their client, their own alerts in order, until they’ve seen it', me1.serving === null && me1.waiting === 0 && me1.brief?.items?.length === 4 && me1.brief.items.map((x: any) => x.id).join() === 'n1,n2,n5,n6' && me1.brief.items[0].message === 'Hi', me1);
+  check('…not someone else’s', (await C.attentionFor(db, 't1', 's2')).brief === null);
+  await C.briefSeen(db, 't1', 's1');
+  check('Got it puts it away', (await C.attentionFor(db, 't1', 's1')).brief === null);
+  await db.doc(`${T}/appointments/a4`).set({ staffId: 's1', status: 'servicing', clientName: 'Bea Cruz', actualStartTime: iso(-5), startTime: iso(-5), endTime: iso(55) });
+  await C.holdFor(db, 't1', 's1', { id: 'a4', clientName: 'Bea Cruz' }, { id: 'n7', type: 'sms', level: 'between' });
+  me1 = await C.attentionFor(db, 't1', 's1');
+  check('while with the next client: whom, and how much is waiting (the old briefing kept, not shown mid-service)', me1.serving?.client === 'Bea' && me1.waiting === 1 && !!(await get(`${T}/private/attention`))?.s1?.last);
+  await db.doc(`${T}/staff/s1`).set({ notificationPrefs: { withClient: { on: false } } }, { merge: true });
+  check('…but never says the phone is calm to someone who turned it off', (await C.attentionFor(db, 't1', 's1')).serving === null);
+  await db.doc(`${T}/staff/s1`).set({ notificationPrefs: { withClient: { team: 'quiet' } } }, { merge: true });
+  // A hold that lands just after the summary, for the same visit, joins the unseen briefing rather than replacing it.
+  await db.doc(`${T}/appointments/a4`).set({ status: 'completed' }, { merge: true });
+  await C.releaseHeld(db, messaging, 't1', await get(T), 'https://app.test');
+  await N('n8', { userId: 's1', type: 'sms', pushedAt: iso(0) });
+  await C.holdFor(db, 't1', 's1', { id: 'a4', clientName: 'Bea Cruz' }, { id: 'n8', type: 'sms', level: 'between' });
+  await C.releaseHeld(db, messaging, 't1', await get(T), 'https://app.test');
+  const joined: any = (await get(`${T}/private/attention`))?.s1?.last;
+  check('a late one for the same visit joins the briefing nobody has seen yet', joined?.ids?.join() === 'n7,n8' && joined.client === 'Bea', joined);
+  check('…links only within the app (never another site)', /\/\^\\\/\(\?!\\\/\)\/\.test\(it\.link\)/.test(src('src/components/today/BetweenBrief.tsx')));
+  await db.doc(`${T}/private/attention`).set({ s9: { last: { client: 'Kai', to: iso(-13 * 60), ids: ['n1'], seenAt: null } } }, { merge: true });
+  check('a briefing from more than 12 hours ago isn’t shown', (await C.attentionFor(db, 't1', 's9')).brief === null);
+  const api = src('src/app/api/attention/route.ts');
+  check('the person’s own, signed in to the app or the portal', /requestActor\(db, req\.headers\.get\('authorization'\), tenantId\)/.test(api) && /attentionFor\(db, tenantId, w\.actor\.staffId\)/.test(api) && /briefSeen\(db, tenantId, w\.actor\.staffId\)/.test(api));
+  const bb = src('src/components/today/BetweenBrief.tsx');
+  check('Today: a calm line while with a client, then the briefing (icons, each opening where it leads, what was sent for them in that time, Got it)', /Your phone is calm while you’re with/.test(bb) && /While you were with \{b\.client \|\| 'your client'\}/.test(bb) && /Sent for you in that time/.test(bb) && /Got it/.test(bb) && /teach-fade/.test(bb) && /GROUP_ICON\[groupOf\(it\.type\)\]/.test(bb)
+    && /<CalmLine a=\{attention\} \/>/.test(src('src/app/(app)/dashboard/page.tsx')) && /<BetweenBrief tenantId=\{tid\}/.test(src('src/app/(app)/dashboard/page.tsx')) && /<PortalAttention tenantId=\{tenantId\} \/>/.test(src('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx')));
   // A hold that can't be noted buzzes now instead of being lost.
   check('a hold that can’t be noted buzzes now (never lost)', /if \(visit && await holdFor\(/.test(src('src/lib/push.ts')) && (await C.holdFor(db, 't1', 'bad id!', { id: 'x' }, { id: 'n9', type: 'sms', level: 'between' })) === false);
   const cron = src('src/app/api/cron/push/route.ts');
@@ -99,6 +131,6 @@ const messaging = { sendEachForMulticast: async (m: any) => { sentLog.push(m); r
   check('Your alerts in the app, from the account menu', /<AlertSettings /.test(src('src/app/(app)/my-alerts/page.tsx')) && /href="\/my-alerts"/.test(src('src/components/shared/AppHeader.tsx')) && /Your alerts/.test(src('src/components/shared/AppHeader.tsx')));
   check('the levels say what they do', A.LEVELS.map((l) => l.label).join('|') === 'Right away|Between clients|Not while I’m with a client' && A.LEVELS.map((l) => l.short).join('|') === 'Now|Between|Quiet' && /\{l\.says\}/.test(ui) && /aria-label=\{`\$\{g\.label\}: \$\{l\.label\}`\}/.test(ui));
 
-  console.log(failures ? `\n${failures} failed` : '\nAll Protected Attention round 1 checks passed');
+  console.log(failures ? `\n${failures} failed` : '\nAll Protected Attention checks passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

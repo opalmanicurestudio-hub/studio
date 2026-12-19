@@ -1,8 +1,10 @@
 // src/lib/attention-server.ts — PROTECTED ATTENTION, SERVER SIDE (lib/attention has the rules). Whether someone is with a
 // client right now (a visit of theirs in service), and what waits for the gap between clients: kept server only, by
 // person (tenants/{t}/private/attention), and sent as one buzz once that client's visit is over (the one-minute push
-// job, api/cron/push). What's kept is only which alerts waited, never their words: those stay in the app's list.
-import { serviceVisit, IN_SERVICE, heldWords, type AttentionLevel } from '@/lib/attention';
+// job, api/cron/push). What's kept is only which alerts waited, never their words: those stay in the app's list. Once
+// sent, the last one is kept (`last`) for the between-clients briefing on Today (attentionFor, api/attention) until
+// they say they've seen it or their next client's alerts start waiting.
+import { serviceVisit, IN_SERVICE, heldWords, withClientOf, type AttentionLevel } from '@/lib/attention';
 
 const T = (t: string) => `tenants/${t}`;
 const ID = /^[A-Za-z0-9_-]{1,120}$/;
@@ -29,7 +31,7 @@ export async function holdFor(db: any, tenantId: string, staffId: string, visit:
     const held = Array.isArray(prev?.held) ? prev.held : [];
     if (held.some((h: any) => h?.id === item.id)) return true;
     const first = String(visit?.clientName || '').trim().split(/\s+/)[0].slice(0, 40) || null;
-    tx.set(r, { [staffId]: { visitId: String(visit?.id || ''), client: same || !held.length ? (same ? prev.client : first) : null, since: prev?.since || new Date(now).toISOString(),
+    tx.set(r, { [staffId]: { ...(prev?.last ? { last: prev.last } : {}), visitId: String(visit?.id || ''), client: same || !held.length ? (same ? prev.client : first) : null, since: (held.length && prev?.since) || new Date(now).toISOString(),
       held: [...held, { id: String(item.id).slice(0, 120), type: String(item.type || '').slice(0, 60), level: item.level, at: new Date(now).toISOString() }].slice(-60) } }, { merge: true });
     return true;
   }).then((x: any) => x === true).catch(() => false);
@@ -43,7 +45,7 @@ export async function releaseHeld(db: any, messaging: any, tenantId: string, ten
   const all: any = ((await r.get()).data()) || {};
   let sent = 0;
   for (const [staffId, e] of Object.entries<any>(all)) {
-    if (!ID.test(staffId) || !e || typeof e !== 'object') continue;
+    if (!ID.test(staffId) || !e || typeof e !== 'object' || !Array.isArray(e.held)) continue;
     const still = await inServiceNow(db, tenantId, staffId, now);
     if (still) {
       if (String(still.id) !== String(e.visitId || '')) await db.runTransaction(async (tx: any) => {
@@ -55,9 +57,14 @@ export async function releaseHeld(db: any, messaging: any, tenantId: string, ten
     // Cleared first (claimed once, like every push): two runs never send the same summary twice.
     const mine = await db.runTransaction(async (tx: any) => {
       const cur: any = ((await tx.get(r)).data()) || {}; const x = cur[staffId];
-      if (!x || x.visitId !== e.visitId) return null;
-      const { FieldValue } = await import('firebase-admin/firestore');
-      tx.update(r, { [staffId]: FieldValue.delete() }); return x;
+      if (!x || x.visitId !== e.visitId || !Array.isArray(x.held)) return null;
+      // (What waited stays for the briefing on Today: which alerts, when, and who they were with.)
+      // (One that landed just after the last summary, for the same visit, joins that briefing if it hasn't been seen.)
+      const ids = (x.held || []).map((h: any) => String(h?.id || '')).filter(Boolean);
+      const join = x.last && !x.last.seenAt && x.last.visitId && x.last.visitId === x.visitId && Array.isArray(x.last.ids) ? x.last : null;
+      tx.update(r, { [staffId]: { last: { visitId: String(x.visitId || ''), client: join ? join.client : x.client || null, since: (join && join.since) || x.since || null, to: new Date(now).toISOString(),
+        ids: Array.from(new Set([...(join ? join.ids : []), ...ids])).slice(-60), seenAt: null } } });
+      return x;
     }).catch(() => null);
     if (!mine || !messaging) continue;
     const waiting = (Array.isArray(mine.held) ? mine.held : []).filter((h: any) => h?.level === 'between');
@@ -76,4 +83,39 @@ export async function releaseHeld(db: any, messaging: any, tenantId: string, ten
     } catch { /* a summary must never break the job: everything is still in the app's list */ }
   }
   return sent;
+}
+
+/** For the person themselves (Today, the portal): whether they're with a client and how much is waiting, and the last
+ *  briefing between clients: what came in while they were with their client (their own alerts, as the app's list has
+ *  them), until they've seen it. */
+export async function attentionFor(db: any, tenantId: string, staffId: string, now = Date.now()) {
+  if (!ID.test(staffId)) return { serving: null, waiting: 0, brief: null };
+  const all: any = ((await ref(db, tenantId).get()).data()) || {}; const e: any = all[staffId] || {};
+  // (Only when they keep their phone calm with a client: someone who turned it off gets everything as it comes.)
+  const staff: any = ((await db.doc(`${T(tenantId)}/staff/${staffId}`).get().catch(() => null))?.data?.()) || {};
+  const calm = withClientOf(staff).on && Object.values(withClientOf(staff).levels).some((l) => l !== 'now');
+  const visit = calm ? await inServiceNow(db, tenantId, staffId, now) : null;
+  const first = (v: any) => String(v?.clientName || '').trim().split(/\s+/)[0].slice(0, 40) || null;
+  const waiting = visit && Array.isArray(e.held) ? e.held.length : 0;
+  let brief: any = null;
+  const last = e.last;
+  if (last && !last.seenAt && Array.isArray(last.ids) && last.ids.length && now - Date.parse(String(last.to || '')) < 12 * 3600000) {
+    const snaps = await Promise.all(last.ids.slice(-40).map((id: string) => (ID.test(id) ? db.doc(`${T(tenantId)}/notifications/${id}`).get().catch(() => null) : null)));
+    const items = snaps.filter((s: any) => s?.exists).map((s: any) => { const n: any = s.data() || {};
+      return { id: s.id, type: String(n.type || ''), message: String(n.message || '').slice(0, 240), link: typeof n.link === 'string' ? n.link.slice(0, 300) : null, read: n.read === true, at: String(n.createdAt || '') }; })
+      .sort((a: any, b: any) => a.at.localeCompare(b.at));
+    if (items.length) brief = { client: last.client || null, since: last.since || null, to: last.to, items };
+  }
+  return { serving: visit ? { client: first(visit), since: String(visit.actualStartTime || visit.startTime || '') || null } : null, waiting, brief };
+}
+
+/** They've seen the briefing: it's put away. */
+export async function briefSeen(db: any, tenantId: string, staffId: string, now = Date.now()) {
+  if (!ID.test(staffId)) return;
+  const r = ref(db, tenantId);
+  await db.runTransaction(async (tx: any) => {
+    const all: any = ((await tx.get(r)).data()) || {}; const e = all[staffId];
+    if (!e?.last) return;
+    tx.update(r, { [staffId]: { ...e, last: { ...e.last, seenAt: new Date(now).toISOString() } } });
+  }).catch(() => undefined);
 }
