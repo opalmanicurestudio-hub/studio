@@ -76,6 +76,8 @@ process.env.INBOUND_EMAIL_DOMAIN = 'in.example.com'; process.env.RESEND_API_KEY 
   console.log('Reading a scanner’s pages');
   const pages = await G.pdfPages(pdfBytes, 2400);
   check('a scanner’s PDF: the picture on each page (a JPEG, or not), and a black-and-white fax-style page says it can’t be read', pages.length === 3 && pages[0].ok && (pages[0] as any).page.w <= 2400 && pages[1].ok && !pages[2].ok && (pages[2] as any).why === 'bw', pages.map((p: any) => p.ok ? `${p.page.w}x${p.page.h}` : p.why));
+  const seen = { pages: 0 }; const firstOnly = await G.pdfPages(pdfBytes, 2400, 1, seen);
+  check('…read only as far as the email has room, and how many pages the PDF has is known, so the rest can be named', firstOnly.length === 1 && seen.pages === 3);
   const huge = Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 6600 >> 8, 6600 & 255, 5100 >> 8, 5100 & 255, 3]);
   check('…a 600 dpi page is turned away as too large, before it’s opened (scan at 300 dpi or less)', (G.jpegToGrey(huge, 2400) as any).why === 'big');
   check('…a photo too large to open safely isn’t opened', G.jpegToGrey(Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x27, 0x10, 0x27, 0x10, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 2400).ok === false && (G.jpegToGrey(Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x27, 0x10, 0x27, 0x10, 3]), 2400) as any).why === 'big'
@@ -115,6 +117,16 @@ process.env.INBOUND_EMAIL_DOMAIN = 'in.example.com'; process.env.RESEND_API_KEY 
   check('an email that stopped partway says so, and from which page to send again; each page is noted as it’s read', /stopped partway: pages after 2 weren’t read/.test(cut?.note || '') && /await note\(await filePage\(/.test(read('src/lib/paper-inbox.ts')));
   const again: any = await I.receiveScans(db, evt(a1), { verified: true, fetchImpl });
   check('the same email again: read once only', again?.skipped === 'duplicate');
+  // More than one email holds: what was left out is named, so the business knows what to send again.
+  attach.splice(0, attach.length, attach[0], attach[1], attach[0]);
+  await I.receiveScans(db, evt(a1, 'em3'), { verified: true, fetchImpl, limits: { pages: 2 } });
+  const em3: any = (await I.inboxState(db, 't1', owner)).recent?.find((e: any) => e.id === 'em3');
+  const t3 = (em3?.pages || []).map((p: any) => p.text).join(' | ');
+  attach.splice(0, attach.length, attach[1], attach[1]);
+  await I.receiveScans(db, evt(a1, 'em4'), { verified: true, fetchImpl, limits: { files: 1 } });
+  const t4 = ((await I.inboxState(db, 't1', owner)).recent?.find((e: any) => e.id === 'em4')?.pages || []).map((p: any) => p.text).join(' | ');
+  check('pages or attachments past what one email holds are named, never dropped without a word', /scan\.pdf: one email holds up to 2 pages, so page 3 of it wasn’t read\. Send that page in another email\./.test(t3) && /Only the first 2 pages of an email are read, so the rest weren’t\./.test(t3)
+    && /One email holds up to 1 attachments, so the last one wasn’t read\. Send it in another email\./.test(t4) && /some left out/.test(read('src/components/settings/FormsSettings.tsx')), [t3, t4]);
   const renew: any = await I.setInbox(db, 't1', owner, { renew: true }); const oldNow: any = await I.receiveScans(db, evt(a1, 'em2'), { verified: true, fetchImpl });
   const old0: any = (await I.inboxState(db, 't1', owner)).recent?.[0];
   check('a new address: the old one stops working, and an email to it says to update the scanner', renew.ok && renew.address !== a1 && /^scan\+t1\.[a-f0-9]{16}@/.test(renew.address) && oldNow?.skipped === 'old' && old0?.id === 'em2' && /old address/.test(old0.note || ''));
@@ -127,6 +139,12 @@ process.env.INBOUND_EMAIL_DOMAIN = 'in.example.com'; process.env.RESEND_API_KEY 
   check('the email webhook: a scan address is answered at once and read after (a stack takes a while), never put in the client inbox', /if \(looksLikeScan\(evt\?\.data\?\.to\) \|\| looksLikeScan\(evt\?\.data\?\.received_for\)\) \{\s*after\(/.test(hook) && /import \{ NextRequest, NextResponse, after \} from 'next\/server'/.test(hook));
   check('Settings › Forms: on or off, the address to copy, a new address, and what came in lately', /<ScanByEmail tenantId=\{tenantId\} mayChange=\{maySettings\} \/>/.test(set) && /Take signed forms from a scanner/.test(set) && /New address/.test(set) && /of \$\{all\} filed/.test(set) && /Being read now/.test(set) && /\{e\.note && </.test(set) && /See the page/.test(set)
     && !/uppercase|font-black/.test(set.split('function ScanByEmail')[1] || 'x'));
+  const help = set.split('const SCAN_HELP')[1]?.split('];')[0] || '';
+  check('help for the business, on the same screen and found by settings search: scanner settings, the code, what one email holds, the address, a page that didn’t file, an email that stopped partway, emails that never show up', /<More label="If pages don’t file"/.test(set) && /SCAN_HELP\.map\(/.test(set)
+    && /200 to 300 dpi/.test(help) && /Black-and-white/.test(help) && /about 400 dpi/.test(help) && /only forms printed from the app/.test(help) && /Up to 40 pages, in up to 20 attachments of 25MB or less/.test(help) && /PDF, JPEG and PNG/.test(help)
+    && /old one/.test(help) && /See the page/.test(help) && /stopped partway/.test(help) && /send log/.test(help)
+    && ['Scanner settings', 'The code on each page', 'How much one email can hold', 'The address to send to', 'A page that didn’t file', 'An email that stopped partway', 'Emails that never show up', 'If pages don’t file'].every((l) => read('src/lib/settings-rows.ts').includes(`"${l}"`)));
+  check('the limits the help states are the limits read', /const PAGES_AN_EMAIL = 40;/.test(read('src/lib/paper-inbox.ts')) && /const FILES_AN_EMAIL = 20;/.test(read('src/lib/paper-inbox.ts')) && /25_000_000/.test(read('src/lib/paper-inbox.ts')) && /const MAX_MP = 16;/.test(read('src/lib/paper-images.ts')));
   check('the JPEG library is the app’s own dependency', /"jpeg-js": "/.test(read('package.json')));
 
   console.log(failures ? `\n${failures} failed` : '\nAll signed forms by email checks passed');

@@ -70,10 +70,12 @@ function unpredict(d: Uint8Array, row: number, bpp: number): Uint8Array {
   }
   return out;
 }
-/** The picture on each page of a scanner's PDF (the largest, when there's more than one), at most `maxPages`. */
-export async function pdfPages(bytes: Uint8Array, maxSide: number, maxPages = 20): Promise<PageImage[]> {
+/** The picture on each page of a scanner's PDF (the largest, when there's more than one), at most `maxPages`; how many
+ *  pages the PDF has goes in `seen`, so pages left out can be named. */
+export async function pdfPages(bytes: Uint8Array, maxSide: number, maxPages = 20, seen?: { pages: number }): Promise<PageImage[]> {
   const L = await import('pdf-lib');
   let doc: any; try { doc = await L.PDFDocument.load(bytes, { updateMetadata: false }); } catch { return [{ ok: false, why: 'broken' }]; }
+  if (seen) seen.pages = doc.getPageCount();
   const out: PageImage[] = [];
   for (const page of doc.getPages().slice(0, maxPages)) {
     let best: { w: number; h: number; s: any } | null = null;

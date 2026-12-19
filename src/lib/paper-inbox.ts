@@ -15,7 +15,9 @@ import { PAPER_PREFIX } from '@/lib/paper-forms';
 
 const T = (t: string) => `tenants/${t}`;
 /** Pages read from one email (each takes a few seconds; the webhook allows five minutes). */
-const MAX_PAGES = 40;
+const PAGES_AN_EMAIL = 40;
+/** Attachments read from one email. */
+const FILES_AN_EMAIL = 20;
 const domainOf = () => String(process.env.INBOUND_EMAIL_DOMAIN || '').trim().replace(/^@/, '');
 export const newScanCode = () => randomBytes(8).toString('hex');
 export const scanAddress = (tenantId: string, code: string, domain = domainOf()) => (domain && /^[a-f0-9]{16}$/.test(code) ? `scan+${tenantId}.${code}@${domain}` : null);
@@ -110,7 +112,7 @@ async function filePage(db: any, tenantId: string, actor: RequestActor, p: Grey,
 
 /** An email to a scan address (a verified email.received event): its pages filed, each noted as it goes. Null when it
  *  isn't to a scan address at all (then it's a client's email, lib/inbound-email). */
-export async function receiveScans(db: any, evt: any, o: { verified?: boolean | null; fetchImpl?: typeof fetch; now?: number } = {}): Promise<{ ok: boolean; skipped?: string; filed?: number; pages?: number } | null> {
+export async function receiveScans(db: any, evt: any, o: { verified?: boolean | null; fetchImpl?: typeof fetch; now?: number; limits?: { pages?: number; files?: number } } = {}): Promise<{ ok: boolean; skipped?: string; filed?: number; pages?: number } | null> {
   const d = evt?.data || {};
   if (!looksLikeScan(d.to) && !looksLikeScan(d.received_for)) return null;
   const addr = parseScanAddress(d.to) || parseScanAddress(d.received_for);
@@ -138,9 +140,10 @@ export async function receiveScans(db: any, evt: any, o: { verified?: boolean | 
   try { const r = await fetchImpl(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}/attachments`, { headers: { Authorization: `Bearer ${key}` } }); if (r.ok) list = ((await r.json()) as any)?.data || []; }
   catch (e) { console.error('[paper-inbox] attachments', e); }
   const I = await import('@/lib/paper-images');
-  let k = 0;
-  for (const a of (Array.isArray(list) ? list : []).slice(0, 20)) {
-    if (k >= MAX_PAGES) { await note({ n: 0, ok: false, text: `Only the first ${MAX_PAGES} pages of an email are read. Send the rest in another email.` }); break; }
+  const MAX_PAGES = o.limits?.pages ?? PAGES_AN_EMAIL, MAX_FILES = o.limits?.files ?? FILES_AN_EMAIL;
+  let k = 0; let full = false; const files = Array.isArray(list) ? list : [];
+  for (const a of files.slice(0, MAX_FILES)) {
+    if (k >= MAX_PAGES) { full = true; await note({ n: 0, ok: false, text: `Only the first ${MAX_PAGES} pages of an email are read, so the rest weren’t. Send them in another email.` }); break; }
     const name = String(a?.filename || 'a file').slice(0, 80); const type = String(a?.content_type || '').toLowerCase();
     const kind = /pdf/.test(type) || /\.pdf$/i.test(name) ? 'pdf' : /jpe?g/.test(type) || /\.jpe?g$/i.test(name) ? 'jpeg' : /png/.test(type) || /\.png$/i.test(name) ? 'png' : null;
     if (!kind) { await note({ n: 0, ok: false, text: `${name}: not a picture or a PDF, so it was left out.` }); continue; }
@@ -148,7 +151,8 @@ export async function receiveScans(db: any, evt: any, o: { verified?: boolean | 
     let bytes: Uint8Array | null = null;
     try { const r = await fetchImpl(String(a.download_url)); if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); if (b.length <= 25_000_000) bytes = b; } } catch { /* below */ }
     if (!bytes) { await note({ n: 0, ok: false, text: `${name}: couldn’t be fetched. Send it again.` }); continue; }
-    const imgs = kind === 'pdf' ? await I.pdfPages(bytes, 2400, MAX_PAGES - k) : [kind === 'jpeg' ? I.jpegToGrey(bytes, 2400) : I.pngToGrey(bytes, 2400)];
+    const seen = { pages: 0 };
+    const imgs = kind === 'pdf' ? await I.pdfPages(bytes, 2400, MAX_PAGES - k, seen) : [kind === 'jpeg' ? I.jpegToGrey(bytes, 2400) : I.pngToGrey(bytes, 2400)];
     bytes = null;
     for (const im of imgs) {
       k++;
@@ -156,7 +160,14 @@ export async function receiveScans(db: any, evt: any, o: { verified?: boolean | 
       try { await note(await filePage(db, tenantId, actor, im.page, keep, k)); }
       catch (e) { console.error('[paper-inbox] page', e); await note({ n: k, ok: false, text: `Page ${k}: couldn’t be filed. Scan it in the app instead.` }); }
     }
+    // A PDF longer than what's left of the email's pages: the ones left out, named.
+    if (kind === 'pdf' && seen.pages > imgs.length && imgs.length > 0) {
+      full = true; const from = imgs.length + 1, to = seen.pages;
+      await note({ n: 0, ok: false, text: `${name}: one email holds up to ${MAX_PAGES} pages, so ${from === to ? `page ${from} of it wasn’t read. Send that page` : `its pages ${from} to ${to} weren’t read. Send those pages`} in another email.` });
+    }
   }
+  if (!full && files.length > MAX_FILES) { const more = files.length - MAX_FILES;
+    await note({ n: 0, ok: false, text: `One email holds up to ${MAX_FILES} attachments, so the last ${more === 1 ? 'one wasn’t' : `${more} weren’t`} read. Send ${more === 1 ? 'it' : 'them'} in another email.` }); }
   if (!pages.length) pages.push({ n: 0, ok: false, text: 'Nothing in it to read: attach the scanned pages (pictures or a PDF).' });
   entry.done = true; await record(db, tenantId, entry);
   const filed = pages.filter((p) => p.ok).length; const all = pages.filter((p) => p.n > 0).length || pages.length;

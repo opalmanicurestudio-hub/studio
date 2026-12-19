@@ -10,7 +10,8 @@ import Link from 'next/link';
 import { collection, doc, updateDoc, type Firestore } from 'firebase/firestore';
 import { useTenant } from '@/context/TenantContext';
 import { useFirebase, useCollection, useMemoFirebase } from '@/firebase';
-import { SettingsPage, Toggle } from '@/components/settings/settings-ui';
+import { SettingsPage, Toggle, More } from '@/components/settings/settings-ui';
+import { ScanLine, QrCode, Files, AtSign, Eye, RotateCcw, MailQuestion } from 'lucide-react';
 import { formRulesOf, formsRuleOf, asksInspirationPhotos, LASTS_CHOICES, type FormsDue } from '@/lib/forms';
 import { privacyOf } from '@/lib/health-privacy';
 import { DUE_CHOICES, IF_CHOICES, dueLabel, docTypesOf, needsLine, asksAnything, formKind, ifNotDoneOf, needsPatch, automationNote, ifNotDoneHelp, clientReads, type IfNotDone, type Decide } from '@/lib/forms-settings';
@@ -226,6 +227,17 @@ export function ServiceNeeds({ service, forms, docTypes, tenant, canEdit, onSave
 
 /** Signed forms by email (lib/paper-inbox): the business's own scan address for an office scanner or copier, on or off,
  *  a new address when the old one has gone too far, and what's come in lately, page by page. */
+/** Help for signed forms by email: the scanner settings and limits it reads, and what to do when a page doesn't file. */
+const SCAN_HELP = [
+  { icon: ScanLine, title: 'Scanner settings', text: 'Grayscale or color, at 200 to 300 dpi. Black-and-white scans (the fax-style setting) can’t be read, and a page scanned at more than about 400 dpi is too large to read.' },
+  { icon: QrCode, title: 'The code on each page', text: 'Each page files itself by the square code printed in its top corner, so only forms printed from the app can be sent this way. Keep the code clear of staples, stickers and folds, with the whole page inside the scan.' },
+  { icon: Files, title: 'How much one email can hold', text: 'Up to 40 pages, in up to 20 attachments of 25MB or less each. PDF, JPEG and PNG files are read, and anything else is left out. Send the rest in another email.' },
+  { icon: AtSign, title: 'The address to send to', text: 'Send to the address shown above, exactly as written. Making a new address stops the old one, so update the scanner after. While this is turned off, emails are listed under Lately but not read.' },
+  { icon: Eye, title: 'A page that didn’t file', text: 'Open the email under Lately to see why, page by page. A page with no code that could be read is kept there: tap See the page, then scan it from its visit in the app, or send a clearer scan.' },
+  { icon: RotateCcw, title: 'An email that stopped partway', text: 'Lately says which page it stopped after. Send the pages after that one again. Sending a page twice is safe: a page already filed stays filed.' },
+  { icon: MailQuestion, title: 'Emails that never show up', text: 'Check the scanner’s send log to see whether the email went out, and the address for typos. Some scanners limit how large an email can be, so try fewer pages at a time.' },
+];
+
 function ScanByEmail({ tenantId, mayChange }: { tenantId: string; mayChange: boolean }) {
   const [st, setSt] = React.useState<{ available: boolean; on: boolean; address: string | null; recent: any[] } | null>(null);
   const [busy, setBusy] = React.useState(false); const [said, setSaid] = React.useState('');
@@ -244,7 +256,7 @@ function ScanByEmail({ tenantId, mayChange }: { tenantId: string; mayChange: boo
       <Label>Signed forms by email</Label>
       <Group label="Signed forms by email">
         <Line last={!st.on}><div className="min-w-0 flex-1"><p className="text-[17px]">Take signed forms from a scanner</p>
-          <p className="mt-0.5 text-[13px] cf-muted">{st.available ? 'Your scanner or copier emails the signed pages to your own address, and each page files itself on its visit by the code printed on it.' : 'This needs the app’s email receiving turned on, the same as client replies by email.'}</p></div>
+          <p className="mt-0.5 text-[13px] cf-muted">{st.available ? 'Your scanner or copier emails the signed pages to your own address, and each page files itself on its visit by the code printed on it.' : 'Email receiving isn’t set up for the app yet, so this can’t be turned on. It’s the same receiving that client replies by email use.'}</p></div>
           <Toggle label="Take signed forms from a scanner" disabled={!mayChange || busy || !st.available} checked={st.on} onChange={(v) => void set({ on: v }, v ? 'Turned on. Add the address to your scanner.' : 'Turned off. Emails to the address are left unread.')} /></Line>
         {st.on && st.address && <Line last><div className="min-w-0 flex-1"><p className="break-all text-[15px] font-medium">{st.address}</p>
           <p className="mt-0.5 text-[13px] cf-muted">Add this to your scanner’s email list. Scan in grayscale or color, at 200 to 300 dpi.</p></div>
@@ -254,12 +266,24 @@ function ScanByEmail({ tenantId, mayChange }: { tenantId: string; mayChange: boo
           </div></Line>}
       </Group>
       {said && <Foot><span role="status">{said}</span></Foot>}
+      <div className="mt-3">
+        <More label="If pages don’t file" help="Scanner settings, what one email can hold, and what to do next">
+          <ul className="teach-fade m-0 list-none space-y-2 p-0">
+            {SCAN_HELP.map((h) => { const Icon = h.icon; return (
+              <li key={h.title} className="flex gap-3 rounded-2xl px-4 py-3" style={{ background: 'var(--soft)' }}>
+                <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full" style={{ background: 'color-mix(in srgb, var(--accent) 12%, var(--card))', color: 'var(--accent)' }}><Icon className="h-[18px] w-[18px]" aria-hidden /></span>
+                <div className="min-w-0 flex-1"><p className="text-[15px] font-semibold">{h.title}</p><p className="mt-0.5 text-[14px] leading-snug cf-muted">{h.text}</p></div>
+              </li>); })}
+          </ul>
+        </More>
+      </div>
       {st.recent.length > 0 && <div className="mt-3 space-y-2">
         <Label>Lately</Label>
         {st.recent.slice(0, 10).map((e: any) => { const filed = (e.pages || []).filter((p: any) => p.ok).length; const all = (e.pages || []).filter((p: any) => Number(p.n) > 0).length;
+          const left = (e.pages || []).some((p: any) => !p.ok && !(Number(p.n) > 0));
           return (<details key={e.id} className="rounded-2xl px-4 py-3" style={{ background: 'var(--soft)' }}>
             <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 text-[15px]"><span className="flex-1">{when(e.at)}{e.from ? `, from ${e.from}` : ''}</span>
-              <span className="text-[13px] font-semibold" style={{ color: !e.done ? 'var(--muted)' : filed < all || e.note ? 'var(--warn)' : 'var(--muted)' }}>{!e.done ? 'Being read now' : all ? `${filed} of ${all} filed` : 'Not read'}</span></summary>
+              <span className="text-[13px] font-semibold" style={{ color: !e.done ? 'var(--muted)' : filed < all || left || e.note ? 'var(--warn)' : 'var(--muted)' }}>{!e.done ? 'Being read now' : all ? `${filed} of ${all} filed${left ? ', some left out' : ''}` : 'Not read'}</span></summary>
             {e.note && <p className="mt-1 text-[14px] leading-snug" style={{ color: 'var(--warn)' }}>{e.note}</p>}
             <ul className="m-0 mt-1 list-none space-y-1.5 p-0">{(e.pages || []).map((p: any, i: number) => <li key={i} className="text-[14px] leading-snug" style={{ color: p.ok ? 'var(--ink)' : 'var(--warn)' }}>{p.text}
               {p.ref && <> <button type="button" onClick={() => void import('@/components/shared/private-file').then((m) => m.openPrivateFile(p.ref))} className="ml-1 h-11 px-1 text-[13px] font-semibold underline underline-offset-4">See the page</button></>}</li>)}</ul>
