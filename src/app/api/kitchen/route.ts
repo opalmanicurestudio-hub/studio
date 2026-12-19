@@ -80,6 +80,7 @@ import { startOfDay, todayIn, tenantTimeZone } from '@/lib/tenant-time';
 import { accessLockOf } from '@/lib/tenant-access';
 import { offTeam, screenHash, screenOf, staffOf } from '@/lib/screen-keys';
 import { toolLocked } from '@/lib/tool-lock';
+import { AGE_CHOICES, ageCheckCovers, ageOfItem, type AgeCheck } from '@/lib/id-age';
 import { readMenu, setSoldOut, isMenuItem } from '@/lib/menu-server';
 import { binState, batchSizeOf } from '@/lib/holding';
 import { holdMinutesOf, makeSecondsOf } from '@/lib/counter-orders';
@@ -123,8 +124,11 @@ async function ticketPlace(tx: any, db: any, T: string, r: any): Promise<string 
   return v && ID.test(String(v.locationId || '')) ? String(v.locationId) : null;
 }
 
+/** An ID check sent with a step (lib/id-age): 18 or 21 and over, scanned or by eye. Nothing else about the ID. */
+const idCheckOf = (v: any): AgeCheck | null => (v && (AGE_CHOICES as readonly number[]).includes(Number(v.min)) && (v.how === 'scan' || v.how === 'eye') ? { min: Number(v.min), how: v.how } : null);
+
 /** One ticket moved along, in one step and once. */
-async function act(db: any, tenantId: string, screen: { name: string }, col: KitchenCol, id: string, step: KitchenStep, staff: { id: string | null; name: string } | null) {
+async function act(db: any, tenantId: string, screen: { name: string }, col: KitchenCol, id: string, step: KitchenStep, staff: { id: string | null; name: string } | null, idCheck: AgeCheck | null = null) {
   const T = `tenants/${tenantId}`;
   const ref = db.doc(`${T}/${col}/${id}`);
   const now = new Date().toISOString();
@@ -170,6 +174,13 @@ async function act(db: any, tenantId: string, screen: { name: string }, col: Kit
         else if (r.stockMoved !== true) { parts.push({ ref: iRef, data: item, qty }); tookItem = true; }
       }
     }
+    // Sold only to adults (lib/id-age): the guest's ID is checked as it's handed over, scanned or by eye, and that it was
+    // is kept on the order (never the ID). It isn't handed over until it is.
+    const ageNeed = lounge && step === 'deliver' ? Math.max(ageOfItem(r), ageOfItem(item)) : 0;
+    if (ageNeed && !ageCheckCovers(r.idChecked, ageNeed) && !ageCheckCovers(idCheck, ageNeed)) {
+      const what = String(r.itemName || item?.name || 'This').slice(0, 80);
+      return { error: `Check their ID first: ${what} is only for guests ${ageNeed} or over.`, status: 409, idNeeded: ageNeed, item: what };
+    }
     // A table's, the desk's or an event's dish made from a recipe uses up its ingredients once it's made: when it's
     // marked ready, or served without being marked ready first (lib/recipe-stock-server). A counter or drive-thru order
     // took them when it was sent; a lounge order takes them as it's delivered, below.
@@ -200,7 +211,7 @@ async function act(db: any, tenantId: string, screen: { name: string }, col: Kit
       // else" frees it again.
       : step === 'carry' ? { carriedBy: by.name, carriedAt: now, ...(lounge ? { bringingOutAt: now, bringingOutBy: by.name } : {}) }
       : step === 'drop' ? { carriedBy: null, carriedAt: null, ...(lounge ? { bringingOutAt: null, bringingOutBy: null } : {}) }
-      : step === 'deliver' ? { status: 'delivered', deliveredAt: now, deliveredBy: by }
+      : step === 'deliver' ? { status: 'delivered', deliveredAt: now, deliveredBy: by, ...(ageNeed && idCheck && !ageCheckCovers(r.idChecked, ageNeed) ? { idChecked: { min: idCheck.min, how: idCheck.how, by: by.name, at: now } } : {}) }
       : { status: 'cancelled', cancelledAt: now, cancelledBy: by };
     if (stopsStarted) {
       takeParts(tx, db, T, made, { type: 'spoiled', reason: `Stopped after it was started: ${String(r.menuItemName || r.itemName || 'item')} ×${qty}${r.tableNumber ? ` for ${String(r.tableNumber).slice(0, 40)}` : ''}`, actorId, actorName: by.name, ref: { kind: 'order', id }, at: place });
@@ -698,9 +709,10 @@ export async function POST(req: NextRequest) {
     if (action === 'act') {
       const col = String(b.col || '') as KitchenCol; const id = String(b.id || ''); const step = String(b.step || '') as KitchenStep;
       if (!COLS.includes(col) || !ID.test(id) || !STEPS.includes(step)) return bad('That isn’t a ticket.');
-      const r: any = await act(db, tenantId, screen, col, id, step, staff);
+      const r: any = await act(db, tenantId, screen, col, id, step, staff, idCheckOf(b.idCheck));
       // `allergy`: held for "Allergy noted", so a screen without that button (the floor, the desk) can say who to ask.
-      if (r.error) return NextResponse.json({ ok: false, error: r.error, ...(r.allergy ? { allergy: true } : {}), staffOk }, { status: r.status || 400 });
+      // `idNeeded`: held for an ID check (the age it needs), which the screen asks for and sends with the step again.
+      if (r.error) return NextResponse.json({ ok: false, error: r.error, ...(r.allergy ? { allergy: true } : {}), ...(r.idNeeded ? { idNeeded: r.idNeeded, item: r.item } : {}), staffOk }, { status: r.status || 400 });
       if (step === 'ready' && col === 'kdsTickets' && !r.already) await tellPassReady(db, tenantId, id);
       // An order all ready now: the text its guest asked for (lib/ready-text); all picked up first, their number goes.
       if ((step === 'ready' || step === 'deliver') && col === 'kdsTickets' && !r.already) await textWhenTicketsReady(db, tenantId, [id]);
@@ -714,9 +726,10 @@ export async function POST(req: NextRequest) {
       const step = String(b.step || '') as KitchenStep;
       if (!['ready', 'deliver'].includes(step)) return bad('Ready or served only.');
       const list = (Array.isArray(b.tickets) ? b.tickets : []).slice(0, 120).filter((t: any) => COLS.includes(t?.col) && ID.test(String(t?.id || '')));
-      let moved = 0, failed = 0, allergy = 0;
-      // A ticket that's gone isn't a failure; one waiting on "Allergy noted" is counted on its own, so the screen says so.
-      const tally = (r: any) => { if (r?.allergy) allergy++; else if (!r || (r.error && r.status !== 404)) failed++; else if (r.ok && !r.already) moved++; };
+      let moved = 0, failed = 0, allergy = 0, idNeeded = 0;
+      // A ticket that's gone isn't a failure; one waiting on "Allergy noted", or on an ID check (each is handed over on its
+      // own, with the check), is counted on its own, so the screen says so.
+      const tally = (r: any) => { if (r?.allergy) allergy++; else if (r?.idNeeded) idNeeded++; else if (!r || (r.error && r.status !== 404)) failed++; else if (r.ok && !r.already) moved++; };
       const run = (t: any) => act(db, tenantId, screen, t.col, String(t.id), step, staff).catch(() => null);
       // Event and table tickets a few at a time, so a big course is quick. Lounge orders one by one: they share the
       // shelf, and several at once on the same item would only wait on each other (or give up).
@@ -734,7 +747,7 @@ export async function POST(req: NextRequest) {
       if (step === 'ready' && readied.length) await labelsWhenReady(db, tenantId, readied);
       // Plates sent out: a run called for them is done (lib/back-calls-server).
       if (step === 'deliver' && kitchen.length) await runsDone(db, `tenants/${tenantId}`, kitchen.map((t: any) => String(t.id)), staff?.name || screen.name);
-      return ok({ moved, failed, allergy, of: list.length, movedIds, staffOk });
+      return ok({ moved, failed, allergy, idNeeded, of: list.length, movedIds, staffOk });
     }
 
     // Recall (lib/bump-bar; design board "A bump bar at each station"): what this screen just moved, brought back. One marked

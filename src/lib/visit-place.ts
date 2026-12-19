@@ -4,7 +4,8 @@
 // door set in Getting here, else the location's own pin, from Settings › Locations). The business's choice about sharing its address (Settings › Messages › Address:
 // always, once confirmed, or shortly before) holds here too: until then, the name only.
 import { ALL_LOCATIONS, entrancePin } from './arrival-profile';
-import { placeShown, policyFor } from './address-privacy';
+import { CONFIRMED, placeShown, policyFor } from './address-privacy';
+import { resolveAddressForMessage } from './message-policy';
 
 export type VisitPlace = { id: string; name: string; many: boolean; address: string | null; at: { lat: number; lng: number } | null;
   /** Held by the address setting (the location's own, else the business's, lib/address-privacy): when it will be shared,
@@ -65,4 +66,33 @@ export async function placeHeld(db: any, tenantId: string, tenant: any, a: any, 
   if (vp) return vp.held || null;
   const ps = placeShown(policyFor(tenant, null), a, now);
   return ps.shown ? null : { when: ps.when, area: ps.area, opensAt: ps.opensAt };
+}
+
+/** The business's own address as one line (its address in Settings, else the one found for its map). */
+export function businessAddressLine(t: any): string {
+  const a = t?.address;
+  const line = a && typeof a === 'object'
+    ? [a.street || a.line1, a.line2, a.city, a.state, a.zip || a.postalCode].filter(Boolean).join(', ') || String(a.formatted || '')
+    : String(a || '');
+  return (line.trim() || String(t?.studioAddress || '').trim()).slice(0, 200);
+}
+
+/** What [address] says in a message (lib/notify fills it, never the sender). About a visit: its own location's address,
+ *  under that location's own setting when it has one (a team member who works from home), else the business's; whether
+ *  the visit is confirmed and when it starts come from the visit itself unless the sender says. Not about a visit: the
+ *  business's address under its setting. Held back, it's the area and when the full address is sent. */
+export async function addressForMessage(db: any, tenantId: string, tenant: any, o: { appointmentId?: string | null; confirmed?: boolean; startIso?: string | null; now?: number } = {}): Promise<{ text: string; reason: string }> {
+  const now = o.now ?? Date.now();
+  const id = String(o.appointmentId || '');
+  const a: any = /^[A-Za-z0-9_-]{1,120}$/.test(id) ? ((await db.doc(`tenants/${tenantId}/appointments/${id}`).get().catch(() => null))?.data?.() || null) : null;
+  let full = businessAddressLine(tenant); let policy = policyFor(tenant, null);
+  if (a) {
+    const docs = (await locationsOf(db, tenantId, now)).filter((x: any) => x.data.isActive !== false || x.id === a.locationId);
+    const mine = docs.find((x: any) => x.id === a.locationId) || (docs.length === 1 ? docs[0] : null);
+    if (mine) { full = placeLine(mine.data) || full; policy = policyFor(tenant, mine.data); }
+  }
+  const confirmed = typeof o.confirmed === 'boolean' ? o.confirmed : !!a && CONFIRMED.includes(String(a.status || 'confirmed'));
+  const start = o.startIso || (a?.startTime ? String(a.startTime) : null);
+  const d = resolveAddressForMessage(policy, { fullAddress: full, confirmed, eventStartIso: start, now: new Date(now) });
+  return { text: d.text, reason: d.reason };
 }

@@ -17,6 +17,10 @@ export function ageMinOf(item: any, byId?: Map<string, any>, listings?: Map<stri
   return choice(listing?.ageMin);
 }
 
+/** The age a refreshment asks for (0 when it doesn't): its own setting. Ordered from the lounge, the guest's ID is
+ *  checked as it's handed over (api/kitchen 'deliver'). */
+export const ageOfItem = (item: any): number => choice(item?.ageMin);
+
 /** What a sale needs: the highest age any product in it asks for, and those products' names. */
 export function ageNeeded(items: any[], inventory: any[]): { min: number; names: string[] } {
   const byId = new Map((inventory || []).filter(Boolean).map((p: any) => [String(p.id), p])); const listings = listingsOf(inventory || []);

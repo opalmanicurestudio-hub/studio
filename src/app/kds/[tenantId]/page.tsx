@@ -26,6 +26,8 @@ import { useParams } from 'next/navigation';
 import { getAuth, signOut } from 'firebase/auth';
 import { useFirebase } from '@/firebase';
 import { allergyFlags, groupTickets, kitchenOrder, needsAllergyNote, type KitchenTicket, type KitchenStep } from '@/lib/kitchen';
+import { useIdCheck, IdTag } from '@/components/kitchen/IdCheck';
+import type { AgeCheck } from '@/lib/id-age';
 import { leftWords, lowCount, MAX_COUNT, type CountRow } from '@/lib/dish-counts';
 import { allergySig } from '@/lib/allergens';
 import { startPlan, startWords, type StartAt } from '@/lib/table-service';
@@ -240,6 +242,7 @@ function TicketCard({ t, item, now, tz, busy, bin, start, num = null, picked = f
         </div>
       </div>
       <AllergyBanner t={t} />
+      {t.ageMin > 0 && <span className="block"><IdTag min={t.ageMin} checked={t.idChecked} /></span>}
       {start && t.status === 'pending' && <p className="text-[14px] leading-snug" style={{ color: later ? MUTED : INK }}>{later ? say('So it’s ready with the {dish}.', { dish: start.slowest }) : say('Start now, to be ready with the {dish}.', { dish: start.slowest })}</p>}
       {t.collect > 0 && <p className="rounded-xl px-3 py-2 text-[16px] font-semibold" style={{ background: SOFT, color: INK }}>{say('Collect {amount} when it’s handed over', { amount: `$${t.collect.toFixed(2)}` })}</p>}
       {(!quick || t.lookFor || plainNote) && <div className="text-[15px] leading-snug" style={{ color: INK }}>
@@ -386,6 +389,7 @@ function GroupPanel({ g, by, now, busyIds, plan, num = null, picked = false, bum
                 </div>
               </div>
               <AllergyBanner t={t} compact />
+              {t.ageMin > 0 && <span className="block"><IdTag min={t.ageMin} checked={t.idChecked} /></span>}
             </li>
           );
         })}
@@ -865,13 +869,19 @@ function KitchenScreenInner() {
   const after = STEP_AFTER;
   // A tap through the server: kept on the tablet with no connection (lib/outbox) when `keep`, sent when it's back.
   // The cook's pass is held for this session only, never in the tablet's lasting storage.
+  // (Something only for adults is served once the guest's ID is checked: components/kitchen/IdCheck. Never kept on the
+  // tablet to send later, since the check has to happen as it's handed over.)
+  const idCheck = useIdCheck();
+  const needsId = (t: KitchenTicket) => t.ageMin > 0 && !t.idChecked;
   const tap = (body: any, label: string, keep: boolean) => send('/api/kitchen', { tenantId, ...(key ? { key } : {}), ...body, ...(staff && key ? { staffPass: staff.pass } : {}) }, { label, auth: key ? 'none' : 'user', keep, tenantId, hold: ['staffPass'] });
   const keptWords = 'Saved on this tablet. It’s sent when the connection’s back.';
 
   const step = async (t: KitchenTicket, s: KitchenStep) => {
     acted.current++; setBusy([t.id], true);
     try {
-      const { status, d, kept } = await tap({ action: 'act', col: t.col, id: t.id, step: s }, `${t.station}: ${t.item}, ${STEP_WORD[s]}`, s !== 'cancel');
+      const sent = (c?: AgeCheck) => tap({ action: 'act', col: t.col, id: t.id, step: s, ...(c ? { idCheck: c } : {}) }, `${t.station}: ${t.item}, ${STEP_WORD[s]}`, s !== 'cancel' && !(s === 'deliver' && needsId(t)))
+        .then((x: any) => ({ ok: !!x.d?.ok, idNeeded: Number(x.d?.idNeeded) || undefined, item: String(x.d?.item || t.item), x }));
+      const { status, d, kept } = (await idCheck.withId(sent)).x;
       if (kept) { local([t], after[s], true); setNotice(keptWords); return; }
       if (d.offline) { setNotice(s === 'cancel' ? 'No connection. Cancelling needs the connection: try again when it’s back.' : 'No connection. Try again.'); return; }
       if (status === 401) { forgetHere(d.error || 'This screen was stopped.'); return; }
@@ -889,7 +899,7 @@ function KitchenScreenInner() {
       const { status, d, kept } = await tap({ action: 'bump', step: s, tickets: list.map((t) => ({ col: t.col, id: t.id })) },
         list.length === 1 ? `${list[0].station}: ${list[0].item}, ${STEP_WORD[s]}` : `${list.length} tickets at ${list[0].station}, ${STEP_WORD[s]}`, true);
       // Kept: an allergy still to note holds its ticket back, as the server would.
-      if (kept) { local(list.filter((t) => !needsAllergyNote(t)), after[s], true); setNotice(list.some(needsAllergyNote) ? 'Tap Allergy noted on each with an allergy first. The rest are saved on this tablet and sent when the connection’s back.' : keptWords); return; }
+      if (kept) { local(list.filter((t) => !needsAllergyNote(t) && !(s === 'deliver' && needsId(t))), after[s], true); setNotice(list.some(needsAllergyNote) ? 'Tap Allergy noted on each with an allergy first. The rest are saved on this tablet and sent when the connection’s back.' : s === 'deliver' && list.some(needsId) ? 'Anything needing an ID check is served on its own, with the check. The rest are saved on this tablet and sent when the connection’s back.' : keptWords); return; }
       if (status === 401) { forgetHere(d.error || 'This screen was stopped.'); return; }
       if (d.staffOk === false) staffGone();
       if (d.ok) {
@@ -899,6 +909,7 @@ function KitchenScreenInner() {
         if (went.length) setMoved((m) => remember(m, { tickets: went.map((t) => ({ col: t.col, id: t.id })), from: s, at: Date.now(), label: labelOf(went) }));
         if (d.failed > 0) setNotice(`${d.failed} of ${d.of} didn’t go through. They’re still up: try them again.`);
         else if (d.allergy > 0) { local(list.filter((t) => !needsAllergyNote(t)), after[s]); setNotice(`${d.allergy} of ${d.of} ${d.allergy === 1 ? 'has an allergy' : 'have allergies'} to note first. Tap Allergy noted on ${d.allergy === 1 ? 'it' : 'each'}.`); }
+        else if (d.idNeeded > 0) { local(list.filter((t) => !(s === 'deliver' && needsId(t))), after[s]); setNotice(`${d.idNeeded} of ${d.of} ${d.idNeeded === 1 ? 'needs' : 'need'} an ID check. Tap Served on ${d.idNeeded === 1 ? 'it' : 'each'} to check their ID.`); }
         else { local(list, after[s]); if (d.moved < d.of) setNotice(`${d.moved} of ${d.of} moved. The rest were already moved on.`); }
       }
       else setNotice(d.error || 'That didn’t go through. Try again.');
@@ -1161,6 +1172,7 @@ function KitchenScreenInner() {
 
   return (
     <div className="min-h-dvh flex flex-col" style={{ background: SOFT, color: INK }}>
+      {idCheck.sheet}
       <header className="bg-white px-4 sm:px-6 py-3 space-y-3" style={{ borderBottom: `1px solid ${LINE}` }}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">

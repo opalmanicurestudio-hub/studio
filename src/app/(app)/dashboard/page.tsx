@@ -16,6 +16,7 @@ import { useTransactionsInRange } from '@/hooks/use-transactions';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
 import { useClientsOwing, useClientsByIds } from '@/hooks/use-clients';
 import { kitchenStep } from '@/lib/kitchen-client';
+import { useIdCheck, IdTag } from '@/components/kitchen/IdCheck';
 import { loungeMaker } from '@/lib/kitchen';
 import { ReadyToRun, useReadyToRun } from '@/components/kitchen/ReadyToRun';
 import { moduleEnabled } from '@/lib/modules';
@@ -125,6 +126,7 @@ const RefreshmentQueue = ({ requests, inventory, user, onDeliver, onCancel, onBr
                                         </p>
                                     )}
                                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                        {Number(request.ageMin) > 0 && <IdTag min={Number(request.ageMin)} />}
                                         <p className="text-[18px] font-semibold text-foreground">{request.itemName}{(request as any).choicesText ? <span className="ml-1.5 text-[15px] font-medium text-muted-foreground">{(request as any).choicesText}</span> : null}</p>
                                         {(() => {
                                             const mins = requestWaitMinutes(request as any, nowTick);
@@ -335,9 +337,11 @@ export default function DashboardPage() {
 
   // Handed over with the kitchen's own server step (lib/kitchen-client): stock, a member perk and the visit are counted
   // once, however many screens show the order.
+  // (Something only for adults is handed over once their ID is checked: components/kitchen/IdCheck.)
+  const idCheck = useIdCheck();
   const handleDeliverRefreshment = async (request: RefreshmentRequest) => {
       if (!tenantId) return;
-      const r = await kitchenStep(tenantId, 'refreshmentRequests', String((request as any).id), 'deliver');
+      const r = await idCheck.withId((c) => kitchenStep(tenantId, 'refreshmentRequests', String((request as any).id), 'deliver', { idCheck: c }));
       if (r.ok) toast({ title: r.already ? 'Already handed over' : 'Delivered', description: r.already ? `${request.clientName}’s order was already handed over.` : `${request.clientName} has their order.` });
       else toast({ variant: 'destructive', title: 'That didn’t go through', description: r.error || 'Try again.' });
   };
@@ -571,6 +575,7 @@ export default function DashboardPage() {
     <MotionConfig reducedMotion={motionPref === 'off' ? 'always' : 'user'}>
     <div className={`td-${motionPref} relative flex min-h-screen w-full flex-col`} style={{ background: '#f5f5f7' }}>
       <TodayStyle />
+      {idCheck.sheet}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute -top-40 left-1/4 h-[560px] w-[560px] rounded-full blur-[80px]" style={{ background: 'rgba(214,200,255,.45)' }} />
         <div className="absolute right-[-160px] top-[420px] h-[520px] w-[520px] rounded-full blur-[80px]" style={{ background: 'rgba(255,214,190,.4)' }} />

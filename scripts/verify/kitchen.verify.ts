@@ -203,7 +203,7 @@ const iso = (minAgo: number) => new Date(Date.now() - minAgo * 60000).toISOStrin
   const paidUp = (await POST(req({ action: 'tickets', tenantId: 't1', key }))).body.tickets.filter((t: any) => /^q[2-6]$/.test(t.id));
   for (const id of ['q2', 'q3', 'q4', 'q5', 'q6']) await POST(req({ action: 'act', tenantId: 't1', key, col: 'refreshmentRequests', id, step: 'deliver' }));
   check('…one already paid by card, on a balance, charged to the station or on a visit shows nothing to collect and books nothing more', paidUp.length === 5 && paidUp.every((t: any) => t.collect === 0) && (await all(`${T}/transactions`)).length === 1, paidUp.map((t: any) => [t.id, t.collect]));
-  check('…the desk and the dashboard hand an order over with this same server step, never one of their own', /kitchenStep\(tenantId, 'refreshmentRequests', q\.id, 'deliver'\)/.test(src('src/components/pos/desk/AssistQueue.tsx')) && /kitchenStep\(tenantId, 'refreshmentRequests', String\(\(request as any\)\.id\), 'deliver'\)/.test(src('src/app/(app)/dashboard/page.tsx')) && !/deliverRefreshment|moveStock|transactions/.test(src('src/lib/lounge-delivery.ts')));
+  check('…the desk and the dashboard hand an order over with this same server step, never one of their own', /kitchenStep\(tenantId, 'refreshmentRequests', q\.id, 'deliver', \{ idCheck: c \}\)/.test(src('src/components/pos/desk/AssistQueue.tsx')) && /kitchenStep\(tenantId, 'refreshmentRequests', String\(\(request as any\)\.id\), 'deliver', \{ idCheck: c \}\)/.test(src('src/app/(app)/dashboard/page.tsx')) && !/deliverRefreshment|moveStock|transactions/.test(src('src/lib/lounge-delivery.ts')));
 
   console.log('the guest’s own recall');
   const { POST: LOUNGE } = await import('../../src/app/api/guest-lounge/route');

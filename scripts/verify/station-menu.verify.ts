@@ -128,8 +128,8 @@ const fresh = async (tenant: any = {}) => {
   check('the menu lists what can be ordered here, sold-out items marked; hidden, put away, switched off and shop items left out', r.body.ok && JSON.stringify(ids) === '["latte","mint","mint25"]'
     && r.body.menu.find((i: any) => i.id === 'mint').available === false && r.body.menu.find((i: any) => i.id === 'latte').available === true, r.body);
   const keys = Array.from(new Set((r.body.menu || []).flatMap((i: any) => Object.keys(i)))).sort();
-  check('…each item says only its name, price, section, words, picture, members-only, its choices and whether it’s available or sold out (no cost, supplier or stock count)',
-    JSON.stringify(keys) === '["available","choices","id","imageUrl","membersOnly","name","price","section","soldOut","words"]', keys);
+  check('…each item says only its name, price, section, words, picture, members-only, the age its ID is checked for, its choices and whether it’s available or sold out (no cost, supplier or stock count)',
+    JSON.stringify(keys) === '["ageMin","available","choices","id","imageUrl","membersOnly","name","price","section","soldOut","words"]', keys);
   check('…the price is the one an order is charged at', r.body.menu.find((i: any) => i.id === 'latte').price === 6 && r.body.menu.find((i: any) => i.id === 'latte').section === 'Coffee');
   // A drink made from a recipe is counted by what goes into it, not a count of its own (lib/menu-stock).
   await db.doc(`${T}/inventory/milk`).set({ name: 'Oat milk', type: 'professional', totalStock: 2, unit: 'units' });

@@ -247,19 +247,14 @@ export async function sendNotification(db: any, input: NotifyInput): Promise<Not
     const tokens: Record<string, any> = { ...known, ...((input as any).tokens || {}) };
     // {{address}} is resolved here, never by the caller, so one setting
     // governs every message that mentions where you are.
+    // About a visit, it's that visit's own location, under its own setting when it has one (lib/visit-place).
     if (tokens.address === undefined) {
       try {
-        const { resolveAddressPolicy, resolveAddressForMessage } = await import('./message-policy');
-        const t = tenantDoc || {};
-        const full = [
-          t.address?.street || t.address?.line1, t.address?.line2,
-          t.address?.city, t.address?.state,
-          t.address?.zip || t.address?.postalCode,
-        ].filter(Boolean).join(', ') || String(t.address?.formatted || t.address || '');
-        const decision = resolveAddressForMessage(resolveAddressPolicy(t), {
-          fullAddress: full,
-          confirmed: input.eventConfirmed === true,
-          eventStartIso: input.eventStartIso || null,
+        const { addressForMessage } = await import('./visit-place');
+        const decision = await addressForMessage(db, tenantId, tenantDoc || {}, {
+          appointmentId: input.appointmentId || null,
+          ...(typeof input.eventConfirmed === 'boolean' ? { confirmed: input.eventConfirmed } : {}),
+          startIso: input.eventStartIso || null,
         });
         tokens.address = decision.text;
         addressReason = decision.reason;

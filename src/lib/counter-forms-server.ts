@@ -45,6 +45,19 @@ export async function counterScreens(db: any, tenantId: string): Promise<Counter
     .sort((a, b) => String(a.place || '').localeCompare(String(b.place || '')) || a.label.localeCompare(b.label) || String(b.at).localeCompare(String(a.at)));
 }
 
+/** Every check-in tablet a manager set up with their PIN and nobody turned off completely, for Settings: whether it takes
+ *  guests' forms or only checks people in (class sign-in), where it stands, who set it up and when it was last used.
+ *  Listed so a lost or stolen one can be turned off completely from here, whatever it's used for. */
+export async function checkinTablets(db: any, tenantId: string): Promise<(CounterScreen & { forms: boolean })[]> {
+  const devs: any = ((await db.doc(`${T(tenantId)}/private/kioskDevices`).get()).data()) || {};
+  const list = Object.entries(devs).filter(([id, d]: [string, any]) => /^[a-f0-9]{6,40}$/.test(id) && d && typeof d === 'object' && !d.revokedAt && typeof d.hash === 'string')
+    .map(([id, d]: [string, any]) => ({ ...screenOf(id, d), forms: d.forms === true, at: String((d.forms === true && d.formsOnAt) || d.at || ''), by: String((d.forms === true && d.formsOnBy) || d.enabledBy || '').slice(0, 80) || null, seenAt: typeof d.seenAt === 'string' ? d.seenAt : null }));
+  const ids = Array.from(new Set(list.map((x) => x.locationId).filter(Boolean))) as string[];
+  const names = new Map<string, string>(await Promise.all(ids.slice(0, 20).map(async (id) => [id, String(((await db.doc(`${T(tenantId)}/locations/${id}`).get().catch(() => null))?.data?.() || {}).name || '').trim().slice(0, 60)] as [string, string])));
+  return list.map((x) => ({ ...x, place: (x.locationId && names.get(x.locationId)) || null }))
+    .sort((a, b) => Number(b.forms) - Number(a.forms) || String(a.place || '').localeCompare(String(b.place || '')) || a.label.localeCompare(b.label));
+}
+
 /** The screen a key belongs to, or null (a wrong key, or a screen that was turned off). */
 export async function screenFromKey(db: any, tenantId: string, deviceKey: any): Promise<CounterScreen | null> {
   const [id, key] = String(deviceKey || '').split('.');
@@ -57,9 +70,10 @@ export async function screenFromKey(db: any, tenantId: string, deviceKey: any): 
 
 /** A screen stops taking guests' forms. From the screen itself (its key), or by a manager for a tablet still in use
  *  (asked in the last day): forms only, so anything else the tablet does (class sign-in) carries on, and it can take
- *  forms again later. By a manager for one that hasn't asked in a day (gone, or its browser cleared): turned off
- *  altogether. Whoever's forms were on it come off. */
-export async function screenOff(db: any, tenantId: string, o: { deviceKey?: any; id?: string; by: string }): Promise<Out> {
+ *  forms again later. By a manager for one that hasn't asked in a day (gone, or its browser cleared), or turned off
+ *  completely (`all`: one that's lost or stolen, even while it's still in use): its key stops working for everything at
+ *  once, and it needs a manager's PIN on it to be set up again. Whoever's forms were on it come off. */
+export async function screenOff(db: any, tenantId: string, o: { deviceKey?: any; id?: string; by: string; all?: boolean }): Promise<Out> {
   const self = o.deviceKey !== undefined;
   const id = self ? (await screenFromKey(db, tenantId, o.deviceKey))?.id || '' : String(o.id || '');
   if (!/^[a-f0-9]{6,40}$/.test(id)) return no('That screen isn’t on.', 404);
@@ -68,10 +82,11 @@ export async function screenOff(db: any, tenantId: string, o: { deviceKey?: any;
   if (!devs[id] || devs[id].revokedAt) return no('That screen isn’t on.', 404);
   const by = String(o.by || '').slice(0, 80) || null; const nowIso = new Date().toISOString();
   const inUse = Date.now() - ms(devs[id].seenAt) < 24 * 3600000;
-  await dRef.set({ [id]: self || inUse ? { ...devs[id], forms: false, formsOffAt: nowIso, formsOffBy: by } : { ...devs[id], forms: false, revokedAt: nowIso, revokedBy: by } }, { merge: true });
+  const whole = !self && (o.all === true || !inUse);
+  await dRef.set({ [id]: whole ? { ...devs[id], forms: false, revokedAt: nowIso, revokedBy: by } : { ...devs[id], forms: false, formsOffAt: nowIso, formsOffBy: by } }, { merge: true });
   const h: any = (((await db.doc(`${T(tenantId)}/private/counterForms`).get()).data()) || {})[id];
   if (h?.appointmentId) await endHandoff(db, tenantId, String(h.appointmentId), Date.now(), 'ended');
-  return { ok: true };
+  return { ok: true, whole };
 }
 
 /** A visit whose forms can go to the counter: going ahead, today, and the business's own guest (not a renter's). */

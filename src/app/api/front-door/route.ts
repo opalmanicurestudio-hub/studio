@@ -69,6 +69,8 @@ export async function POST(req: NextRequest) {
     const [id, key] = String(b.deviceKey || '').split('.');
     const devs: any = ((await db.doc(`${T}/private/kioskDevices`).get()).data() as any) || {};
     if (!id || !key || !devs[id] || devs[id].revokedAt || devs[id].hash !== hashKey(key)) return NextResponse.json({ ok: false, code: 'not_enabled', error: 'This device isn’t set up for student sign-in.' }, { status: 403 });
+    // (When it was last used, for Settings › Locations, so a tablet that's gone or still in use can be told apart.)
+    if (!(Date.now() - (Date.parse(String(devs[id].seenAt || '')) || 0) < 5 * 60000)) await db.doc(`${T}/private/kioskDevices`).set({ [id]: { seenAt: new Date().toISOString() } }, { merge: true }).catch(() => {});
     const { qrWindow, qrCode, QR_WINDOW_SEC } = await import('@/lib/academy-compliance');
     const w = qrWindow(); const origin = linkOrigin(tenant, req.nextUrl.origin);
     return NextResponse.json({ ok: true, name: str(tenant.academy?.name || tenant.name, 80), url: `${origin}/learn/${tenantId}/attend?c=${qrCode(tenantId, w)}&w=${w}`, refreshInSec: QR_WINDOW_SEC - (Math.floor(Date.now() / 1000) % QR_WINDOW_SEC) });

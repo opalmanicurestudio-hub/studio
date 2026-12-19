@@ -3,10 +3,12 @@
 //   POST { tenantId, action: 'me', ids? }    → whether a screen is on, their own choice, and how many forms each of
 //                                              their guests (ids) still has
 //   POST { tenantId, action: 'choice', on }  → their own choice: their guests' forms open on the screen as they check in
-// For a manager: which check-in tablets take guests' forms (where they stand, who turned them on, when), and turning
-// one off, say one whose browser was cleared or that's gone. Turning one on happens on the tablet, with a manager's PIN.
-//   POST { tenantId }                        → the screens
-//   POST { tenantId, action: 'off', id }     → that screen stops taking forms (whoever's forms were on it come off)
+// For a manager: every check-in tablet set up with a manager's PIN (whether it takes guests' forms, where it stands, who
+// set it up, when it was last used), and turning one off. Turning one on happens on the tablet, with a manager's PIN.
+//   POST { tenantId }                        → the tablets
+//   POST { tenantId, action: 'off', id }     → that tablet stops taking forms (whoever's forms were on it come off)
+//   POST { tenantId, action: 'off', id, all: true } → turned off completely (one that's lost or stolen): its key stops
+//                                              working for everything at once; set up again only with a manager's PIN
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
@@ -27,9 +29,15 @@ export async function POST(req: NextRequest) {
   if (b.action === 'choice') { const r: any = await C.setCounterChoice(db, tenantId, w.actor, b.on === true); return NextResponse.json(r.ok ? r : { ok: false, error: r.error }, { status: r.ok ? 200 : r.status }); }
   if (!(w.actor.isOwner || w.actor.isManager || actorMay(w.actor, 'settings.manage'))) return NextResponse.json({ ok: false, error: 'Only a manager can change the counter screens.' }, { status: 403 });
   if (b.action === 'off') {
-    const r: any = await C.screenOff(db, tenantId, { id: String(b.id || ''), by: w.actor.name });
-    return NextResponse.json(r.ok ? r : { ok: false, error: r.error }, { status: r.ok ? 200 : r.status });
+    const all = b.all === true;
+    const r: any = await C.screenOff(db, tenantId, { id: String(b.id || ''), by: w.actor.name, all });
+    if (r.ok && r.whole) {
+      const { logAuditAdmin } = await import('@/lib/audit');
+      await logAuditAdmin(db, tenantId, { action: 'device.turned_off', targetType: 'device', targetId: String(b.id || ''), summary: all ? 'Turned off a check-in tablet completely (lost, stolen or replaced)' : 'Turned off a check-in tablet no longer in use',
+        actor: { type: 'user', name: w.actor.name || 'Team', role: String(w.actor.role || 'staff') } } as any).catch(() => {});
+    }
+    return NextResponse.json(r.ok ? { ok: true, whole: !!r.whole } : { ok: false, error: r.error }, { status: r.ok ? 200 : r.status });
   }
-  const screens = await C.counterScreens(db, tenantId);
-  return NextResponse.json({ ok: true, screens: screens.map((x) => ({ id: x.id, label: x.label, place: x.place || null, at: x.at || null, by: x.by || null, seenAt: x.seenAt || null })) }, { headers: { 'Cache-Control': 'no-store' } });
+  const tablets = await C.checkinTablets(db, tenantId);
+  return NextResponse.json({ ok: true, screens: tablets.map((x) => ({ id: x.id, label: x.label, place: x.place || null, at: x.at || null, by: x.by || null, seenAt: x.seenAt || null, forms: x.forms })) }, { headers: { 'Cache-Control': 'no-store' } });
 }

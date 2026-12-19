@@ -10,6 +10,7 @@ import { collection, query, where } from 'firebase/firestore';
 import { useCollection, useMemoFirebase } from '@/firebase';
 import { allergyFlags, ticketFrom, type KitchenTicket } from '@/lib/kitchen';
 import { kitchenStep } from '@/lib/kitchen-client';
+import { useIdCheck, IdTag } from '@/components/kitchen/IdCheck';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', GREEN = '#1f7a4d', GREEN_TINT = '#ecf6f0', AMBER = '#b45309', AMBER_TINT = '#fff7ed';
 
@@ -61,11 +62,12 @@ export function ReadyToRun({ tenantId, list, title = 'Ready to run' }: { tenantI
   const [now, setNow] = React.useState(() => Date.now());
   const [busy, setBusy] = React.useState<string | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
+  const { withId, sheet } = useIdCheck();
   React.useEffect(() => { const t = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(t); }, []);
 
   const go = async (t: KitchenTicket, step: 'carry' | 'drop' | 'deliver') => {
     setBusy(`${t.id}${step}`); setMsg(null);
-    const r = await kitchenStep(tenantId, t.col, t.id, step);
+    const r = await withId((c) => kitchenStep(tenantId, t.col, t.id, step, { idCheck: c }));
     setBusy(null);
     // A lounge guest is texted that it's on its way, as the desk's "Bringing it" does.
     if (r.ok && !r.already && step === 'carry' && t.col === 'refreshmentRequests') void fetch('/api/retail/lounge-notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, requestId: t.id, moment: 'out' }), keepalive: true }).catch(() => undefined);
@@ -80,6 +82,7 @@ export function ReadyToRun({ tenantId, list, title = 'Ready to run' }: { tenantI
         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: INK }}>{title}</h2>
         <span style={{ minWidth: 28, height: 28, padding: '0 8px', borderRadius: 999, background: list.length ? GREEN : '#fff', color: list.length ? '#fff' : MUTED, border: list.length ? 'none' : `1px solid ${LINE}`, fontSize: 14, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>{list.length}</span>
       </div>
+      {sheet}
       {msg && <p role="status" style={{ margin: 0, fontSize: 13.5, color: AMBER }}>{msg}</p>}
       {list.length === 0 && <p style={{ margin: 0, padding: '14px 12px', borderRadius: 14, border: `1px dashed ${LINE}`, fontSize: 14, color: MUTED, textAlign: 'center' }}>Nothing waiting to go out.</p>}
       {list.map((t) => {
@@ -96,6 +99,7 @@ export function ReadyToRun({ tenantId, list, title = 'Ready to run' }: { tenantI
               {f.listed.length ? `${f.severe ? 'Severe allergy' : 'Allergy'}: ${f.listed.map((a) => a.name).join(', ')}` : `Allergy in their note: ${f.mentions[0]}`}
             </p>}
             {t.collect > 0 && <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: INK }}>Collect ${t.collect.toFixed(2)} when you hand it over</p>}
+            {t.ageMin > 0 && <span><IdTag min={t.ageMin} checked={t.idChecked} /></span>}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {t.carriedBy
                 ? <span style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13.5, fontWeight: 600, color: GREEN, background: GREEN_TINT, borderRadius: 10, padding: '4px 4px 4px 12px' }}>{t.carriedBy} is taking it

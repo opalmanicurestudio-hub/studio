@@ -46,6 +46,7 @@
 //   • the host's complimentary allowance ('renter_comp'): the station's signed link, or the front desk signed in here.
 // The screen names each order (orderKey) and keeps the name when it asks again, so a double tap or a retry makes one
 // order, and adds to a balance once.
+import { ageOfItem } from '@/lib/id-age';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { nanoid } from 'nanoid';
@@ -238,6 +239,7 @@ export async function GET(req: NextRequest) {
           section: clean(i.category, 40) || 'Menu', words: clean(i.description, 240) || null,
           imageUrl: typeof i.imageUrl === 'string' && /^https:\/\//.test(i.imageUrl) ? i.imageUrl : null,
           membersOnly: i.isMembersOnly === true, available: !!stock.get(String(i.id))?.inStock && orderable(i), soldOut: itemSoldOut(i),
+          ageMin: ageOfItem(i) || null,   // ID checked as it's handed over (api/kitchen 'deliver')
           choices: choiceGroups(i),   // size, milk, extras (lib/menu-choices): priced again below when ordered
         }))
         .sort((a, b) => a.section.localeCompare(b.section) || a.name.localeCompare(b.name));
@@ -614,6 +616,7 @@ export async function POST(req: NextRequest) {
           clientName,
           itemId, itemName, quantity,
           ...(picked.lines.length ? { choices: picked.lines, choicesText: picked.text } : {}),
+          ...(ageOfItem(item) ? { ageMin: ageOfItem(item) } : {}),
           status: 'pending',
           requestedAt: nowIso,
           stationName,

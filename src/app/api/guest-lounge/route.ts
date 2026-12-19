@@ -36,6 +36,7 @@
 // appointmentId from the stored record — the caller never gets to name them,
 // so one guest can't read or write another tenant's data.
 
+import { ageOfItem } from '@/lib/id-age';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { closedReplyFor } from '@/lib/tenant-open-server';
@@ -293,6 +294,7 @@ export async function GET(req: NextRequest) {
         price: num(i.price),
         imageUrl: str(i.imageUrl, 600),
         isMembersOnly: i.isMembersOnly === true,
+        ageMin: ageOfItem(i) || null,   // ID checked as it's brought to them (api/kitchen 'deliver')
         available: true,
         maxQty: Math.max(1, Math.min(MAX_QTY, i._stock.canMake === null ? MAX_QTY : i._stock.canMake || 1)),
         choices: choiceGroups(i),   // size, milk, extras (lib/menu-choices), priced again on the server when ordered
@@ -780,6 +782,7 @@ export async function POST(req: NextRequest) {
       itemId,
       itemName: str(item.name, 80) || 'Amenity',
       quantity: qty,
+      ...(ageOfItem(item) ? { ageMin: ageOfItem(item) } : {}),
       status: 'pending',
       requestedAt: new Date().toISOString(),
       stationName,

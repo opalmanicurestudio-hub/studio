@@ -58,6 +58,17 @@ export async function messageTokens(db: any, tenantId: string, tenant: any, o: O
   let appointment: any = null;
   if (o.appointmentId) { try { appointment = (await db.doc(`tenants/${tenantId}/appointments/${o.appointmentId}`).get()).data() || null; } catch { appointment = null; } }
   const out = tokensFrom(tenant, { ...o, appointment });
+  // [address], for the messages that offer it: the visit's own location, held back as its setting says (lib/visit-place).
+  if (appointment && o.kind) {
+    try {
+      const { MESSAGE_KIND_BY_ID } = await import('@/lib/message-policy');
+      if (MESSAGE_KIND_BY_ID[String(o.kind)]?.tokens.includes('{{address}}')) {
+        const { addressForMessage } = await import('@/lib/visit-place');
+        const d = await addressForMessage(db, tenantId, tenant, { appointmentId: o.appointmentId || null });
+        if (d.text) out.address = d.text;
+      }
+    } catch { /* left out: wording that needs it falls back to ours */ }
+  }
   // A booking confirmation's credit line: what they have to use by the visit (lib/visit-credit), or nothing.
   if (o.kind === 'booking_confirmation' && appointment) {
     const { confirmationCreditLine } = await import('@/lib/visit-credit');

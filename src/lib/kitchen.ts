@@ -78,6 +78,9 @@ export function ticketFrom(d: any, col: KitchenCol) {
     // What the menu says the dish contains of this guest's allergens (lib/allergens), and the station's "Allergy noted".
     contains: (Array.isArray(r.contains) ? r.contains : []).map((x: any) => String(x || '').slice(0, 30)).filter(Boolean).slice(0, 10) as string[],
     allergyNotedAt: typeof r.allergyNotedAt === 'string' ? r.allergyNotedAt : null,
+    // Sold only to adults (lib/id-age): the age its guest's ID is checked for as it's handed over, and whether it has been.
+    ageMin: [18, 21].includes(Number(r.ageMin)) ? Number(r.ageMin) : 0,
+    idChecked: !!(r.idChecked && Number(r.idChecked.min) >= Number(r.ageMin || 0) && (r.idChecked.how === 'scan' || r.idChecked.how === 'eye')),
     allergyNotedBy: r.allergyNotedBy ? String(r.allergyNotedBy).slice(0, 60) : null,
     isRedemption: r.isRedemption === true,
     collect: col === 'refreshmentRequests' ? collectAtHandover(r) : 0,

@@ -20,11 +20,12 @@ import { useNow, useAnnounce, VisitSteps, VisitNowCard } from '@/components/visi
 import { ChoicePicker } from '@/components/menu/ChoicePicker';
 import { defaultPicks, orderable, priceChoices, type Picks } from '@/lib/menu-choices';
 import { offeredOnMenu } from '@/lib/menu-stock';
+import { IdNotice } from '@/components/visit/IdNotice';
 
 // ── What the lounge offers, as /api/guest-lounge hands it back ──────────────
 // Deliberately narrower than an inventory item: a guest never receives cost, supplier, margin or stock counts, only
 // whether the thing can be asked for and up to how many.
-export type LoungeAmenity = { id: string; name: string; description?: string; category?: string; price?: number; imageUrl?: string; isMembersOnly?: boolean; maxQty?: number; choices?: any[] };
+export type LoungeAmenity = { id: string; name: string; description?: string; category?: string; price?: number; imageUrl?: string; isMembersOnly?: boolean; maxQty?: number; choices?: any[]; ageMin?: number | null };
 export type LoungeUpsell = { id: string; name: string; description?: string; category?: string; price?: number; duration?: number };
 const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
@@ -32,6 +33,7 @@ const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0
 export const toAmenity = (i: any): LoungeAmenity => ({
   id: i.id, name: i.name, description: i.description || '', category: i.category || '', price: num(i.price), imageUrl: i.imageUrl || '',
   isMembersOnly: i.isMembersOnly === true, maxQty: Math.max(1, Math.min(6, Math.floor(num(i.totalStock)) || 1)), choices: Array.isArray(i.choices) ? i.choices : [],
+  ageMin: [18, 21].includes(Number(i.ageMin)) ? Number(i.ageMin) : null,
 });
 
 // ── Where a request is ──────────────────────────────────────────────────────
@@ -280,6 +282,7 @@ export function VisitLounge({ brand, client, inventory, activeRequests, appointm
               {isPerk(item.id) && perksLeft(item.id) < qty && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>{perksLeft(item.id) > 0 ? `${perksLeft(item.id)} left with your membership this cycle` : 'Your membership’s ones are used for this cycle'}</p>}
               {item.description && <p className="pt-1 text-[14px] leading-snug" style={{ color: 'var(--muted)' }}>{item.description}</p>}</div>
           </div>
+          {Number(item.ageMin) > 0 && <IdNotice min={Number(item.ageMin)} />}
           {(item.choices || []).length > 0 && <ChoicePicker item={item} picks={picks} onChange={setPicks} accent="var(--accent, #16171a)" />}
           {priced && !priced.ok && <p role={touchedHere ? 'alert' : 'status'} className="text-[14px]" style={{ color: 'var(--warn, #b45309)' }}>{priced.error}</p>}
           <div className="flex items-center gap-2">

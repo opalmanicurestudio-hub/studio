@@ -11,6 +11,7 @@ import Image from 'next/image';
 import { format, parseISO, isPast } from 'date-fns';
 import { reconcile } from '@/lib/stock-ledger';
 import { OnlineListingTab } from '@/components/inventory/OnlineListingTab';
+import { AgeSection } from '@/components/inventory/AgeSection';
 import { CodesTab } from '@/components/inventory/CodesTab';
 import { QuickReceiveDialog } from '@/components/inventory/QuickReceiveDialog';
 import { syncPublicFields } from '@/lib/product-public';
@@ -22,7 +23,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useFirebase, updateDocumentNonBlocking } from '@/firebase';
 import { saveProduct } from '@/lib/codes-client';
 import { saveChoices } from '@/lib/codes-api';
-import { doc } from 'firebase/firestore';
+import { collection, doc, getDocs, query, where as whereIs } from 'firebase/firestore';
 import { useStockChangesFor } from '@/hooks/use-stock';
 import { useAppointmentWindow } from '@/hooks/use-appointments';
 import { useClientsByIds } from '@/hooks/use-clients';
@@ -141,6 +142,15 @@ export default function ProductDetailPage() {
      * overwrite each other, and a page holding a stale copy of a field it
      * never touched must not write it back.
      */
+    // A refreshment only for adults (lib/id-age): saved on the item itself.
+    const handleAgeSave = async (patch: Record<string, any>) => {
+        if (!firestore || !tenantId || !product) return;
+        updateDocumentNonBlocking(doc(firestore, 'tenants', tenantId, 'inventory', product.id), { ageMin: patch.ageMin ?? null });
+        // (Orders for it not yet handed over show it too, so the screens ask for the ID before anyone taps Served.)
+        getDocs(query(collection(firestore, 'tenants', tenantId, 'refreshmentRequests'), whereIs('itemId', '==', product.id), whereIs('status', 'in', ['pending', 'in_progress', 'ready'])))
+            .then((snap) => snap.docs.forEach((d) => updateDocumentNonBlocking(d.ref, { ageMin: patch.ageMin ?? null }))).catch(() => undefined);
+        toast({ title: 'Saved', description: patch.ageMin ? `Guests’ ID is checked for ${patch.ageMin} and over when it’s handed over.` : 'No ID check for this one.' });
+    };
     const handleOnlineSave = async (patch: Record<string, any>) => {
         if (!firestore || !tenantId || !product) return;
         const itemRef = doc(firestore, 'tenants', tenantId, 'inventory', product.id);
@@ -452,6 +462,7 @@ export default function ProductDetailPage() {
                                         {features.online && wholesaleCents > 0 && wholesaleCents !== priceCents ? <Line k="Wholesale" v={money(wholesaleCents / 100)} /> : null}
                                     </Panel>
                                 ) : null}
+                                {kindOf === 'refreshment' && <AgeSection product={p} onSave={handleAgeSave} refreshment />}
                                 {countable && !prepInfo && (forServices || !sells) ? (
                                     <Panel title={usedIn.length ? 'Using it in services' : 'What it costs to use'}>
                                         <Line k="Counted by" v={p.costingMethod === 'uses' ? 'Uses' : p.costingMethod === 'size' ? `Amount used (${unit})` : 'Each one'} />

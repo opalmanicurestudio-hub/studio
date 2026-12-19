@@ -12,6 +12,7 @@ import { useCollection, useMemoFirebase } from '@/firebase';
 import { assistQueue, ASSIST_PRESETS, URGENCY_LABEL, type AssistKind, type AssistUrgency, type QueueItem } from '@/lib/assist';
 import { bringingRefreshmentPatch } from '@/lib/lounge-delivery';
 import { kitchenStep } from '@/lib/kitchen-client';
+import { useIdCheck, IdTag } from '@/components/kitchen/IdCheck';
 
 async function api(body: any) { const tk = await getAuth().currentUser?.getIdToken();
   const r = await fetch('/api/assist', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify(body) });
@@ -59,6 +60,7 @@ export function AskForHelp({ tenantId, context, onDone }: { tenantId: string; co
 
 export function AssistQueue({ firestore, tenantId, user, loungeByDesk = true }: { firestore: any; tenantId: string; inventory?: any[]; user: any; loungeByDesk?: boolean }) {
   const items = useAssistQueue(firestore, tenantId, loungeByDesk);
+  const { withId, sheet } = useIdCheck();
   const [busy, setBusy] = React.useState<string | null>(null); const [err, setErr] = React.useState<string | null>(null);
   const [swap, setSwap] = React.useState<{ id: string; text: string } | null>(null); const [asking, setAsking] = React.useState(false);
   const run = async (key: string, fn: () => Promise<any>) => { setBusy(key); setErr(null); try { const r = await fn(); if (r && r.ok === false) setErr(r.error || 'That didn’t work.'); } catch { setErr('That didn’t work — try again.'); } setBusy(null); };
@@ -66,13 +68,14 @@ export function AssistQueue({ firestore, tenantId, user, loungeByDesk = true }: 
   const lounge = {
     bringing: (q: QueueItem) => run(q.id + 'b', async () => { await updateDoc(doc(firestore, 'tenants', tenantId, 'refreshmentRequests', q.id), bringingRefreshmentPatch(user));
       void fetch('/api/retail/lounge-notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, requestId: q.id, moment: 'out' }), keepalive: true }).catch(() => undefined); return { ok: true }; }),
-    delivered: (q: QueueItem) => run(q.id + 'd', () => kitchenStep(tenantId, 'refreshmentRequests', q.id, 'deliver')),
+    delivered: (q: QueueItem) => run(q.id + 'd', () => withId((c) => kitchenStep(tenantId, 'refreshmentRequests', q.id, 'deliver', { idCheck: c }))),
   };
   const time = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
   return (
     <div className="space-y-3">
       <button type="button" onClick={() => setAsking((v) => !v)} className="h-11 w-full rounded-full border-2 text-[14px] font-semibold">{asking ? 'Close' : 'Ask for help'}</button>
       {asking && <div className="rounded-2xl border bg-card p-3"><AskForHelp tenantId={tenantId} onDone={() => setAsking(false)} /></div>}
+      {sheet}
       {err && <p role="alert" className="text-[13px] font-medium text-red-700">{err}</p>}
       {!items.length && <p className="text-[14px] text-muted-foreground">Nothing waiting — all caught up.</p>}
       {items.map((q) => (
@@ -80,6 +83,7 @@ export function AssistQueue({ firestore, tenantId, user, loungeByDesk = true }: 
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[15px] font-semibold">{q.title}{q.where ? ` · ${q.where}` : ''}</p>
+              {q.source === 'lounge' && Number(q.raw?.ageMin) > 0 && <IdTag min={Number(q.raw.ageMin)} />}
               <p className="text-[12px] text-muted-foreground">{[q.requester, q.forClient && `for ${q.forClient}`, q.urgency === 'by' && q.neededBy ? `needed by ${time(q.neededBy)}` : q.urgency === 'now' ? 'needed now' : null, `${q.ageMin} min ago`].filter(Boolean).join(' · ')}</p>
               {q.detail && <p className="text-[13px]">“{q.detail}”</p>}
               {q.status === 'accepted' && <p className="text-[12px] font-medium text-emerald-700">{q.acceptedBy || 'Someone'} is on it</p>}

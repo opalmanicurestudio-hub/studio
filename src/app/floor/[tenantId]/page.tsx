@@ -16,6 +16,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'next/navigation';
 import { useFirebase } from '@/firebase';
 import { allergyFlags, type KitchenTicket } from '@/lib/kitchen';
+import { useIdCheck, IdTag } from '@/components/kitchen/IdCheck';
+import type { AgeCheck } from '@/lib/id-age';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', SOFT = '#f5f5f7', GREEN = '#1f7a4d', AMBER = '#b45309';
 const AMBER_TINT = '#fff7ed', GREEN_TINT = '#ecf6f0';
@@ -256,6 +258,7 @@ export default function FloorBoard() {
     return () => { for (const ev of ['click', 'touchend', 'keydown']) window.removeEventListener(ev, unlock); document.removeEventListener('visibilitychange', back); clearInterval(i); try { lock?.release?.(); } catch { /* */ } };
   }, [tenantId]);
 
+  const idCheck = useIdCheck();
   const post = useCallback(async (url: string, body: any) => {
     const stop = new AbortController(); const t = setTimeout(() => stop.abort(), WAIT_MS);
     try {
@@ -316,9 +319,12 @@ export default function FloorBoard() {
     else if (d.already && s === 'ack') { const meName = modeRef.current === 'me' ? data?.staff?.name : staffRef.current?.name; setNotice(d.done ? 'That one’s already done.' : d.who && d.who === meName ? 'You’re on it.' : `${first(d.who) || 'Someone'} is already on the way.`); }
     void load(true);
   };
+  // (Something only for adults is served once the guest's ID is checked: components/kitchen/IdCheck.)
+  const send = (t: Ticket, s: 'carry' | 'drop' | 'deliver') => (c?: AgeCheck) => post('/api/kitchen', { action: 'act', col: t.col, id: t.id, step: s, ...(c ? { idCheck: c } : {}), ...pass() })
+    .then((x) => ({ ok: !!x.d?.ok, idNeeded: Number(x.d?.idNeeded) || undefined, item: String(x.d?.item || t.item), x }));
   const run = async (t: Ticket, s: 'carry' | 'drop' | 'deliver') => {
     setBusy(`${t.id}${s}`); setNotice('');
-    const { status, d } = await act(() => post('/api/kitchen', { action: 'act', col: t.col, id: t.id, step: s, ...pass() }));
+    const { status, d } = (await act(() => idCheck.withId(send(t, s)))).x;
     setBusy(null);
     // Held for "Allergy noted" (an allergy was added after it was plated): the kitchen or the pass taps that, not the floor.
     if (!d.ok) setNotice(status === 0 ? 'No connection. Try again in a moment.' : d.allergy ? `${t.item} has an allergy to check. Ask the kitchen or the pass to note it, then serve it.` : d.error || 'That didn’t go through.');
@@ -410,6 +416,7 @@ export default function FloorBoard() {
 
   return (
     <div className="min-h-dvh flex flex-col" style={{ background: SOFT, color: INK, fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif" }}>
+      {idCheck.sheet}
       <header className="sticky top-0 z-30 flex flex-wrap items-center gap-x-6 gap-y-3 border-b bg-[#fff] px-4 py-3 sm:px-6" style={{ borderColor: LINE }}>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[20px] font-semibold tracking-tight">{ev ? ev.title : 'Floor'}</h1>
@@ -483,6 +490,7 @@ export default function FloorBoard() {
                 <article key={t.id} className="space-y-2 rounded-2xl bg-[#fff] p-4" style={{ border: m < 1 ? `2px solid ${GREEN}` : `1px solid ${LINE}` }}>
                   <div className="flex items-baseline justify-between gap-3"><p className="text-[16px] font-semibold">{t.item}{t.quantity > 1 ? ` × ${t.quantity}` : ''}</p><span className="text-[13.5px] font-semibold tabular-nums" style={{ color: m < 1 ? GREEN : MUTED }}>{ago(m)}</span></div>
                   {t.choices && <p className="text-[15px] font-semibold">{t.choices}</p>}
+                  {t.ageMin > 0 && <span className="block"><IdTag min={t.ageMin} checked={t.idChecked} /></span>}
                   <p className="text-[15px]">{t.tableNumber ? [t.tableNumber, t.seatNumber ? `seat ${t.seatNumber}` : ''].filter(Boolean).join(', ') : t.station}{t.name ? `, ${first(t.name)}` : ''}</p>
                   {t.note && <p className="text-[14px]" style={{ color: MUTED }}>{t.note}</p>}
                   {flags.any && <p className="rounded-lg px-2.5 py-1.5 text-[13.5px] font-semibold" style={flags.severe ? { background: AMBER, color: '#fff' } : { background: AMBER_TINT, color: AMBER }}>{flags.severe ? 'Severe allergy' : 'Allergy'}: {flags.listed.map((a) => a.name).join(', ') || flags.mentions.join('. ')}</p>}

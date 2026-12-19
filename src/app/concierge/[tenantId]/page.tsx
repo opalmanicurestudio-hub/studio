@@ -15,12 +15,13 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { useParams, useSearchParams } from 'next/navigation';
 import { ChoicePicker } from '@/components/menu/ChoicePicker';
 import { defaultPicks, priceChoices, startingPrice, type Picks } from '@/lib/menu-choices';
+import { IdNotice } from '@/components/visit/IdNotice';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', SOFT = '#f5f5f7', GREEN = '#1f7a4d', GREEN_TINT = '#ecf6f0', AMBER = '#b45309', AMBER_TINT = '#fff7ed';
 const QUIET_MS = 8 * 60000;          // a shared tablet forgets the guest after this long untouched
 const WATCH_MS = 45 * 60000;         // how long the done screen keeps checking an order's status
 
-type Item = { id: string; name: string; price: number; section: string; words: string | null; imageUrl: string | null; membersOnly: boolean; available: boolean; soldOut?: boolean; choices?: any[] };
+type Item = { id: string; name: string; price: number; section: string; words: string | null; imageUrl: string | null; membersOnly: boolean; available: boolean; soldOut?: boolean; choices?: any[]; ageMin?: number | null };
 type Biz = { name: string; accent: string | null; logoUrl: string | null };
 type Guest = { firstName: string; member: boolean; membershipName: string | null; card: { brand: string; last4: string } | null };
 type Stay = { payerType: 'renter' | 'reservation'; reservationId?: string; boothName: string; cardOnFile: boolean; amenityPayer: 'renter' | 'client'; compAllowance: number };
@@ -392,6 +393,7 @@ function StationMenu() {
                   <span className="mt-auto pt-2 flex items-center gap-2 flex-wrap">
                     <span className="text-[15px] font-semibold" style={{ color: left > 0 ? GREEN : INK }}>{!i.available ? 'Sold out' : left > 0 ? 'Included' : startingPrice(i).price > 0 ? `${startingPrice(i).from ? 'from ' : ''}${money(startingPrice(i).price)}` : 'Free'}</span>
                     {locked && i.available && <span className="rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold" style={{ background: AMBER_TINT, color: AMBER }}>Members</span>}
+                    {Number(i.ageMin) > 0 && <IdNotice min={Number(i.ageMin)} compact />}
                     {left > 0 && <span className="text-[13px]" style={{ color: GREEN }}>{left} left this cycle</span>}
                   </span>
                 </span>
@@ -526,6 +528,7 @@ function StationMenu() {
                 <div className="min-w-0"><h2 id="sheet-title" className="text-[22px] font-semibold leading-tight" style={{ color: INK }}>{pick.item.name}</h2>{pick.item.words && <p className="text-[15px] mt-1.5" style={{ color: MUTED }}>{pick.item.words}</p>}</div>
                 <button type="button" onClick={closeSheet} aria-label="Close" className="h-11 w-11 rounded-full text-[22px] shrink-0 border border-[#ececee]" style={{ color: INK }}>×</button>
               </div>
+              {Number(pick.item.ageMin) > 0 && <IdNotice min={Number(pick.item.ageMin)} />}
               {locked ? <>
                 <p className="rounded-2xl px-4 py-3 text-[15px]" style={{ background: AMBER_TINT, color: AMBER }}>This one is for members. Sign in with your phone to use your membership.</p>
                 <button type="button" data-autofocus onClick={() => { setSheet(false); setNotice(''); setPick(null); setStep('phone'); }} className={`${btn} w-full`} style={{ background: accent, color: onAccent }}>Sign in with my phone</button>
