@@ -2,6 +2,8 @@
 // (those keep their own phone-first flow in /api/walkins). Public (the kiosk is unattended), rate-limited.
 //   options { tenantId }                     → the "What brings you in?" options this business shows
 //   renters { tenantId }                     → who a guest can be visiting (first name + business name only)
+//   device-check / device-off / counter-forms / counter-form / counter-end { tenantId, deviceKey, … } → guests' forms on this screen
+//            (lib/counter-forms-server): only on a device a manager turned on with their PIN (device-enable)
 //   arrive  { tenantId, optionId, name?, note?, renterId?, orderNumber?, phoneLast4? }
 //            → records the arrival (frontDoor/{id}, shown live on the desk), alerts the team in-app, texts the renter
 //              for a renter visit, and for an order pickup verifies the order (number + last 4 of the phone on it)
@@ -50,8 +52,16 @@ export async function POST(req: NextRequest) {
     const isMgr = !!hit && (['owner', 'admin', 'manager'].includes(String(hit.role).toLowerCase()) || tenant.userId === hit.id);
     await endPinAttempt(db, tenantId, ticket, isMgr);
     if (!isMgr) return NextResponse.json({ ok: false, error: hit ? 'Only a manager can turn this on.' : 'That PIN isn’t right.' }, { status: 403 });
+    const loc = /^[A-Za-z0-9_-]{1,80}$/.test(String(b.locationId || '')) ? String(b.locationId) : null;
+    // A tablet already turned on (for class sign-in, say) keeps its key: it just takes guests' forms too.
+    { const [eid, ekey] = String(b.deviceKey || '').split('.'); const devs: any = ((await db.doc(`${T}/private/kioskDevices`).get()).data() as any) || {};
+      const d = eid && ekey && /^[a-f0-9]{6,40}$/.test(eid) ? devs[eid] : null;
+      if (d && !d.revokedAt && d.hash === hashKey(ekey)) {
+        await db.doc(`${T}/private/kioskDevices`).set({ [eid]: { ...d, ...(b.forms === true ? { forms: true, label: str(b.label, 40) || d.label || 'Counter screen', formsOnBy: hit!.name, formsOnAt: new Date().toISOString() } : {}), ...(loc ? { locationId: loc } : {}) } }, { merge: true });
+        return NextResponse.json({ ok: true, deviceKey: `${eid}.${ekey}`, enabledBy: hit!.name });
+      } }
     const key = randomBytes(24).toString('base64url'); const id = randomBytes(6).toString('hex');
-    await db.doc(`${T}/private/kioskDevices`).set({ [id]: { hash: hashKey(key), label: str(b.label, 40) || 'Front door', enabledBy: hit!.name, at: new Date().toISOString() } }, { merge: true });
+    await db.doc(`${T}/private/kioskDevices`).set({ [id]: { hash: hashKey(key), label: str(b.label, 40) || 'Front door', enabledBy: hit!.name, at: new Date().toISOString(), ...(loc ? { locationId: loc } : {}), ...(b.forms === true ? { forms: true } : {}) } }, { merge: true });
     return NextResponse.json({ ok: true, deviceKey: `${id}.${key}`, enabledBy: hit!.name });
   }
   if (b.action === 'student-code') {
@@ -62,6 +72,18 @@ export async function POST(req: NextRequest) {
     const { qrWindow, qrCode, QR_WINDOW_SEC } = await import('@/lib/academy-compliance');
     const w = qrWindow(); const origin = linkOrigin(tenant, req.nextUrl.origin);
     return NextResponse.json({ ok: true, name: str(tenant.academy?.name || tenant.name, 80), url: `${origin}/learn/${tenantId}/attend?c=${qrCode(tenantId, w)}&w=${w}`, refreshInSec: QR_WINDOW_SEC - (Math.floor(Date.now() / 1000) % QR_WINDOW_SEC) });
+  }
+  // ── GUESTS' FORMS ON THIS SCREEN (lib/counter-forms-server) ──────────────────────────────────────────────────────
+  // Only a device a manager turned on, proving it with its key each time: whether it's on, what's waiting for it, a form
+  // signed on it, and putting the forms away.
+  if (b.action === 'device-check' || b.action === 'device-off' || b.action === 'counter-forms' || b.action === 'counter-form' || b.action === 'counter-end') {
+    const C = await import('@/lib/counter-forms-server'); const noStore = { 'Cache-Control': 'no-store' };
+    if (b.action === 'device-check') { const sc = await C.screenFromKey(db, tenantId, b.deviceKey); return NextResponse.json({ ok: true, on: !!sc, label: sc?.label || null }, { headers: noStore }); }
+    const r: any = b.action === 'counter-forms' ? await C.counterNow(db, tenantId, b.deviceKey)
+      : b.action === 'device-off' ? await C.screenOff(db, tenantId, { deviceKey: b.deviceKey, by: 'This screen' })
+      : b.action === 'counter-end' ? await C.counterEnd(db, tenantId, b.deviceKey, b.appointmentId)
+      : await C.counterSave(db, tenantId, b.deviceKey, { appointmentId: b.appointmentId, action: b.form === 'health_same' ? 'health_same' : b.form === 'form' ? 'form' : '', formId: b.formId, formData: b.formData, signedName: b.signedName, acknowledged: b.acknowledged, guardian: b.guardian });
+    return NextResponse.json(r.ok ? r : { ok: false, error: r.error, ...(r.code ? { code: r.code } : {}) }, { status: r.ok ? 200 : r.status, headers: noStore });
   }
   if (b.action !== 'arrive') return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 });
   if (!(await rateLimit(db, tenantId, 60))) return NextResponse.json({ ok: false, error: 'Lots of check-ins right now — please ask at the desk.' }, { status: 429 });

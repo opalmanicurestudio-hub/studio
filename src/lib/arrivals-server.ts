@@ -20,6 +20,8 @@ import { studioPage } from '@/lib/studio-page';
 import { isRenterVisit } from '@/lib/visit-economics';
 import { quickBlocked } from '@/lib/quick-message';
 import { resolvePolicy } from '@/lib/booking-policies';
+import { counterAsked, counterOn, counterWords } from '@/lib/counter-forms';
+import { counterScreens } from '@/lib/counter-forms-server';
 import type { RequestActor } from '@/lib/request-actor';
 
 const T = (t: string) => `tenants/${t}`;
@@ -36,6 +38,8 @@ export type ArrivalRow = {
   /** Server only: api/desk/arrivals leaves it out of what it sends. */ point: TripPoint | null;
   /** The quick messages that can go to them now (lib/quick-message): "The way in", "Where are you?". The person's own
    *  role still decides whether they may send (the desk passes it). */ quick: ('way_in' | 'where_are_you')[];
+  /** Their forms and the counter screen (lib/counter-forms): on it now, asked for it, and the desk's line about it. */
+  counter: { on: boolean; asked: boolean; words: string | null };
 };
 export type ArrivalsAnswer = {
   ok: true; rows: ArrivalRow[]; locations: { id: string; name: string }[]; providers: { id: string; name: string }[];
@@ -43,6 +47,7 @@ export type ArrivalsAnswer = {
   maps: { on: boolean; why: string | null } | null; seesAll: boolean;
   /** Who's at the door (sharing, a couple of minutes away), next first. */ door: string[];
   /** The moment this was worked out: the picture asks for the same one, so its view matches. */ at: string;
+  /** The counter screens forms can go to (lib/counter-forms-server), by name. */ screens: { id: string; label: string }[];
 };
 
 const MAX_PINS = 40;
@@ -57,10 +62,11 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
   const zone = tenantTimeZone(tenant);
   const day = ymdIn(new Date(now), zone); const [y, mo, d] = day.split('-').map(Number);
   const from = zonedInstant(y, mo, d, 0, 0, zone)?.getTime() ?? now - 12 * 3600000; const to = from + 24 * 3600000;
-  const [apSnap, stSnap, locSnap] = await Promise.all([
+  const [apSnap, stSnap, locSnap, screensAll] = await Promise.all([
     db.collection(`${T(tenantId)}/appointments`).where('startTime', '>=', new Date(from).toISOString()).where('startTime', '<', new Date(to).toISOString()).get(),
     db.collection(`${T(tenantId)}/staff`).get().catch(() => ({ docs: [] })),
     db.collection(`${T(tenantId)}/locations`).get().catch(() => ({ docs: [] })),
+    counterScreens(db, tenantId).catch(() => []),
   ]);
   const staff = (stSnap.docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) }));
   const byId = new Map<string, any>(staff.map((m: any) => [String(m.id), m]));
@@ -96,7 +102,8 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
       provider: pr ? { id: String(pr.id), name: String(pr.name || pr.displayName || 'Provider'), photo: pr.avatarUrl || pr.photoUrl || null } : null,
       locationId: a.locationId || null, location: locs.find((l: { id: string; name: string }) => l.id === a.locationId)?.name || null,
       arrival: arrivalOf(a, now, clock), forms: outstandingRequirements(a.requirements).map((r: any) => String(r.label || r.title || r.name || 'A form')).slice(0, 6),
-      phone: phones.get(a.id) || null, photo: photos.get(a.id) || null, arrivalNote: note, point, quick: [...quick] };
+      phone: phones.get(a.id) || null, photo: photos.get(a.id) || null, arrivalNote: note, point, quick: [...quick],
+      counter: { on: counterOn(a.formsCounter, now), asked: counterAsked(a.formsCounter), words: counterWords(a.formsCounter, clock, now) } };
   });
   // Numbered by who gets here first (their estimate, else their booked time), so 1 is always the next through the door.
   // At the door: their phone is sharing now (a fresh reading, not a countdown from an old one) and the road from that
@@ -119,7 +126,7 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
   const door = rows.filter((r) => r.atDoor).sort((p, q) => p.n! - q.n!).map((r) => r.id);
   // Why travel times are missing, for the owner (who can fix it).
   const maps = actor.isOwner ? await mapsHealth() : null;
-  return { ok: true, rows, locations: locs, providers: staff.filter((m: any) => !renterStaff(m) && m.archived !== true && (seesAll || m.id === actor.staffId)).map((m: any) => ({ id: String(m.id), name: String(m.name || 'Provider') })), map, maps, seesAll, door, at: new Date(now).toISOString() };
+  return { ok: true, rows, locations: locs, providers: staff.filter((m: any) => !renterStaff(m) && m.archived !== true && (seesAll || m.id === actor.staffId)).map((m: any) => ({ id: String(m.id), name: String(m.name || 'Provider') })), map, maps, seesAll, door, at: new Date(now).toISOString(), screens: (screensAll as any[]).filter((x: any, _i: number, all: any[]) => { const live = all.filter((y: any) => now - Date.parse(String(y.seenAt || '')) < 24 * 3600000); return !live.length || live.includes(x); }).map((x: any) => ({ id: x.id, label: x.place ? `${x.label}, ${x.place}` : x.label })) };
 }
 
 /** The places guests on the map are coming to: each visit's own location (lib/trip-server businessPlace), at most 5. */

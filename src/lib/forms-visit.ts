@@ -103,6 +103,15 @@ export async function visitForms(db: any, tenantId: string, appt: any, o: { tena
   return { asks, files, left, dueAt, release, defs, before, remindAt: remindAtIso, aftercare };
 }
 
+/** The list as the client's screen gets it (the visit link, the counter screen): titles, how long, done or not, never
+ *  anyone's answers. */
+export function formsClientView(v: VisitForms) {
+  return {
+    asks: v.asks.map((a) => ({ formId: a.formId, title: String(a.title || 'Form').slice(0, 200), ask: a.ask, why: String(a.why || '').slice(0, 120), minutes: a.minutes, health: a.health, since: a.since || null, ...(a.atCheckin ? { atCheckin: true } : {}) })),
+    files: v.files, left: v.left, dueAt: v.dueAt, release: v.release, before: v.before, remindAt: v.remindAt, aftercare: v.aftercare, atCheckinLeft: v.asks.filter((a) => (a.ask === 'sign' || a.ask === 'sign_again') && a.atCheckin).length,
+  };
+}
+
 /** Answers keep only the form's own question ids as keys (never empty, never "__…__", which the database keeps for itself). */
 export function answersFor(def: any, d: any): Record<string, any> {
   if (!d || typeof d !== 'object' || Array.isArray(d)) return {};
@@ -116,7 +125,8 @@ const TRY_AGAIN: Result = { ok: false, error: 'That didn’t save just now. Plea
 /** One form, sent from the visit link: checked by the same rule as the booking sheet (lib/forms sentFormDone), then kept
  *  on the visit and on file. Returns what's left afterwards, and whether that closed the visit's request. Sending the
  *  same form again for this visit changes nothing. */
-export async function saveVisitForm(db: any, tenantId: string, appt: any, apptId: string, token: string, body: any): Promise<Result> {
+export async function saveVisitForm(db: any, tenantId: string, appt: any, apptId: string, token: string, body: any, o: { via?: 'visit_link' | 'counter' } = {}): Promise<Result> {
+  const via = o.via === 'counter' ? 'counter' : 'visit_link';
   const formId = String(body?.formId || '');
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(formId)) return { ok: false, error: 'That form isn’t part of this visit.', status: 400 };
   if (ENDED_VISIT.includes(String(appt?.status || ''))) return { ok: false, error: 'This visit isn’t going ahead, so there’s nothing more to send here.', status: 410 };
@@ -131,14 +141,14 @@ export async function saveVisitForm(db: any, tenantId: string, appt: any, apptId
   if (!ask || !def) return { ok: false, error: 'That form isn’t part of this visit.', status: 400 };
   // Already signed for this visit: nothing new is written, but anything a slow moment left undone last time is finished
   // now (on file, and closing the request).
-  if (signedOnVisit(appt).has(formId)) return { ...(await finishAfter(db, tenantId, appt, apptId, token, formId, tenant, rec)), repeat: true };
+  if (signedOnVisit(appt).has(formId)) return { ...(await finishAfter(db, tenantId, appt, apptId, token, formId, tenant, rec, via)), repeat: true };
   const entry = {
     formId, formTitle: String(def.title || '').slice(0, 200), formData: answersFor(def, body?.formData), signedAt: new Date().toISOString(),
     ...(typeof body?.signedName === 'string' && body.signedName.trim() ? { signedName: body.signedName.trim().slice(0, 120) } : {}),
     ...(body?.acknowledged === true ? { acknowledged: true } : {}),
     ...(body?.guardian && typeof body.guardian === 'object' && body.guardian.confirmed === true && typeof body.guardian.name === 'string' && body.guardian.name.trim() && typeof body.guardian.relationship === 'string' && body.guardian.relationship.trim()
       ? { guardian: { name: body.guardian.name.trim().slice(0, 120), relationship: body.guardian.relationship.trim().slice(0, 80), confirmed: true } } : {}),
-    via: 'visit_link',
+    via,
   };
   if (Buffer.byteLength(JSON.stringify(entry), 'utf8') > 400_000) return { ok: false, error: 'That form is too large to send. Shorten a long answer, or clear the signature and sign it again.', status: 413 };
   if (!sentFormDone(def, entry, formRulesOf(tenant))) return { ok: false, error: 'Please finish the form first.', status: 400 };
@@ -159,7 +169,7 @@ export async function saveVisitForm(db: any, tenantId: string, appt: any, apptId
     if (wrote && appt.clientId) {
       const { recordSignedForms } = await import('./forms-server');
       const batch = db.batch();
-      await recordSignedForms(db, tenantId, { clientId: appt.clientId, appointmentId: apptId, source: 'visit_link', at: nowIso, batch, forms: [entry] });
+      await recordSignedForms(db, tenantId, { clientId: appt.clientId, appointmentId: apptId, source: via, at: nowIso, batch, forms: [entry] });
       await batch.commit();
     }
   } catch (e) { console.error('[forms-visit] save', e); return TRY_AGAIN; }
@@ -173,7 +183,7 @@ export async function saveVisitForm(db: any, tenantId: string, appt: any, apptId
 
 /** A form already on the visit, sent again (a retry after a slow moment): it goes on file if it isn't there yet for this
  *  visit, and the request closes if that was the last thing. Nothing on the visit changes. */
-async function finishAfter(db: any, tenantId: string, appt: any, apptId: string, token: string, formId: string, tenant: any, rec: any): Promise<Result> {
+async function finishAfter(db: any, tenantId: string, appt: any, apptId: string, token: string, formId: string, tenant: any, rec: any, via: 'visit_link' | 'counter' = 'visit_link'): Promise<Result> {
   try {
     const entry = (Array.isArray(appt.signedForms) ? appt.signedForms : []).find((f: any) => f && typeof f === 'object' && f.formId === formId);
     // Not when its answers have moved beside the visit, when a newer signing is already on file, or when the form's
@@ -185,7 +195,7 @@ async function finishAfter(db: any, tenantId: string, appt: any, apptId: string,
       if (onFile?.appointmentId !== apptId && !(toMs(onFile?.signedAt) > toMs(entry.signedAt))) {
         const { recordSignedForms } = await import('./forms-server');
         const batch = db.batch();
-        await recordSignedForms(db, tenantId, { clientId: appt.clientId, appointmentId: apptId, source: 'visit_link', at: entry.signedAt || new Date().toISOString(), batch, forms: [entry] });
+        await recordSignedForms(db, tenantId, { clientId: appt.clientId, appointmentId: apptId, source: entry.via === 'counter' ? 'counter' : via, at: entry.signedAt || new Date().toISOString(), batch, forms: [entry] });
         await batch.commit();
       }
     }

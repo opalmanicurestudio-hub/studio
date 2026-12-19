@@ -13,6 +13,7 @@ import { wallDate } from '@/lib/tenant-time';
 const MUTED = '#6d7075', LINE = '#ececee';
 const where = (r: any) => r?.via === 'visit_link' || r?.source === 'visit_link' || r?.source === 'client_self_service' || r?.source === 'completion_link' ? 'on their visit link'
   : r?.source === 'online_booking' ? 'when they booked online' : r?.source === 'desk_booking' ? 'when the team booked it'
+  : r?.source === 'counter' || r?.via === 'counter' ? 'on the counter screen'
   : /kiosk|walk/.test(String(r?.source || '')) ? 'at the check-in screen' : '';
 const human = (k: string) => k.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** An answer in words, whatever shape it was saved in (a list, yes or no, a date, a small set of choices). */

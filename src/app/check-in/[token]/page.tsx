@@ -615,7 +615,11 @@ export default function CheckInPage() {
     // Arrived with a form still not done: it's asked first, on their own phone, so the visit isn't held up at the desk.
     if (appointmentData?.checkInStatus === 'arrived' && appointmentData?.status !== 'servicing' && formsProps && visitForms && visitForms.left + (visitForms.atCheckinLeft || 0) > 0 && !formsLater) {
         const who = String((assignedStaff as any)?.name || '').trim().split(/\s+/)[0] || null;
-        return withFooter(<FormsLeftView {...formsProps} arriving first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null} provider={who} onBack={() => setFormsLater(true)} />);
+        // (Or on the screen at the counter, when the business has one: the front desk is told; lib/counter-forms.)
+        const onCounter = async () => { try { const r = await fetch('/api/checkin/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'forms_counter', token, device: visitDevice() }) });
+            const d = await r.json().catch(() => null); if (d?.ok) setFormsNonce((n) => n + 1); return { ok: !!d?.ok, error: d?.error ? String(d.error) : undefined }; }
+          catch { return { ok: false, error: 'That didn’t go through. Please ask at the front desk.' }; } };
+        return withFooter(<FormsLeftView {...formsProps} arriving first={String(client?.name || appointmentData?.clientName || '').split(' ')[0] || null} provider={who} onBack={() => setFormsLater(true)} onCounter={onCounter} />);
     }
 
     // The waiting experience (refreshments, explore services, help button) is a

@@ -143,7 +143,7 @@ function Field({ f, value, set, tenantId, signer, demo }: { f: any; value: any; 
   return <label className="block space-y-2">{label}<input value={value || ''} onChange={(e) => set(e.target.value)} className="cf-field" /></label>;
 }
 
-export function FormRunner({ forms, index, setIndex, answers, setAnswer, guardians, setGuardian, guardianAsk, tenantId, businessName, onClose, onFinish, backLabel, inline }: {
+export function FormRunner({ forms, index, setIndex, answers, setAnswer, guardians, setGuardian, guardianAsk, tenantId, businessName, onClose, onFinish, backLabel, inline, shared }: {
   forms: any[]; index: number; setIndex: (i: number) => void;
   answers: Record<string, Record<string, any>>; setAnswer: (formId: string, fieldId: string, v: any) => void;
   guardians: Record<string, Guardian>; setGuardian: (formId: string, g: Guardian) => void; guardianAsk: boolean;
@@ -154,6 +154,8 @@ export function FormRunner({ forms, index, setIndex, answers, setAnswer, guardia
   backLabel?: string;
   /** Shown inside a page (the form builder’s preview), not over it: not a dialog, and a photo stays on the screen. */
   inline?: boolean;
+  /** On a screen many people use (the counter screen): the browser never offers to fill in a name. */
+  shared?: boolean;
 }) {
   const form = forms[index]; const a = answers[form?.id] || {};
   const g: Guardian = guardians[form?.id] || { on: !!form?.requiresGuardianSignature, name: '', relationship: '', consent: false };
@@ -175,13 +177,13 @@ export function FormRunner({ forms, index, setIndex, answers, setAnswer, guardia
   const guardianSet = (next: Guardian, signerChanges: boolean) => { if (signerChanges) clearTyped(); setGuardian(form.id, next); };
   const signerBlock = (
     <div className="space-y-3">
-      {hasSignature(form) && <label className="cf-grp flex"><span className="cf-row w-full"><span className="cf-k">{forChild ? 'Their full name' : 'Full name'}</span><input value={a.__signedName || ''} onChange={(e) => { if (!forChild) clearTyped(); setAnswer(form.id, '__signedName', e.target.value); }} autoComplete={forChild ? 'off' : 'name'} className="cf-in" placeholder={forChild ? 'The person having the service' : 'As you’d sign it'} /></span></label>}
+      {hasSignature(form) && <label className="cf-grp flex"><span className="cf-row w-full"><span className="cf-k">{forChild ? 'Their full name' : 'Full name'}</span><input value={a.__signedName || ''} onChange={(e) => { if (!forChild) clearTyped(); setAnswer(form.id, '__signedName', e.target.value); }} autoComplete={forChild || shared ? 'off' : 'name'} className="cf-in" placeholder={forChild ? 'The person having the service' : 'As you’d sign it'} /></span></label>}
       {hasSignature(form) && guardianAsk && !form.requiresGuardianSignature && <button type="button" role="switch" aria-checked={g.on} onClick={() => guardianSet({ ...g, on: !g.on }, true)} className="cf-grp cf-row cf-tap w-full text-left">
         <span className="flex-1 text-[15px]">I’m signing for someone under 18</span><span className={`cf-sw ${g.on ? 'is-on' : ''}`} aria-hidden><span /></span></button>}
       {forChild && <>
         {form.requiresGuardianSignature && <p className="px-1 text-[13.5px]" style={{ color: 'var(--muted)' }}>A parent or guardian completes this form.</p>}
         <div className="cf-grp">
-          <label className="cf-row"><span className="cf-k">Your name</span><input value={g.name} onChange={(e) => guardianSet({ ...g, on: true, name: e.target.value }, true)} autoComplete="name" className="cf-in" placeholder="Parent or guardian" /></label>
+          <label className="cf-row"><span className="cf-k">Your name</span><input value={g.name} onChange={(e) => guardianSet({ ...g, on: true, name: e.target.value }, true)} autoComplete={shared ? 'off' : 'name'} className="cf-in" placeholder="Parent or guardian" /></label>
           <label className="cf-row"><span className="cf-k">Related as</span><input value={g.relationship} onChange={(e) => guardianSet({ ...g, on: true, relationship: e.target.value }, false)} className="cf-in" placeholder="Mother, father, guardian…" /></label>
         </div>
         <label className="cf-grp cf-row cf-tap cursor-pointer">

@@ -77,6 +77,8 @@ import {
 } from 'lucide-react';
 import { pageAccent } from '@/lib/studio-page';
 import { addOnsFor, isAddOn, seatMinutes, seatPrice } from '@/lib/walkin-party';
+import { CounterForms, counterCall, type CounterData } from '@/components/visit/CounterForms';
+import { COUNTER_POLL_MS } from '@/lib/counter-forms';
 
 type Step =
   | 'students'
@@ -576,6 +578,33 @@ export default function WalkInKioskPage() {
   const enableDevice = async () => { setEnableErr(''); const d = await frontDoor({ action: 'device-enable', pin: mgrPin, label: 'Front door' }).catch(() => null); setMgrPin('');
     if (d?.ok && d.deviceKey) { try { window.localStorage.setItem(deviceKeyName, d.deviceKey); } catch { /* private mode */ } setNeedsEnable(false); setStep('welcome'); setTimeout(() => setStep('students'), 0); }
     else setEnableErr(d?.error || 'That didn’t work.'); };
+  // ── GUESTS' FORMS ON THIS SCREEN (lib/counter-forms) ────────────────────────────────────────────────────────────
+  // A screen a manager turned on (the same key as above) asks every few seconds, while it's showing the welcome screen,
+  // whether the front desk has put a guest's forms on it; they show over everything else until they're finished, put
+  // away, or left untouched. The owner turns it on from the bar above with a manager's PIN.
+  const [counter, setCounter] = useState<CounterData | null>(null);
+  const [screenOn, setScreenOn] = useState<boolean | null>(null);
+  const [screenSetup, setScreenSetup] = useState(false); const [screenPin, setScreenPin] = useState(''); const [screenErr, setScreenErr] = useState('');
+  useEffect(() => { const key = readDeviceKey(); if (!key) { setScreenOn(false); return; }
+    counterCall(tenantId, key, { action: 'device-check' }).then((d) => setScreenOn(!!d?.on)).catch(() => setScreenOn(null)); }, [tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (step !== 'welcome' || counter || screenOn === false) return; const key = readDeviceKey(); if (!key) return;
+    let alive = true;
+    const ask = async () => { if (document.visibilityState !== 'visible') return; const d = await counterCall(tenantId, key, { action: 'counter-forms' }); if (!alive) return;
+      if (d?.code === 'not_enabled') { setScreenOn(false); return; }
+      if (d?.ok && !d.none && d.appointmentId) setCounter({ appointmentId: String(d.appointmentId), first: d.first || null, provider: d.provider || null, visit: d.visit, defs: Array.isArray(d.defs) ? d.defs : [], guardianAsk: !!d.guardianAsk, businessName: String(d.businessName || '') }); };
+    void ask(); const t = setInterval(() => void ask(), COUNTER_POLL_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, [step, counter, screenOn, tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const enableScreen = async () => { setScreenErr(''); const had = readDeviceKey(); const d = await frontDoor({ action: 'device-enable', pin: screenPin, label: 'Counter screen', forms: true, ...(had ? { deviceKey: had } : {}), ...(kioskLocation ? { locationId: kioskLocation } : {}) }).catch(() => null); setScreenPin('');
+    if (!(d?.ok && d.deviceKey)) { setScreenErr(d?.error || 'That didn’t work.'); return; }
+    // (A browser that can't keep it, in private browsing say, would show it as on and never get any forms: turned off again.)
+    let kept = false; try { window.localStorage.setItem(deviceKeyName, d.deviceKey); kept = window.localStorage.getItem(deviceKeyName) === d.deviceKey; } catch { kept = false; }
+    if (!kept && d.deviceKey !== had) { await counterCall(tenantId, d.deviceKey, { action: 'device-off' }); }
+    if (!kept) { setScreenErr('This browser can’t keep the setting (private browsing, perhaps). Open the check-in screen in a regular window and try again.'); return; }
+    setScreenOn(true); setScreenSetup(false); };
+  // (Forms only: the tablet keeps its key for anything else it does, like class sign-in.)
+  const disableScreen = async () => { const key = readDeviceKey(); if (key) await counterCall(tenantId, key, { action: 'device-off' }); setScreenOn(false); setCounter(null); };
   const pickDoor = (o: any) => {
     setDoor(o); setDoorErr('');
     if (['appointment', 'walkin', 'class'].includes(o.intent)) { setStep('phone'); return; }
@@ -1324,6 +1353,7 @@ export default function WalkInKioskPage() {
   return (
     <div className="wk min-h-dvh flex flex-col">
       <style>{WK_CSS}</style>
+      {counter && <CounterForms tenantId={tenantId} tenant={tenant} deviceKey={readDeviceKey()} data={counter} onClose={() => setCounter(null)} />}
 
       {showOwnerBar && (
         <div className="wk-owner w-full">
@@ -1362,6 +1392,18 @@ export default function WalkInKioskPage() {
               </button>
             </div>
             {toggleError && <p className="text-xs text-rose-300">{toggleError}</p>}
+            {screenOn ? <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-[13px] text-slate-300">Guests’ forms can come to this screen: the front desk puts them here from Arrivals.</p>
+                <button type="button" onClick={() => void disableScreen()} className="h-11 min-h-[44px] rounded-xl px-3 text-sm text-slate-300">Stop using this screen for forms</button></div>
+              : !screenSetup ? <button type="button" onClick={() => { setScreenSetup(true); setScreenErr(''); }} className="w-full h-11 min-h-[44px] px-3 rounded-xl border border-slate-700 text-sm font-semibold">Use this screen for guests’ forms</button>
+              : <div className="space-y-2">
+                  <p className="text-[13px] text-slate-300">A manager’s PIN turns it on. Then the front desk can put a guest’s forms here for them to sign.</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input value={screenPin} onChange={(e) => setScreenPin(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" type="password" aria-label="Manager PIN" placeholder="PIN" className="h-11 w-28 rounded-xl border border-slate-700 bg-transparent px-3 text-center text-lg tracking-widest" />
+                    <button type="button" disabled={screenPin.length !== 4} onClick={() => void enableScreen()} className="h-11 min-h-[44px] rounded-xl bg-white px-4 text-sm font-semibold text-slate-900 disabled:opacity-40">Turn on</button>
+                    <button type="button" onClick={() => { setScreenSetup(false); setScreenPin(''); setScreenErr(''); }} className="h-11 min-h-[44px] rounded-xl px-3 text-sm text-slate-300">Cancel</button>
+                  </div>
+                </div>}
+            {screenErr && <p role="alert" className="text-xs text-rose-300">{screenErr}</p>}
             <p className="text-[11px] text-slate-400">
               Kiosk mode hides this bar on this device. Tap the studio name five times to bring it back.
             </p>

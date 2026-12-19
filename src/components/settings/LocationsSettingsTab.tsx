@@ -31,6 +31,7 @@
  * change, because it moves where two live geofences get their truth.
  */
 
+import { CounterScreens } from '@/components/settings/CounterScreens';
 import { moduleEnabled } from '@/lib/modules';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import { More, Toggle } from '@/components/settings/settings-ui';
@@ -583,6 +584,7 @@ export function LocationsSettingsTab() {
         near={(() => { const l: any = locations.find((x) => x.id === arrivalOpen.key) || (locations.length === 1 ? locations[0] : null); const c = l?.coordinates || (selectedTenant as any)?.studioLocation;
           return c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng)) ? { lat: Number(c.lat), lng: Number(c.lng) } : null; })()}
         onClose={() => setArrivalOpen(null)} onSaved={(p) => setArrivalSaved((x) => ({ ...x, [arrivalOpen.key]: p }))} />}
+      {arrivalEdit && tenantId && !isLoading && <CounterScreens tenantId={tenantId} />}
       <div className="space-y-2">
         <button type="button" onClick={openCreate} className="inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold" style={{ background: 'var(--accent)', color: 'hsl(var(--primary-foreground))' }}><Plus className="h-4 w-4" aria-hidden />Add a location</button>
         {allowance && (

@@ -4,6 +4,8 @@
 //                                      keep: the view the screen already has ({ center, zoom }), kept while it still suits
 //   POST { tenantId, picture: true } → the map picture itself (drawn by the map service from the server)
 //   POST { tenantId, picture: true, id } → just that guest and the business (the visit's own page)
+//   POST { tenantId, action: 'counter', id, screen? } → their forms on the counter screen (lib/counter-forms-server);
+//        { action: 'counter_off', id } → off it again
 //   POST { tenantId, action: 'help', id } → "I'll go help them": a guest asked for help finding the way in
 //                                      (lib/arrival-steps-server ackHelp; their page says who's coming)
 import { NextRequest, NextResponse } from 'next/server';
@@ -29,6 +31,15 @@ export async function POST(req: NextRequest) {
       const { ackHelp } = await import('@/lib/arrival-steps-server');
       const r = await ackHelp(db, tenantId, w.actor as any, id, { seesAll: w.actor.isOwner || actorMay(w.actor, 'bookings.all') });
       return NextResponse.json(r.ok ? r : { ok: false, error: r.error }, { status: r.ok ? 200 : r.status });
+    }
+    // Their forms on the counter screen, or off it (lib/counter-forms-server: which screen, when there's more than one).
+    if (b.action === 'counter' || b.action === 'counter_off') {
+      const id = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : '';
+      if (!id) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
+      const C = await import('@/lib/counter-forms-server');
+      const screen = typeof b.screen === 'string' && /^[a-f0-9]{6,40}$/.test(b.screen) ? b.screen : null;
+      const r: any = b.action === 'counter' ? await C.sendToCounter(db, tenantId, w.actor, id, screen) : await C.takeOffCounter(db, tenantId, w.actor, id);
+      return NextResponse.json(r, { status: r.ok ? 200 : r.status });
     }
     if (b.picture === true) {
       const only = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : undefined;

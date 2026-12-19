@@ -46,6 +46,8 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
   /** What happened when a message went (or didn't), for the desk's own note. */ onSaid?: (said: string) => void }) {
   const [quick, setQuick] = React.useState<{ id: string; client: string; kind: 'way_in' | 'where_are_you' } | null>(null);
   const [helpBusy, setHelpBusy] = React.useState<string | null>(null); const [helpErr, setHelpErr] = React.useState<Record<string, string>>({});
+  // Their forms on the counter screen (lib/counter-forms): which screen, when there's more than one.
+  const [ctrBusy, setCtrBusy] = React.useState<string | null>(null); const [ctrPick, setCtrPick] = React.useState<string | null>(null); const [ctrSaid, setCtrSaid] = React.useState<Record<string, { ok: boolean; text: string }>>({});
   const [data, setData] = React.useState<ArrivalsAnswer | null>(null); const [err, setErr] = React.useState<string | null>(null);
   const [pic, setPic] = React.useState<string | null>(null); const [picFailed, setPicFailed] = React.useState(false);
   const [view, setView] = React.useState<'map' | 'list'>('list'); const [filter, setFilter] = React.useState<ArrivalFilter>('all');
@@ -117,6 +119,14 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
   // "I'll go help them": once; the list reloads to show who's helping.
   const goHelp = async (r: ArrivalRow) => { setHelpBusy(r.id); const out: any = await payPost('/api/desk/arrivals', { tenantId, action: 'help', id: r.id }).catch(() => null); setHelpBusy(null);
     setHelpErr((m) => ({ ...m, [r.id]: out?.ok ? '' : String(out?.error || 'That didn’t save. Please try again.') })); if (out?.ok) void load(); };
+  const toCounter = async (r: ArrivalRow, screen: string | null, off = false) => {
+    setCtrBusy(r.id); const out: any = await payPost('/api/desk/arrivals', { tenantId, action: off ? 'counter_off' : 'counter', id: r.id, ...(screen ? { screen } : {}) }).catch(() => null); setCtrBusy(null);
+    if (!off && out?.choose) { setCtrPick(r.id); return; }
+    setCtrPick(null);
+    setCtrSaid((m) => ({ ...m, [r.id]: out?.ok ? { ok: true, text: off ? 'Taken off the screen.' : `On ${out.label || 'the counter screen'} now, open for them to sign.` } : { ok: false, text: String(out?.error || 'That didn’t go through. Please try again.') } }));
+    if (out?.ok) void load();
+  };
+  const screens = data?.screens || [];
   const detail = (r: ArrivalRow) => {
     const start = Date.parse(r.startTime); const vs = versusWords(r.arrival, start, (v) => clock(v)); const how = sourceWords(r.arrival, now);
     return (
@@ -127,6 +137,17 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
         {how && <p style={{ color: 'var(--muted)' }}>{how}</p>}
         {r.arrival.state === 'late' && <LateFits tenantId={tenantId} id={r.id} etaMs={r.arrival.etaMs} clock={(v) => clock(v)} onWorkOut={onPlanLate ? () => onPlanLate(r.id) : undefined} />}
         {r.forms.length > 0 && <p><Icon name="list" size={15} className="mr-1 inline" style={{ color: 'var(--warn)' }} />Still to finish: {r.forms.join(', ')}</p>}
+        {r.counter?.words && <p className="teach-fade"><Icon name="screen" size={15} className="mr-1 inline" style={{ color: r.counter.asked ? 'var(--warn)' : 'var(--muted)' }} />{r.counter.words}</p>}
+        {screens.length > 0 && (r.forms.length > 0 || r.counter?.asked || r.counter?.on) && <div className="flex flex-wrap items-center gap-2">
+          {r.counter?.on
+            ? <button type="button" disabled={ctrBusy === r.id} onClick={() => void toCounter(r, null, true)} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold disabled:opacity-60" style={{ background: 'var(--soft)' }}>{ctrBusy === r.id ? 'Taking them off…' : 'Take them off the screen'}</button>
+            : ctrPick === r.id ? <>
+                <span style={{ color: 'var(--muted)' }}>Which screen?</span>
+                {screens.map((sc) => <button key={sc.id} type="button" disabled={ctrBusy === r.id} onClick={() => void toCounter(r, sc.id)} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold disabled:opacity-60" style={{ background: 'var(--soft)' }}>{sc.label}</button>)}
+                <button type="button" onClick={() => setCtrPick(null)} className="inline-flex h-11 items-center rounded-full px-3 text-[13px]" style={{ color: 'var(--muted)' }}>Cancel</button></>
+            : <Btn className="!h-11 !px-4" disabled={ctrBusy === r.id} onClick={() => void toCounter(r, null)}>{ctrBusy === r.id ? 'Putting them there…' : 'Forms to the counter screen'}</Btn>}
+        </div>}
+        {ctrSaid[r.id] && <p role={ctrSaid[r.id].ok ? 'status' : 'alert'} style={{ color: ctrSaid[r.id].ok ? 'var(--muted)' : 'var(--warn)' }}>{ctrSaid[r.id].text}</p>}
         {r.arrivalNote && <p style={{ color: 'var(--muted)' }}><Icon name="home" size={15} className="mr-1 inline" />{r.arrivalNote}</p>}
         {r.arrival.state === 'help' && r.arrival.tone === 'warn' && <div className="flex flex-wrap items-center gap-2">
           <Btn className="!h-11 !px-4" disabled={helpBusy === r.id} onClick={() => void goHelp(r)}>{helpBusy === r.id ? 'Saving…' : 'I’ll go help them'}</Btn>

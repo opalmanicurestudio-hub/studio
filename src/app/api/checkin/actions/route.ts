@@ -15,6 +15,7 @@
 //   wifi      { token }                                 the guest Wi-Fi (private to the business, so only through a visit link)
 //   form      { token, formId, formData, signedName?, acknowledged?, guardian? }   one form, saved as they finish it
 //   health_same { token, formId }                       "nothing's changed" on a form on file that asks it
+//   forms_counter { token }                              once here: do them on the counter screen instead (the desk is told)
 //   photos    { token, photos: [{ url, note }] }         new inspiration photos, when the team asked for different ones
 //   photos_reply { token, answer: 'ok' | 'reply', text? }  "Looks good", or a reply, to the team's marks on their photos
 //   line      { token, op?, device }                    a walk-in's place in line, and their answers (op: on_my_way,
@@ -178,6 +179,19 @@ export async function POST(req: NextRequest) {
       summary: action === 'form' ? `${x.appt.clientName || 'A client'} finished a form on their visit link` : `${x.appt.clientName || 'A client'} said nothing has changed on a form on file`,
       actor: { type: 'user', name: x.appt.clientName || 'Client', role: 'client', via: 'check-in link' } }).catch(() => {});
     return NextResponse.json({ ok: true, ...(action === 'form' ? { left: (r as any).left, done: (r as any).done } : {}) });
+  }
+
+  // "Do them on the counter screen" (lib/counter-forms-server): the front desk is told, and puts them there.
+  if (action === 'forms_counter') {
+    const x = await fromCheckIn(db, token); if (!x) return bad('This link isn’t valid.', 404);
+    { const { visitLinkOpen } = await import('@/lib/client-verify'); const open = await visitLinkOpen(db, x.tenantId, x.appt, str(b.device, 120));
+      if (open === 'revoked') return bad(await turnedOff(db, x.tenantId), 410);
+      if (open === 'verify') return bad('Please confirm it’s you first, with the code we send.', 403); }
+    if (x.appt.checkInStatus !== 'arrived') return bad('Check in first, then the front desk can put your forms on the counter screen.', 409);
+    const { askCounter } = await import('@/lib/counter-forms-server');
+    const r: any = await askCounter(db, x.tenantId, x.apptId);
+    if (!r.ok) return bad(r.error, r.status);
+    return NextResponse.json({ ok: true, ...(r.on ? { on: true } : {}) });
   }
 
   if (action === 'photos') {

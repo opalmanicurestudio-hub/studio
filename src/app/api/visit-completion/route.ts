@@ -69,12 +69,15 @@ async function stillAsked(db: any, tenantId: string, rec: any, appt: any) {
 /** The visit's forms and documents for the visit link: titles, how long, done or not (never anyone's answers). */
 async function visitSummary(db: any, tenantId: string, appt: any, rec: any) {
   try {
-    const { visitForms } = await import('@/lib/forms-visit');
+    const { visitForms, formsClientView } = await import('@/lib/forms-visit');
     const v = await visitForms(db, tenantId, appt, { rec: rec && (!rec.status || rec.status === 'pending') ? rec : null });
-    return {
-      asks: v.asks.map((a) => ({ formId: a.formId, title: String(a.title || 'Form').slice(0, 200), ask: a.ask, why: String(a.why || '').slice(0, 120), minutes: a.minutes, health: a.health, since: a.since || null, ...(a.atCheckin ? { atCheckin: true } : {}) })),
-      files: v.files, left: v.left, dueAt: v.dueAt, release: v.release, before: v.before, remindAt: v.remindAt, aftercare: v.aftercare, atCheckinLeft: v.asks.filter((a) => (a.ask === 'sign' || a.ask === 'sign_again') && a.atCheckin).length,
-    };
+    const view = formsClientView(v);
+    // Whether they can finish what's left on the counter screen instead (lib/counter-forms): only when something is left.
+    const left = v.asks.some((a) => a.ask === 'sign' || a.ask === 'sign_again' || a.ask === 'confirm');
+    if (!left) return view;
+    const { counterOffered } = await import('@/lib/counter-forms-server'); const { counterAsked, counterOn } = await import('@/lib/counter-forms');
+    const screen = await counterOffered(db, tenantId, appt).catch(() => false);
+    return { ...view, counter: { screen, asked: counterAsked(appt?.formsCounter), on: counterOn(appt?.formsCounter) } };
   } catch (e: any) { console.error('[visit-completion] forms', e?.message); return null; }
 }
 
