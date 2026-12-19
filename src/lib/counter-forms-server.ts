@@ -2,16 +2,18 @@
 // screens are the check-in tablets a manager turned on with their PIN (api/front-door 'device-enable'): each keeps a
 // random key, stored here only as a hash. Which guest's forms are on which screen is kept server only
 // (tenants/{t}/private/counterForms), and the screen proves it is that screen with its key every time it asks:
-//   - the desk (or the visit's own provider) puts a guest's forms on a screen: sendToCounter, takeOffCounter
+//   - only the visit's own provider puts their forms on a screen: with a tap (sendToCounter), or ahead of time by their
+//     own choice (setCounterChoice), so they open as the guest checks in at the screen (counterAtCheckIn); the provider
+//     or the desk can take them off (takeOffCounter); counterForMe tells the provider's screens what's left
 //   - the screen asks what's waiting for it (counterNow): the guest's first name, their provider's, and the forms still
 //     to sign or check, with the forms' own wording; never anyone's answers
 //   - the guest signs on it (counterSave), saved like the visit link (lib/forms-visit saveVisitForm), marked as signed
-//     on the counter screen; once nothing is left the forms come off the screen and the desk is told
+//     on the counter screen; once nothing is left the forms come off the screen and their provider (and the desk) is
+//     told quietly
 //   - the guest puts them away (counterEnd), or the screen does after a while untouched
-//   - the guest asks for the counter screen from their visit link (askCounter): the desk is told
 // Never a renter's guest (the host's desk doesn't see them), never a visit that isn't going ahead.
 import { createHash } from 'crypto';
-import { COUNTER_MS, counterAsked, counterOn, type CounterScreen, type FormsCounter } from '@/lib/counter-forms';
+import { COUNTER_MS, counterOn, opensAtCheckIn, type CounterScreen, type FormsCounter } from '@/lib/counter-forms';
 import { ENDED_VISIT } from '@/lib/forms-visit';
 import { actorMay } from '@/lib/permissions';
 import { tenantTimeZone } from '@/lib/tenant-time';
@@ -27,7 +29,7 @@ type Out = { ok: true; [k: string]: any } | { ok: false; error: string; status: 
 const no = (error: string, status: number, more: Record<string, any> = {}): Out => ({ ok: false, error, status, ...more });
 
 const screenOf = (id: string, d: any): CounterScreen => ({ id, label: String(d.label || '').trim().slice(0, 40) || 'Counter screen', locationId: typeof d.locationId === 'string' && ID.test(d.locationId) ? d.locationId : null, seenAt: typeof d.seenAt === 'string' ? d.seenAt : null });
-/** A screen as the desk sees it: its name and where it stands. */
+/** A screen as the team sees it: its name and where it stands. */
 const shownAs = (s: CounterScreen) => (s.place ? `${s.label}, ${s.place}` : s.label);
 /** The screens forms can go to: each check-in tablet a manager turned on for guests' forms (and nobody turned off), by
  *  name and the location it stands at. */
@@ -96,21 +98,36 @@ async function stillToDo(db: any, tenantId: string, a: any) {
   return { v, asks };
 }
 
-/** Whether the guest's own page offers the counter screen: a screen is on, and this visit's forms can go to it. */
-export async function counterOffered(db: any, tenantId: string, appt: any): Promise<boolean> {
-  if (!appt || ENDED_VISIT.includes(String(appt.status || ''))) return false;
-  const { renterVisit } = await import('@/lib/prep-ctx');
-  if ((await renterVisit(db, tenantId, appt)).renter) return false;
-  return (await counterScreens(db, tenantId)).length > 0;
+/** How many forms a visit still has to sign or check (0 when nothing). */
+export async function formsLeftCount(db: any, tenantId: string, a: any): Promise<number> { return (await stillToDo(db, tenantId, a)).asks.length; }
+
+/** Puts one guest's forms on one screen, in one step: never over another guest's forms still open there (finished,
+ *  put away or run out first), and this guest comes off any other screen. `auto`: opened as they checked in there, by
+ *  their provider's own choice. */
+async function putOnScreen(db: any, tenantId: string, apptId: string, a0: any, screen: CounterScreen, by: string, staffId: string | null, now: number, auto = false): Promise<Out> {
+  const nowIso = new Date(now).toISOString();
+  const hRef = db.doc(`${T(tenantId)}/private/counterForms`); const aRef = db.doc(`${T(tenantId)}/appointments/${apptId}`);
+  return db.runTransaction(async (tx: any) => {
+    const cur: any = ((await tx.get(hRef)).data()) || {};
+    const there = cur[screen.id];
+    if (there?.appointmentId && String(there.appointmentId) !== apptId && ms(there.expiresAt) > now) return no('Another guest’s forms are open on that screen right now. Try again in a few minutes.', 409, { busy: true });
+    const a: any = ((await tx.get(aRef)).data()) || a0;
+    // (The whole list is written in this one step, so nothing between the read and the write is lost.)
+    const next: Record<string, any> = Object.fromEntries(Object.entries(cur).filter(([id, h]) => id !== screen.id && (h as any)?.appointmentId !== apptId && ms((h as any)?.expiresAt) > now));
+    next[screen.id] = { appointmentId: apptId, sentAt: nowIso, expiresAt: new Date(now + COUNTER_MS).toISOString(), by, staffId, ...(auto ? { auto: true } : {}) };
+    tx.set(hRef, next);
+    const c: FormsCounter = { ...(a.formsCounter || {}), deviceId: screen.id, label: shownAs(screen), sentAt: nowIso, sentBy: by, doneAt: null, endedAt: null, auto };
+    tx.set(aRef, { formsCounter: c }, { merge: true });
+    return { ok: true, label: shownAs(screen) };
+  });
 }
 
-/** The desk puts a guest's forms on a screen (which one, when there's more than one; the answer lists them). One
- *  guest per screen: whoever was on it before comes off. Their own provider may too; anyone else needs to see every visit. */
+/** Their provider puts a guest's forms on a screen with one tap (which one, when there's more than one in use; the
+ *  answer lists them). Only the visit's own provider: the forms are part of their visit. */
 export async function sendToCounter(db: any, tenantId: string, actor: RequestActor, apptId: string, deviceId: string | null, o: { now?: number } = {}): Promise<Out> {
-  const now = o.now ?? Date.now(); const nowIso = new Date(now).toISOString();
-  const seesAll = actor.isOwner || actorMay(actor, 'bookings.all');
+  const now = o.now ?? Date.now();
   const v = await counterVisit(db, tenantId, apptId, now); if (!v.ok) return v;
-  if (!seesAll && String(v.a.staffId || '') !== actor.staffId) return no('Only their provider or the front desk can do that.', 403);
+  if (!actor.staffId || String(v.a.staffId || '') !== actor.staffId) return no('Only their provider can put their forms on the counter screen.', 403);
   const screens = await counterScreens(db, tenantId);
   if (!screens.length) return no('No counter screen is on yet. Open the check-in screen on the tablet, and a manager taps Use this screen for guests’ forms.', 409);
   // (Screens that have asked for forms in the last day come first: one no longer in use doesn't get in the way. One
@@ -123,27 +140,48 @@ export async function sendToCounter(db: any, tenantId: string, actor: RequestAct
   if (!screen) return deviceId ? no('That screen isn’t on any more. Choose another.', 409, { screens: shown }) : no('Which screen?', 409, { choose: true, screens: shown });
   const { asks } = await stillToDo(db, tenantId, v.a);
   if (!asks.length) return no('There’s nothing left for them to sign.', 409);
-  const by = String(actor.name || '').trim().slice(0, 80) || 'The front desk';
-  const hRef = db.doc(`${T(tenantId)}/private/counterForms`); const aRef = db.doc(`${T(tenantId)}/appointments/${apptId}`);
-  await db.runTransaction(async (tx: any) => {
-    const cur: any = ((await tx.get(hRef)).data()) || {};
-    // (Whoever was on this screen before comes off it, and their visit says so.)
-    const was = String(cur[screen.id]?.appointmentId || ''); const wasRef = was && was !== apptId && ID.test(was) ? db.doc(`${T(tenantId)}/appointments/${was}`) : null;
-    const wasA: any = wasRef ? ((await tx.get(wasRef)).data()) || null : null;
-    const a: any = ((await tx.get(aRef)).data()) || v.a;
-    if (wasRef && wasA && counterOn(wasA.formsCounter, now)) tx.set(wasRef, { formsCounter: { ...(wasA.formsCounter || {}), endedAt: nowIso } }, { merge: true });
-    // (This guest comes off any other screen; whoever was on this one is replaced. The whole list is written in this
-    // one step, so nothing between the read and the write is lost.)
-    const next: Record<string, any> = Object.fromEntries(Object.entries(cur).filter(([id, h]) => id !== screen.id && (h as any)?.appointmentId !== apptId));
-    next[screen.id] = { appointmentId: apptId, sentAt: nowIso, expiresAt: new Date(now + COUNTER_MS).toISOString(), by, staffId: actor.staffId || null };
-    tx.set(hRef, next);
-    const c: FormsCounter = { ...(a.formsCounter || {}), deviceId: screen.id, label: shownAs(screen), sentAt: nowIso, sentBy: by, doneAt: null, endedAt: null };
-    tx.set(aRef, { formsCounter: c }, { merge: true });
-  });
-  return { ok: true, label: shownAs(screen) };
+  return putOnScreen(db, tenantId, apptId, v.a, screen, String(actor.name || '').trim().slice(0, 80) || 'Their provider', actor.staffId, now);
 }
 
-/** The desk takes a guest's forms off the screen (they'll finish on their phone, or they've gone). */
+/** Checked in at the screen itself (the kiosk, with its key), with forms left, and their provider has chosen to have
+ *  them open there: put on this screen, no tap from anyone. False when any of that isn't so (the link goes to their
+ *  phone as before). */
+export async function counterAtCheckIn(db: any, tenantId: string, deviceKey: any, apptId: string, o: { now?: number } = {}): Promise<boolean> {
+  const now = o.now ?? Date.now();
+  if (!deviceKey) return false;
+  const screen = await screenFromKey(db, tenantId, deviceKey); if (!screen) return false;
+  const v = await counterVisit(db, tenantId, apptId, now); if (!v.ok || !v.staff || !opensAtCheckIn(v.staff)) return false;
+  const { asks } = await stillToDo(db, tenantId, v.a); if (!asks.length) return false;
+  const screens = await counterScreens(db, tenantId); const full = screens.find((x) => x.id === screen.id) || screen;
+  const r = await putOnScreen(db, tenantId, apptId, v.a, full, String(v.staff.name || '').trim().slice(0, 80) || 'Their provider', String(v.staff.id || '') || null, now, true);
+  return r.ok;
+}
+
+/** For the provider's own screens: how many forms each of their guests here still has (only their own visits), whether
+ *  a counter screen is on, and their own choice. */
+export async function counterForMe(db: any, tenantId: string, actor: RequestActor, ids: string[], o: { now?: number } = {}): Promise<Out> {
+  const now = o.now ?? Date.now();
+  const screens = await counterScreens(db, tenantId);
+  const me: any = actor.staffId ? (((await db.doc(`${T(tenantId)}/staff/${actor.staffId}`).get().catch(() => null))?.data?.()) || {}) : {};
+  const left: Record<string, number> = {};
+  if (screens.length) for (const id of ids.filter((x) => ID.test(x)).slice(0, 12)) {
+    const v = await counterVisit(db, tenantId, id, now).catch(() => null);
+    if (!v || !v.ok || String(v.a.staffId || '') !== actor.staffId) continue;
+    left[id] = (await stillToDo(db, tenantId, v.a)).asks.length;
+  }
+  return { ok: true, screen: screens.length > 0, atCheckIn: opensAtCheckIn(me), left };
+}
+
+/** The provider's own choice: their guests' forms open on the counter screen when they check in there. */
+export async function setCounterChoice(db: any, tenantId: string, actor: RequestActor, on: boolean): Promise<Out> {
+  if (!actor.staffId || !ID.test(actor.staffId)) return no('Please sign in again.', 401);
+  const ref = db.doc(`${T(tenantId)}/staff/${actor.staffId}`);
+  if (!(await ref.get()).exists) return no('Your team record wasn’t found.', 404);
+  await ref.set({ counterForms: { atCheckIn: on === true, at: new Date().toISOString() } }, { merge: true });
+  return { ok: true, atCheckIn: on === true };
+}
+
+/** Their provider (or the front desk) takes a guest's forms off the screen (they'll finish on their phone, or they've gone). */
 export async function takeOffCounter(db: any, tenantId: string, actor: RequestActor, apptId: string, o: { now?: number } = {}): Promise<Out> {
   const now = o.now ?? Date.now();
   if (!ID.test(apptId)) return no('Missing details.', 400);
@@ -156,7 +194,7 @@ export async function takeOffCounter(db: any, tenantId: string, actor: RequestAc
 }
 
 /** Off every screen, and the visit says how it ended (finished there, or put away). Finished: once for the time the
- *  desk put them there (`sentAt`, as the save saw it), even if the screen put them away a moment before; `marked` says
+ *  they were put there (`sentAt`, as the save saw it), even if the screen put them away a moment before; `marked` says
  *  whether this was that once. */
 async function endHandoff(db: any, tenantId: string, apptId: string, now: number, how: 'done' | 'ended', sentAt?: string | null) {
   const hRef = db.doc(`${T(tenantId)}/private/counterForms`); const aRef = db.doc(`${T(tenantId)}/appointments/${apptId}`); const nowIso = new Date(now).toISOString();
@@ -209,7 +247,7 @@ export async function counterSave(db: any, tenantId: string, deviceKey: any, bod
   if (!screen) return no('This screen isn’t turned on for guests’ forms.', 403, { code: 'not_enabled' });
   const h: any = (((await db.doc(`${T(tenantId)}/private/counterForms`).get()).data()) || {})[screen.id];
   if (!h?.appointmentId || !(ms(h.expiresAt) > now)) return no('These forms aren’t on this screen any more. Please ask at the front desk.', 410);
-  // (Only for the guest this screen is showing: if the desk has put someone else's forms here since, nothing is saved.)
+  // (Only for the guest this screen is showing: if someone else's forms have been put here since, nothing is saved.)
   if (String(body?.appointmentId || '') !== String(h.appointmentId)) return no('These forms aren’t on this screen any more. Please ask at the front desk.', 409, { code: 'changed' });
   const apptId = String(h.appointmentId);
   const v = await counterVisit(db, tenantId, apptId, now); if (!v.ok) return no(v.error, v.status);
@@ -238,13 +276,13 @@ export async function counterEnd(db: any, tenantId: string, deviceKey: any, appo
   const screen = await screenFromKey(db, tenantId, deviceKey);
   if (!screen) return no('This screen isn’t turned on for guests’ forms.', 403, { code: 'not_enabled' });
   const h: any = (((await db.doc(`${T(tenantId)}/private/counterForms`).get()).data()) || {})[screen.id];
-  // (Only the guest this screen was showing: someone the desk has put here since stays.)
+  // (Only the guest this screen was showing: someone put here since stays.)
   if (h?.appointmentId && String(appointmentId || '') === String(h.appointmentId)) await endHandoff(db, tenantId, String(h.appointmentId), now, 'ended');
   return { ok: true };
 }
 
 /** Finished on the counter screen: off it, marked on the visit, and a quiet note to the desk and their provider; once
- *  for the time the desk put them there (sentAt), even when the screen's own check put them away a moment first. */
+ *  for the time they were put there (sentAt), even when the screen's own check put them away a moment first. */
 export async function counterFinished(db: any, tenantId: string, apptId: string, a: any, now: number, sentAt: string | null) {
   const r = await endHandoff(db, tenantId, apptId, now, 'done', sentAt);
   if (!r?.marked) return;
@@ -254,32 +292,4 @@ export async function counterFinished(db: any, tenantId: string, apptId: string,
   const client = first(a.clientName) || 'Your guest'; const nowIso = new Date(now).toISOString();
   await Promise.all(team.to.map((userId) => db.collection(`${T(tenantId)}/notifications`).add({ userId, type: 'forms_counter_done', quiet: true, read: false, createdAt: nowIso, link: '/pos', appointmentId: apptId,
     message: `${client} finished their forms on the counter screen.` }).catch(() => null)));
-}
-
-/** From their visit link: they'd like to do their forms on the counter screen. The desk is told once (asking again
- *  within half an hour changes nothing). */
-export async function askCounter(db: any, tenantId: string, apptId: string, o: { now?: number } = {}): Promise<Out> {
-  const now = o.now ?? Date.now(); const nowIso = new Date(now).toISOString();
-  const v = await counterVisit(db, tenantId, apptId, now); if (!v.ok) return no(v.error, v.status);
-  if (!(await counterScreens(db, tenantId)).length) return no('There’s no counter screen for forms here. You can finish them on this phone.', 409);
-  const { asks } = await stillToDo(db, tenantId, v.a);
-  if (!asks.length) return no('There’s nothing left for you to sign.', 409);
-  const aRef = db.doc(`${T(tenantId)}/appointments/${apptId}`);
-  const fresh = await db.runTransaction(async (tx: any) => {
-    const a: any = ((await tx.get(aRef)).data()) || {}; const c: FormsCounter = a.formsCounter || {};
-    if (counterOn(c, now)) return { on: true };
-    if (counterAsked(c) && now - ms(c.askedAt) < 30 * 60000) return { again: true };
-    tx.set(aRef, { formsCounter: { ...c, askedAt: nowIso } }, { merge: true });
-    return { asked: true };
-  });
-  if (fresh.on) return { ok: true, on: true };
-  if (fresh.again) return { ok: true, asked: true, again: true };
-  const tenant: any = ((await db.doc(T(tenantId)).get()).data()) || {};
-  const { teamFor } = await import('@/lib/arrival-alerts-server'); const team = await teamFor(db, tenantId, tenant, v.a, now);
-  // (The front desk at work today and the owner; a solo provider is both.)
-  const to = team ? Array.from(new Set([...team.desk, ...(team.owner ? [team.owner] : [])])) : [];
-  const client = first(v.a.clientName) || 'A guest';
-  await Promise.all((to.length ? to : team?.provId ? [team.provId] : []).map((userId) => db.collection(`${T(tenantId)}/notifications`).add({ userId, type: 'forms_counter_ask', quiet: true, read: false, createdAt: nowIso, link: '/pos', appointmentId: apptId,
-    message: `${client} would like to do their forms on the counter screen.` }).catch(() => null)));
-  return { ok: true, asked: true };
 }

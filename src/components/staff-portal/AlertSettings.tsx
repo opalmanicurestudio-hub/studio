@@ -8,6 +8,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { useDoc, useMemoFirebase } from '@/firebase';
 import { GROUPS, type NotifyGroup } from '@/lib/notify-prefs';
 import { bizKey } from '@/lib/biz-clock';
+import { CounterChoiceRow } from '@/components/visit/CounterButton';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee';
 
@@ -87,6 +88,8 @@ export function AlertSettings({ firestore, tenantId, staffId, isManager, isRente
         {!!away && <label className="block text-[13px] font-semibold" style={{ color: MUTED }}>Back after
           <input type="date" min={today} value={away} onChange={(e) => setAway(e.target.value)} className="mt-1 h-12 w-full rounded-[14px] border px-3 text-[16px] font-semibold" style={{ borderColor: '#e6e6e8', color: INK }} /></label>}
       </section>
+
+      {!isRenter && <CounterChoiceRow tenantId={tenantId} accent={accent} className="rounded-[24px] border bg-white p-4" style={{ borderColor: LINE }} />}
 
       {err && <p role="alert" className="text-[13px] font-medium" style={{ color: '#b42318' }}>{err}</p>}
       <button type="button" disabled={busy || !data} onClick={save} className="h-12 w-full rounded-[16px] text-[16px] font-bold text-white disabled:opacity-50" style={{ background: INK }}>Save</button>

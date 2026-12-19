@@ -24,9 +24,7 @@ export type VisitFormsView = { asks: VisitAskView[]; files: VisitFileView[]; lef
   /** Forms asked when they arrive, still to do: asked on arrival with the rest. */ atCheckinLeft?: number;
   /** The service's "Before you come". */ before?: string | null;
   /** When the one reminder goes out if the forms aren't done (still to come). */ remindAt?: string | null;
-  /** Aftercare comes after the visit. */ aftercare?: boolean;
-  /** Once they're here: whether the counter screen can take what's left (lib/counter-forms), and where it stands. */
-  counter?: { screen: boolean; asked: boolean; on: boolean } };
+  /** Aftercare comes after the visit. */ aftercare?: boolean };
 
 const todo = (a: VisitAskView) => a.ask === 'sign' || a.ask === 'sign_again';
 /** Things still to do, "anything changed?" included (it doesn't hold the visit up, but it's asked). Optional documents aren't. */
@@ -213,11 +211,9 @@ export function FormsLeftCard({ visit, onOpen }: { visit: VisitFormsView; onOpen
 
 /** The list on its own screen: from the card before the day ("Back to my visit"), or on arrival ("One thing before Mia
  *  starts", with "Not now"). */
-export function FormsLeftView({ brand, visit, forms, token, tenantId, guardianAsk, businessName, onChanged, onBack, arriving, first, provider, onCounter }: {
+export function FormsLeftView({ brand, visit, forms, token, tenantId, guardianAsk, businessName, onChanged, onBack, arriving, first, provider }: {
   brand: VisitBrand; visit: VisitFormsView; forms: any[]; token: string; tenantId: string; guardianAsk: boolean; businessName: string;
   onChanged: () => void; onBack: () => void; arriving?: boolean; first?: string | null; provider?: string | null;
-  /** Once here: "Do them on the counter screen instead" (lib/counter-forms), when the business has one. */
-  onCounter?: () => Promise<{ ok: boolean; error?: string }>;
 }) {
   const n = thingsLeft(visit);
   const nextLeft = visit.asks.find(todo);
@@ -228,34 +224,8 @@ export function FormsLeftView({ brand, visit, forms, token, tenantId, guardianAs
       title={arriving ? <>{n <= 1 ? 'One thing' : `${n} things`} <b>before {before}</b></> : undefined}
       subtitle={arriving && nextLeft ? `${nextLeft.title} isn’t finished yet. It takes about ${nextLeft.minutes} minute${nextLeft.minutes === 1 ? '' : 's'}.` : undefined}>
       <FormsLeft brand={brand} visit={visit} forms={forms} token={token} tenantId={tenantId} guardianAsk={guardianAsk} businessName={businessName} onChanged={onChanged} header={!arriving} heading="h1" provider={provider} />
-      {arriving && visit.counter?.screen && onCounter && <CounterChoice counter={visit.counter} onAsk={onCounter} onRefresh={onChanged} />}
       <VisitButton quiet onClick={onBack}>{arriving ? 'Not now' : 'Back to my visit'}</VisitButton>
     </VisitShell>);
-}
-
-/** Where to finish them, once here: this phone (the list above), or the screen at the counter. Asking tells the front
- *  desk, who put them there; on it now, either one ticks off as they go. */
-function CounterChoice({ counter, onAsk, onRefresh }: { counter: NonNullable<VisitFormsView['counter']>; onAsk: () => Promise<{ ok: boolean; error?: string }>; onRefresh: () => void }) {
-  const [busy, setBusy] = React.useState(false); const [err, setErr] = React.useState<string | null>(null); const [asked, setAsked] = React.useState(false);
-  // (While the desk is putting them on the screen, or they're on it: the list here keeps up with what's signed there.)
-  const waiting = counter.on || counter.asked || asked;
-  React.useEffect(() => { if (!waiting) return; const t = setInterval(() => { if (document.visibilityState === 'visible') onRefresh(); }, 10000); return () => clearInterval(t); }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ask = async () => { setBusy(true); setErr(null); try { const r = await onAsk(); if (r.ok) setAsked(true); else setErr(r.error || 'That didn’t go through. Please ask at the front desk.'); } finally { setBusy(false); } };
-  const screenIcon = <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="4" y="3" width="16" height="13" rx="2" /><path d="M9 21h6M12 16v5" /></svg>;
-  const said = counter.on ? { title: 'Your forms are on the counter screen', text: 'Finish them there or here. Whichever you use, the other keeps up.' }
-    : counter.asked || asked ? { title: 'The front desk knows', text: 'They’ll put your forms on the screen at the counter. You can keep going here meanwhile.' } : null;
-  return (
-    <section className="pub-card space-y-3 p-4" aria-label="Where to finish them" aria-live="polite">
-      <div className="flex items-start gap-3">
-        <span className="grid h-10 w-10 flex-none place-items-center rounded-2xl" style={{ background: 'var(--soft, rgba(0,0,0,.05))', color: 'var(--accent-text,var(--accent))' }}>{screenIcon}</span>
-        <div className="min-w-0">
-          <p className="text-[15px] font-semibold">{said ? said.title : 'Rather use the screen at the counter?'}</p>
-          <p className="mt-0.5 text-[14px] leading-snug" style={{ color: 'var(--muted)' }}>{said ? said.text : 'The front desk can put these forms on it for you.'}</p>
-        </div>
-      </div>
-      {!said && <VisitButton quiet onClick={() => void ask()} disabled={busy}>{busy ? 'Asking…' : 'Do them on the counter screen'}</VisitButton>}
-      <VisitSaid text={err} />
-    </section>);
 }
 
 /** Before the visit: the service's "Before you come" and what happens next (the one reminder if the forms aren't done,

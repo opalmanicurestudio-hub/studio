@@ -1485,7 +1485,7 @@ async function handleLookup(db: any, tenantId: string, body: any, tenant: any) {
 /** Mark one visit arrived (timeline + synced copies) and handle what's still needed: unsigned forms are sent as a link to
  *  the client's own phone or email — or, for a guest with neither, to the person checking them in (`fallback`) — and a
  *  balance or unpaid deposit only sets `seeDesk`. Never returns contact details or amounts. */
-async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: string, fallback: { phone: string; email: string; smsOk: boolean; name?: string } | null) {
+async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: string, fallback: { phone: string; email: string; smsOk: boolean; name?: string } | null, screenKey: string | null = null) {
   const nowIso = new Date().toISOString();
   const already = ['arrived', 'checked_in', 'checkedIn'].includes(String(a.checkInStatus || ''));
   if (!already) {
@@ -1498,7 +1498,7 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
   // Their provider is nudged once, at once, and can answer (lib/arrival-nudge-server); sent alongside the forms work
   // below, and finished before the kiosk is answered.
   const nudging = already ? Promise.resolve() : import('@/lib/arrival-nudge-server').then(({ nudgeProvider }) => nudgeProvider(db, tenantId, String(ref.id), { via: 'kiosk' })).then(() => undefined, () => undefined);
-  let formsDue = 0, formsSent = false, seeDesk = false;
+  let formsDue = 0, formsSent = false, seeDesk = false, formsOnScreen = false;
   try {
     const cid = String(a.clientId || ''); const c: any = cid ? ((await db.doc(`tenants/${tenantId}/clients/${cid}`).get()).data() || {}) : {};
     // The one rule for "still on file" (lib/forms): signed for this visit, or signed before in the same wording and
@@ -1526,6 +1526,10 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
       if (!formOnFileEnough(formStateOf(form, entry, rules, new Date(), { firstVisit }))) due++;
     }
     formsDue = due;
+    // Checked in at the counter screen with their own visit's code, and their provider chose to have their forms open
+    // there (lib/counter-forms): open on this screen now. The link still goes to their phone, so they can finish there
+    // if they'd rather, or later.
+    if (formsDue > 0 && screenKey) { try { const { counterAtCheckIn } = await import('@/lib/counter-forms-server'); formsOnScreen = await counterAtCheckIn(db, tenantId, screenKey, String(a.id || ref.id)); } catch { formsOnScreen = false; } }
     if (formsDue > 0 && a.checkInToken) {
       const link = `${origin}/check-in/${a.checkInToken}`;
       let toPhone = String(c.phone || a.clientPhone || ''), toEmail = String(c.email || a.clientEmail || ''); let smsOk = c.smsConsent !== false && c.smsOptOut !== true; let forWhom = '';
@@ -1545,7 +1549,7 @@ async function arriveOne(db: any, tenantId: string, ref: any, a: any, origin: st
     seeDesk = String(a.status || '').toLowerCase() === 'deposit_pending' || Number(a.balanceDueCents) > 0 || Number(c.outstandingBalance) > 0;
   } catch { /* the check-in stands */ }
   await nudging;
-  return { already, formsDue, formsSent, seeDesk };
+  return { already, formsDue, formsSent, seeDesk, formsOnScreen };
 }
 
 /** How many others in this visit's group are booked today and not yet cancelled (a number only). */
@@ -1592,8 +1596,11 @@ async function handleCheckIn(db: any, tenantId: string, body: any) {
   }
 
   const origin = String(body?.__origin || '').replace(/\/$/, '');
-  const me = await arriveOne(db, tenantId, ref, { ...a, id: appointmentId }, origin, null);
-  const { already, formsDue, formsSent, seeDesk } = me;
+  // (Forms open on the screen only when they proved it's theirs with the visit's own code, its scanned QR or its booking
+  // code: a phone number alone proves little, so then the link goes to their phone as before.)
+  const screenKey = !phone && typeof body?.deviceKey === 'string' && body.deviceKey.length <= 240 ? body.deviceKey : null;
+  const me = await arriveOne(db, tenantId, ref, { ...a, id: appointmentId }, origin, null, screenKey);
+  const { already, formsDue, formsSent, seeDesk, formsOnScreen } = me;
 
   // A GROUP: check in everyone else in the party too, when asked. Each guest's forms go to their own phone or email; a
   // guest with no contact details (a child, a name-only guest) has theirs sent to the person checking in.
@@ -1626,7 +1633,7 @@ async function handleCheckIn(db: any, tenantId: string, body: any) {
 
   return NextResponse.json({
     ok: true,
-    formsDue, formsSent, seeDesk, party,
+    formsDue, formsSent, seeDesk, party, ...(formsOnScreen ? { formsOnScreen: true } : {}),
     checkedIn: true,
     alreadyArrived: already,
     firstName: firstName(found?.data?.name || a.clientName),

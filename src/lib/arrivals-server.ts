@@ -20,8 +20,8 @@ import { studioPage } from '@/lib/studio-page';
 import { isRenterVisit } from '@/lib/visit-economics';
 import { quickBlocked } from '@/lib/quick-message';
 import { resolvePolicy } from '@/lib/booking-policies';
-import { counterAsked, counterOn, counterWords } from '@/lib/counter-forms';
-import { counterScreens } from '@/lib/counter-forms-server';
+import { counterOn, counterWords } from '@/lib/counter-forms';
+import { counterScreens, formsLeftCount } from '@/lib/counter-forms-server';
 import type { RequestActor } from '@/lib/request-actor';
 
 const T = (t: string) => `tenants/${t}`;
@@ -38,8 +38,9 @@ export type ArrivalRow = {
   /** Server only: api/desk/arrivals leaves it out of what it sends. */ point: TripPoint | null;
   /** The quick messages that can go to them now (lib/quick-message): "The way in", "Where are you?". The person's own
    *  role still decides whether they may send (the desk passes it). */ quick: ('way_in' | 'where_are_you')[];
-  /** Their forms and the counter screen (lib/counter-forms): on it now, asked for it, and the desk's line about it. */
-  counter: { on: boolean; asked: boolean; words: string | null };
+  /** Their forms and the counter screen (lib/counter-forms): on it now, the line about it, and, for their own provider
+   *  only (the one who may put them there), how many forms are left. */
+  counter: { on: boolean; words: string | null; mine: boolean; left: number | null };
 };
 export type ArrivalsAnswer = {
   ok: true; rows: ArrivalRow[]; locations: { id: string; name: string }[]; providers: { id: string; name: string }[];
@@ -103,8 +104,13 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
       locationId: a.locationId || null, location: locs.find((l: { id: string; name: string }) => l.id === a.locationId)?.name || null,
       arrival: arrivalOf(a, now, clock), forms: outstandingRequirements(a.requirements).map((r: any) => String(r.label || r.title || r.name || 'A form')).slice(0, 6),
       phone: phones.get(a.id) || null, photo: photos.get(a.id) || null, arrivalNote: note, point, quick: [...quick],
-      counter: { on: counterOn(a.formsCounter, now), asked: counterAsked(a.formsCounter), words: counterWords(a.formsCounter, clock, now) } };
+      counter: { on: counterOn(a.formsCounter, now), words: counterWords(a.formsCounter, clock, now), mine: !!actor.staffId && String(a.staffId || '') === actor.staffId, left: null } };
   });
+  // (Forms left, for the person asking's own guests who are here: they may put them on a counter screen.)
+  if ((screensAll as any[]).length) {
+    const mineHere = rows.filter((r) => r.counter.mine && r.arrival.state === 'here').slice(0, 8);
+    await Promise.all(mineHere.map(async (r) => { const a = visits.find((x: any) => x.id === r.id); r.counter.left = a ? await formsLeftCount(db, tenantId, a).catch(() => null) : null; }));
+  }
   // Numbered by who gets here first (their estimate, else their booked time), so 1 is always the next through the door.
   // At the door: their phone is sharing now (a fresh reading, not a countdown from an old one) and the road from that
   // reading is a couple of minutes: in the row above the map rather than on it.

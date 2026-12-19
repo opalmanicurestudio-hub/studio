@@ -4,6 +4,7 @@
 // turning one off (a tablet that's gone, or whose browser was cleared). How to turn one on, when there's none.
 import * as React from 'react';
 import { staffAuthHeader } from '@/lib/staff-fetch';
+import { CounterChoiceRow } from '@/components/visit/CounterButton';
 
 type Screen = { id: string; label: string; place: string | null; at: string | null; by: string | null; seenAt: string | null };
 
@@ -24,7 +25,7 @@ export function CounterScreens({ tenantId }: { tenantId: string }) {
   return (
     <section className="space-y-3" aria-labelledby="counter-screens">
       <div><h2 id="counter-screens" className="text-[19px] font-semibold tracking-tight">Counter screens for guests’ forms</h2>
-        <p className="text-[14.5px] cf-muted">The front desk can put a guest’s forms on one of these for them to sign at the counter.</p></div>
+        <p className="text-[14.5px] cf-muted">A guest’s own provider can put their forms on one of these for them to sign at the counter.</p></div>
       <div className="cf-sheet">
         {screens === null && !err && <p className="px-5 py-4 text-[14px] cf-muted">Loading…</p>}
         {screens?.length === 0 && <p className="px-5 py-4 text-[14px] leading-relaxed">None yet. On the tablet at the counter, open the check-in screen signed in, tap Use this screen for guests’ forms, and a manager types their PIN.</p>}
@@ -38,5 +39,6 @@ export function CounterScreens({ tenantId }: { tenantId: string }) {
           </div>))}
       </div>
       {err && <p role="alert" className="text-[13.5px]" style={{ color: 'var(--warn)' }}>{err}</p>}
+      <CounterChoiceRow tenantId={tenantId} accent="var(--accent)" className="cf-sheet px-5 py-4" />
     </section>);
 }

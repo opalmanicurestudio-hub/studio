@@ -580,7 +580,7 @@ export default function WalkInKioskPage() {
     else setEnableErr(d?.error || 'That didn’t work.'); };
   // ── GUESTS' FORMS ON THIS SCREEN (lib/counter-forms) ────────────────────────────────────────────────────────────
   // A screen a manager turned on (the same key as above) asks every few seconds, while it's showing the welcome screen,
-  // whether the front desk has put a guest's forms on it; they show over everything else until they're finished, put
+  // whether a guest's provider has put their forms on it; they show over everything else until they're finished, put
   // away, or left untouched. The owner turns it on from the bar above with a manager's PIN.
   const [counter, setCounter] = useState<CounterData | null>(null);
   const [screenOn, setScreenOn] = useState<boolean | null>(null);
@@ -767,7 +767,10 @@ export default function WalkInKioskPage() {
     if (!apt?.appointmentId) return;
     setLoading(true);
     try {
-      const d = await post({ action: 'checkin', ...(scanToken ? { token: scanToken } : codeMode && bookingCode ? { code: bookingCode } : { phone }), appointmentId: apt.appointmentId, ...(withParty ? { party: true } : {}) });
+      // (This screen's key, when it takes guests' forms and they used their visit's own code: their provider may have
+      // chosen to have them open right here.)
+      const screenKey = screenOn && (scanToken || (codeMode && bookingCode)) ? readDeviceKey() : '';
+      const d = await post({ action: 'checkin', ...(scanToken ? { token: scanToken } : codeMode && bookingCode ? { code: bookingCode } : { phone }), appointmentId: apt.appointmentId, ...(withParty ? { party: true } : {}), ...(screenKey ? { deviceKey: screenKey } : {}) });
       if (!d?.ok) {
         setTroubleNote(d?.error || '');
         setStep('trouble');
@@ -775,7 +778,7 @@ export default function WalkInKioskPage() {
       }
       const who = d.staffFirstName ? ` ${d.staffFirstName} will be with you shortly.` : '';
       // What still needs doing — told without anything private on the screen: the form link went to their own phone or email.
-      const forms = Number(d.formsDue) > 0 ? (d.formsSent ? ` You have ${Number(d.formsDue) === 1 ? 'a form' : `${d.formsDue} forms`} to complete — we've just sent the link to your phone.` : ` You have ${Number(d.formsDue) === 1 ? 'a form' : 'forms'} to complete — the front desk will help.`) : '';
+      const forms = d.formsOnScreen ? ` Your forms are open on this screen.${d.formsSent ? ' The link is on your phone too, if you’d rather finish there.' : ''}` : Number(d.formsDue) > 0 ? (d.formsSent ? ` You have ${Number(d.formsDue) === 1 ? 'a form' : `${d.formsDue} forms`} to complete — we've just sent the link to your phone.` : ` You have ${Number(d.formsDue) === 1 ? 'a form' : 'forms'} to complete — the front desk will help.`) : '';
       const desk = d.seeDesk ? ' Please stop at the front desk before your visit.' : '';
       // The rest of the party: who's checked in, and who still has a form (sent to their phone, or to yours for a guest without one).
       const mates: any[] = Array.isArray(d.party) ? d.party : [];
@@ -783,6 +786,8 @@ export default function WalkInKioskPage() {
       const deskAny = d.seeDesk || mates.some((m) => m.seeDesk);
       setAnnounceNote(`You're checked in${d.serviceName ? ` for your ${d.serviceName}` : ''}.${who}${forms}${partyLine}${deskAny && !desk ? ' Please stop at the front desk before your visits.' : desk}`);
       setStep('announced');
+      if (d.formsOnScreen && screenKey) { const x = await counterCall(tenantId, screenKey, { action: 'counter-forms' });
+        if (x?.ok && !x.none && x.appointmentId) setCounter({ appointmentId: String(x.appointmentId), first: x.first || null, provider: x.provider || null, visit: x.visit, defs: Array.isArray(x.defs) ? x.defs : [], guardianAsk: !!x.guardianAsk, businessName: String(x.businessName || '') }); }
     } catch {
       setTroubleNote('');
       setStep('trouble');
@@ -1392,11 +1397,11 @@ export default function WalkInKioskPage() {
               </button>
             </div>
             {toggleError && <p className="text-xs text-rose-300">{toggleError}</p>}
-            {screenOn ? <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-[13px] text-slate-300">Guests’ forms can come to this screen: the front desk puts them here from Arrivals.</p>
+            {screenOn ? <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-[13px] text-slate-300">Guests’ forms can come to this screen: their provider puts them here, or has them open as their guests check in with their booking’s QR code or code.</p>
                 <button type="button" onClick={() => void disableScreen()} className="h-11 min-h-[44px] rounded-xl px-3 text-sm text-slate-300">Stop using this screen for forms</button></div>
               : !screenSetup ? <button type="button" onClick={() => { setScreenSetup(true); setScreenErr(''); }} className="w-full h-11 min-h-[44px] px-3 rounded-xl border border-slate-700 text-sm font-semibold">Use this screen for guests’ forms</button>
               : <div className="space-y-2">
-                  <p className="text-[13px] text-slate-300">A manager’s PIN turns it on. Then the front desk can put a guest’s forms here for them to sign.</p>
+                  <p className="text-[13px] text-slate-300">A manager’s PIN turns it on. Then a guest’s provider can put their forms here for them to sign.</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <input value={screenPin} onChange={(e) => setScreenPin(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" type="password" aria-label="Manager PIN" placeholder="PIN" className="h-11 w-28 rounded-xl border border-slate-700 bg-transparent px-3 text-center text-lg tracking-widest" />
                     <button type="button" disabled={screenPin.length !== 4} onClick={() => void enableScreen()} className="h-11 min-h-[44px] rounded-xl bg-white px-4 text-sm font-semibold text-slate-900 disabled:opacity-40">Turn on</button>

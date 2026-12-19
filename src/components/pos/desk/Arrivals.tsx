@@ -137,8 +137,8 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
         {how && <p style={{ color: 'var(--muted)' }}>{how}</p>}
         {r.arrival.state === 'late' && <LateFits tenantId={tenantId} id={r.id} etaMs={r.arrival.etaMs} clock={(v) => clock(v)} onWorkOut={onPlanLate ? () => onPlanLate(r.id) : undefined} />}
         {r.forms.length > 0 && <p><Icon name="list" size={15} className="mr-1 inline" style={{ color: 'var(--warn)' }} />Still to finish: {r.forms.join(', ')}</p>}
-        {r.counter?.words && <p className="teach-fade"><Icon name="screen" size={15} className="mr-1 inline" style={{ color: r.counter.asked ? 'var(--warn)' : 'var(--muted)' }} />{r.counter.words}</p>}
-        {screens.length > 0 && (r.forms.length > 0 || r.counter?.asked || r.counter?.on) && <div className="flex flex-wrap items-center gap-2">
+        {r.counter?.words && <p className="teach-fade"><Icon name="screen" size={15} className="mr-1 inline" style={{ color: 'var(--muted)' }} />{r.counter.words}</p>}
+        {screens.length > 0 && r.counter?.mine && (r.counter.on || (r.counter.left ?? 0) > 0) && <div className="flex flex-wrap items-center gap-2">
           {r.counter?.on
             ? <button type="button" disabled={ctrBusy === r.id} onClick={() => void toCounter(r, null, true)} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold disabled:opacity-60" style={{ background: 'var(--soft)' }}>{ctrBusy === r.id ? 'Taking them off…' : 'Take them off the screen'}</button>
             : ctrPick === r.id ? <>

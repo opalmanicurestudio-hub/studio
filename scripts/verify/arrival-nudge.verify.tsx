@@ -130,7 +130,7 @@ const src = (p: string) => fs.readFileSync(p, 'utf8');
   check('the desk: a booked visit’s provider is nudged by the server once it’s saved (a walk-in’s is told as before)', /if \(notify && provider && !isWalkIn\) void arrivalCall\(\{ tenantId: e\.tenantId, appointmentId: item\.id, action: 'tell', via: 'front desk' \}\);/.test(desk) && /if \(notify && provider && isWalkIn\) \{/.test(desk));
   check('the planner: the same, after it saves, and not for someone already here', /if \(!wasHere\) void arrivalCall\(\{ tenantId, appointmentId: apt\.id, action: 'tell', via: 'planner' \}\)/.test(plan) && !/arrivalNotice/.test(plan));
   const wk = src('src/app/api/walkins/route.ts');
-  check('the kiosk, alongside its forms work and finished before it answers', /nudgeProvider\(db, tenantId, String\(ref\.id\), \{ via: 'kiosk' \}\)/.test(wk) && /await nudging;\n  return \{ already, formsDue, formsSent, seeDesk \};/.test(wk));
+  check('the kiosk, alongside its forms work and finished before it answers', /nudgeProvider\(db, tenantId, String\(ref\.id\), \{ via: 'kiosk' \}\)/.test(wk) && /await nudging;\n  return \{ already, formsDue, formsSent, seeDesk, formsOnScreen \};/.test(wk));
   const ci = src('src/app/api/checkins/route.ts');
   check('the guest’s own I’m here; a guest with no provider yet, and running late, buzz the floor at once', /const r = await nudgeProvider\(db, tenantId, String\(body\.appointmentId\), \{ via: 'client link', tenant: t \}\); nudged = r\.told \|\| r\.why === 'already told';/.test(ci)
     && /type: st === 'running_late' \? 'guest_running_late' : st === 'arrived' \? 'guest_arrived' : 'on_my_way'/.test(ci) && /if \(st !== 'on_my_way'\) \{ try \{ await \(await import\('@\/lib\/push'\)\)\.pushNow\(db, tenantId\);/.test(ci));

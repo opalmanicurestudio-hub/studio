@@ -2,12 +2,14 @@
 // src/components/visit/HereForYou.tsx — THE PROVIDER'S ANSWER (design canvas: They’re here; lib/arrival-nudge). When a
 // guest of theirs checks in, the provider is nudged, and answers here with one tap: Coming now, 5 minutes, 10 minutes,
 // Send them back. The desk sees the answer on Here now, and the guest on their own page.
-//   HereForYou — the staff portal's Today: a card for each of their guests who's here and not yet started.
+//   HereForYou — the staff portal's Today: a card for each of their guests who's here and not yet started (with their
+//                forms to the counter screen, when there's one and forms are left: components/visit/CounterButton).
 //   HereReply  — one visit's answer (the planner's side panel): the four answers for its provider; for anyone else,
 //                what the provider said, or how long since they were told.
 import * as React from 'react';
 import { REPLIES, STARTED, nudgeView, replyWords, type ReplyKind } from '@/lib/arrival-nudge';
 import { arrivalCall } from '@/lib/arrival-client';
+import { CounterButton } from '@/components/visit/CounterButton';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', GREEN = '#1f7a4d', AMBER = '#b45309';
 const ms = (v: any) => { const t = Date.parse(String(v?.toDate ? v.toDate().toISOString() : v || '')); return Number.isFinite(t) ? t : 0; };
@@ -71,6 +73,7 @@ export function HereForYou({ tenantId, visits, serviceOf }: { tenantId: string; 
             </div>
             <p className="mt-0.5 text-[14px]" style={{ color: MUTED }}>{[at, svc.toLowerCase()].filter(Boolean).join(' ')}{at || svc ? '. ' : ''}{viaLine(v.arrivalNudge?.via || v.checkedInVia)}</p>
             <div className="mt-3"><HereReply tenantId={tenantId} visit={v} mine label={`Answer for ${v.clientName || 'your guest'}`} /></div>
+            <div className="mt-2.5"><CounterButton tenantId={tenantId} visit={v} /></div>
           </div>);
       })}
     </section>);

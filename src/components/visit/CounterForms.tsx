@@ -1,6 +1,6 @@
 'use client';
 // src/components/visit/CounterForms.tsx — A GUEST'S FORMS ON THE COUNTER SCREEN (lib/counter-forms). The check-in
-// tablet shows this over everything else when the front desk puts a guest's forms on it: their first name, the same
+// tablet shows this over everything else when a guest's provider puts their forms on it: their first name, the same
 // list and form screen as their visit link (components/visit/VisitForms), each form saved as they finish it through
 // the screen's own key (api/front-door 'counter-form'). It keeps up with anything they sign on their phone meanwhile,
 // thanks them when nothing is left, and puts the forms away when they say they'll finish later or nobody touches the
@@ -44,14 +44,16 @@ export function CounterForms({ tenantId, tenant, deviceKey, data, onClose }: { t
     if (thanks) return;
     const touch = () => { last.current = Date.now(); };
     const ev = ['pointerdown', 'keydown', 'input'] as const; ev.forEach((e) => document.addEventListener(e, touch, true));
-    const t = setInterval(() => { if (Date.now() - last.current >= COUNTER_IDLE_MS) { void counterCall(tenantId, deviceKey, { action: 'counter-end', appointmentId: dRef.current.appointmentId }); closeRef.current(); } }, 5000);
+    let ending = false;
+    const t = setInterval(() => { if (!ending && Date.now() - last.current >= COUNTER_IDLE_MS) { ending = true;
+      void counterCall(tenantId, deviceKey, { action: 'counter-end', appointmentId: dRef.current.appointmentId }).finally(() => closeRef.current()); } }, 5000);
     return () => { ev.forEach((e) => document.removeEventListener(e, touch, true)); clearInterval(t); };
   }, [tenantId, deviceKey, thanks]);
   // The thank-you stays a few seconds, then the screen is the check-in screen again.
   React.useEffect(() => { if (!thanks) return; const t = setTimeout(() => closeRef.current(), 7000); return () => clearTimeout(t); }, [thanks]);
   const [leaving, setLeaving] = React.useState(false);
   const later = async () => { setLeaving(true); await counterCall(tenantId, deviceKey, { action: 'counter-end', appointmentId: dRef.current.appointmentId }); closeRef.current(); };
-  // Each form for the guest this screen is showing (the server refuses it if the desk has put someone else here since).
+  // Each form for the guest this screen is showing (the server refuses it if someone else's forms have been put here since).
   const send = React.useCallback(async (body: any) => {
     const who = dRef.current;
     const r = await counterCall(tenantId, deviceKey, { action: 'counter-form', appointmentId: who.appointmentId, form: body?.action, formId: body?.formId, formData: body?.formData, signedName: body?.signedName, acknowledged: body?.acknowledged, guardian: body?.guardian });

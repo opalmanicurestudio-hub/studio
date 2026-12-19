@@ -11,6 +11,7 @@ import { stateOf, visitMarks, MARK_COLOR, elapsedLabel, useNow } from '@/compone
 import { shapeOf } from '@/lib/business-shape';
 import { useUser } from '@/firebase';
 import { HereReply, isWaitingHere } from '@/components/visit/HereForYou';
+import { CounterButton } from '@/components/visit/CounterButton';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 // format(), but a date that can't be read shows nothing instead of breaking the panel.
@@ -27,6 +28,8 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
   const formDefs = useInventoryOptional()?.consentForms;
   const [confirmDecline, setConfirmDecline] = React.useState(false); const [showMore, setShowMore] = React.useState(false);
   const a = appointment; const client = clients.find((c) => c.id === a.clientId); const service = services.find((s) => s.id === a.serviceId); const prov = staff.find((s) => s.id === a.staffId);
+  // (This person is the visit's provider: they answer "They're here", and may put its forms on the counter screen.)
+  const mine = !!me && !!prov && [prov.id, prov.userId, prov.uid, prov.authUid].includes(me.startsWith('portal:') ? me.split(':')[2] : me);
   const st = stateOf(a, service); const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
   const elapsed = a.status === 'servicing' && a.actualStartTime ? differenceInMinutes(new Date(), safe(a.actualStartTime)) : null;
   // Last time: the client's most recent finished visit before this one.
@@ -70,8 +73,8 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
       {live && <div className="flex items-baseline gap-3"><span className="text-[34px] font-light tabular-nums leading-none" style={{ color: st.over ? 'var(--warn, #b45309)' : 'var(--ink)' }} aria-live="off">{live}</span><span className="text-[13px]" style={muted}>in the chair{service?.duration ? ` · booked ${service.duration} min` : ''}</span></div>}
       {isWaitingHere(a) && (a.tenantId || (tenantNow as any)?.id) && (
         // Here and waiting: their provider answers the nudge here (lib/arrival-nudge); anyone else sees what they said.
-        <HereReply tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} label={`Answer for ${client?.name || a.clientName || 'your guest'}`}
-          mine={!!me && !!prov && [prov.id, prov.userId, prov.uid, prov.authUid].includes(me.startsWith('portal:') ? me.split(':')[2] : me)} />)}
+        <div className="space-y-2.5"><HereReply tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} label={`Answer for ${client?.name || a.clientName || 'your guest'}`} mine={mine} />
+          {mine && <CounterButton tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} />}</div>)}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{actions}</div>
       {extra.some(([, f]) => f) && <div><button type="button" aria-expanded={showMore} onClick={() => setShowMore((v) => !v)} className="inline-flex min-h-11 items-center text-[13px] font-semibold underline underline-offset-2" style={muted}>{showMore ? 'Fewer actions' : 'More actions'}</button>
         {showMore && <div className="mt-2 flex flex-wrap gap-2">{extra.filter(([, f]) => f).map(([l, f]) => <button key={l} type="button" onClick={f} className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{l}</button>)}</div>}</div>}

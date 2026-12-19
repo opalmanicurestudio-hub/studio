@@ -71,13 +71,7 @@ async function visitSummary(db: any, tenantId: string, appt: any, rec: any) {
   try {
     const { visitForms, formsClientView } = await import('@/lib/forms-visit');
     const v = await visitForms(db, tenantId, appt, { rec: rec && (!rec.status || rec.status === 'pending') ? rec : null });
-    const view = formsClientView(v);
-    // Whether they can finish what's left on the counter screen instead (lib/counter-forms): only when something is left.
-    const left = v.asks.some((a) => a.ask === 'sign' || a.ask === 'sign_again' || a.ask === 'confirm');
-    if (!left) return view;
-    const { counterOffered } = await import('@/lib/counter-forms-server'); const { counterAsked, counterOn } = await import('@/lib/counter-forms');
-    const screen = await counterOffered(db, tenantId, appt).catch(() => false);
-    return { ...view, counter: { screen, asked: counterAsked(appt?.formsCounter), on: counterOn(appt?.formsCounter) } };
+    return formsClientView(v);
   } catch (e: any) { console.error('[visit-completion] forms', e?.message); return null; }
 }
 
