@@ -13,7 +13,7 @@
 import { PUSH_TIER } from '@/lib/push-tier';
 import { buzzFor } from '@/lib/notify-prefs';
 import { levelFor } from '@/lib/attention';
-import { holdFor, inServiceNow } from '@/lib/attention-server';
+import { holdFor, inPause, inServiceNow } from '@/lib/attention-server';
 import { tokensFor, dropTokens } from '@/lib/push-tokens';
 export { PUSH_TIER };
 export const buzzes = (type?: string) => !!PUSH_TIER[String(type || '')];
@@ -67,6 +67,7 @@ export async function pushNewNotifications(db: any, messaging: any, tenantId: st
   const snap = await db.collection(`${T}/notifications`).where('createdAt', '>=', since).limit(100).get();
   let sent = 0;
   const serving = new Map<string, any>();   // (who's with a client, read once a run)
+  const svc = new Map<string, any>();       // (their services' steps, read once a run)
   for (const d of snap.docs) {
     const n: any = d.data() || {};
     if (n.pushedAt || !n.message) continue;
@@ -94,7 +95,9 @@ export async function pushNewNotifications(db: any, messaging: any, tenantId: st
         if (!serving.has(p.id)) serving.set(p.id, await inServiceNow(db, tenantId, p.id).catch(() => null));
         const visit = serving.get(p.id);
         // (Noted for between clients; if it can't be, it buzzes now rather than be lost.)
-        if (visit && await holdFor(db, tenantId, p.id, visit, { id: d.id, type: String(n.type || ''), level })) { outcome.push(level === 'between' ? 'held: with a client, sent between clients' : 'held: with a client, kept quiet'); continue; }
+        // (At a safe moment, during a pause in the service already: it comes now. Lib/attention pauseNow.)
+        const pausedNow = visit && level === 'safe' ? await inPause(db, tenantId, visit, Date.now(), svc) : false;
+        if (visit && !pausedNow && await holdFor(db, tenantId, p.id, visit, { id: d.id, type: String(n.type || ''), level })) { outcome.push(level === 'between' ? 'held: with a client, sent between clients' : level === 'safe' ? 'held: with a client, sent at a pause or between clients' : 'held: with a client, kept quiet'); continue; }
       }
       const link = pushLink(base, tenantId, n.link, { role: (p.data() as any)?.role, type: n.type });   // per person — never somewhere that isn't theirs
       try {

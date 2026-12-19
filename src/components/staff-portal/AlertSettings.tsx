@@ -110,7 +110,7 @@ function WithClient({ prefs, setPrefs, groups, accent }: { prefs: Record<string,
   const steps: { icon: React.ReactNode; text: string }[] = [
     { icon: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>, text: 'You start a client’s service' },
     { icon: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="m3 3 18 18" /></>, text: 'Your phone stays calm' },
-    { icon: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></>, text: 'One buzz once their visit is over' },
+    { icon: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></>, text: 'One buzz at a pause, or once they leave' },
   ];
   return (
     <section aria-label="While you’re with a client" className="space-y-3 rounded-[24px] border bg-white p-4" style={{ borderColor: LINE }}>
@@ -131,12 +131,12 @@ function WithClient({ prefs, setPrefs, groups, accent }: { prefs: Record<string,
         </dl>
         <div className="divide-y" style={{ borderColor: '#f0f0f2' }}>
           {groups.map((g) => (
-            <div key={g.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5" style={{ borderColor: '#f0f0f2' }}>
-              <span className="min-w-0 flex-1 basis-[130px] text-[14.5px] font-semibold">{g.label}</span>
-              <div role="radiogroup" aria-label={`${g.label}, while you’re with a client`} className="flex shrink-0 rounded-full p-1" style={{ background: '#f4f4f5' }}>
+            <div key={g.id} className="space-y-2 py-3" style={{ borderColor: '#f0f0f2' }}>
+              <span className="block text-[14.5px] font-semibold">{g.label}</span>
+              <div role="radiogroup" aria-label={`${g.label}, while you’re with a client`} className="grid w-full grid-cols-4 gap-0.5 rounded-[22px] p-1 max-[359px]:grid-cols-2" style={{ background: '#f4f4f5' }}>
                 {LEVELS.map((l) => { const on = w.levels[g.id] === l.id; return (
                   <button key={l.id} type="button" role="radio" aria-checked={on} aria-label={`${g.label}: ${l.label}`} onClick={() => set({ [g.id]: l.id as AttentionLevel })}
-                    className="min-h-[44px] min-w-[72px] rounded-full px-3 text-[13.5px] font-semibold" style={on ? { background: accent, color: '#fff' } : { color: INK }}>{l.short}</button>); })}
+                    className="min-h-[44px] min-w-0 rounded-full px-1.5 text-[13.5px] font-semibold" style={on ? { background: accent, color: '#fff' } : { color: INK }}>{l.short}</button>); })}
               </div>
             </div>))}
         </div>

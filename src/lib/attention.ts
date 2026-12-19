@@ -3,22 +3,27 @@
 // While someone's visit is in service (lib/attention-server inServiceNow), each kind of alert follows the level they
 // chose for it (Settings in their Alerts, kept in notificationPrefs.withClient, which they may change themselves):
 //   now      — buzzes right away, as it always has
+//   safe     — waits for a pause in the service (processing time, when the service's steps say they're free: lib/blueprint,
+//              lib/phase-timeline), then comes as one buzz; with no pause, between clients (round 3)
 //   between  — waits, and comes as one buzz once this client's visit is over ("While you were with your client: …")
 //   quiet    — never buzzes while they're with a client; it's still in the app's list
 // Someone's safety (and a test they ran) always buzzes. Nothing is ever lost: every alert stays in the app's list.
 import { GROUPS, groupOf, type NotifyGroup } from '@/lib/notify-prefs';
+import { visitSteps, liveTiming } from '@/lib/phase-timeline';
 
-export type AttentionLevel = 'now' | 'between' | 'quiet';
+export type AttentionLevel = 'now' | 'safe' | 'between' | 'quiet';
 export const LEVELS: { id: AttentionLevel; label: string; short: string; says: string }[] = [
   { id: 'now', label: 'Right away', short: 'Now', says: 'Buzzes as it always has.' },
+  { id: 'safe', label: 'At a safe moment', short: 'Pause', says: 'During a pause in the service, like processing time, or between clients.' },
   { id: 'between', label: 'Between clients', short: 'Between', says: 'One buzz once their visit is over.' },
   { id: 'quiet', label: 'Not while I’m with a client', short: 'Quiet', says: 'Stays in the app, no buzz.' },
 ];
 
-/** What waits while someone is with a client, unless they choose otherwise: everything waits for the gap between
- *  clients, except the floor (a station or table that needs help now) and family plans (time to leave). */
+/** What waits while someone is with a client, unless they choose otherwise: clients and visits come at a safe moment (a
+ *  pause in the service, or between clients), the rest waits for the gap between clients, except the floor (a station
+ *  or table that needs help now) and family plans (time to leave). */
 export const DEFAULT_LEVELS: Record<NotifyGroup, AttentionLevel> = {
-  clients: 'between', visits: 'between', schedule: 'between', team: 'between', pay: 'between',
+  clients: 'safe', visits: 'safe', schedule: 'between', team: 'between', pay: 'between',
   floor: 'now', orders: 'between', rent: 'between', business: 'between', family: 'now',
 };
 
@@ -30,7 +35,7 @@ const ALWAYS = new Set(['test', 'pin_reset', 'case_safety', 'food_safety']);
 export function withClientOf(staff: any): { on: boolean; levels: Record<NotifyGroup, AttentionLevel> } {
   const w = staff?.notificationPrefs?.withClient || {};
   const levels = { ...DEFAULT_LEVELS };
-  for (const g of GROUPS) { const v = w?.[g.id]; if (v === 'now' || v === 'between' || v === 'quiet') levels[g.id] = v; }
+  for (const g of GROUPS) { const v = w?.[g.id]; if (v === 'now' || v === 'safe' || v === 'between' || v === 'quiet') levels[g.id] = v; }
   return { on: w?.on !== false, levels };
 }
 
@@ -58,6 +63,21 @@ export function serviceVisit(visits: any[], now = Date.now()): any | null {
   return null;
 }
 
+/** A pause in this visit right now: a step of the service when they aren't needed (processing: while something sets or
+ *  develops), by the service's steps and what's been tapped on the visit (lib/phase-timeline liveTiming). Only for the
+ *  step's own time (and any More time added to it): once it has run over, they're back with the client. */
+export function pauseNow(visit: any, service: any, now = Date.now()): boolean {
+  if (!visit || !service) return false;
+  try {
+    const steps = visitSteps(service, Number(visit.clientExtraMinutes) || 0);
+    const lt = liveTiming(steps, visit, now);
+    if (!lt || lt.state !== 'during' || lt.index < 0) return false;
+    const s = lt.steps[lt.index];
+    if (s.over) return false;
+    return s.kind === 'processing' || (s.providerNeeded === false && s.kind !== 'setup' && s.kind !== 'turnover');
+  } catch { return false; }
+}
+
 /** "3 came in while you were with Rae: 2 from clients, 1 about your schedule." For the one buzz between clients. */
 const WORDS: Record<NotifyGroup, [string, string]> = {
   clients: ['from a client', 'from clients'], visits: ['about a visit', 'about visits'], schedule: ['about your schedule', 'about your schedule'],
@@ -65,14 +85,14 @@ const WORDS: Record<NotifyGroup, [string, string]> = {
   orders: ['about online orders', 'about online orders'], rent: ['about rent', 'about rent'], business: ['about the business', 'about the business'],
   family: ['family plan', 'family plans'],
 };
-export function heldWords(held: { type?: string }[], client?: string | null): { title: string; body: string } {
+export function heldWords(held: { type?: string }[], client?: string | null, pause = false): { title: string; body: string } {
   const by = new Map<NotifyGroup, number>();
   for (const h of held || []) { const g = groupOf(h?.type); by.set(g, (by.get(g) || 0) + 1); }
   const n = (held || []).length;
   const parts = Array.from(by.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g, k]) => `${k} ${WORDS[g][k === 1 ? 0 : 1]}`);
   const who = String(client || '').trim().split(/\s+/)[0];
   return {
-    title: `While you were with ${who || 'your client'}`,
+    title: pause ? `A pause with ${who || 'your client'}` : `While you were with ${who || 'your client'}`,
     body: `${n} ${n === 1 ? 'thing came' : 'things came'} in${parts.length ? `: ${parts.join(', ')}` : ''}. Tap to see ${n === 1 ? 'it' : 'them'}.`,
   };
 }

@@ -38,7 +38,7 @@ export function CalmLine({ a }: { a: Attention | null }) {
   return (
     <p role="status" className="teach-fade m-0 flex items-center gap-2.5 rounded-2xl bg-white px-4 py-3 text-[14.5px]" style={{ border: `1px solid ${line}`, color: ink }}>
       <BellOff />
-      <span>Your phone is calm while you’re with {a.serving.client || 'your client'}.{a.waiting ? ` ${a.waiting} ${a.waiting === 1 ? 'thing is' : 'things are'} waiting for between clients.` : ''}</span>
+      <span>Your phone is calm while you’re with {a.serving.client || 'your client'}.{a.waiting ? ` ${a.waiting} ${a.waiting === 1 ? 'thing is' : 'things are'} waiting for your next free moment.` : ''}</span>
     </p>);
 }
 
