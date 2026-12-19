@@ -6,6 +6,7 @@ import { ProductsList, shopStatus, type ProductFilter } from '@/components/produ
 import { productFeatures } from '@/lib/product-features';
 import { AddProductSheet } from '@/components/products/AddProductSheet';
 import { QuickReceiveDialog } from '@/components/inventory/QuickReceiveDialog';
+import { ScanCountSheet } from '@/components/products/ScanCountSheet';
 import { Btn, C, muted } from '@/components/orders/ui';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { AppHeader } from '@/components/shared/AppHeader';
@@ -830,7 +831,7 @@ export default function InventoryPage() {
   const [selectedProduct, setSelectedProduct] = useState<InventoryItem | null>(null);
   const [logUseDialogType, setLogUseDialogType] = useState<'product' | 'overhead'>('product');
 
-  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isScannerOpen, setIsScannerOpen] = useState(false); const [scanCount, setScanCount] = useState(false);
   
   const [selectedItems, setSelectedItems] = useState(new Set<string>());
   const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false);
@@ -1586,6 +1587,7 @@ export default function InventoryPage() {
               onSelect={handleItemSelect}
               onClearSelection={() => setSelectedItems(new Set())}
               onScan={() => setIsScannerOpen(true)}
+              onCountScan={tenantId ? () => setScanCount(true) : undefined}
               bulk={{ archive: handleBulkArchive, unarchive: handleBulkUnarchive, remove: handleBulkDeleteClick, labelsHref: `/inventory/labels?ids=${[...selectedItems].slice(0, 200).map((x) => encodeURIComponent(String(x))).join(',')}` }}
               menuFor={(item: any) => [
                 { label: 'Edit details', run: () => handleEditItem(item) },
@@ -1597,6 +1599,7 @@ export default function InventoryPage() {
             />
           )
         )}
+        {scanCount && tenantId && <ScanCountSheet tenantId={tenantId} onClose={() => setScanCount(false)} />}
         {activeView === 'orders' && <OrdersTab inventory={inventory || []} locations={locations || []} />}
         {activeView === 'kits' && tenantId && <div className="mx-auto w-full max-w-2xl"><KitsManager tenantId={tenantId} services={(services as any) || []} inventory={(inventory as any) || []} manager={['owner', 'admin', 'manager'].includes(String((useTenantRole as any) || ''))} /></div>}
         {activeView === 'locations' && (

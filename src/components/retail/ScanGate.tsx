@@ -72,8 +72,11 @@ export function ScanGate({
   label = 'Point the camera at a code',
   className,
   cameraFirst = true,
+  reads = 'items',
 }: {
   cameraFirst?: boolean;
+  /** What it reads: the codes on items and labels, or the barcode on the back of an ID card (PDF417; components/pos/desk/AgeGate). */
+  reads?: 'items' | 'id';
   onScan: (value: string) => void;
   paused?: boolean;
   label?: string;
@@ -112,7 +115,7 @@ export function ScanGate({
       const el = document.getElementById(idRef.current);
       if (!el || cancelled) return;
       qr = new Html5Qrcode(idRef.current, {
-        formatsToSupport: [
+        formatsToSupport: reads === 'id' ? [Html5QrcodeSupportedFormats.PDF_417] : [
           Html5QrcodeSupportedFormats.QR_CODE,
           Html5QrcodeSupportedFormats.CODE_128,
           Html5QrcodeSupportedFormats.CODE_39,

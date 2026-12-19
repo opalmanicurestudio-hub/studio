@@ -64,6 +64,7 @@ import { atWorkToday, awayOf, lineOrder, nextOrder, passedOn } from '@/lib/walki
 import { tenantTimeZone, todayIn } from '@/lib/tenant-time';
 import { moduleEnabled } from '@/lib/modules';
 import { lateFeeDue } from '@/lib/late-fees';
+import { ageCheckCovers, ageNeeded, type AgeCheck } from '@/lib/id-age';
 
 // Opens the ticket in a fresh, chrome-free browser window and auto-prints.
 // This sidesteps the core mobile print problem: window.print() from inside
@@ -575,6 +576,12 @@ export function usePosEngine() {
   const setHeldApproval = useCallback((v: { token: string; by: string; ref?: string } | null) => { heldApprovalRef.current = v; setHeldApprovalState(v); }, []);
   // (A line with choices, or from a table's tab, is its item: counted as the server counts it.)
   const heldShort = useMemo(() => heldShortfall(retailItems.map((it: any) => (it.itemId ? { ...it, id: it.itemId } : it)), inventory || []) as HeldShort[], [retailItems, inventory]);
+  // Products sold only to adults (lib/id-age): their ID is checked before the payment (components/pos/desk/AgeGate) and
+  // the check goes with the sale, which the server asks for again. Only the age and how it was checked; never their ID.
+  const ageNeed = useMemo(() => ageNeeded(retailItems, inventory || []), [retailItems, inventory]);
+  const [ageCheck, setAgeCheckState] = useState<AgeCheck | null>(null); const ageCheckRef = useRef<AgeCheck | null>(null);
+  const setAgeCheck = useCallback((v: AgeCheck | null) => { ageCheckRef.current = v; setAgeCheckState(v); }, []);
+  useEffect(() => { setAgeCheck(null); }, [selectedClientId, setAgeCheck]);
   const [staffDiscount, setStaffDiscount] = useState<{ kind: 'pct' | 'amt'; value: number; reason: string; approvalToken?: string | null; approvedBy?: string | null } | null>(null);
   const staffDiscountValue = useMemo(() => !staffDiscount ? 0 : Math.round(Math.min(subtotalCalc, staffDiscount.kind === 'pct' ? subtotalCalc * (safeNumber(staffDiscount.value) / 100) : safeNumber(staffDiscount.value)) * 100) / 100, [staffDiscount, subtotalCalc]);
   const codeDiscountRaw = useMemo(() => safeNumber(appliedDiscountCodes.reduce((acc, code) => { const d = (discounts || []).find((dis: any) => dis.code.toUpperCase() === code.toUpperCase()); if (!d) return acc; return acc + (d.type === 'percentage' ? subtotalCalc * (d.value / 100) : d.value); }, 0)), [appliedDiscountCodes, discounts, subtotalCalc]);
@@ -1253,6 +1260,7 @@ export function usePosEngine() {
     skipGroupDiscount, skipMomentReward, skipMemberDiscount,
     staffDiscount: staffDiscount ? { kind: staffDiscount.kind, value: staffDiscount.value, reason: staffDiscount.reason, approvalToken: staffDiscount.approvalToken || null } : null,
     heldStock: heldApprovalRef.current ? { approvalToken: heldApprovalRef.current.token } : null,
+    ageCheck: ageCheckRef.current,
     recovery: { amount: safeNumber(paymentData?.recoveryAmount), reason: paymentData?.recoveryReason || '', approvalToken: paymentData?.recoveryApprovalToken || recoveryApprovalRef.current || null },
     payment: { method: paymentData?.paymentMethod || 'card', amountTendered: safeNumber(paymentData?.amountTendered), stripePaymentIntentId: paymentData?.stripePaymentIntentId || null, cardSurcharge: safeNumber(paymentData?.cardSurcharge), skipLedger: paymentData?.skipLedger === true },
     tillId: paymentTab === 'cash' && activeTill ? activeTill.id : null,
@@ -1347,7 +1355,7 @@ export function usePosEngine() {
     toast({ title: out.already ? 'Already recorded' : 'Checkout successful', description: out.already ? 'This sale was already saved — nothing was added twice.' : undefined });
     if (out.mismatch) toast({ title: 'Total recorded differently', description: `Recorded $${Number(out.total).toFixed(2)} (the screen showed $${safeNumber(payload.expectedTotal).toFixed(2)}) — it’s flagged on the receipt for review.` });
     for (const w of (out.warnings || [])) toast({ variant: 'destructive', title: 'Needs a look', description: w });
-    pendingIdRef.current = null; lastCheckoutRef.current = null; lastTicketRef.current = null; setTicketPaid(null); setHeldApproval(null);
+    pendingIdRef.current = null; lastCheckoutRef.current = null; lastTicketRef.current = null; setTicketPaid(null); setHeldApproval(null); setAgeCheck(null);
     { const payer: any = (clients || []).find((c: any) => c.id === payload.clientId) || {}; const firstVisit = readyForCheckoutAppointments.find((a: any) => (payload.appointmentIds || []).includes(a.appointment.id));
       const tendered = safeNumber(payload.payment?.amountTendered); const collected = safeNumber(out.collected ?? out.total);
       setLastSale({ giftCards: Array.isArray(out.giftCards) ? out.giftCards : [], receiptId: out.receiptId || null, total: safeNumber(out.total), collected, depositUsed: safeNumber(out.depositUsed), method: payload.payment?.method === 'cash' ? 'cash' : payload.payment?.method === 'other' ? 'other' : 'card',
@@ -1361,7 +1369,7 @@ export function usePosEngine() {
   // A payment link sent after the visit (lib/visit-pay-link): the sale stays as its started ticket, open on their link,
   // and this screen moves on to the next sale.
   const moveOnAfterLink = () => {
-    pendingIdRef.current = null; lastCheckoutRef.current = null; lastTicketRef.current = null; setTicketPaid(null); setHeldApproval(null); setPayLinkOpen(null);
+    pendingIdRef.current = null; lastCheckoutRef.current = null; lastTicketRef.current = null; setTicketPaid(null); setHeldApproval(null); setAgeCheck(null); setPayLinkOpen(null);
     setRetailItems([]); setSelectedAppointmentIds(new Set()); setTipAmount(0); setIsCartSheetOpen(false); setRedeemedOffer(null); setLoyaltyReward(null); setAppliedDiscountCodes([]); setAppliedAdjustments(new Set()); setStoreCreditApplied(0); setGiftApplied([]); giftHoldRef.current = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; setStaffDiscount(null); setSkipGroupDiscount(false); setSelectedClientId(null); setSplitActive(false);
     setSkipMomentReward(false); setSkipMemberDiscount(false); payLinkRef.current = null;
   };
@@ -1385,9 +1393,11 @@ export function usePosEngine() {
     try {
       const auth = await staffAuthHeader();
       // A manager's approval to sell held units given since this sale was first sent ("Save again") goes with it.
-      const send = heldApprovalRef.current && !payload.heldStock?.approvalToken ? { ...payload, heldStock: { approvalToken: heldApprovalRef.current.token } } : payload;
+      const send0 = heldApprovalRef.current && !payload.heldStock?.approvalToken ? { ...payload, heldStock: { approvalToken: heldApprovalRef.current.token } } : payload;
+      const send = ageCheckRef.current && !send0.ageCheck ? { ...send0, ageCheck: ageCheckRef.current } : send0;
       const res = await fetch('/api/checkout/complete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(send) });
       const out = await res.json().catch(() => ({}));
+      if (out?.code === 'age_check') { setAgeCheck(null); toast({ variant: 'destructive', duration: 30000, title: 'Check their ID first', description: out.error }); if (!charged) return false; throw new Error(String(out.error || 'Check their ID first.')); }
       if (out?.code === 'held_stock') { setHeldApproval(null); toast({ variant: 'destructive', duration: 30000, title: 'A manager needs to approve this', description: out.error }); if (!charged) return false; throw new Error(out.error || 'Units held for online orders need a manager.'); }
       // Already paid another way (on this ticket, or on another screen): nothing was recorded, and the desk saves that
       // sale as it was paid.
@@ -1843,6 +1853,7 @@ export function usePosEngine() {
     onScanClick: () => { setScanMode('checkout'); setScanQuery(''); setScanResult(null); setScanNotFound(false); setIsCameraScanOpen(true); },
     onAddItem: addProductChecked, onPosScan: handlePosScan, popupLeft, variantChoice, setVariantChoice, packChoice, setPackChoice, getPendingId: () => pendingIdRef.current, prepareNow, splitActive, setSplitActive,
     heldShort, heldApproval: heldApproval && heldCovered(heldApproval.ref, heldShort) ? heldApproval : null, setHeldApproval,
+    ageNeed, ageCheck: ageCheck && ageCheckCovers(ageCheck, ageNeed.min) ? ageCheck : null, setAgeCheck,
     ticketPaid, setTicketPaid, getTicketPaid: () => ticketPaidRef.current, getCreditCut: () => creditCutRef.current, getTicket: () => lastTicketRef.current, savePaidSale, otherPaid, saveOtherPaidSale,
     subtotal: subtotalCalc, tax: taxCalc, taxLabel, total: totalCalc, lastSale, clearLastSale: () => setLastSale(null), payLinkOpen, getPayLinkOpen: () => payLinkRef.current, callOffPayLink, moveOnAfterLink, moments, momentReward, momentDiscountValue, staffDiscount, setStaffDiscount, staffDiscountValue, groupInfo, groupDiscountRaw, groupDiscountValue, skipGroupDiscount, setSkipGroupDiscount, tipAmount, setTipAmount, onCheckout: handleCheckout,
     appliedDiscountCodes, setAppliedDiscountCodes, discount: discountValue, membershipDiscount: membershipDiscountValue, discountBreakdown,

@@ -20,6 +20,7 @@ import { useClientScreen, useVisitScreen } from '@/components/pos/ClientScreen';
 import { SaleComplete } from '@/components/pos/SaleComplete';
 import { DESK_CSS, Icon as DIcon, Ring, deskAccent } from '@/components/pos/desk/kit';
 import { HeldStockGate } from '@/components/pos/desk/HeldStockGate';
+import { AgeGate } from '@/components/pos/desk/AgeGate';
 import { useTerminalOptional } from '@/components/pos/StripeTerminalProvider';
 import { ReaderPanel } from '@/components/pos/ReaderPanel';
 import { approveWithPin } from '@/lib/approve-client';
@@ -475,6 +476,7 @@ export const CheckoutHub = ({
   offerClientId = null,
   offerServiceIds = [],
   heldShort = [], heldApproval = null, setHeldApproval,
+  ageNeed = { min: 0, names: [] }, ageCheck = null, setAgeCheck,
   payLinkOpen = null, getPayLinkOpen, callOffPayLink, moveOnAfterLink,
  }: any) => {
 
@@ -935,7 +937,10 @@ export const CheckoutHub = ({
     return true;
   };
   // Every other way to pay checks both first: an unconfirmed reader payment, and a sale already paid.
-  const payBlockedNow = () => readerUnsettled() || paidAlready();
+  // (A sale with something sold only to adults waits for their ID check: lib/id-age, AgeGate. A payment link isn't sent
+  // for it before then either, since nobody could check it.)
+  const ageBlocked = () => Number(ageNeed?.min) > 0 && !ageCheck;
+  const payBlockedNow = () => ageBlocked() || readerUnsettled() || paidAlready();
   const cancelReaderPayment = async () => {
     if (!terminal || !readerPending) return;
     setReaderBusy('release');
@@ -1168,7 +1173,8 @@ export const CheckoutHub = ({
       return { ok: false, error: r?.error || 'It couldn’t be sent. Nothing was charged.' };
     } finally { sending.current = false; setSendingVia(null); }
   };
-  const startLater = () => { if (payBlockedNow()) return; if (laterOpens) { setLaterOpen(true); return; }
+  const startLater = () => { if (ageBlocked()) { toast({ variant: 'destructive', title: 'Check their ID first', description: `${(ageNeed?.names || []).join(', ') || 'Something on this sale'} is sold only to people ${ageNeed?.min} or over. Check their ID here before a payment link goes out.` }); return; }
+    if (payBlockedNow()) return; if (laterOpens) { setLaterOpen(true); return; }
     void sendLater().then((x) => toast(x.ok ? { title: 'Payment link sent', description: x.said } : { variant: 'destructive', title: 'It wasn’t sent', description: x.error })); };
   // Opened from the visit's "Payment link" tile (?later=1): the card choices, with this one opened once the total is in.
   const laterAsked = useRef(false);
@@ -1483,8 +1489,9 @@ export const CheckoutHub = ({
           </section>}
           <section className={card} style={cardStyle} aria-label="Pay">
             <p className={h}>How they’re paying</p>
+            <AgeGate need={ageNeed || { min: 0, names: [] }} check={ageCheck} onCheck={(c) => setAgeCheck?.(c)} />
             <HeldStockGate tenantId={tenantId} held={heldShort || []} approval={heldApproval} manager={['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase())} onApproved={(a) => setHeldApproval?.(a)} />
-            {(heldShort || []).length > 0 && !heldApproval && !['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase()) ? null : splitActive && prepareNow ? <SplitBill tenantId={tenantId} owed={safeNumber(finalTotal)} lines={splitLines} people={splitPeople} payerId={selectedClientId || null}
+            {(Number(ageNeed?.min) > 0 && !ageCheck) || ((heldShort || []).length > 0 && !heldApproval && !['owner', 'admin', 'manager'].includes(String(role || '').toLowerCase())) ? null : splitActive && prepareNow ? <SplitBill tenantId={tenantId} owed={safeNumber(finalTotal)} lines={splitLines} people={splitPeople} payerId={selectedClientId || null}
               prepare={async () => prepareNow()} takenShares={() => getTicket?.()?.tenders || []} onCancel={() => setSplitActive?.(false)} onFinish={(paid) => onCheckout({ paymentMethod: 'split', amountTendered: paid, recoveryAmount, recoveryReason, recoveryApprovalToken })}
               screen={cs.connected ? { connected: true, name: cs.name, ask: cs.ask, askFull: cs.askFull, response: cs.response } : null} askTip={autoTipOn} tipBaseFor={(amt: number) => (safeNumber(finalTotal) > 0 ? Math.round(tipBase * (amt / safeNumber(finalTotal)) * 100) / 100 : 0)} />
             : <>

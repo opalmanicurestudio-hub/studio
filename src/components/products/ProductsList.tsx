@@ -33,7 +33,7 @@ const TONE: Record<'ok' | 'warn' | 'off', React.CSSProperties> = {
   ok: { background: C.okSoft, color: C.ok }, warn: { background: C.warnSoft, color: C.warn }, off: { background: C.soft, color: C.muted },
 };
 
-export function ProductsList({ inventory, listings, orderedIds, features = { sell: true, online: true }, search, onSearch, filter, onFilter, selected, onSelect, onClearSelection, onScan, bulk, menuFor }: {
+export function ProductsList({ inventory, listings, orderedIds, features = { sell: true, online: true }, search, onSearch, filter, onFilter, selected, onSelect, onClearSelection, onScan, onCountScan, bulk, menuFor }: {
   inventory: any[]; listings: Map<string, any>;
   /** Products on a purchase order that's placed or on its way. */
   orderedIds?: Set<string>;
@@ -44,6 +44,8 @@ export function ProductsList({ inventory, listings, orderedIds, features = { sel
   filter: ProductFilter; onFilter: (f: ProductFilter) => void;
   selected: Set<string>; onSelect: (id: string) => void; onClearSelection: () => void;
   onScan: () => void;
+  /** Count by scanning (components/products/ScanCountSheet), for whoever may count the shelf. */
+  onCountScan?: () => void;
   bulk: { archive: () => void; unarchive: () => void; remove: () => void; labelsHref: string };
   /** The extra things a row can do (log a use, write off, edit), as the page offers them. */
   menuFor: (item: any) => { label: string; run: () => void; danger?: boolean }[];
@@ -161,6 +163,7 @@ export function ProductsList({ inventory, listings, orderedIds, features = { sel
             <option value="attention">Running low first</option><option value="name">Name</option><option value="least">Least on the shelf</option><option value="recent">Recently changed</option><option value="worth">Most worth on the shelf</option>
           </select>
         </label>
+        {onCountScan && <button type="button" onClick={onCountScan} className="ml-auto h-11 rounded-full border px-4 text-[15px] font-medium" style={chip(false)}>Count by scanning</button>}
         <button type="button" aria-pressed={picking} onClick={() => { if (picking) onClearSelection(); setPicking(!picking); }} className="h-11 rounded-full border px-4 text-[15px] font-medium md:hidden" style={chip(picking)}>{picking ? 'Done' : 'Select'}</button>
       </div>
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Show">

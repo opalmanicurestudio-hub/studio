@@ -138,13 +138,16 @@ function MessageCard({ p, fs, tenantId, order, shop, rs, isManager, canCredit, o
     </Card>);
 }
 
-export function ProblemPanel({ fs, tenantId, group, actor, rs, canRefund, canManage, canDecideClaims, isManager, canCredit, settling, inline, onClose, onToast }: {
+export function ProblemPanel({ fs, tenantId, group, actor, rs, canRefund, canManage, canDecideClaims, isManager, canCredit, settling, inline, onClose, onToast, openReturnId }: {
   fs: Firestore; tenantId: string; group: ProblemGroup; actor: Actor; rs: any; canRefund: boolean; canManage: boolean; canDecideClaims?: boolean;
   /** A manager gives any amount of store credit; anyone else who can give it, up to the shop's limit (lib/goodwill-credit). */
   isManager?: boolean; canCredit?: boolean; settling?: boolean; inline: boolean; onClose: () => void; onToast: (m: string) => void;
+  /** A return just found by scanning its label (lib/return-scan): its check-in opens straight away. */
+  openReturnId?: string | null;
 }) {
   const [refund, setRefund] = React.useState<Problem | null>(null);
   const [ret, setRet] = React.useState<any | null>(null);
+  React.useEffect(() => { if (!openReturnId) return; const p = group.items.find((x) => x.kind === 'return' && String(x.ref?.id || '') === openReturnId); if (p) setRet(p.ref); }, [openReturnId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [closing, setClosing] = React.useState<any | null>(null); const [closeNote, setCloseNote] = React.useState('');
   const [busy, setBusy] = React.useState('');
   const o = group.order || group.items[0]?.ref || {};

@@ -16,7 +16,10 @@ import { ACTIVE_STAGES } from '@/lib/orders-view';
 import { PROBLEM_SHOWS, buildProblems, isShow, showProblems, waitLabel, type ProblemGroup, type ProblemShow } from '@/lib/problems-view';
 import { tenantTimeZone } from '@/lib/tenant-time';
 import type { Actor } from '@/lib/retail-fulfill';
-import { C, Empty, Initials, LargeTitle, ListRow, UndoBar, muted } from './ui';
+import { C, Empty, Initials, LargeTitle, ListRow, Sheet, UndoBar, feel, muted } from './ui';
+import { ScanGate } from '@/components/retail/ScanGate';
+import { useWedgeScanner } from '@/lib/use-wedge-scanner';
+import { returnFromScan } from '@/lib/return-scan';
 import { PhoneShopBar, useWide } from './shell';
 import { ProblemPanel } from './ProblemPanel';
 
@@ -44,6 +47,8 @@ export function ProblemsApp() {
   const [holds, setHolds] = React.useState<any[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [openId, setOpenId] = React.useState<string | null>(null);
+  // A package coming back, scanned (its return label, or the order's code): its return opens ready to check in.
+  const [scanned, setScanned] = React.useState<{ id: string; at: number } | null>(null); const [scanning, setScanning] = React.useState(false);
   const [toast, setToast] = React.useState('');
   const [now, setNow] = React.useState(() => Date.now());
   const [show, setShowState] = React.useState<ProblemShow>('all');
@@ -116,18 +121,26 @@ export function ProblemsApp() {
   // The panel always has every problem on the order, whatever the filter.
   const open = openId ? groups.find((g) => g.orderId === openId) || null : null;
 
+  const onReturnScan = (v: string) => {
+    const f = returnFromScan(v, returns, all);
+    if (f.kind === 'return') { feel(true); setScanning(false); setShowState('all'); setOpenId(String(f.ret.orderId)); setScanned({ id: String(f.ret.id), at: Date.now() }); setToast('Return found. Check it in.'); return; }
+    if (f.why === 'nothing') return;
+    feel(false); setToast(f.why === 'order' ? 'That order has no return waiting to be checked in.' : 'That label isn’t for a return on its way back.');
+  };
+  useWedgeScanner((v) => onReturnScan(v), !!tenantId && !scanning);
   const row = (g: ProblemGroup) => {
     const more = g.items.length - 1;
     return <ListRow key={g.orderId} onClick={() => setOpenId(g.orderId)} active={wide && openId === g.orderId} lead={<Initials name={g.customerName} />}
       title={g.customerName} detail={`${g.items[0].title}${more > 0 ? ` and ${more} more` : ''}`}
       trail={<span className="shrink-0 text-[14px]" style={g.urgent ? { color: C.warn, fontWeight: 600 } : muted}>{g.urgent ? 'Now' : waitLabel(g.at, now)}</span>} />;
   };
-  const panel = open && <ProblemPanel key={open.orderId} fs={fs} tenantId={tenantId} group={open} actor={actor} rs={rs} canRefund={canRefund} canManage={!!perms.canManage} canDecideClaims={canDecideClaims} isManager={isManager} canCredit={canCredit} settling={settling} inline={wide} onClose={() => setOpenId(null)} onToast={setToast} />;
+  const panel = open && <ProblemPanel key={open.orderId} openReturnId={scanned && Date.now() - scanned.at < 60000 && open.items.some((x) => x.kind === 'return' && String(x.ref?.id || '') === scanned.id) ? scanned.id : null} fs={fs} tenantId={tenantId} group={open} actor={actor} rs={rs} canRefund={canRefund} canManage={!!perms.canManage} canDecideClaims={canDecideClaims} isManager={isManager} canCredit={canCredit} settling={settling} inline={wide} onClose={() => setOpenId(null)} onToast={setToast} />;
   const needs = counts.all;
   const header = (
     <div className="px-4 pt-3">
       <div className="h-11 lg:hidden" />
       <LargeTitle title="Problems" sub={loading ? 'Loading…' : needs ? `${needs} order${needs === 1 ? '' : 's'} need${needs === 1 ? 's' : ''} you` : counts.waiting ? 'Nothing needs you. Some are waiting on customers.' : 'All clear'} />
+      {returns.length > 0 && <button type="button" onClick={() => setScanning(true)} className="cf-press mt-3 inline-flex h-11 items-center rounded-full px-4 text-[14px] font-semibold" style={{ background: C.soft, color: C.ink }}>Scan a package coming back</button>}
       {!loading && groups.length > 0 && (
         <div role="group" aria-label="Show" className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1" style={{ scrollbarWidth: 'none' }}>
           {PROBLEM_SHOWS.filter((x) => x.id === 'all' || x.id === show || counts[x.id] > 0).map((x) => (
@@ -158,6 +171,9 @@ export function ProblemsApp() {
       ) : <div className="pb-32">{header}{list}</div>}
       {!wide && !open && <PhoneShopBar problems={needs} />}
       {!wide && panel}
+      {scanning && <Sheet title="Scan a package coming back" sub="Its return label, or the order’s code on the slip" onClose={() => setScanning(false)}>
+        <div className="mt-3 overflow-hidden rounded-2xl"><ScanGate onScan={onReturnScan} label="Point at the label’s barcode" /></div>
+      </Sheet>}
       {toast && <UndoBar text={toast} onDone={() => setToast('')} bottom={wide ? 32 : 96} />}
     </div>);
 }

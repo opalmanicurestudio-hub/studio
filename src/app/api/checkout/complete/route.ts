@@ -26,6 +26,7 @@ import { heldCovered, heldLine, heldShortfall } from '@/lib/held-stock';
 import { hereOf } from '@/lib/here-server';
 import { posTaxRates } from '@/lib/pos-tax';
 import { stockAtOf } from '@/lib/store-stock';
+import { ageCheckCovers, ageNeeded } from '@/lib/id-age';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { popupToday } from '@/lib/popup';
@@ -1116,6 +1117,19 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
       heldApprovedBy = ok.approverName;
     }
   }
+  // Products sold only to adults (lib/id-age): their ID was checked at the desk before the payment (scanned, or by eye),
+  // and the sale says so. Only the age and how; never their birth date or ID.
+  // Once money has been taken for it (a card payment, shares paid at a table, a paid sale saved later), it's never
+  // refused for that: it's recorded, saying their ID wasn't checked at the desk, and the team is told.
+  const ageNeed = ageNeeded(items, inventory);
+  let ageChecked: { min: number; how: 'scan' | 'eye' | 'none'; by: string } | null = null;
+  if (ageNeed.min) {
+    const by = String(auth.actor.name || 'The team').slice(0, 80);
+    const paidFirst = !!verified || b.recordedLater === true || b.deskId === 'table' || liveShares(ticket0).length > 0 || !!ticket0?.paymentIntentId || !!ticketPayment(ticket0);
+    if (ageCheckCovers(b.ageCheck, ageNeed.min)) ageChecked = { min: ageNeed.min, how: b.ageCheck.how === 'scan' ? 'scan' : 'eye', by };
+    else if (paidFirst) ageChecked = { min: ageNeed.min, how: 'none', by };
+    else { await failPending('Their ID wasn’t checked.'); return json({ ok: false, code: 'age_check', error: `${ageNeed.names.join(', ')} ${ageNeed.names.length === 1 ? 'is' : 'are'} sold only to people ${ageNeed.min} or over. Check their ID first.` }, 409); }
+  }
   // Items added at the register without a scan (lib/register-scan), each on a manager's PIN given at the desk: kept on
   // that item's sale, so the record says who let it through and why. It's a record, not a permission (the PIN was checked
   // when it was given), so an approval from earlier in the day still counts; each is marked used in the same write as
@@ -1466,7 +1480,7 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
   // Every card payment on it — the sale's own, or each card share of a split — so a payment is never used for a second
   // sale, kept apart as extra, or refunded as extra once it's on this receipt (lib/reader-sale onAnyReceipt).
   const paymentIntentIds = [...new Set([pay.stripePaymentIntentId, ...(split || []).map((x: any) => x?.stripePaymentIntentId)].filter(Boolean).map(String))];
-  batch.create(receiptRef, clean({ id: receiptRef.id, ...(saleLocation ? { locationId: saleLocation } : {}), pendingId: pendingRef ? pendingRef.id : null, ...(askedId && (!pendingRef || pendingRef.id !== askedId) ? { askedPendingId: askedId } : {}), ...(paymentIntentIds.length ? { paymentIntentIds } : {}), ...(splitOver > 0 ? { overpaid: splitOver } : {}), detail, tillId: b.tillId ? String(b.tillId) : null, viewKey, checkoutSessionId, clientId, clientName: client.name || 'Guest', tenantId, date: now, paymentMethod: method, amountTendered: tendered, change: Math.max(0, tendered - calc.total),
+  batch.create(receiptRef, clean({ id: receiptRef.id, ...(saleLocation ? { locationId: saleLocation } : {}), ...(ageChecked ? { idChecked: { ...ageChecked, at: now } } : {}), pendingId: pendingRef ? pendingRef.id : null, ...(askedId && (!pendingRef || pendingRef.id !== askedId) ? { askedPendingId: askedId } : {}), ...(paymentIntentIds.length ? { paymentIntentIds } : {}), ...(splitOver > 0 ? { overpaid: splitOver } : {}), detail, tillId: b.tillId ? String(b.tillId) : null, viewKey, checkoutSessionId, clientId, clientName: client.name || 'Guest', tenantId, date: now, paymentMethod: method, amountTendered: tendered, change: Math.max(0, tendered - calc.total),
     paidBy: client.name || 'Guest', people: Object.values(people).map((p: any) => p.name).filter(Boolean),
     // Everything a void needs to undo this sale exactly.
     ...(split ? { payments: split.map((x) => ({ method: x.method, amount: num(x.amount), tip: num(x.tip), payerName: x.payerName || null, label: x.label || null, stripePaymentIntentId: x.stripePaymentIntentId || null, via: x.via || null })) } : {}),
@@ -1566,6 +1580,10 @@ async function runCheckout(db: any, tenantId: string, b: any, auth: any, req: Ne
       await logAuditAdmin(db, tenantId, { action: 'stock.parts_missed', targetType: 'receipt', targetId: receiptRef.id, summary: `Ingredients for ${madeHere.map((m) => `${m.name} ×${m.qty}`).join(', ')} weren’t taken off stock after the sale: ${String(e?.message || e).slice(0, 120)}`, actor: { type: 'system', id: 'checkout', name: 'Front desk' } } as any).catch(() => {});
     }
   }
+  if (ageChecked?.how === 'none') warnings.push(`${ageNeed.names.join(', ')} ${ageNeed.names.length === 1 ? 'is' : 'are'} sold only to people ${ageNeed.min} or over, and their ID wasn’t checked at the desk before they paid. The receipt says so.`);
+  if (ageChecked) await logAuditAdmin(db, tenantId, { action: ageChecked.how === 'none' ? 'checkout.id_not_checked' : 'checkout.id_checked', targetType: 'receipt', targetId: receiptRef.id,
+    summary: ageChecked.how === 'none' ? `Sold ${ageNeed.names.join(', ')} (${ageChecked.min} and over) without an ID check at the desk: paid before it could be checked` : `ID checked before selling ${ageNeed.names.join(', ')}: ${ageChecked.min} or over, ${ageChecked.how === 'scan' ? 'scanned' : 'checked by eye'} by ${ageChecked.by}`,
+    actor: { type: 'user', name: ageChecked.by, role: 'staff', via: 'desk' } } as any).catch(() => {});
   if (heldShort.length) {
     warnings.push(`${heldShort.map((h) => h.name).join(', ')} came out of what was held for online orders${heldApprovedBy ? ` (approved by ${heldApprovedBy})` : ''}. An order may be short when it’s packed.`);
     await logAuditAdmin(db, tenantId, { action: 'checkout.held_stock_sold', targetType: 'client', targetId: clientId || '', summary: `Sold at the desk from units held for online orders: ${heldShort.map((h) => `${h.name} (${h.want} sold, ${h.free} free)`).join('; ')}${heldApprovedBy ? ` — approved by ${heldApprovedBy}` : ''}`, actor: { type: 'user', id: auth.actor.uid, name: auth.actor.name, role: auth.actor.role } } as any).catch(() => {});
