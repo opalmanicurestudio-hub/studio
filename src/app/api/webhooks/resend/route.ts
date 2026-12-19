@@ -21,12 +21,14 @@
 // isn't set yet, events are accepted but flagged unverified in the log —
 // set the secret to close that gap.
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
+// Signed forms by email are read after the answer (lib/paper-inbox): up to 40 pages, a few seconds each.
+export const maxDuration = 300;
 
 function verifySvix(req: NextRequest, rawBody: string): boolean | null {
   const secret = process.env.RESEND_WEBHOOK_SECRET;
@@ -64,7 +66,16 @@ export async function POST(req: NextRequest) {
 
     const db = getAdminDb();
     // A client's reply to one of our emails (lib/inbound-email).
-    if (type === 'email.received') { const { receiveEmail } = await import('@/lib/inbound-email'); return NextResponse.json(await receiveEmail(db, evt, fetch, { verified })); }
+    if (type === 'email.received') {
+      // Signed forms emailed to a business's scan address (lib/paper-inbox): answered now, the pages read and filed
+      // after the answer, since a stack of pages takes a while. Anything else is a client's email.
+      const { looksLikeScan } = await import('@/lib/paper-inbox');
+      if (looksLikeScan(evt?.data?.to) || looksLikeScan(evt?.data?.received_for)) {
+        after(async () => { try { const { receiveScans } = await import('@/lib/paper-inbox'); await receiveScans(db, evt, { verified }); } catch (e) { console.error('[resend] scans', e); } });
+        return NextResponse.json({ ok: true, scans: true });
+      }
+      const { receiveEmail } = await import('@/lib/inbound-email'); return NextResponse.json(await receiveEmail(db, evt, fetch, { verified }));
+    }
     const idxSnap = await db.doc(`msgIndex/${emailId}`).get();
     if (!idxSnap.exists) return NextResponse.json({ ok: true, unmatched: true });
     const { tenantId, logId } = idxSnap.data() as any;

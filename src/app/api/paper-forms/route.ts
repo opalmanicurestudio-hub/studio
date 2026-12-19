@@ -10,6 +10,9 @@
 //   POST { tenantId, action: 'read_written', id, formId } → that, read from its pages for the team to check (an AI
 //                                                          credit; off until the owner turns it on); nothing saved
 //   POST { tenantId, action: 'save_written', id, formId, answers, fromReading? } → saved on the visit and the file
+//   POST { tenantId, action: 'inbox' }                 → signed forms by email (lib/paper-inbox): the address and
+//                                                          what's come in (owner or manager)
+//   POST { tenantId, action: 'inbox_set', on?, renew? } → turned on or off, or a new address
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
@@ -40,6 +43,11 @@ export async function POST(req: NextRequest) {
     }
     const r: any = b.action === 'written' ? await H.writtenForm(db, tenantId, w.actor, id, formId) : b.action === 'read_written' ? await H.readWritten(db, tenantId, w.actor, id, formId)
       : await H.saveWritten(db, tenantId, w.actor, id, formId, b.answers, { fromReading: b.fromReading === true });
+    return NextResponse.json(r, { status: r.ok ? 200 : r.status, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (b.action === 'inbox' || b.action === 'inbox_set') {
+    const I = await import('@/lib/paper-inbox');
+    const r: any = b.action === 'inbox' ? await I.inboxState(db, tenantId, w.actor) : await I.setInbox(db, tenantId, w.actor, { ...(typeof b.on === 'boolean' ? { on: b.on } : {}), renew: b.renew === true });
     return NextResponse.json(r, { status: r.ok ? 200 : r.status, headers: { 'Cache-Control': 'no-store' } });
   }
   if (b.action === 'attest') {

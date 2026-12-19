@@ -301,7 +301,7 @@ export function paperVerdict(pf: { ask: string }, def: any, reads: (PageRead | n
  *  the client, with the answers its ticks give; a form that only asked whether anything changed is checked, and the
  *  answers on file stay; or it's held back and says why. A page scanned again replaces the last photo, in the record
  *  too. */
-export async function fileScan(db: any, tenantId: string, actor: RequestActor, codeText: any, image: any, o: { now?: number; read?: any } = {}): Promise<Out> {
+export async function fileScan(db: any, tenantId: string, actor: RequestActor, codeText: any, image: any, o: { now?: number; read?: any; ink?: Uint8Array | null } = {}): Promise<Out> {
   const now = o.now ?? Date.now();
   const c = parsePageCode(codeText);
   if (!c) return no('That isn’t one of the printed form codes. Retake the photo with the code at the top of the page in view.', 400, { code: 'not_ours' });
@@ -315,7 +315,8 @@ export async function fileScan(db: any, tenantId: string, actor: RequestActor, c
   let saved: { ref: string };
   try { saved = await savePrivateImage(tenantId, `tenants/${tenantId}/completions/paper/${v.a.id}/${c.printId}-${c.form}-${c.page}-${now.toString(36)}.jpg`, String(image || ''), 1_500_000); }
   catch (e: any) { return no(String(e?.message || 'That photo couldn’t be saved. Please take it again.'), 400); }
-  const ink = inkFrom(o.read);
+  // (A page that came by email, lib/paper-inbox, was straightened on the server: its ink comes as it is.)
+  const ink = o.ink && o.ink.length === READ_W * READ_H ? o.ink : inkFrom(o.read);
   const read: PageRead | null = ink ? readPage(ink, pf.pages[c.page - 1]?.boxes || []) : null;
   return settle(db, tenantId, actor, v.a, c.printId, c.form, pf, { now, page: { n: c.page, ref: saved.ref, read } });
 }

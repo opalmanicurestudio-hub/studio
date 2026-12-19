@@ -119,6 +119,8 @@ export function FormsSettings() {
             {!maySettings && <Foot>Only the owner can change these.</Foot>}
           </section>
 
+          <ScanByEmail tenantId={tenantId} mayChange={maySettings} />
+
           {docTypes.length > 0 && <section aria-label="Documents">
             <Label>Documents</Label>
             <Group label="Documents">
@@ -220,4 +222,48 @@ export function ServiceNeeds({ service, forms, docTypes, tenant, canEdit, onSave
       </div>
       <button type="button" onClick={onClose} className="mt-4 min-h-11 w-full rounded-full text-[14px] font-medium cf-muted lg:hidden">Close without saving</button>
     </aside></>);
+}
+
+/** Signed forms by email (lib/paper-inbox): the business's own scan address for an office scanner or copier, on or off,
+ *  a new address when the old one has gone too far, and what's come in lately, page by page. */
+function ScanByEmail({ tenantId, mayChange }: { tenantId: string; mayChange: boolean }) {
+  const [st, setSt] = React.useState<{ available: boolean; on: boolean; address: string | null; recent: any[] } | null>(null);
+  const [busy, setBusy] = React.useState(false); const [said, setSaid] = React.useState('');
+  const call = React.useCallback(async (body: any) => {
+    const { getAuth } = await import('firebase/auth'); const tk = (await getAuth().currentUser?.getIdToken().catch(() => '')) || '';
+    const r = await fetch('/api/paper-forms', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify({ tenantId, ...body }) }).catch(() => null);
+    return r ? r.json().catch(() => null) : null;
+  }, [tenantId]);
+  React.useEffect(() => { if (!tenantId) return; let live = true; void call({ action: 'inbox' }).then((d) => { if (live && d?.ok) setSt(d); }); return () => { live = false; }; }, [tenantId, call]);
+  if (!st) return null;
+  const set = async (body: any, words: string) => { setBusy(true); setSaid(''); const d = await call({ action: 'inbox_set', ...body }); setBusy(false); if (d?.ok) { setSt(d); setSaid(words); } else setSaid(String(d?.error || 'That didn’t save. Try again.')); };
+  const copy = async () => { try { await navigator.clipboard.writeText(st.address || ''); setSaid('Address copied.'); } catch { setSaid('Select the address and copy it.'); } };
+  const when = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  return (
+    <section aria-label="Signed forms by email">
+      <Label>Signed forms by email</Label>
+      <Group label="Signed forms by email">
+        <Line last={!st.on}><div className="min-w-0 flex-1"><p className="text-[17px]">Take signed forms from a scanner</p>
+          <p className="mt-0.5 text-[13px] cf-muted">{st.available ? 'Your scanner or copier emails the signed pages to your own address, and each page files itself on its visit by the code printed on it.' : 'This needs the app’s email receiving turned on, the same as client replies by email.'}</p></div>
+          <Toggle label="Take signed forms from a scanner" disabled={!mayChange || busy || !st.available} checked={st.on} onChange={(v) => void set({ on: v }, v ? 'Turned on. Add the address to your scanner.' : 'Turned off. Emails to the address are left unread.')} /></Line>
+        {st.on && st.address && <Line last><div className="min-w-0 flex-1"><p className="break-all text-[15px] font-medium">{st.address}</p>
+          <p className="mt-0.5 text-[13px] cf-muted">Add this to your scanner’s email list. Scan in grayscale or color, at 200 to 300 dpi.</p></div>
+          <div className="flex shrink-0 flex-col gap-1.5">
+            <button type="button" onClick={() => void copy()} className="h-11 rounded-full px-4 text-[14px] font-semibold" style={{ background: 'var(--card)' }}>Copy</button>
+            {mayChange && <button type="button" disabled={busy} onClick={() => void set({ renew: true }, 'New address made. The old one no longer works, so update your scanner.')} className="h-11 rounded-full px-4 text-[14px] font-semibold disabled:opacity-60" style={{ background: 'var(--card)' }}>New address</button>}
+          </div></Line>}
+      </Group>
+      {said && <Foot><span role="status">{said}</span></Foot>}
+      {st.recent.length > 0 && <div className="mt-3 space-y-2">
+        <Label>Lately</Label>
+        {st.recent.slice(0, 10).map((e: any) => { const filed = (e.pages || []).filter((p: any) => p.ok).length; const all = (e.pages || []).filter((p: any) => Number(p.n) > 0).length;
+          return (<details key={e.id} className="rounded-2xl px-4 py-3" style={{ background: 'var(--soft)' }}>
+            <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 text-[15px]"><span className="flex-1">{when(e.at)}{e.from ? `, from ${e.from}` : ''}</span>
+              <span className="text-[13px] font-semibold" style={{ color: !e.done ? 'var(--muted)' : filed < all || e.note ? 'var(--warn)' : 'var(--muted)' }}>{!e.done ? 'Being read now' : all ? `${filed} of ${all} filed` : 'Not read'}</span></summary>
+            {e.note && <p className="mt-1 text-[14px] leading-snug" style={{ color: 'var(--warn)' }}>{e.note}</p>}
+            <ul className="m-0 mt-1 list-none space-y-1.5 p-0">{(e.pages || []).map((p: any, i: number) => <li key={i} className="text-[14px] leading-snug" style={{ color: p.ok ? 'var(--ink)' : 'var(--warn)' }}>{p.text}
+              {p.ref && <> <button type="button" onClick={() => void import('@/components/shared/private-file').then((m) => m.openPrivateFile(p.ref))} className="ml-1 h-11 px-1 text-[13px] font-semibold underline underline-offset-4">See the page</button></>}</li>)}</ul>
+          </details>); })}
+      </div>}
+    </section>);
 }

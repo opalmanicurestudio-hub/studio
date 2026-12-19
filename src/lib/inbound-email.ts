@@ -4,6 +4,7 @@
 // client by their email address, keep it in the inbox (smsInbox, channel 'email'), and tell the team.
 // Setup (one time): Resend → Domains → add a receiving domain (an MX record) → set INBOUND_EMAIL_DOMAIN in Vercel →
 // make sure the webhook includes the email.received event. Until then, replies go to the business's own email.
+// The same receiving takes signed forms from a business's scanner, at its own scan+… address (lib/paper-inbox).
 
 /** "Ana Ruiz <ana@x.com>" → { name, email } */
 export function parseAddress(v: any): { name: string; email: string } {
