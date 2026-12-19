@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
 
     // Light per-tenant rate limit: 120 kiosk writes / 10 min. (A shared trip's readings don't count: they have their own
     // limit, one every 20 seconds per visit, lib/trip-server.)
-    if (body.trip === undefined) {
+    if (body.trip === undefined && body.guide === undefined) {
       const rlRef = db.doc(`tenants/${tenantId}/private/checkinRate`);
       const rl = ((await rlRef.get()).data() as any) || {};
       const stamps: number[] = (rl.at || []).filter((t: number) => Date.now() - t < 10 * 60 * 1000);
@@ -78,6 +78,17 @@ export async function POST(req: NextRequest) {
     if (!appt || !apptId || appt.checkInToken !== token) return NextResponse.json({ ok: false, error: 'This link doesn’t match that appointment.' }, { status: 403 });
     body.appointmentId = apptId;
 
+    // ── DIRECTIONS ON THE VISIT PAGE (lib/guide-server): the route, turn by turn, from where their phone is now.
+    // Nothing about where they are is kept, and the business sees nothing from it (it has its own limit).
+    if (body.guide !== undefined) {
+      const { guideRoute } = await import('@/lib/guide-server');
+      const tn: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+      const g = body.guide || {};
+      const r = await guideRoute(db, tenantId, tn, apptId, appt, { lat: Number(g.lat), lng: Number(g.lng) });
+      if (!r.ok) return NextResponse.json({ ok: false, error: r.error, ...(r.why ? { why: r.why } : {}) }, { status: r.status });
+      return NextResponse.json({ ok: true, route: r.route });
+    }
+
     // ── THEIR TRIP (lib/trip-server; opt-in, theirs to stop). Their phone's location while they share it, a spot they
     // marked on the map, or what they told us (about when, where they are). Routed by road for the travel time; the
     // appointment keeps only how far, how long and when, never where they are (and only when, for a phone sharing just
@@ -90,7 +101,7 @@ export async function POST(req: NextRequest) {
       const input: any = tr === null || tr === 'stop' || tr?.stop ? { stop: true, share }
         : tr?.told ? { told: { minutes: tr.told.minutes ?? null, etaAt: typeof tr.told.etaAt === 'string' ? tr.told.etaAt : null, landmark: typeof tr.told.landmark === 'string' ? tr.told.landmark : null }, share }
         : tr?.pick ? { pick: { x: Number(tr.pick.x), y: Number(tr.pick.y), z: Number(tr.pick.z) }, landmark: typeof tr.landmark === 'string' ? tr.landmark : undefined, share }
-        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true, etaOnly: tr?.etaOnly === true, acc: Number.isFinite(Number(tr?.acc)) ? Number(tr.acc) : null };
+        : { point: { lat: Number(tr?.lat), lng: Number(tr?.lng) }, source: 'device', share, start: tr?.start === true, etaOnly: tr?.etaOnly === true, acc: Number.isFinite(Number(tr?.acc)) ? Number(tr.acc) : null, takeover: tr?.takeover === true };
       const r = await updateTrip(db, tenantId, tn, apptId, appt, input);
       if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
       // Close now: a quiet heads-up to the desk and their provider, once (lib/arrival-alerts-server). Never a check-in.

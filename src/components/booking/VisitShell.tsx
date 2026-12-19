@@ -11,6 +11,7 @@ import { hasTimeZone, tenantTimeZone } from '@/lib/tenant-time';
 import { cleanLook, type PublicLook } from '@/lib/public-look';
 import { arrivalFor, whereInside, type GettingHere, type ParkingKey, type ResolvedArrival } from '@/lib/arrival-profile';
 import { WayInCard, WayInSheet, WAYIN_CSS } from '@/components/visit/WayIn';
+import { GUIDE_CSS } from '@/components/visit/guide-css';
 import { NAV_EVENT, NAV_KEY, isNavApp, navUrl, type NavApp } from '@/lib/nav-apps';
 
 export type VisitBrand = { accent: string; mood?: PublicMood; logo?: string | null; studioName?: string | null; bookHref?: string | null; phone?: string | null;
@@ -227,7 +228,7 @@ export function VisitInput({ value, onChange, placeholder, multiline, label }: {
 
 // Every color is the mood's (paper, card, ink, muted, line, soft), so Soft, Crisp and Night all follow; Crisp tightens
 // the corners. 44px or more for everything tapped.
-export const VISIT_CSS = WAYIN_CSS + '\n' + String.raw`
+export const VISIT_CSS = WAYIN_CSS + '\n' + GUIDE_CSS + '\n' + String.raw`
 .v-mark{width:36px;height:36px;border-radius:11px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
 .v-chip{flex:none;border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:600;background:var(--soft);color:var(--ink)}
 .v-btn{display:inline-flex;width:100%;min-height:52px;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:0 22px;background:var(--accent);color:#fff;font-size:16px;font-weight:600;text-align:center;box-shadow:0 10px 24px -16px rgba(0,0,0,.45)}

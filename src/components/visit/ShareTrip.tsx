@@ -59,7 +59,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
   const [mapOpen, setMapOpen] = useState(false); const [tell, setTell] = useState(false); const [mins, setMins] = useState<number | null>(null);
   const [landmark, setLandmark] = useState(''); const [zoom, setZoom] = useState(PICK.zoom); const [pickOpen, setPickOpen] = useState(false); const [pickOk, setPickOk] = useState(true);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [now, setNow] = useState(() => Date.now());
-  const [choice, setChoice] = useState<Choice | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(null); const [elsewhere, setElsewhere] = useState(false);
   const watchRef = useRef<number | null>(null); const lastSent = useRef(0); const pollRef = useRef<any>(null);
   // This phone's sharing session: a code made when it starts; readings answered after a stop (or for an older session) are ignored.
   const session = useRef<{ code: string; sent: boolean; etaOnly: boolean } | null>(null);
@@ -98,7 +98,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
     if (send) { setBusy(true); await post({ stop: true, share: code }); setBusy(false); } };
   const newCode = () => { const b = new Uint8Array(12); (globalThis.crypto || (window as any).crypto).getRandomValues(b); return Array.from(b, (x) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[x % 64]).join(''); };
   /** Starts sharing (only the arrival time, or the live trip), or picks this phone's session up again after a while away. */
-  const start = (etaOnly: boolean, again?: { code: string }) => {
+  const start = (etaOnly: boolean, again?: { code: string }, takeover = false) => {
     setErr(null); setTell(false);
     if (typeof navigator === 'undefined' || !navigator.geolocation) { setPhase('unsupported'); return; }
     if (watchRef.current !== null) clearWatch();
@@ -108,7 +108,7 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
     const onPos = async (pos: GeolocationPosition) => {
       if (session.current !== mineNow || Date.now() - lastSent.current < SEND_EVERY_MS) return; lastSent.current = Date.now();
       const first = !mineNow.sent;
-      const d: any = await post({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null, share: mineNow.code, ...(first ? { start: true, etaOnly } : {}) }, mineNow.code);
+      const d: any = await post({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null, share: mineNow.code, ...(first ? { start: true, etaOnly, ...(takeover ? { takeover: true } : {}) } : {}) }, mineNow.code);
       if (d?.stale) return;
       if (d?.lost) { setPhase('lost'); return; }
       setPhase('idle');
@@ -141,6 +141,10 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
     if (!active || watchRef.current !== null || !(state === 'live' || state === 'stale') || trip?.source !== 'device') return;
     const k = kept(); if (k) start(k.etaOnly, { code: k.code });
   }, [state, trip?.source, ids.appointmentId, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Sharing from somewhere this page doesn't know: another phone, or the same phone in another app (on an iPhone, the
+  // visit added to the Home Screen keeps its own storage, apart from the browser's). One tap shares from here instead;
+  // the other one stops (lib/trip-server: a new session takes over).
+  useEffect(() => { setElsewhere(active && (state === 'live' || state === 'stale') && trip?.source === 'device' && !watching && !kept()); }, [active, state, trip?.source, watching]); // eslint-disable-line react-hooks/exhaustive-deps
   // Back on screen (from a maps app, a call, a locked phone): a fresh reading straight away, the watch started again where
   // the phone dropped it, and the screen kept awake again.
   useEffect(() => {
@@ -225,6 +229,10 @@ export function ShareTrip({ ids, summary, startTime, zone, studio, who, nudge, a
         : <p className="text-[14.5px]">{etaMode ? 'Sharing your arrival time.' : 'Sharing your location.'} Travel time isn’t available right now, but {studio || 'they'} can see you’re on your way.</p>)}
       {state === 'live' && trip && <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Updated {agoWords(Date.parse(trip.at), now)}{place ? `, to ${place.name}${place.address ? `, ${place.address}` : ''}` : ''}.{etaMode ? ` ${studio || 'They'} ${studio ? 'sees' : 'see'} when you’ll arrive, not where you are.` : ''}</p>}
       {state === 'stale' && trip && <PubRule icon="hourglass" tone="warn" title={`Last update ${agoWords(Date.parse(trip.at), now)}`}>{watching ? 'Keep this page open so it can update. It picks up again by itself when you come back to it.' : 'Location update unavailable from this page. It picks up again when the page is open on the phone that’s sharing.'}</PubRule>}
+      {elsewhere && <div className="space-y-2">
+        {state === 'live' && <PubRule icon="trip" tone="soft" title="Shared from another phone or app">To share from here instead, tap below. The other one stops.</PubRule>}
+        <VisitButton disabled={busy} onClick={() => { setElsewhere(false); start(trip?.shares === 'eta', undefined, true); }}>Share from here</VisitButton>
+      </div>}
       {phase === 'lost' && <PubRule icon="info" tone="warn" title="Connection lost">Trying again. What you see is from the last update.</PubRule>}
       {phase === 'nofix' && <PubRule icon="info" tone="warn" title="Can’t find your location right now">Trying again. You can also tell us when you’ll arrive instead.</PubRule>}
       {sharingNow && mapSrc && <div className="space-y-2">

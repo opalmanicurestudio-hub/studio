@@ -79,7 +79,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   const st = read('src/components/visit/ShareTrip.tsx');
   check('three choices, said plainly: just that I’m on my way, my arrival time only, my live trip', /role="radiogroup" aria-label="What to share"/.test(st) && /'Just that I’m on my way'/.test(st) && /'My arrival time only'/.test(st) && /'My live trip'/.test(st)
     && /the time, not where you are/.test(st));
-  check('…the arrival time starts sharing that way, on its first reading', /\{choice === 'eta' && <VisitButton onClick=\{\(\) => start\(true\)\}>Share my arrival time<\/VisitButton>\}/.test(st) && /\.\.\.\(first \? \{ start: true, etaOnly \} : \{\}\)/.test(st));
+  check('…the arrival time starts sharing that way, on its first reading', /\{choice === 'eta' && <VisitButton onClick=\{\(\) => start\(true\)\}>Share my arrival time<\/VisitButton>\}/.test(st) && /\.\.\.\(first \? \{ start: true, etaOnly, \.\.\.\(takeover \? \{ takeover: true \} : \{\}\) \} : \{\}\)/.test(st));
   check('…who sees it, for the arrival time: only when they’ll arrive', /only when you’ll arrive \(never where you are\)/.test(st));
   check('…traffic, when there is some, and “only you see this map”', /About \{traffic\} \{traffic === 1 \? 'minute' : 'minutes'\} of traffic/.test(st) && /Only you see this map\./.test(st));
   check('…back after a while away: sharing picks up by itself, the same session (no tap), kept on this phone', !/Keep sharing/.test(st) && !/paused/.test(st)

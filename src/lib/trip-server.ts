@@ -13,6 +13,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { entrancePin } from '@/lib/arrival-profile';
 import { arrivingOf, metersBetween, okPoint, pointAt, PICK, shouldReroute, tripEndsAt, tripOverFor, type TripPoint, type TripSummary } from '@/lib/trip';
 import { dwellStep, zoneOf, zonesOf, type Zone } from '@/lib/zones';
+import { stepsOf, type GuideStep } from '@/lib/guide';
 import { bizLocationsOf } from '@/lib/here-server';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
 
@@ -43,10 +44,12 @@ export async function businessPlace(db: any, tenantId: string, tenant: any, appt
 
 /** Travel time (seconds), distance (meters) and the route line by road, with live traffic. Null when the map service
  *  can't answer (no key, no road between them, down or slow): nothing is shown then, never a guess. */
-export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: typeof fetch } = {}): Promise<{ durationS: number; distanceM: number; geometry: string; trafficS?: number | null } | null> {
+export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: typeof fetch; steps?: boolean } = {}): Promise<{ durationS: number; distanceM: number; geometry: string; trafficS?: number | null; steps?: GuideStep[] } | null> {
   const token = String(process.env.MAPBOX_TOKEN || '').trim();
   if (!token || !okPoint(from) || !okPoint(to)) return null;
-  const url = `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${from.lng.toFixed(5)},${from.lat.toFixed(5)};${to.lng.toFixed(5)},${to.lat.toFixed(5)}?geometries=polyline&overview=simplified&alternatives=false&access_token=${encodeURIComponent(token)}`;
+  // (Turn by turn, lib/guide-server: the whole line, each turn, what to show and what to say, in miles and feet.)
+  const extra = o.steps ? 'overview=full&steps=true&banner_instructions=true&voice_instructions=true&voice_units=imperial&language=en' : 'overview=simplified';
+  const url = `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${from.lng.toFixed(5)},${from.lat.toFixed(5)};${to.lng.toFixed(5)},${to.lat.toFixed(5)}?geometries=polyline&${extra}&alternatives=false&access_token=${encodeURIComponent(token)}`;
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 6000);
   try {
     const r = await (o.fetcher || fetch)(url, { signal: ctl.signal, cache: 'no-store' } as any);
@@ -57,7 +60,7 @@ export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: t
     if (!rt || !Number.isFinite(Number(rt.duration)) || !Number.isFinite(Number(rt.distance))) return null;
     // (Traffic: how much longer than the usual drive at this time, when the map service says.)
     const typical = Number(rt.duration_typical); const traffic = Number.isFinite(typical) ? Math.max(0, Math.round(Number(rt.duration) - typical)) : null;
-    return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: String(rt.geometry || '').slice(0, 6000), trafficS: traffic };
+    return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: String(rt.geometry || '').slice(0, o.steps ? 60000 : 6000), trafficS: traffic, ...(o.steps ? { steps: stepsOf(rt) } : {}) };
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
@@ -97,6 +100,15 @@ export function tripMapKeyOk(tenantId: string, apptId: string, share: any, e: an
   const want = Buffer.from(sign(tenantId, apptId, share, exp)); const got = Buffer.from(k);
   return want.length === got.length && timingSafeEqual(want, got);
 }
+// The close-up of a turn in turn-by-turn directions (lib/guide-server, api/trip-map): signed when the route is given,
+// for exactly that turn's picture, so the picture route draws only turns of routes the server gave out.
+const signTurn = (tenantId: string, apptId: string, c: string, b: number, path: string, exp: number) => createHmac('sha256', secret()).update(`turn|${tenantId}|${apptId}|${c}|${b}|${path}|${exp}`).digest('base64url');
+export function turnPicKey(tenantId: string, apptId: string, c: string, b: number, path: string, exp: number): string { return signTurn(tenantId, apptId, c, b, path, exp); }
+export function turnPicKeyOk(tenantId: string, apptId: string, c: string, b: number, path: string, e: any, k: any, now = Date.now()): boolean {
+  const exp = Number(e); if (!Number.isFinite(exp) || exp * 1000 < now || typeof k !== 'string' || !k) return false;
+  const want = Buffer.from(signTurn(tenantId, apptId, c, b, path, exp)); const got = Buffer.from(k);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
 export const SHARE = /^[A-Za-z0-9_-]{8,40}$/;
 
 /* ─── An update from their visit link ─────────────────────────────────────────────────────────────────────────────── */
@@ -108,7 +120,9 @@ export type TripInput =
    *  carries the same code and counts only while that session is still sharing. A marked spot ('pin') needs neither. */
   | { point: TripPoint; source: 'device' | 'pin'; share?: string | null; start?: boolean; landmark?: string | null;
       /** On the first reading of a session: share only when they'll arrive, never where they are. Kept for the session. */ etaOnly?: boolean;
-      /** How sure the phone is of the reading, in meters (lib/zones: a reading less sure than the business allows counts for nothing). */ acc?: number | null }
+      /** How sure the phone is of the reading, in meters (lib/zones: a reading less sure than the business allows counts for nothing). */ acc?: number | null;
+      /** On the first reading of a session: taking over from another phone or app ("Share from here"), so it needn't wait
+       *  out the 20 seconds after that one's last reading. Once a minute at most. */ takeover?: boolean }
   /** A tap on the picking map (centered on the business at zoom z, PICK's size): the spot they marked. */
   | { pick: { x: number; y: number; z: number }; landmark?: string | null; share?: string | null }
   | { told: { minutes?: number | null; etaAt?: string | null; landmark?: string | null }; share?: string | null };
@@ -210,7 +224,9 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
   const live = device && priv && !priv.ended && priv.share === share && prev0?.status === 'sharing';
   if (device && !input.start && !live) return { ok: true, trip: prev0, map: null, place: placeOut, ended: true };
   // (A new session no sooner than 20 seconds after the last reading: starting over and over isn't a way around the limit.)
-  if (device && input.start && !live && priv && !priv.ended && priv.share && now - ms(priv.at) < 20000) return { ok: false, error: 'One moment, then tap Share my location again.', status: 429 };
+  // (Taking over from another phone or app, "Share from here", needn't wait: once a minute at most.)
+  const takeover = device && input.start && !live && (input as any).takeover === true && !(now - ms(priv?.takeoverAt) < 60000);
+  if (device && input.start && !live && priv && !priv.ended && priv.share && now - ms(priv.at) < 20000 && !takeover) return { ok: false, error: 'One moment, then tap Share my location again.', status: 429 };
   // At most one reading every 20 seconds from a phone.
   // (The phone sharing only its arrival time still gets its own distance back, and its own arrival.)
   if (live && now - ms(priv.at) < 20000) return { ok: true, trip: prev0 && priv.etaOnly ? { ...prev0, ...(Number.isFinite(Number(priv.distanceM)) && priv.distanceM !== null ? { distanceM: Number(priv.distanceM) } : {}), nearAt: priv.arrivedAt ? String(priv.arrivedAt) : null } : prev0, map: priv.routedAt && hasRouteKey() ? tripMapKey(tenantId, apptId, share!, now) : null, place: placeOut, throttled: true };
@@ -244,7 +260,8 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
     return etaOnly && ans.ok && ans.trip && !ans.ended ? { ...ans, trip: { ...ans.trip, ...(route && Number.isFinite(route.distanceM) ? { distanceM: route.distanceM } : {}), nearAt: arrivedAt } } : ans; };
   return mineToo(await commit({
     session: device ? { share: share!, start: !!input.start && !live } : undefined, closes: device ? null : closes,
-    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), arrivalSince: dwell.since, arrivedAt, home: place?.at || null },
+    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), arrivalSince: dwell.since, arrivedAt, home: place?.at || null,
+      ...(takeover ? { takeoverAt: nowIso } : priv?.takeoverAt ? { takeoverAt: priv.takeoverAt } : {}) },
     trip: (prev) => ({ status: device ? 'sharing' : 'told', source: input.source as 'device' | 'pin', at: nowIso, ...(device && input.start && !live ? { startedAt: nowIso, endsAt: tripEndsAt(start, now) } : timesFor(prev)),
       // (Sharing only the arrival time: how far away stays off the visit, which the team can read.)
       etaAt: route ? new Date(eta).toISOString() : null, durationS: route ? route.durationS : null, distanceM: route && Number.isFinite(route.distanceM) && !etaOnly ? route.distanceM : null, routedAt,
@@ -274,5 +291,8 @@ export async function sweepTrips(db: any, tenantId: string, now = Date.now()): P
     if (!gone && x.appointmentId && !x.ended) { const a: any = (await db.doc(`${T(tenantId)}/appointments/${x.appointmentId}`).get().catch(() => null))?.data?.(); gone = !a || !!tripOverFor(a); }
     if (gone) { await d.ref.delete().catch(() => {}); n++; }
   }
+  // (Directions' record of when routes were asked for, lib/guide-server: gone once its visit's day is.)
+  const gs = await db.collection(`${T(tenantId)}/private`).where('kind', '==', 'guide').get().catch(() => null);
+  for (const d of gs?.docs || []) if (!(ms((d.data() || {}).endsAt) > now)) { await d.ref.delete().catch(() => {}); n++; }
   return n;
 }

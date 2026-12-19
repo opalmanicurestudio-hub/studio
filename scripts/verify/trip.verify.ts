@@ -110,7 +110,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   await updateTrip(db, 't1', tenant, 'a1', await appt(), { point: { lat: 40.05, lng: -75.05 }, source: 'device', share: 'sessionEEEE5', start: true }, { now: now + 13 * 60000, fetcher });
   await endTrip(db, 't1', 'a1', { ...(await appt()), clientTrip: null });
   check('checked in: the spot and the summary are removed (on their link too)', !(await db.doc(`${T}/private/trip_a1`).get()).exists && (await appt()).clientTrip === null && (await db.doc('appointmentCheckIns/tok1').get()).data().clientTrip === null && /endTrip\(db, tenantId, apptId/.test(read('src/app/api/checkins/route.ts')));
-  check('a shared trip’s readings don’t count against the business’s check-in limit', /if \(body\.trip === undefined\) \{\n\s+const rlRef/.test(read('src/app/api/checkins/route.ts')));
+  check('a shared trip’s readings don’t count against the business’s check-in limit', /if \(body\.trip === undefined && body\.guide === undefined\) \{\n\s+const rlRef/.test(read('src/app/api/checkins/route.ts')));
   await db.doc(`${T}/private/trip_old`).set({ kind: 'trip', appointmentId: 'a1', at: at('08:00'), endsAt: at('09:00'), point: { lat: 1, lng: 1 } });
   await db.doc(`${T}/private/trip_live`).set({ kind: 'trip', appointmentId: 'a1', at: at('09:39'), endsAt: at('11:00'), point: { lat: 1, lng: 1 } });
   const swept = await sweepTrips(db, 't1', now);

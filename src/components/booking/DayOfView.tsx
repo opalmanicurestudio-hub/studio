@@ -20,6 +20,7 @@ import { MessageSquare, Bell, User } from 'lucide-react';
 import { DisruptionCard } from '@/components/booking/DisruptionCard';
 import { VisitShell, VisitRows, VisitButton, VisitGettingHere, VisitChange, type VisitBrand } from '@/components/booking/VisitShell';
 import { PubIcon, PubRule, PubWhy, PubPill } from '@/components/teach/Teach';
+import { Guide, primeVoice } from '@/components/visit/Guide';
 import { GraceDial, LateTimeline } from '@/components/booking/LateVisuals';
 import { LateOptionsCard, lateWhyWords, type LateChoicesView } from '@/components/booking/LateOptionsCard';
 import { VisitSteps, OnTheWayCard } from '@/components/visit/VisitHere';
@@ -112,7 +113,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     const [answer, setAnswer] = useState<LateAnswer | null>(null); const [busy, setBusy] = useState(false);
     // Their trip (components/visit/ShareTrip): miles by road while it's live, for "you look a way off, check in anyway?".
     const [miles, setMiles] = useState<number | null>(null); const [confirmHere, setConfirmHere] = useState(false); const [tripNudge, setTripNudge] = useState(false);
-    const [hereNow, setHereNow] = useState(false); const [nearLater, setNearLater] = useState(false); const [nearMine, setNearMine] = useState<string | null>(null);
+    const [hereNow, setHereNow] = useState(false); const [nearLater, setNearLater] = useState(false); const [nearMine, setNearMine] = useState<string | null>(null); const [guiding, setGuiding] = useState(false);
     React.useEffect(() => { if (openLate) setLateOpen(true); }, [openLate]);
     const askedToMove = reply?.kind === 'move' || disruption?.status === 'pending';
     const isStudio = !place || place.kind === 'studio';
@@ -273,7 +274,10 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
                 <PubRule icon="bell">{who || 'The team'} can already see you’re on your way, so there’s no need to call.</PubRule>
             </section>}
 
-            {isStudio && !askedToMove && !hereNow && !welcomeOn && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow} />}
+            {isStudio && !askedToMove && !hereNow && !welcomeOn && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow}
+                onGuide={trip && here?.to ? () => { primeVoice(); setGuiding(true); } : undefined} />}
+            {guiding && trip && <Guide ids={trip} studio={brand.studioName || ''} zone={brand.zone} arrival={here?.arrival || null} selfCheckIn={!!selfCheckIn}
+                deskWords={shape?.desk === false ? `Please let ${told2} know you’re here.` : 'Please check in at the front desk.'} onHere={selfCheckIn ? arrive : undefined} onClose={() => setGuiding(false)} />}
 
             {pass && isStudio && <div className="v-grp"><div className="v-row"><span className="min-w-0 flex-1 py-3"><span className="block text-[15.5px] font-semibold">Your pass</span><span className="block text-[13px]" style={{ color: 'var(--muted)' }}>{shape?.desk === false ? `Show it to ${told2}, or tap it to make it big.` : 'Show it at the desk, or tap it to make it big.'}</span></span>{pass}</div></div>}
 
