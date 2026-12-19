@@ -206,6 +206,10 @@ export function TurnsView({ onClose, scan = true }: { onClose?: () => void; scan
     const v = () => { if (document.visibilityState === 'visible') void load(); }; document.addEventListener('visibilitychange', v);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); }; }, [load]);
   const canManage = !!d?.canManage;
+  // (Opened from Settings, Your tools, Turns: the rules open by themselves, once, for someone who can change them.)
+  const askedRules = React.useRef(false);
+  React.useEffect(() => { if (askedRules.current || !canManage || typeof window === 'undefined') return;
+    if (new URLSearchParams(window.location.search).get('rules') === '1') { askedRules.current = true; setRules(true); } }, [canManage]);
   const saveRules = async (r: TurnRules) => { setBusy(true); const x = await call({ action: 'rules', rules: r }); setBusy(false);
     if (!x?.ok) { toast({ variant: 'destructive', title: x?.error || 'The rules didn’t save. Try again.' }); return; }
     toast({ title: x.rules.on ? 'Turn rules saved' : 'Turns are off' }); setRules(false); await load(); };

@@ -24,6 +24,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: 'business', title: 'Your business', meaning: 'Details, hours, locations, your plan and privacy', pages: [
     { id: 'details', title: 'Business details', meaning: 'Name, logo, phone, email and address clients see', href: T('profile'), words: 'name logo phone email address brand time zone import clients' },
     { id: 'setup', title: 'Set up your business', meaning: 'The steps to get going, and your booking link', href: '/settings/setup', words: 'getting started set up setup onboarding checklist steps booking link qr code starter menu food drink cafe coffee shop restaurant bar food truck counter recipes stations' },
+    { id: 'decisions', title: 'Your key decisions', meaning: 'The few choices that make your business yours, with what’s recommended', href: '/settings/decisions', words: 'key decisions recommended setup review solo small team larger team check what is recommended clashes conflicts' },
     { id: 'hours', title: 'Opening hours', meaning: 'When the business is open', href: T('hours'), words: 'hours open close holiday schedule closed days' },
     { id: 'locations', title: 'Locations', meaning: 'Your address and any other locations', href: T('locations'), words: 'address location map pin clock in radius geofence time zone' },
     { id: 'privacy', title: 'Privacy', meaning: 'Health details, discreet messages, signing out and how long records are kept', href: '/settings/policies#privacy', words: 'privacy health discreet hipaa retention sign out records' },
@@ -96,6 +97,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     { id: 'reviews', title: 'Reviews', meaning: 'Showing reviews and asking for them', href: '/reviews', words: 'reviews ratings ask for review show hide', inShell: false },
     { id: 'loyalty', title: 'Loyalty', meaning: 'Points and rewards for regulars', href: '/loyalty', words: 'loyalty points rewards regulars', inShell: false },
     { id: 'giftcards', title: 'Gift cards', meaning: 'Selling gift cards online, amounts and designs', href: '/gift-cards', words: 'gift cards online designs amounts', inShell: false },
+    { id: 'turns', title: 'Turns', meaning: 'How turns are counted, so walk-ins are shared fairly', href: '/turns?rules=1', words: 'turns turn sheet walk-ins rotation who is next skip asked for by name', module: 'kiosk', inShell: false },
     { id: 'booths', title: 'Booth rentals', meaning: 'Booking rules for booths and suites', href: '/booths?settings=1', words: 'booth chair suite rent renter lease tour no-show fee', module: 'booth_rental', inShell: false },
     { id: 'academy', title: 'Academy', meaning: 'Courses, students and your school website', href: '/academy', words: 'school courses students admissions website', module: 'academy', inShell: false },
   ] },

@@ -336,7 +336,7 @@ const sum = (list: any[]) => Math.round(list.reduce((s, x) => s + Number(x.amoun
   const page = src('src/app/(app)/settings/policies/page.tsx');
   check('Settings, Policies: off until turned on, which changes, how much, when it ends', /field="bookingPolicies\.releasedCredit\.on"/.test(page) && /'Give a service credit'/.test(page) && /field="bookingPolicies\.releasedCredit\.earnedBy"/.test(page)
     && /field="bookingPolicies\.releasedCredit\.pct"/.test(page) && /field="bookingPolicies\.releasedCredit\.endsMonths"/.test(page) && /never for a missed appointment/.test(page));
-  check('…counted only from when it’s turned on', /'bookingPolicies\.releasedCredit\.since': value === true \? new Date\(\)\.toISOString\(\) : null/.test(page));
+  check('…counted only from when it’s turned on', /policyWrite\(t, field, value\)/.test(page) && /'bookingPolicies\.releasedCredit\.since': value === true \? nowIso : null/.test(src('src/lib/policy-write.ts')));
   const pc = src('src/lib/policy-copy.ts');
   check('clients read it in the policies (booking page and messages), only when it’s on', /Rebooked time: \$\{rc\}/.test(pc) && /title: 'When your time is rebooked'/.test(pc));
   const MP = await import('../../src/lib/message-policy');

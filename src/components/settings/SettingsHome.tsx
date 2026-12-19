@@ -16,6 +16,9 @@ import { C, LargeTitle } from '@/components/orders/ui';
 import { GroupIcon, AwayArrow } from '@/components/settings/SettingsShell';
 import { useSetupGuide } from '@/components/settings/SetupGuide';
 import { stepHref, guideOnShow } from '@/lib/setup-guide';
+import { useInventory } from '@/context/InventoryContext';
+import { keyDecisions, reviewOf, sizeOf, progressOf } from '@/lib/key-decisions';
+import { clashesOf } from '@/lib/settings-clashes';
 
 const T = (tab: string) => `/settings?tab=${tab}`;
 
@@ -58,6 +61,15 @@ export function SettingsHome({ tenant }: { tenant: any }) {
     // Anything switched off in a way that quietly stops something else (already limited to the business's tools).
     ...(tenant ? attentionItems(tenant) : []).map((a) => ({ title: a.warning || `${a.label} isn’t set up`, href: a.href })),
   ].filter(Boolean) as { title: string; href: string }[];
+  // Your key decisions (lib/key-decisions) and settings that work against each other (lib/settings-clashes).
+  // (History only changes a recommendation's reason, so none is fetched here.)
+  const { services, staff } = useInventory() as any;
+  const decided = React.useMemo(() => {
+    if (!tenant) return null; const size = sizeOf(tenant, staff || []);
+    return progressOf(keyDecisions(tenant, { services: services || [], staff: staff || [], stats: { visits: 0, cancels: 0, noShows: 0, downgrades: 0 }, size }), reviewOf(tenant));
+  }, [tenant, services, staff]);
+  const clashes = React.useMemo(() => (tenant ? clashesOf(tenant, services || []) : []), [tenant, services]);
+  if (clashes.length) todo.unshift(...clashes.map((c) => ({ title: c.words, href: '/settings/decisions' })));
   const hits = React.useMemo(() => (tenant ? searchPages(tenant, q) : []), [tenant, q]);
   const { hits: rowHits, loading: rowsLoading } = useRowSearch(tenant, q, 10);
 
@@ -90,6 +102,12 @@ export function SettingsHome({ tenant }: { tenant: any }) {
               <div className="mt-3 h-1.5 overflow-hidden rounded-full" style={{ background: C.paper }} role="progressbar" aria-valuemin={0} aria-valuemax={setup.total} aria-valuenow={setup.doneCount} aria-valuetext={`${setup.doneCount} of ${setup.total} done`} aria-label="Setup progress">
                 <div className="h-full rounded-full" style={{ width: `${(setup.doneCount / Math.max(1, setup.total)) * 100}%`, background: C.ok }} /></div>
               {setup.next && <Link href={stepHref(setup.next)} className="mt-4 flex h-11 w-full min-w-0 items-center justify-center rounded-full px-5 text-[14.5px] font-semibold sm:inline-flex sm:w-auto" style={{ background: C.ink, color: C.paper }}><span className="truncate">{setup.doneCount ? 'Continue' : 'Start'}: {setup.next.title}</span></Link>}
+            </section>
+          )}
+          {decided && decided.left.length > 0 && (
+            <section aria-label="Your key decisions" className="mt-7">
+              <Rows><LinkRow href="/settings/decisions" lead={<span className="h-2 w-2 shrink-0 rounded-full" style={{ background: C.warn }} aria-hidden />} title="Check your key decisions"
+                note={`${decided.checked} of ${decided.total} checked. The few choices that make your business yours, with what’s recommended.`} last /></Rows>
             </section>
           )}
           {todo.length > 0 && (

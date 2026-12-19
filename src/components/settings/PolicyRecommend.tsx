@@ -9,9 +9,8 @@ import { recommendPolicies, patchFor, type PolicyStats } from '@/lib/policy-reco
 
 const CHK = <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3L9.5 3.8" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
-export function PolicyRecommend({ firestore, tenantId, tenant, services, staff, canEdit, onSaved }: {
-  firestore: Firestore | null; tenantId: string | null; tenant: any; services: any[]; staff: any[]; canEdit: boolean; onSaved: (n: number) => void;
-}) {
+/** The business's history so far, for recommendations: finished visits, cancellations, missed visits, partial cancellations. */
+export function usePolicyStats(firestore: Firestore | null, tenantId: string | null): PolicyStats {
   const [stats, setStats] = useState<PolicyStats>({ visits: 0, cancels: 0, noShows: 0, downgrades: 0 });
   useEffect(() => { if (!firestore || !tenantId) return; let live = true;
     const appts = collection(firestore, 'tenants', tenantId, 'appointments');
@@ -23,6 +22,13 @@ export function PolicyRecommend({ firestore, tenantId, tenant, services, staff, 
       .then(([visits, c1, c2, ns1, ns2, downgrades]) => { if (live) setStats({ visits, cancels: Math.max(0, c1 + c2 - ns2), noShows: ns1 + ns2, downgrades }); });
     return () => { live = false; };
   }, [firestore, tenantId]);
+  return stats;
+}
+
+export function PolicyRecommend({ firestore, tenantId, tenant, services, staff, canEdit, onSaved }: {
+  firestore: Firestore | null; tenantId: string | null; tenant: any; services: any[]; staff: any[]; canEdit: boolean; onSaved: (n: number) => void;
+}) {
+  const stats = usePolicyStats(firestore, tenantId);
   const solo = (staff || []).filter((m: any) => !m.archived && m.isActive !== false && m.role !== 'renter' && !m.isRenter && m.role !== 'front_desk').length <= 1;
   const recs = useMemo(() => recommendPolicies(tenant, services, stats, { solo }), [tenant, services, stats, solo]);
   const open = recs.filter((r) => !r.done && r.patch);

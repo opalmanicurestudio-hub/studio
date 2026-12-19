@@ -27,10 +27,11 @@ import { TeachIcon, WhyNote, type TeachIconName, type TeachTone } from '@/compon
 import { releasedRulesOf } from '@/lib/released-credit';
 import { PolicyRecommend } from '@/components/settings/PolicyRecommend';
 import { moduleEnabled } from '@/lib/modules';
-import { noShowWords, hasOldBoothFee, boothNoShowPolicyOf } from '@/lib/booth-no-show';
+import { noShowWords } from '@/lib/booth-no-show';
 import { privacyOf, BREACH_STEPS } from '@/lib/health-privacy';
 import { resolveGuardian } from '@/lib/deposit-policy';
 import { shapeOf, othersCanTake, rentersOnTeam } from '@/lib/business-shape';
+import { policyWrite } from '@/lib/policy-write';
 
 const NEXT = 'starts next update';
 
@@ -158,18 +159,8 @@ export default function BookingPoliciesPage() {
   const save = async (field: string, value: any, label: string) => {
     if (!firestore || !tenantId || !isMgr) return;
     setBusy(field);
-    // Words typed over an old booth fee left at the same field: the fee moves to its own field in the same write.
-    const keepBoothFee = field === 'noShowPolicy' && hasOldBoothFee(t) && !t.boothNoShowPolicy ? { boothNoShowPolicy: boothNoShowPolicyOf(t) } : {};
-    // Downgrades as partial cancellations apply only to bookings made from the moment it's turned on (lib/downgrade).
-    // (Saving it on again while it's already on keeps the original start.)
-    const since = field === 'bookingPolicies.downgrades.on' && (value !== true || !downgradeRulesOf(t).on) ? { 'bookingPolicies.downgrades.since': value === true ? new Date().toISOString() : null }
-      // (A credit for rebooked time likewise counts only time given back after it's turned on: lib/released-credit.)
-      : field === 'bookingPolicies.releasedCredit.on' && (value !== true || !releasedRulesOf(t).on) ? { 'bookingPolicies.releasedCredit.since': value === true ? new Date().toISOString() : null }
-      // (The running-late policy likewise counts for bookings made from when it's first set: lib/late-policy.)
-      // A fee newly chosen for an adjusted service or a new time starts it again, so a booking only ever counts the fees
-      // that were in the policy when it was made.
-      : field.startsWith('bookingPolicies.lateRules.') && field !== 'bookingPolicies.lateRules.employeeBreaks' && (!lateRulesOf(t).since || (/\.(shortened|moved)$/.test(field) && !['desk', 'none'].includes(String(value)) && value !== (lateRulesOf(t) as any)[field.split('.').pop() || ''])) ? { 'bookingPolicies.lateRules.since': new Date().toISOString() } : {};
-    try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), { [field]: value, ...keepBoothFee, ...since }); toast({ title: `${label} saved` }); }
+    // (Start times and a moved booth fee go with some changes: lib/policy-write.)
+    try { await updateDoc(doc(firestore as Firestore, 'tenants', tenantId), policyWrite(t, field, value)); toast({ title: `${label} saved` }); }
     catch (e: any) { toast({ variant: 'destructive', title: `Couldn’t save ${label.toLowerCase()}`, description: e?.message }); }
     finally { setBusy(null); }
   };

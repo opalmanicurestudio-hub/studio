@@ -166,7 +166,7 @@ const req = (body: any) => ({ json: async () => body, nextUrl: { origin: 'https:
   const def: any = (MP as any).MESSAGE_DEFS ? (MP as any).MESSAGE_DEFS.find((d: any) => d.id === 'full_visit') : null;
   check('“We can fit your full visit” is in Settings, Messages, opening with their name and needing their link', /id: 'full_visit', group: 'Booking', label: 'We can fit your full visit'/.test(read('src/lib/message-policy.ts')) && /defaultBody: 'Hi \{\{client_first\}\}, good news: \{\{staff\}\} can fit your full visit today after all\./.test(read('src/lib/message-policy.ts')) && (def === null || def.requiredTokens.includes('{{link}}')));
   check('the tile: Fit them in anyway, only on the provider’s own visit, on the visit and in the staff app', /ownVisit && mayQuick\('full_visit'\) \? \[\{ key: 'full', label: 'Fit them in anyway'/.test(read('src/components/planner/AppointmentDetailsSheet.tsx')) && /k !== 'full_visit' \|\| drawerApt\.staffId === staffMember\?\.id/.test(read('src/app/staff-portal/[tenantId]/StaffPortalPage.tsx')));
-  check('settings: who may give up a break, the owner’s call', /field="bookingPolicies\.lateRules\.employeeBreaks"/.test(read('src/app/(app)/settings/policies/page.tsx')) && /field !== 'bookingPolicies\.lateRules\.employeeBreaks'/.test(read('src/app/(app)/settings/policies/page.tsx')));
+  check('settings: who may give up a break, the owner’s call', /field="bookingPolicies\.lateRules\.employeeBreaks"/.test(read('src/app/(app)/settings/policies/page.tsx')) && /field !== 'bookingPolicies\.lateRules\.employeeBreaks'/.test(read('src/lib/policy-write.ts')));
 
   console.log(failures ? `\n${failures} failed` : '\nAll passed');
   process.exit(failures ? 1 : 0);
