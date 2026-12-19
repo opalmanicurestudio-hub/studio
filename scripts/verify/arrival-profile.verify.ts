@@ -124,6 +124,57 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   check('file storage: the team uploads a video up to 200 MB or a photo up to 15 MB to the arrival folder, new files only, and only there', /match \/arrival\/\{rest=\*\*\} \{\s*allow get: if isTeam\(t\);\s*allow create: if isTeam\(t\)\s*&& \(\(isImage\(\) && underMb\(15\)\) \|\| \(request\.resource\.contentType\.matches\('video\/\.\*'\) && underMb\(200\)\)\);/.test(rules));
   check('…and the fingerprint matches the rules in the repo', (() => { const f = read('src/lib/rules-fingerprint.ts'); return /storage/.test(f); })());
 
+  console.log('The door on the map');
+  const { entrancePin, DOOR_MAP } = A;
+  const pinned = cleanArrival({ pin: { lat: 39.8012345, lng: -89.6098765, how: 'here' } }, 't1');
+  check('the door is kept to about a meter, with how it was set; nothing that isn’t a real spot', JSON.stringify(pinned.pin) === JSON.stringify({ lat: 39.80123, lng: -89.60988, how: 'here' })
+    && cleanArrival({ pin: { lat: 0, lng: 0 } }, 't1').pin === undefined && cleanArrival({ pin: { lat: '39.8', lng: -89.6 } }, 't1').pin === undefined && cleanArrival({ pin: { lat: 95, lng: 10 } }, 't1').pin === undefined
+    && cleanArrival({ pin: { lat: 39.8, lng: -89.6, how: 'other' } }, 't1').pin?.how === 'map' && arrivalSummary({ pin: { lat: 39.8, lng: -89.6, how: 'map' } }) === 'the door on the map');
+  const doors: any = { arrivalProfiles: { loc1: { pin: { lat: 39.8, lng: -89.6, how: 'map' } }, [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'map' } } } };
+  check('directions go to the location’s own door, else (a business with one place) the door set for every location', JSON.stringify(entrancePin(doors, 'loc1', false)) === JSON.stringify({ lat: 39.8, lng: -89.6 })
+    && entrancePin(doors, 'loc2', false) === null && JSON.stringify(entrancePin(doors, 'loc2', true)) === JSON.stringify({ lat: 40.1, lng: -88.2 }) && JSON.stringify(entrancePin(doors, null, true)) === JSON.stringify({ lat: 40.1, lng: -88.2 }));
+  await db.doc('tenants/t8/locations/a').set({ name: 'Downtown', address: '12 Elm St', coordinates: { lat: 39.7, lng: -89.5 } });
+  await db.doc('tenants/t8/locations/b').set({ name: 'Westside', address: '9 Oak Ave', coordinates: { lat: 39.9, lng: -89.7 } });
+  const t8: any = { arrivalProfiles: { a: { pin: { lat: 39.70011, lng: -89.50022, how: 'map' } } } };
+  const pa = await visitPlace(db, 't8', t8, { locationId: 'a', status: 'confirmed', startTime: later }); const pb = await visitPlace(db, 't8', t8, { locationId: 'b', status: 'confirmed', startTime: later });
+  check('the visit page points to the door, and to the location’s own pin where no door is set', JSON.stringify(pa?.at) === JSON.stringify({ lat: 39.70011, lng: -89.50022 }) && JSON.stringify(pb?.at) === JSON.stringify({ lat: 39.9, lng: -89.7 }));
+  const none = await visitPlace(db, 't9', { name: 'Juniper Nails', studioAddress: '1 Main St', arrivalProfiles: { [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'here' } } } }, { status: 'confirmed', startTime: later });
+  const noneHeld = await visitPlace(db, 't9', { name: 'Juniper Nails', studioAddress: '1 Main St', addressPolicy: { mode: 'on_confirm' }, arrivalProfiles: { [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'here' } } } }, { status: 'requested', startTime: later });
+  check('…a business with no locations: its own address and the door set for it, held back like its address', none?.address === '1 Main St' && JSON.stringify(none?.at) === JSON.stringify({ lat: 40.1, lng: -88.2 }) && none?.many === false && noneHeld?.at === null && noneHeld?.address === null);
+  const pubDoor = publicBusiness('t8', { arrivalProfiles: { a: { suite: '210', pin: { lat: 39.7, lng: -89.5, how: 'map' } } } });
+  check('the door never shows on the business’s public view (it follows the address setting, with the visit link)', pubDoor.arrivalProfiles?.a?.suite === '210' && !('pin' in (pubDoor.arrivalProfiles?.a || {})));
+  check('…a business with no locations keeps its older video link once it sets a door', arrivalFor({ arrivalProfiles: { [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'map' } } } }, ALL_LOCATIONS, { video: 'https://video.test/x' }).videoLink === 'https://video.test/x');
+  const { businessPlace } = await import('../../src/lib/trip-server');
+  const bp = await businessPlace(db, 't8', t8, { locationId: 'a' }); const bq = await businessPlace(db, 't8', t8, { locationId: 'b' });
+  const bn = await businessPlace(db, 't8', t8, {});
+  check('the arrivals map and the guest’s route head for the door too (a visit with no location: the first location’s door)', JSON.stringify(bp?.at) === JSON.stringify({ lat: 39.70011, lng: -89.50022 }) && bp?.name === 'Downtown' && JSON.stringify(bq?.at) === JSON.stringify({ lat: 39.9, lng: -89.7 }) && JSON.stringify(bn?.at) === JSON.stringify({ lat: 39.70011, lng: -89.50022 }));
+
+  const MAP = await import('../../src/app/api/settings/arrival-map/route');
+  const mapPost = async (body: any) => { const r = await MAP.POST(req({ tenantId: 't1', ...body })); return { status: r.status, type: r.headers.get('content-type'), body: r.headers.get('content-type')?.includes('json') ? await r.json() : null }; };
+  actorNow = { staffId: 's2', name: 'Kim Vo', role: 'provider', isOwner: false, isManager: false, caps: ['bookings.own'] };
+  const refused = await mapPost({ action: 'find', key: 'loc1' });
+  actorNow = { staffId: 'o1', name: 'Rae Morgan', role: 'owner', isOwner: true, isManager: true, caps: [] };
+  delete process.env.MAPBOX_TOKEN; const nokey = await mapPost({ action: 'find', key: 'loc1' });
+  check('the door map: only a manager or whoever runs the settings; without the map key it says so', refused.status === 403 && nokey.status === 503 && /standing at it/.test(nokey.body.error));
+  process.env.MAPBOX_TOKEN = 'test-token';
+  const asked: string[] = []; const realFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (u: string) => { asked.push(String(u));
+    if (String(u).includes('/geocode/v6/forward')) return { ok: true, json: async () => ({ features: [{ geometry: { coordinates: [-89.6012345, 39.8012345] }, properties: { full_address: '12 Elm Street, Springfield, Illinois 62701', match_code: { confidence: 'exact' } } }] }) } as any;
+    return { ok: true, headers: new Headers({ 'content-type': 'image/png' }), arrayBuffer: async () => new ArrayBuffer(8) } as any; };
+  await db.doc('tenants/t1/locations/loc1').set({ name: 'Downtown', locationTypeId: '', addressParts: { street: '12 Elm St', city: 'Springfield', state: 'IL', zip: '62701' } });
+  const found = await mapPost({ action: 'find', key: 'loc1' });
+  check('…finds the location’s address with the map service, to move the picture there (the saved door is always the team’s own tap)', found.body?.ok === true && JSON.stringify(found.body.at) === JSON.stringify({ lat: 39.80123, lng: -89.60123 }) && found.body.sure === true
+    && /12%20Elm%20St%2C%20Springfield%2C%20IL%2062701/.test(asked[0]) && !/arrivalProfiles/.test(read('src/app/api/settings/arrival-map/route.ts').replace(/\/\/.*$/gm, '')));
+  const pic = await mapPost({ action: 'picture', lat: 39.8, lng: -89.6, zoom: 18, pin: { lat: 39.80011, lng: -89.60022 } });
+  const badZoom = await mapPost({ action: 'picture', lat: 39.8, lng: -89.6, zoom: 25 });
+  check('…an aerial picture centered there, with the door drawn; the key never leaves the server', pic.status === 200 && pic.type === 'image/png' && /satellite-streets-v12\/static\/pin-l\+16171a\(-89\.60022,39\.80011\)\/-89\.60000,39\.80000,18,0\/600x400@2x/.test(asked[1]) && badZoom.status === 400);
+  (globalThis as any).fetch = realFetch; delete process.env.MAPBOX_TOKEN;
+  const ed2 = read('src/components/settings/ArrivalEditor.tsx');
+  check('…a tap on the picture is the door, worked out from the same picture (lib/trip pointAt); or standing there; or removed', /const p = pointAt\(view\.center, view\.zoom, DOOR_MAP\.w, DOOR_MAP\.h, x, y\); onChange\(\{ lat: p\.lat, lng: p\.lng, how: 'map' \}\)/.test(ed2)
+    && /onChange\(\{ \.\.\.p, how: 'here' \}\)/.test(ed2) && /enableHighAccuracy: true/.test(ed2) && /onClick=\{\(\) => \{ onChange\(null\); setNote\(null\); \}\}/.test(ed2) && DOOR_MAP.min === 14 && DOOR_MAP.max === 20);
+  check('…a tap counts only once the picture on screen matches the view (never worked out on the old picture)', /if \(!view \|\| shown !== view\) return;/.test(ed2) && /setPic\(made\); setShown\(view\);/.test(ed2) && /Loading the map…/.test(ed2));
+  check('…zoom buttons 44 points, and the picture says what to do', /aria-label="Zoom in" disabled=\{view\.zoom >= DOOR_MAP\.max\}/.test(ed2) && /grid h-11 w-11/.test(ed2) && /alt="Aerial map\. Tap the door guests use\."/.test(ed2));
+
   if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
   console.log('\nAll passed'); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -7,6 +7,8 @@
 // video link) still show where neither says anything. Guests see it on their visit page; only these guest-facing
 // details are kept here, so the public view of the business can carry it whole (lib/public-business).
 // Uploaded files live in the business's own arrival folder (storage.rules): a saved profile only keeps files from there.
+// The door on the map (pin): where guests' directions and the arrivals map point, set by the team on a map picture
+// (api/settings/arrival-map) or standing at the door. Before it's set, the location's own pin is used.
 import type { VisitNotes } from './studio-page';
 
 export const ALL_LOCATIONS = '_all';
@@ -24,12 +26,21 @@ export const PARKING_WORDS: Record<ParkingKey, { label: string; guest: string; h
 /** Ready-made names for a video, so the visit page reads well; the team can write its own. */
 export const VIDEO_TITLES = ['Getting to the building', 'Finding the entrance', 'Finding the room'];
 
+/** The door map's picture (its own pixels; drawn at twice that for sharp screens) and how far in it goes. */
+export const DOOR_MAP = { w: 600, h: 400, zoom: 18, min: 14, max: 20 };
+export type ArrivalPin = { lat: number; lng: number; how: 'map' | 'here' };
+/** A real spot on the map (not 0,0, not out of range), to five places (about a meter). */
+export function pinOk(p: any): p is { lat: number; lng: number } {
+  return !!p && typeof p.lat === 'number' && typeof p.lng === 'number' && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 85 && Math.abs(p.lng) <= 180 && !(p.lat === 0 && p.lng === 0);
+}
 export type ArrivalVideo = { url: string; path: string; title: string };
 export type ArrivalPhoto = { url: string; path: string; caption?: string };
 export type ArrivalProfile = {
   suite?: string; floor?: string; entrance?: string; inside?: string;
   parking?: Partial<Record<ParkingKey, string>>;
   videos?: ArrivalVideo[]; photos?: ArrivalPhoto[];
+  /** The door guests use, on the map: set on the map picture, or standing there. */
+  pin?: ArrivalPin;
   updatedAt?: string;
 };
 /** What a guest sees: the location's own, then every location's, then the older Visit us words. */
@@ -75,11 +86,12 @@ export function cleanArrival(input: any, tenantId: string): ArrivalProfile {
   const photos = (Array.isArray(p.photos) ? p.photos : []).filter((m: any) => arrivalMediaOk(m, tenantId) && once(m)).slice(0, ARRIVAL_LIMITS.photos)
     .map((m: any) => { const c = text(m.caption, 120); return { url: m.url, path: m.path, ...(c ? { caption: c } : {}) }; });
   if (photos.length) out.photos = photos;
+  if (pinOk(p.pin)) out.pin = { lat: Math.round(p.pin.lat * 1e5) / 1e5, lng: Math.round(p.pin.lng * 1e5) / 1e5, how: p.pin.how === 'here' ? 'here' : 'map' };
   return out;
 }
 
 /** Nothing a guest would see. */
-export const arrivalEmpty = (p: ArrivalProfile | null | undefined) => !p || !(p.suite || p.floor || p.entrance || p.inside || (p.parking && Object.keys(p.parking).length) || p.videos?.length || p.photos?.length);
+export const arrivalEmpty = (p: ArrivalProfile | null | undefined) => !p || !(p.suite || p.floor || p.entrance || p.inside || (p.parking && Object.keys(p.parking).length) || p.videos?.length || p.photos?.length || p.pin);
 
 /** Every uploaded file a profile keeps (to tell which ones a save let go of). */
 export const arrivalPaths = (p: ArrivalProfile | null | undefined): string[] => [...(p?.videos || []), ...(p?.photos || [])].map((m) => m.path);
@@ -90,9 +102,19 @@ export function arrivalOf(tenant: any, key: string | null | undefined): ArrivalP
   const p = all[key || ALL_LOCATIONS]; return p && typeof p === 'object' ? p : null;
 }
 
+/** Where directions to this location point: the door set in its Getting here, else (a business with one place or
+ *  none) the door set for every location. Null: use the location's own pin. */
+export function entrancePin(tenant: any, locationId: string | null | undefined, onlyPlace: boolean): { lat: number; lng: number } | null {
+  const own = locationId ? arrivalOf(tenant, locationId)?.pin : null;
+  if (pinOk(own)) return { lat: own.lat, lng: own.lng };
+  const all = onlyPlace ? arrivalOf(tenant, ALL_LOCATIONS)?.pin : null;
+  return pinOk(all) ? { lat: all.lat, lng: all.lng } : null;
+}
+
 /** What a guest coming to this location sees (the visit's location, or the business when it has one place). */
 export function arrivalFor(tenant: any, locationId: string | null | undefined, legacy?: VisitNotes | null): ResolvedArrival {
-  const own = locationId ? arrivalOf(tenant, locationId) : null; const all = arrivalOf(tenant, ALL_LOCATIONS); const old = legacy || {};
+  // (The business itself, with no locations, is "every location": not a location of its own.)
+  const own = locationId && locationId !== ALL_LOCATIONS ? arrivalOf(tenant, locationId) : null; const all = arrivalOf(tenant, ALL_LOCATIONS); const old = legacy || {};
   const pick = (k: 'suite' | 'floor' | 'entrance' | 'inside') => own?.[k] || all?.[k] || null;
   const parking = PARKING_KEYS.map((k) => ({ key: k, label: PARKING_WORDS[k].guest, text: own?.parking?.[k] || all?.parking?.[k] || (k === 'guest' ? String(old.parking || '').trim() : '') }))
     .filter((x) => x.text);
@@ -124,5 +146,6 @@ export function arrivalSummary(p: ArrivalProfile | null | undefined): string {
   if (ph) bits.push(`${ph} ${ph === 1 ? 'photo' : 'photos'}`);
   if (p!.parking && Object.keys(p!.parking).length) bits.push('parking');
   if (p!.suite || p!.floor || p!.entrance || p!.inside) bits.push('the way in');
+  if (p!.pin) bits.push('the door on the map');
   return bits.length > 1 ? `${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]}` : bits[0];
 }

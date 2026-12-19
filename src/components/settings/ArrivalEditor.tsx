@@ -5,18 +5,21 @@
 // business's own arrival folder (storage.rules: a video up to 200 MB, a photo up to 15 MB). Guests see it on their
 // visit page. Saved by the server (api/settings/arrival), which keeps only short words and this business's own files,
 // and deletes the files a save lets go of; files uploaded here and then not saved are deleted when it closes.
+// The door on the map (DoorPin): where guests' directions point. Found from the address with the map service, then
+// tapped on an aerial picture (api/settings/arrival-map), or set standing at the door.
 import * as React from 'react';
 import { getAuth } from 'firebase/auth';
 import { getStorage, ref as storageRef, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
-import { Film, ImagePlus, Trash2 } from 'lucide-react';
+import { Film, ImagePlus, LocateFixed, MapPinned, Minus, Plus, Trash2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { ARRIVAL_LIMITS, PARKING_KEYS, PARKING_WORDS, VIDEO_TITLES, arrivalPaths, type ArrivalPhoto, type ArrivalProfile, type ArrivalVideo } from '@/lib/arrival-profile';
+import { ARRIVAL_LIMITS, DOOR_MAP, PARKING_KEYS, PARKING_WORDS, VIDEO_TITLES, arrivalPaths, pinOk, type ArrivalPhoto, type ArrivalPin, type ArrivalProfile, type ArrivalVideo } from '@/lib/arrival-profile';
+import { pointAt } from '@/lib/trip';
 
-async function arrivalApi(body: any) {
+async function arrivalApi(body: any, path = '/api/settings/arrival') {
   const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
-  const r = await fetch('/api/settings/arrival', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify(body) }).catch(() => null);
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) }, body: JSON.stringify(body) }).catch(() => null);
   return r ? r.json().catch(() => ({ ok: false })) : { ok: false, error: 'No connection. Please try again.' };
 }
 const FIELD = 'h-12 w-full rounded-xl border px-4 text-[15px]';
@@ -24,9 +27,10 @@ const AREA = 'min-h-[88px] w-full rounded-xl border px-4 py-3 text-[15px]';
 const ext = (f: File) => (String(f.name).match(/\.([A-Za-z0-9]{1,5})$/)?.[1] || (f.type.split('/')[1] || 'bin')).toLowerCase().replace(/[^a-z0-9]/g, '');
 type Busy = { id: string; kind: 'video' | 'photo'; name: string; pct: number };
 
-export function ArrivalEditor({ tenantId, keyId, name, initial, onClose, onSaved }: {
+export function ArrivalEditor({ tenantId, keyId, name, initial, near, onClose, onSaved }: {
   tenantId: string; keyId: string;
   /** The location's name, or "every location". */ name: string;
+  /** Where to start the door map before a door is set: the location's own pin, or the business's. */ near?: { lat: number; lng: number } | null;
   initial: ArrivalProfile | null; onClose: () => void; onSaved: (p: ArrivalProfile | null) => void;
 }) {
   const [d, setD] = React.useState<ArrivalProfile>(() => ({ ...(initial || {}), parking: { ...(initial?.parking || {}) }, videos: [...(initial?.videos || [])], photos: [...(initial?.photos || [])] }));
@@ -124,6 +128,8 @@ export function ArrivalEditor({ tenantId, keyId, name, initial, onClose, onSaved
             {photos.length + busy.filter((b) => b.kind === 'photo').length < ARRIVAL_LIMITS.photos && <FilePick label={photos.length ? 'Add more photos' : 'Add photos'} accept="image/*" multiple icon={<ImagePlus className="h-4 w-4" aria-hidden />} onPick={addPhotos} />}
           </section>
 
+          <DoorPin tenantId={tenantId} keyId={keyId} pin={d.pin || null} near={near || null} onChange={(pin) => set({ pin: pin || undefined })} />
+
           <section className="space-y-3" aria-labelledby="ar-inside">
             <p id="ar-inside" className="text-[15px] font-semibold">Where you are inside</p>
             <div className="grid grid-cols-2 gap-2.5">
@@ -167,4 +173,68 @@ function FilePick({ label, accept, multiple, icon, onPick }: { label: string; ac
     <input ref={ref} type="file" accept={accept} multiple={multiple} className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { onPick(e.target.files); e.target.value = ''; }} />
     <button type="button" onClick={() => ref.current?.click()} className="inline-flex h-12 items-center gap-2 rounded-full px-5 text-[15px] font-medium" style={{ background: 'var(--soft)' }}>{icon}{label}</button>
   </>;
+}
+
+/** The door on the map: an aerial picture to tap, found from the address, or set standing at the door. */
+function DoorPin({ tenantId, keyId, pin, near, onChange }: { tenantId: string; keyId: string; pin: ArrivalPin | null; near: { lat: number; lng: number } | null; onChange: (p: ArrivalPin | null) => void }) {
+  const start = pinOk(pin) ? pin : pinOk(near) ? near : null;
+  const [view, setView] = React.useState<{ center: { lat: number; lng: number }; zoom: number } | null>(start ? { center: { lat: start.lat, lng: start.lng }, zoom: DOOR_MAP.zoom } : null);
+  // (The picture on screen and the view it was drawn for: a tap counts only once the picture matches the view.)
+  const [pic, setPic] = React.useState<string | null>(null); const [shown, setShown] = React.useState<typeof view>(null); const [busy, setBusy] = React.useState<'' | 'find' | 'here'>(''); const [note, setNote] = React.useState<{ text: string; warn?: boolean } | null>(null);
+  const pinKey = pin ? `${pin.lat},${pin.lng}` : '';
+  React.useEffect(() => {
+    if (!view) return; let gone = false; let made: string | null = null;
+    (async () => {
+      const tk = await getAuth().currentUser?.getIdToken().catch(() => '') || '';
+      const r = await fetch('/api/settings/arrival-map', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tk ? { Authorization: `Bearer ${tk}` } : {}) },
+        body: JSON.stringify({ tenantId, action: 'picture', lat: view.center.lat, lng: view.center.lng, zoom: view.zoom, pin: pin ? { lat: pin.lat, lng: pin.lng } : null }) }).catch(() => null);
+      if (gone) return;
+      if (!r?.ok) { const j: any = await r?.json().catch(() => null); setPic(null); setNote({ text: String(j?.error || 'The map isn’t available right now. You can set the door standing at it.'), warn: true }); return; }
+      made = URL.createObjectURL(await r.blob()); if (gone) { URL.revokeObjectURL(made); return; } setPic(made); setShown(view);
+    })();
+    return () => { gone = true; if (made) URL.revokeObjectURL(made); };
+  }, [tenantId, view, pinKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const tap = (ev: React.MouseEvent<HTMLImageElement>) => {
+    if (!view || shown !== view) return; const r = ev.currentTarget.getBoundingClientRect();
+    const x = ((ev.clientX - r.left) / r.width) * DOOR_MAP.w, y = ((ev.clientY - r.top) / r.height) * DOOR_MAP.h;
+    const p = pointAt(view.center, view.zoom, DOOR_MAP.w, DOOR_MAP.h, x, y); onChange({ lat: p.lat, lng: p.lng, how: 'map' }); setNote({ text: 'The door is set. Save to keep it.' });
+  };
+  const find = async () => {
+    setBusy('find'); setNote(null); const j: any = await arrivalApi({ tenantId, action: 'find', key: keyId }, '/api/settings/arrival-map'); setBusy('');
+    if (!j?.ok) { setNote({ text: String(j?.error || 'The map couldn’t find it just now.'), warn: true }); return; }
+    setView({ center: j.at, zoom: DOOR_MAP.zoom });
+    setNote({ text: `The map found ${j.found}. ${j.sure ? 'Now tap the door guests use.' : 'It wasn’t sure, so check it’s the right building, then tap the door guests use.'}`, warn: !j.sure });
+  };
+  const here = () => {
+    if (!navigator.geolocation) { setNote({ text: 'This device can’t tell where it is. Tap the door on the map instead.', warn: true }); return; }
+    setBusy('here'); setNote(null);
+    navigator.geolocation.getCurrentPosition((g) => {
+      setBusy(''); const p = { lat: Math.round(g.coords.latitude * 1e5) / 1e5, lng: Math.round(g.coords.longitude * 1e5) / 1e5 };
+      if (!pinOk(p)) return; onChange({ ...p, how: 'here' }); setView({ center: p, zoom: DOOR_MAP.zoom });
+      const m = Math.round(g.coords.accuracy || 0);
+      setNote(m > 30 ? { text: `Set where you’re standing, but only to within about ${m} meters. Tap the door on the map to make it exact.`, warn: true } : { text: `Set where you’re standing${m ? `, to within about ${m} meters` : ''}. Save to keep it.` });
+    }, () => { setBusy(''); setNote({ text: 'Location access was turned down. Allow it in the browser, or tap the door on the map.', warn: true }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  };
+  const zoomBy = (n: number) => view && setView({ center: view.center, zoom: Math.min(DOOR_MAP.max, Math.max(DOOR_MAP.min, view.zoom + n)) });
+  return (
+    <section className="space-y-2.5" aria-labelledby="ar-door">
+      <p id="ar-door" className="text-[15px] font-semibold">The door, on the map</p>
+      <p className="text-[13.5px] cf-muted">Where guests’ directions take them, and where the arrivals map shows them heading. {pin ? 'Directions point to the door you set.' : 'Not set yet, so directions point to the location’s address.'}</p>
+      {view && pic && <div className="relative">
+        <img src={pic} alt="Aerial map. Tap the door guests use." onClick={tap} className="w-full cursor-crosshair rounded-2xl" style={{ aspectRatio: `${DOOR_MAP.w} / ${DOOR_MAP.h}`, boxShadow: 'inset 0 0 0 1px var(--line)', opacity: shown === view ? 1 : 0.55 }} />
+        {shown !== view && <span role="status" className="absolute left-3 top-3 rounded-full px-3 py-1.5 text-[13px]" style={{ background: '#fff', color: '#16171a' }}>Loading the map…</span>}
+        <div className="absolute right-2 top-2 flex flex-col gap-2">
+          <button type="button" aria-label="Zoom in" disabled={view.zoom >= DOOR_MAP.max} onClick={() => zoomBy(1)} className="grid h-11 w-11 place-items-center rounded-full disabled:opacity-40" style={{ background: '#fff', color: '#16171a' }}><Plus className="h-5 w-5" /></button>
+          <button type="button" aria-label="Zoom out" disabled={view.zoom <= DOOR_MAP.min} onClick={() => zoomBy(-1)} className="grid h-11 w-11 place-items-center rounded-full disabled:opacity-40" style={{ background: '#fff', color: '#16171a' }}><Minus className="h-5 w-5" /></button>
+        </div>
+      </div>}
+      {view && pic && <p className="text-[13.5px] cf-muted">Tap the door guests use. Zoom in to find it.</p>}
+      {note && <p role="status" className="text-[13.5px]" style={{ color: note.warn ? 'var(--warn-ink, #8a4b08)' : 'var(--ok-ink, #1f7a4d)' }}>{note.text}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={!!busy} onClick={find} className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[14px] font-medium disabled:opacity-40" style={{ background: 'var(--soft)' }}><MapPinned className="h-4 w-4" aria-hidden />{busy === 'find' ? 'Finding…' : 'Find the address on the map'}</button>
+        <button type="button" disabled={!!busy} onClick={here} className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[14px] font-medium disabled:opacity-40" style={{ background: 'var(--soft)' }}><LocateFixed className="h-4 w-4" aria-hidden />{busy === 'here' ? 'Finding you…' : 'I’m at the door now'}</button>
+        {pin && <button type="button" onClick={() => { onChange(null); setNote(null); }} className="inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-[14px]" style={{ background: 'var(--soft)', color: '#b42318' }}><Trash2 className="h-4 w-4" aria-hidden />Remove the door</button>}
+      </div>
+    </section>
+  );
 }

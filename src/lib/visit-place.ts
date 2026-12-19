@@ -1,9 +1,10 @@
 // src/lib/visit-place.ts — WHERE A GUEST'S VISIT IS (lib/arrival-profile, the visit page's Getting here). Server side.
 // The visit's own location, as its guest may see it through their visit link (api/visit-view), never on the business's
 // public view: its name when the business has more than one, its address, and the pin their directions point to (the
-// door, set in Settings › Locations). The business's choice about sharing its address (Settings › Messages › Address:
+// door set in Getting here, else the location's own pin, from Settings › Locations). The business's choice about sharing its address (Settings › Messages › Address:
 // always, once confirmed, or shortly before) holds here too: until then, the name only.
 import { resolveAddressForMessage, resolveAddressPolicy } from './message-policy';
+import { ALL_LOCATIONS, entrancePin } from './arrival-profile';
 
 export type VisitPlace = { id: string; name: string; many: boolean; address: string | null; at: { lat: number; lng: number } | null };
 
@@ -31,9 +32,14 @@ async function locationsOf(db: any, tenantId: string, now: number) {
 export async function visitPlace(db: any, tenantId: string, tenant: any, a: any, now = Date.now()): Promise<VisitPlace | null> {
   const docs = (await locationsOf(db, tenantId, now)).filter((x: any) => x.data.isActive !== false || x.id === a?.locationId);
   const mine = docs.find((x: any) => x.id === a?.locationId) || (docs.length === 1 ? docs[0] : null);
-  if (!mine) return null;
-  const full = placeLine(mine.data);
   const start = Date.parse(String(a?.startTime || ''));
-  const told = resolveAddressForMessage(resolveAddressPolicy(tenant), { fullAddress: full || 'x', confirmed: LIVE.includes(String(a?.status || 'confirmed')), eventStartIso: Number.isFinite(start) ? new Date(start).toISOString() : null, now: new Date(now) });
-  return { id: mine.id, name: String(mine.data.name || 'Location').slice(0, 80), many: docs.length > 1, address: told.revealed ? full : null, at: told.revealed ? pinOf(mine.data) : null };
+  const shown = (full: string | null) => resolveAddressForMessage(resolveAddressPolicy(tenant), { fullAddress: full || 'x', confirmed: LIVE.includes(String(a?.status || 'confirmed')), eventStartIso: Number.isFinite(start) ? new Date(start).toISOString() : null, now: new Date(now) }).revealed;
+  if (!mine) {
+    // (No locations at all: the business's own address, and the door set for it, when there is one.)
+    const door = docs.length ? null : entrancePin(tenant, null, true); if (!door) return null;
+    const full = String(tenant?.studioAddress || '').trim().slice(0, 200) || null; const ok = shown(full);
+    return { id: ALL_LOCATIONS, name: String(tenant?.name || tenant?.businessName || 'Us').slice(0, 80), many: false, address: ok ? full : null, at: ok ? door : null };
+  }
+  const full = placeLine(mine.data); const ok = shown(full);
+  return { id: mine.id, name: String(mine.data.name || 'Location').slice(0, 80), many: docs.length > 1, address: ok ? full : null, at: ok ? entrancePin(tenant, mine.id, docs.length === 1) || pinOf(mine.data) : null };
 }

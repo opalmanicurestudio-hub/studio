@@ -15,7 +15,8 @@ export const PUBLIC_FIELDS = [
   // Who and where
   'name', 'businessName', 'logoUrl', 'brandColor', 'color', 'tagline', 'description', 'phone', 'email', 'website', 'address',
   'studioAddress', 'timezone', 'timeZone', 'twilioPhoneNumber',
-  // Getting here, for each location (lib/arrival-profile): only what guests are shown, the way in and its videos
+  // Getting here, for each location (lib/arrival-profile): only what guests are shown, the way in and its videos (its
+  // door on the map is taken out below: that goes only with a guest's own visit link, lib/visit-place)
   'arrivalProfiles',
   // What kind of business, and which parts of the app are on
   'niche', 'businessType', 'businessSubtype', 'category', 'modules', 'menuSpanish', 'guestExperienceEnabled',
@@ -112,6 +113,9 @@ export function publicBusiness(id: string, t: any, now = Date.now()): PublicBusi
   const out: PublicBusiness = { id };
   if (!t || typeof t !== 'object') return out;
   for (const k of PUBLIC_FIELDS) if (plain(t[k])) put(out, k, t[k]);
+  // (Getting here without its door on the map: where the door is follows the business's address setting.)
+  if (out.arrivalProfiles && typeof out.arrivalProfiles === 'object') out.arrivalProfiles = Object.fromEntries(Object.entries(out.arrivalProfiles as Record<string, any>)
+    .map(([k, p]) => [k, p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries(p).filter(([kk]) => kk !== 'pin')) : p]));
   for (const [k, drop] of Object.entries(PUBLIC_OMIT)) {
     const v = t[k]; if (v === undefined) continue;
     // (A plain value, kept as stored by an older version of the setting, is shown as it is.)

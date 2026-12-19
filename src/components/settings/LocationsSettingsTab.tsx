@@ -539,6 +539,8 @@ export function LocationsSettingsTab() {
         {arrivalEdit && tenantId && <button type="button" onClick={() => setArrivalOpen({ key: ALL_LOCATIONS, name: locations.length > 1 ? 'every location' : 'your business' })} className="inline-flex h-11 items-center rounded-full px-5 text-[14px] font-medium" style={{ background: 'var(--soft)' }}>Edit Getting here</button>}
       </section>}
       {arrivalOpen && tenantId && <ArrivalEditor tenantId={tenantId} keyId={arrivalOpen.key} name={arrivalOpen.name} initial={arrivalAt(arrivalOpen.key)}
+        near={(() => { const l: any = locations.find((x) => x.id === arrivalOpen.key) || (locations.length === 1 ? locations[0] : null); const c = l?.coordinates || (selectedTenant as any)?.studioLocation;
+          return c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng)) ? { lat: Number(c.lat), lng: Number(c.lng) } : null; })()}
         onClose={() => setArrivalOpen(null)} onSaved={(p) => setArrivalSaved((x) => ({ ...x, [arrivalOpen.key]: p }))} />}
       <div className="space-y-2">
         <button type="button" onClick={openCreate} className="inline-flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-semibold" style={{ background: 'var(--accent)', color: 'hsl(var(--primary-foreground))' }}><Plus className="h-4 w-4" aria-hidden />Add a location</button>

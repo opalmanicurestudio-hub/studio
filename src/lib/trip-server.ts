@@ -10,6 +10,7 @@
 // at tenants/{t}/private/trip_{appointmentId}, server only, only the latest one, and removed as soon as sharing ends
 // (and swept by the five-minute job when a page was simply closed).
 import { createHmac, timingSafeEqual } from 'crypto';
+import { entrancePin } from '@/lib/arrival-profile';
 import { arrivingOf, okPoint, pointAt, PICK, shouldReroute, tripEndsAt, tripOverFor, type TripPoint, type TripSummary } from '@/lib/trip';
 import { bizLocationsOf } from '@/lib/here-server';
 import { publicVisitCopy } from '@/lib/public-visit-copy';
@@ -26,9 +27,13 @@ export const hasRouteKey = () => !!String(process.env.MAPBOX_TOKEN || '').trim()
  *  one, else the business's pin (Settings, the business's address). */
 export async function businessPlace(db: any, tenantId: string, tenant: any, appt: any): Promise<{ at: TripPoint; name: string; address: string | null } | null> {
   const locs = await bizLocationsOf(db, tenantId).catch(() => []);
+  // (The door set in Getting here comes first, lib/arrival-profile entrancePin: where guests are actually headed.)
+  const mine = appt?.locationId ? locs.find((l) => l.id === String(appt.locationId)) : locs.length === 1 ? locs[0] : null;
+  const door = entrancePin(tenant, mine?.id || null, locs.length <= 1);
+  if (door) return { at: door, name: mine?.name || String(tenant?.businessName || tenant?.name || 'Us'), address: mine?.address || (tenant?.studioAddress ? String(tenant.studioAddress) : null) };
   const own = appt?.locationId ? locs.find((l) => l.id === String(appt.locationId) && l.coordinates) : null;
   const any = own || locs.find((l) => l.coordinates) || null;
-  if (any?.coordinates) return { at: any.coordinates, name: any.name, address: any.address };
+  if (any?.coordinates) return { at: entrancePin(tenant, any.id, false) || any.coordinates, name: any.name, address: any.address };
   const pin = tenant?.studioLocation;
   return okPoint(pin) ? { at: { lat: Number(pin.lat), lng: Number(pin.lng) }, name: String(tenant?.businessName || tenant?.name || 'Us'), address: tenant?.studioAddress ? String(tenant.studioAddress) : null } : null;
 }
