@@ -1,6 +1,6 @@
-// src/app/api/settings/arrival-map/route.ts — THE DOOR ON THE MAP, for Getting here (Settings › Locations; lib/arrival-
-// profile). A manager, or whoever runs the settings, finds the location's address with the map service, then taps the
-// door guests use on an aerial picture, and that tap is the pin saved with Getting here. The service's own answer only
+// src/app/api/settings/arrival-map/route.ts — WHERE DIRECTIONS TAKE GUESTS, for Getting here (Settings › Locations; lib/
+// arrival-profile). A manager, or whoever runs the settings, finds the location's address with the map service, then taps
+// the spot guests should head for (the entrance, the lot to pull into) on an aerial picture; that tap is the pin saved. The service's own answer only
 // moves the picture there: the saved pin is always the team's tap (or where they stood).
 //   POST { tenantId, action: 'find', key }                    → { ok, at, found, sure } or { ok: false, error }
 //   POST { tenantId, action: 'picture', lat, lng, zoom, pin? } → the picture (image), centered there, with the pin drawn
@@ -13,7 +13,7 @@ import { ALL_LOCATIONS, DOOR_MAP, pinOk } from '@/lib/arrival-profile';
 import { placeLine } from '@/lib/visit-place';
 
 export const dynamic = 'force-dynamic';
-const NO_KEY = 'The map isn’t set up yet, so the door can only be set standing at it.';
+const NO_KEY = 'The map isn’t set up yet, so the pin can only be set standing there (Use where I’m standing).';
 
 async function getJson(url: string, ms = 6000): Promise<any> {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
       const j = await getJson(`https://api.mapbox.com/search/geocode/v6/forward?q=${encodeURIComponent(address.slice(0, 200))}&limit=1&types=address,street,place&access_token=${encodeURIComponent(token)}`);
       const f = j?.features?.[0]; const c = f?.geometry?.coordinates;
       const at = Array.isArray(c) ? { lat: Math.round(Number(c[1]) * 1e5) / 1e5, lng: Math.round(Number(c[0]) * 1e5) / 1e5 } : null;
-      if (!pinOk(at)) return NextResponse.json({ ok: false, error: 'The map couldn’t find that address. Check it under Edit, or set the door standing at it.' });
+      if (!pinOk(at)) return NextResponse.json({ ok: false, error: 'The map couldn’t find that address. Check it under Edit, or set the pin standing there.' });
       const conf = String(f?.properties?.match_code?.confidence || '');
       return NextResponse.json({ ok: true, at, found: String(f?.properties?.full_address || f?.properties?.name || address).slice(0, 200), sure: conf === 'exact' || conf === 'high' });
     }

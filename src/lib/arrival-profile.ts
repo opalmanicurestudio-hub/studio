@@ -7,8 +7,9 @@
 // video link) still show where neither says anything. Guests see it on their visit page; only these guest-facing
 // details are kept here, so the public view of the business can carry it whole (lib/public-business).
 // Uploaded files live in the business's own arrival folder (storage.rules): a saved profile only keeps files from there.
-// The door on the map (pin): where guests' directions and the arrivals map point, set by the team on a map picture
-// (api/settings/arrival-map) or standing at the door. Before it's set, the location's own pin is used.
+// Where directions take guests (pin): a spot on the map, usually the entrance or the parking lot to pull into, where
+// guests' directions and the arrivals map point. Set by the team on a map picture (api/settings/arrival-map) or standing
+// there. Before it's set, the location's own pin is used.
 import type { VisitNotes } from './studio-page';
 
 export const ALL_LOCATIONS = '_all';
@@ -26,7 +27,7 @@ export const PARKING_WORDS: Record<ParkingKey, { label: string; guest: string; h
 /** Ready-made names for a video, so the visit page reads well; the team can write its own. */
 export const VIDEO_TITLES = ['Getting to the building', 'Finding the entrance', 'Finding the room'];
 
-/** The door map's picture (its own pixels; drawn at twice that for sharp screens) and how far in it goes. */
+/** The directions map's picture (its own pixels; drawn at twice that for sharp screens) and how far in it goes. */
 export const DOOR_MAP = { w: 600, h: 400, zoom: 18, min: 14, max: 20 };
 export type ArrivalPin = { lat: number; lng: number; how: 'map' | 'here' };
 /** A real spot on the map (not 0,0, not out of range), to five places (about a meter). */
@@ -39,7 +40,7 @@ export type ArrivalProfile = {
   suite?: string; floor?: string; entrance?: string; inside?: string;
   parking?: Partial<Record<ParkingKey, string>>;
   videos?: ArrivalVideo[]; photos?: ArrivalPhoto[];
-  /** The door guests use, on the map: set on the map picture, or standing there. */
+  /** Where directions take guests (the entrance, or the lot to pull into): set on the map picture, or standing there. */
   pin?: ArrivalPin;
   updatedAt?: string;
 };
@@ -102,8 +103,8 @@ export function arrivalOf(tenant: any, key: string | null | undefined): ArrivalP
   const p = all[key || ALL_LOCATIONS]; return p && typeof p === 'object' ? p : null;
 }
 
-/** Where directions to this location point: the door set in its Getting here, else (a business with one place or
- *  none) the door set for every location. Null: use the location's own pin. */
+/** Where directions to this location point: the pin set in its Getting here, else (a business with one place or
+ *  none) the pin set for every location. Null: use the location's own pin. */
 export function entrancePin(tenant: any, locationId: string | null | undefined, onlyPlace: boolean): { lat: number; lng: number } | null {
   const own = locationId ? arrivalOf(tenant, locationId)?.pin : null;
   if (pinOk(own)) return { lat: own.lat, lng: own.lng };
@@ -146,6 +147,6 @@ export function arrivalSummary(p: ArrivalProfile | null | undefined): string {
   if (ph) bits.push(`${ph} ${ph === 1 ? 'photo' : 'photos'}`);
   if (p!.parking && Object.keys(p!.parking).length) bits.push('parking');
   if (p!.suite || p!.floor || p!.entrance || p!.inside) bits.push('the way in');
-  if (p!.pin) bits.push('the door on the map');
+  if (p!.pin) bits.push('a map pin for directions');
   return bits.length > 1 ? `${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]}` : bits[0];
 }

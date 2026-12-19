@@ -129,7 +129,7 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   const pinned = cleanArrival({ pin: { lat: 39.8012345, lng: -89.6098765, how: 'here' } }, 't1');
   check('the door is kept to about a meter, with how it was set; nothing that isn’t a real spot', JSON.stringify(pinned.pin) === JSON.stringify({ lat: 39.80123, lng: -89.60988, how: 'here' })
     && cleanArrival({ pin: { lat: 0, lng: 0 } }, 't1').pin === undefined && cleanArrival({ pin: { lat: '39.8', lng: -89.6 } }, 't1').pin === undefined && cleanArrival({ pin: { lat: 95, lng: 10 } }, 't1').pin === undefined
-    && cleanArrival({ pin: { lat: 39.8, lng: -89.6, how: 'other' } }, 't1').pin?.how === 'map' && arrivalSummary({ pin: { lat: 39.8, lng: -89.6, how: 'map' } }) === 'the door on the map');
+    && cleanArrival({ pin: { lat: 39.8, lng: -89.6, how: 'other' } }, 't1').pin?.how === 'map' && arrivalSummary({ pin: { lat: 39.8, lng: -89.6, how: 'map' } }) === 'a map pin for directions');
   const doors: any = { arrivalProfiles: { loc1: { pin: { lat: 39.8, lng: -89.6, how: 'map' } }, [ALL_LOCATIONS]: { pin: { lat: 40.1, lng: -88.2, how: 'map' } } } };
   check('directions go to the location’s own door, else (a business with one place) the door set for every location', JSON.stringify(entrancePin(doors, 'loc1', false)) === JSON.stringify({ lat: 39.8, lng: -89.6 })
     && entrancePin(doors, 'loc2', false) === null && JSON.stringify(entrancePin(doors, 'loc2', true)) === JSON.stringify({ lat: 40.1, lng: -88.2 }) && JSON.stringify(entrancePin(doors, null, true)) === JSON.stringify({ lat: 40.1, lng: -88.2 }));
@@ -155,7 +155,7 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   const refused = await mapPost({ action: 'find', key: 'loc1' });
   actorNow = { staffId: 'o1', name: 'Rae Morgan', role: 'owner', isOwner: true, isManager: true, caps: [] };
   delete process.env.MAPBOX_TOKEN; const nokey = await mapPost({ action: 'find', key: 'loc1' });
-  check('the door map: only a manager or whoever runs the settings; without the map key it says so', refused.status === 403 && nokey.status === 503 && /standing at it/.test(nokey.body.error));
+  check('the door map: only a manager or whoever runs the settings; without the map key it says so', refused.status === 403 && nokey.status === 503 && /standing there/.test(nokey.body.error));
   process.env.MAPBOX_TOKEN = 'test-token';
   const asked: string[] = []; const realFetch = globalThis.fetch;
   (globalThis as any).fetch = async (u: string) => { asked.push(String(u));
@@ -173,7 +173,7 @@ const req = (body: any) => ({ json: async () => body, headers: new Headers({ aut
   check('…a tap on the picture is the door, worked out from the same picture (lib/trip pointAt); or standing there; or removed', /const p = pointAt\(view\.center, view\.zoom, DOOR_MAP\.w, DOOR_MAP\.h, x, y\); onChange\(\{ lat: p\.lat, lng: p\.lng, how: 'map' \}\)/.test(ed2)
     && /onChange\(\{ \.\.\.p, how: 'here' \}\)/.test(ed2) && /enableHighAccuracy: true/.test(ed2) && /onClick=\{\(\) => \{ onChange\(null\); setNote\(null\); \}\}/.test(ed2) && DOOR_MAP.min === 14 && DOOR_MAP.max === 20);
   check('…a tap counts only once the picture on screen matches the view (never worked out on the old picture)', /if \(!view \|\| shown !== view\) return;/.test(ed2) && /setPic\(made\); setShown\(view\);/.test(ed2) && /Loading the map…/.test(ed2));
-  check('…zoom buttons 44 points, and the picture says what to do', /aria-label="Zoom in" disabled=\{view\.zoom >= DOOR_MAP\.max\}/.test(ed2) && /grid h-11 w-11/.test(ed2) && /alt="Aerial map\. Tap the door guests use\."/.test(ed2));
+  check('…zoom buttons 44 points, and the picture says what to do', /aria-label="Zoom in" disabled=\{view\.zoom >= DOOR_MAP\.max\}/.test(ed2) && /grid h-11 w-11/.test(ed2) && /alt="Aerial map\. Tap where guests should go\."/.test(ed2) && /Where directions take guests/.test(ed2) && !/door/i.test(ed2.slice(ed2.indexOf('function DoorPin(')).replace(/DoorPin|ar-door|DOOR_MAP/g, '')));
 
   if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
   console.log('\nAll passed'); process.exit(0);
