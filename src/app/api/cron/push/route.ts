@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb, getAdminMessaging } from '@/lib/firebase-admin';
 import { pushNewNotifications } from '@/lib/push';
+import { releaseHeld } from '@/lib/attention-server';
 import { linkOrigin } from '@/lib/app-origin';
 import { recordCronRun } from '@/lib/cron-heartbeat';
 import { forEachTenant } from '@/lib/cron-fanout';
@@ -22,6 +23,9 @@ export async function GET(req: NextRequest) {
     try { await moveBusinessTokens(db, t.id, t.data); } catch { /* next run */ }
     try { sent += await pushNewNotifications(db, messaging, t.id, t.data, linkOrigin(t.data)); }
     catch (e: any) { errors.push(`${t.id}: ${String(e?.message || e).slice(0, 160)}`); }   // shown on the health record, not swallowed
+    // Between clients: one buzz for what waited while someone was with a client (lib/attention-server).
+    try { sent += await releaseHeld(db, messaging, t.id, t.data, linkOrigin(t.data)); }
+    catch (e: any) { errors.push(`${t.id} between clients: ${String(e?.message || e).slice(0, 140)}`); }
   }, { concurrency: 8, budgetMs: 40_000 });
   await recordCronRun('push', { sent, errors: errors.slice(0, 10) });
   // Is the every-5-minutes job still running? (emails the platform admins if not)

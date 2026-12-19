@@ -12,6 +12,8 @@
 
 import { PUSH_TIER } from '@/lib/push-tier';
 import { buzzFor } from '@/lib/notify-prefs';
+import { levelFor } from '@/lib/attention';
+import { holdFor, inServiceNow } from '@/lib/attention-server';
 import { tokensFor, dropTokens } from '@/lib/push-tokens';
 export { PUSH_TIER };
 export const buzzes = (type?: string) => !!PUSH_TIER[String(type || '')];
@@ -64,6 +66,7 @@ export async function pushNewNotifications(db: any, messaging: any, tenantId: st
   const T = `tenants/${tenantId}`; const since = new Date(Date.now() - windowMs).toISOString();
   const snap = await db.collection(`${T}/notifications`).where('createdAt', '>=', since).limit(100).get();
   let sent = 0;
+  const serving = new Map<string, any>();   // (who's with a client, read once a run)
   for (const d of snap.docs) {
     const n: any = d.data() || {};
     if (n.pushedAt || !n.message) continue;
@@ -85,6 +88,14 @@ export async function pushNewNotifications(db: any, messaging: any, tenantId: st
       if (!tokens.length) { outcome.push('no phone registered'); continue; }
       const ok = buzzFor(n.type, p.data(), tenant);   // their own settings: kinds turned off, quiet hours, away
       if (!ok.buzz) { outcome.push(`held: ${ok.why}`); continue; }
+      // With a client (lib/attention): what they chose for this kind waits for the gap between clients, or stays quiet.
+      const level = levelFor(n.type, p.data());
+      if (level !== 'now') {
+        if (!serving.has(p.id)) serving.set(p.id, await inServiceNow(db, tenantId, p.id).catch(() => null));
+        const visit = serving.get(p.id);
+        // (Noted for between clients; if it can't be, it buzzes now rather than be lost.)
+        if (visit && await holdFor(db, tenantId, p.id, visit, { id: d.id, type: String(n.type || ''), level })) { outcome.push(level === 'between' ? 'held: with a client, sent between clients' : 'held: with a client, kept quiet'); continue; }
+      }
       const link = pushLink(base, tenantId, n.link, { role: (p.data() as any)?.role, type: n.type });   // per person — never somewhere that isn't theirs
       try {
         const res = await messaging.sendEachForMulticast({ tokens, notification: { title: String(((String(n.type || '').startsWith('orders_') || n.type === 'guest_arrived' || n.type === 'curbside_here') && n.title) || titleFor(n.type, tenant?.name)).slice(0, 80), body: String(n.message).slice(0, 180) },

@@ -13,7 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { SidebarTrigger } from '@/components/ui/sidebar';
-import { Bell, LifeBuoy, LogOut, Settings, User, CreditCard, Check, Trash2, Users, Sparkles } from 'lucide-react';
+import { Bell, LifeBuoy, LogOut, Settings, User, CreditCard, Check, Trash2, Users, Sparkles, BellRing } from 'lucide-react';
 import Link from 'next/link';
 import { ClientOnly } from './ClientOnly';
 import { useUser, useAuth } from '@/firebase';
@@ -190,6 +190,12 @@ export function AppHeader({ title }: { title?: string }) {
                     <Link href="/settings" className="flex items-center w-full text-[14px]">
                       <Settings className="w-4 h-4 mr-3 text-primary opacity-40" />
                       <span>Settings</span>
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild className="rounded-xl h-11 focus:bg-primary/5 focus:text-primary cursor-pointer">
+                    <Link href="/my-alerts" className="flex items-center w-full text-[14px]">
+                      <BellRing className="w-4 h-4 mr-3 text-primary opacity-40" />
+                      <span>Your alerts</span>
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild className="rounded-xl h-10 focus:bg-primary/5 focus:text-primary cursor-pointer">
