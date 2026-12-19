@@ -10,7 +10,7 @@
 import * as React from 'react';
 import { getAuth } from 'firebase/auth';
 import { payPost } from '@/components/pay/pay-client';
-import { arrivalMatches, awayWords, sourceWords, versusWords, type Arrival, type ArrivalFilter } from '@/lib/arrivals';
+import { ARRIVING, arrivalMatches, awayWords, sourceWords, versusWords, type Arrival, type ArrivalFilter } from '@/lib/arrivals';
 import type { ArrivalsAnswer, ArrivalRow } from '@/lib/arrivals-server';
 import { Btn, Empty, Icon, Pill, Seg } from './kit';
 import { useDelayPlan, DelayPlanView } from './DelayPlan';
@@ -97,7 +97,7 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
   const counts = Object.fromEntries(FILTERS.map(([k]) => [k, picked.filter((r) => arrivalMatches(r.arrival, k)).length])) as Record<ArrivalFilter, number>;
   const sharingAny = (data?.rows || []).some((r) => r.n); const sharingAway = (data?.rows || []).some((r) => r.n && !r.atDoor);
   const doorRows = (data?.door || []).map((id) => rows.find((r) => r.id === id)).filter((r): r is ArrivalRow => !!r);
-  const coming = (data?.rows || []).filter((r) => ['on_the_way', 'told', 'late', 'early'].includes(r.arrival.state)).length;
+  const coming = (data?.rows || []).filter((r) => ARRIVING.includes(r.arrival.state)).length;
   React.useEffect(() => { onCount?.(coming); }, [coming]); // eslint-disable-line react-hooks/exhaustive-deps
   const clock = (v: string | number) => new Date(v).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
   const canMap = !!data?.map && !!pic && !picFailed;

@@ -117,7 +117,7 @@ const read = (p: string) => readFileSync(p, 'utf8');
   console.log('Wired in');
   const route2 = read('src/app/api/checkins/route.ts'); const map = read('src/app/api/trip-map/route.ts');
   const gd = read('src/components/visit/Guide.tsx'); const dir = read('src/components/visit/Directions.tsx'); const day = read('src/components/booking/DayOfView.tsx'); const st = read('src/components/visit/ShareTrip.tsx');
-  check('the check-in route answers directions with the visit link’s own code, outside the kiosk’s limit, keeping nothing', /if \(body\.trip === undefined && body\.guide === undefined\) \{/.test(route2)
+  check('the check-in route answers directions with the visit link’s own code, outside the kiosk’s limit, keeping nothing', /if \(body\.trip === undefined && body\.guide === undefined && body\.arrival === undefined\) \{/.test(route2)
     && route2.indexOf('if (body.guide !== undefined)') > route2.indexOf("appt.checkInToken !== token") && /const r = await guideRoute\(db, tenantId, tn, apptId, appt, \{ lat: Number\(g\.lat\), lng: Number\(g\.lng\) \}\);/.test(route2));
   check('the close-up of a turn: only one the server signed with a route, on the visit’s day, within the hour’s limit, kept 10 minutes', /if \(q\.get\('guide'\) === '1'\)/.test(map)
     && /if \(!turnPicKeyOk\(tenantId, apptId, c, b, path, q\.get\('e'\), q\.get\('k'\)\)\) return none\(403\);/.test(map) && /if \(!a \|\| !guideOpen\(a, Date\.now\(\)\)\) return none\(410\);/.test(map)

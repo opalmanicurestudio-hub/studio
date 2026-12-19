@@ -136,11 +136,11 @@ const read = (p: string) => readFileSync(p, 'utf8');
   const route = read('src/app/api/checkins/route.ts'); const day = read('src/components/booking/DayOfView.tsx'); const pol = read('src/app/(app)/settings/policies/page.tsx');
   check('the check-in route passes how sure the phone is, and tells the team once close or arrived', /acc: Number\.isFinite\(Number\(tr\?\.acc\)\) \? Number\(tr\.acc\) : null/.test(route)
     && /await alertApproaching\(db, tenantId, tn, apptId, Date\.now\(\), \{ zone: r\.zone \|\| null \}\); if \(r\.arrivedNow\) await alertArrived\(db, tenantId, tn, apptId\);/.test(route));
-  check('their visit page welcomes them, when the business does, in place of the usual buttons, until they’re here or say not yet', /const welcomeOn = isStudio && !askedToMove && !hereNow && !nearLater && status !== 'arrived' && clientTrip\?\.status === 'sharing' && !!\(clientTrip\?\.nearAt \|\| nearMine\) && clientTrip\?\.welcome !== false;/.test(day)
+  check('their visit page welcomes them, when the business does, in place of the usual buttons, until they’re here or say not yet', /const welcomeOn = isStudio && !askedToMove && !hereNow && !nearLater && !parkedOn && !promptOff && status !== 'arrived' && clientTrip\?\.status === 'sharing' && !!\(clientTrip\?\.nearAt \|\| nearMine\) && clientTrip\?\.welcome !== false;/.test(day)
     && /onMiles=\{setMiles\} onNear=\{setNearMine\}/.test(day) && /onNear\?\.\(trip\?\.status === 'sharing' && trip\?\.source === 'device' && trip\?\.nearAt \? trip\.nearAt : null\)/.test(read('src/components/visit/ShareTrip.tsx'))
-    && /\{welcomeOn && <section/.test(day) && /\{!askedToMove && !welcomeOn && <section className="space-y-2\.5">/.test(day)
+    && /\{welcomeOn && <section/.test(day) && /\{!askedToMove && !welcomeOn && !parkedOn && <section className="space-y-2\.5">/.test(day)
     && /It looks like you’re here\. \{selfCheckIn \? 'Once you’ve parked, let us know you’re here\.'/.test(day) && /'Once you’re inside, please check in at the front desk\.'/.test(day)
-    && /onClick=\{arrive\}>\{busy \? 'Checking you in…' : 'I’m here'\}/.test(day) && /onClick=\{\(\) => setNearLater\(true\)\}>Not yet</.test(day) && /onClick=\{\(\) => setNearLater\(true\)\}>Not here yet</.test(day));
+    && /onClick=\{arrive\}>\{busy \? 'Checking you in…' : 'I’m here'\}/.test(day) && /onClick=\{\(\) => setNearLater\(true\)\}[^>]*>Not here yet</.test(day));
   check('Settings › Policies: each circle picked by size, how long, how sure, and the welcome', /<Row label="Arrival circles" icon="pin"/.test(pol) && /field="bookingPolicies\.zones\.approachM"/.test(pol) && /field="bookingPolicies\.zones\.arrivalM"/.test(pol)
     && /field="bookingPolicies\.zones\.dwellS"/.test(pol) && /field="bookingPolicies\.zones\.accuracyM"/.test(pol) && /field="bookingPolicies\.arrivalWelcome"/.test(pol) && /It never checks anyone in\./.test(pol));
 

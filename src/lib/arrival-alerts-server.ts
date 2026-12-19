@@ -67,7 +67,7 @@ export async function alertApproaching(db: any, tenantId: string, tenant: any, a
 
 /** Who's told about a guest on their way: everyone at work today who sees every visit (the desk), the owner, and the
  *  visit's own provider. Null for a renter's guest. */
-async function teamFor(db: any, tenantId: string, tenant: any, a0: any, now: number): Promise<{ prov: any; provId: string; to: string[] } | null> {
+export async function teamFor(db: any, tenantId: string, tenant: any, a0: any, now: number): Promise<{ prov: any; provId: string; to: string[]; desk: string[]; owner: string } | null> {
   const zone = tenantTimeZone(tenant);
   const staff = ((await db.collection(`${T(tenantId)}/staff`).get().catch(() => ({ docs: [] }))).docs || []).map((x: any) => ({ id: x.id, ...(x.data() || {}) }));
   const prov = staff.find((m: any) => m.id === a0.staffId);
@@ -78,7 +78,7 @@ async function teamFor(db: any, tenantId: string, tenant: any, a0: any, now: num
   const desk = staff.filter((m: any) => onTeam(m) && !renterStaff(m) && !m.isStudent && can(tenant, m, 'bookings.all') && atWork.has(String(m.id))).map((m: any) => String(m.id));
   const owner = String(tenant?.userId || '');
   const provId = prov && onTeam(prov) ? String(prov.id) : '';
-  return { prov, provId, to: Array.from(new Set([...desk, ...(owner ? [owner] : []), ...(provId ? [provId] : [])])) };
+  return { prov, provId, desk, owner, to: Array.from(new Set([...desk, ...(owner ? [owner] : []), ...(provId ? [provId] : [])])) };
 }
 
 /** Their phone has stayed in the arrival circle long enough (lib/zones): one quiet note to the same people, once a visit
@@ -109,10 +109,10 @@ export async function alertArrived(db: any, tenantId: string, tenant: any, apptI
 }
 
 /** Once the guest is checked in (lib/arrival-nudge-server, however they checked in), their heads-up notes are marked
- *  read: they've done their job. */
+ *  read: they've done their job. (So are "is parked" and "needs help finding the way in", lib/arrival-steps-server.) */
 export async function clearApproachNotes(db: any, tenantId: string, apptId: string): Promise<number> {
   const snap = await db.collection(`${T(tenantId)}/notifications`).where('appointmentId', '==', apptId).get().catch(() => null);
-  const open = (snap?.docs || []).filter((d: any) => { const n = d.data() || {}; return n.type === 'guest_approaching' && n.read !== true; });
+  const open = (snap?.docs || []).filter((d: any) => { const n = d.data() || {}; return ['guest_approaching', 'guest_parked', 'guest_help', 'guest_help_quiet'].includes(String(n.type)) && n.read !== true; });
   await Promise.all(open.map((d: any) => d.ref.update({ read: true, readAt: new Date().toISOString(), readBy: 'checked in' }).catch(() => null)));
   return open.length;
 }

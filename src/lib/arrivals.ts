@@ -3,18 +3,20 @@
 // way. It keeps an estimate apart from the booked time: "arriving about 9:12" is never the visit's start, and a late
 // estimate never moves the visit (only the business does that, lib/new-time-server).
 //   - here: checked in, or started
+//   - asked for help finding the way in (a while), or parked: what they told us as they arrived, never a check-in
 //   - a new time proposed and waiting for their answer; their yes waiting for the team
 //   - on the way: their shared trip (by road), a spot they marked, or what they told us; early, on time or late
 //   - running late, as they reported it on their visit link
 //   - a new time they accepted
 import { tripLine, distanceWords, type TripSource } from '@/lib/trip';
+import { HELP_SHOWS_MS, stepsOf } from '@/lib/arrival-steps';
 
 const MIN = 60000;
 /** A guest sharing their trip this close (minutes) is at the door: the front desk shows them in a row, not on the map. */
 export const DOOR_MINUTES = 2;
 const ms = (v: any): number => { if (!v) return NaN; if (typeof v === 'number') return v; if (v instanceof Date) return v.getTime(); if (typeof v?.toDate === 'function') return v.toDate().getTime(); const n = Date.parse(String(v)); return Number.isFinite(n) ? n : NaN; };
 
-export type ArrivalState = 'here' | 'proposed' | 'confirming' | 'late' | 'early' | 'on_the_way' | 'told' | 'accepted' | 'none';
+export type ArrivalState = 'here' | 'help' | 'parked' | 'proposed' | 'confirming' | 'late' | 'early' | 'on_the_way' | 'told' | 'accepted' | 'none';
 export type Arrival = {
   state: ArrivalState;
   /** When they're expected (an estimate), or null. Never the booked start. */
@@ -46,6 +48,11 @@ export function arrivalOf(a: any, now: number, clock: (ms: number) => string): A
   const start = ms(a?.startTime); const ci = String(a?.checkInStatus || ''); const st = String(a?.status || '');
   const base = { etaMs: null, vsStart: null, source: null, minutesAway: null, distance: null, lastAt: null, live: false } as const;
   if (HERE_CI.includes(ci) || HERE_ST.includes(st)) return { ...base, state: 'here', chip: st === 'servicing' || st === 'in_service' ? 'Started' : 'Here', tone: 'good' };
+  // What they told us as they arrived (lib/arrival-steps): asked for help finding the way in (for a while), or parked.
+  // Neither is a check-in.
+  const steps = stepsOf(a);
+  if (steps.helpAt && now - ms(steps.helpAt) < HELP_SHOWS_MS) return { ...base, state: 'help', lastAt: ms(steps.helpAt), chip: 'Needs help finding you', tone: 'warn' };
+  if (steps.parkedAt) return { ...base, state: 'parked', lastAt: ms(steps.parkedAt), chip: 'Parked, check-in pending', tone: 'good' };
   const pd = a?.providerDelay;
   if (pd && !pd.reply && Number.isFinite(ms(pd.newStartAt))) return { ...base, state: 'proposed', chip: `New time ${clock(ms(pd.newStartAt))} waiting for their answer`, tone: 'warn' };
   if (pd?.reply === 'keep' && pd.confirming) return { ...base, state: 'confirming', chip: `Said yes to ${clock(ms(pd.newStartAt))}, needs your OK`, tone: 'warn' };
@@ -94,13 +101,18 @@ export function sourceWords(r: Arrival, now: number): string | null {
 }
 
 /** A few words for a planner card: on the way or running late, with the estimate's time ("On the way, about 9:52"). */
+/** On their way in, as the desk counts and filters them: on the way, early, late, told us, parked, asked for help. */
+export const ARRIVING: ArrivalState[] = ['on_the_way', 'told', 'early', 'late', 'parked', 'help'];
 export function arrivalCardText(r: Arrival, clock: (ms: number) => string): string | null {
+  if (r.state === 'help' || r.state === 'parked') return r.chip;
   if (!['on_the_way', 'told', 'early', 'late'].includes(r.state)) return null;
   const at = r.etaMs !== null ? `, about ${clock(r.etaMs)}` : '';
   return r.state === 'late' ? `Running late${at}` : `On the way${at}`;
 }
 /** Their trip (a shared location, a marked spot, or what they told us) is what we know, not just a tap. */
 export const onTrip = (r: Arrival) => r.source === 'device' || r.source === 'pin' || r.source === 'manual';
+/** Worth a line on a planner card: their trip, or what they told us as they arrived (parked, asked for help). */
+export const arrivalShown = (r: Arrival) => onTrip(r) || r.state === 'parked' || r.state === 'help';
 /** How far away in time, in words ("Less than a minute away", "12 minutes away"). */
 export const awayWords = (m: number) => (m < 1 ? 'Less than a minute away' : `${plural(m, 'minute')} away`);
 /** Everything about it, a line each, for the visit's page and a card's hover. */
@@ -117,6 +129,6 @@ export function arrivalMatches(r: Arrival, f: ArrivalFilter): boolean {
   if (f === 'here') return r.state === 'here';
   if (f === 'late') return r.state === 'late';
   if (f === 'on_time') return ['early', 'on_the_way', 'told'].includes(r.state) && (r.vsStart === null || r.vsStart <= 2);
-  if (f === 'on_the_way') return ['on_the_way', 'told', 'early', 'late'].includes(r.state);
+  if (f === 'on_the_way') return ARRIVING.includes(r.state);
   return ['none', 'accepted', 'proposed', 'confirming'].includes(r.state);
 }

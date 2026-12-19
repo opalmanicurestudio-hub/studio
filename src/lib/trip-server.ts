@@ -11,7 +11,7 @@
 // (and swept by the five-minute job when a page was simply closed).
 import { createHmac, timingSafeEqual } from 'crypto';
 import { entrancePin } from '@/lib/arrival-profile';
-import { arrivingOf, metersBetween, okPoint, pointAt, PICK, shouldReroute, tripEndsAt, tripOverFor, type TripPoint, type TripSummary } from '@/lib/trip';
+import { alongRouteShare, arrivingOf, metersBetween, okPoint, pointAt, PICK, shouldReroute, tripEndsAt, tripOverFor, type TripPoint, type TripSummary } from '@/lib/trip';
 import { dwellStep, zoneOf, zonesOf, type Zone } from '@/lib/zones';
 import { stepsOf, type GuideStep } from '@/lib/guide';
 import { bizLocationsOf } from '@/lib/here-server';
@@ -44,7 +44,7 @@ export async function businessPlace(db: any, tenantId: string, tenant: any, appt
 
 /** Travel time (seconds), distance (meters) and the route line by road, with live traffic. Null when the map service
  *  can't answer (no key, no road between them, down or slow): nothing is shown then, never a guess. */
-export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: typeof fetch; steps?: boolean } = {}): Promise<{ durationS: number; distanceM: number; geometry: string; trafficS?: number | null; steps?: GuideStep[] } | null> {
+export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: typeof fetch; steps?: boolean } = {}): Promise<{ durationS: number; distanceM: number; geometry: string; trafficS?: number | null; steps?: GuideStep[]; cut?: boolean } | null> {
   const token = String(process.env.MAPBOX_TOKEN || '').trim();
   if (!token || !okPoint(from) || !okPoint(to)) return null;
   // (Turn by turn, lib/guide-server: the whole line, each turn, what to show and what to say, in miles and feet.)
@@ -60,7 +60,9 @@ export async function roadRoute(from: TripPoint, to: TripPoint, o: { fetcher?: t
     if (!rt || !Number.isFinite(Number(rt.duration)) || !Number.isFinite(Number(rt.distance))) return null;
     // (Traffic: how much longer than the usual drive at this time, when the map service says.)
     const typical = Number(rt.duration_typical); const traffic = Number.isFinite(typical) ? Math.max(0, Math.round(Number(rt.duration) - typical)) : null;
-    return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: String(rt.geometry || '').slice(0, o.steps ? 60000 : 6000), trafficS: traffic, ...(o.steps ? { steps: stepsOf(rt) } : {}) };
+    // (The line is kept short enough for a map picture's address; one cut short says so, and isn't measured against.)
+    const g0 = String(rt.geometry || ''); const cap = o.steps ? 60000 : 6000;
+    return { durationS: Math.round(Number(rt.duration)), distanceM: Math.round(Number(rt.distance)), geometry: g0.slice(0, cap), cut: g0.length > cap, trafficS: traffic, ...(o.steps ? { steps: stepsOf(rt) } : {}) };
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
@@ -234,11 +236,17 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
   // What this session shares: set by its first reading, kept for the rest of it (a later reading can't widen it).
   const etaOnly = device ? (input.start && !live ? input.etaOnly === true : priv?.etaOnly === true) : false;
   let route: { durationS: number; distanceM: number; geometry: string; trafficS?: number | null } | null = null; let routedAt: string | null = null; let routeS: number | null = null;
-  if (place && (!live || shouldReroute({ point: priv.point, routedAt: priv.routedAt }, point, now))) {
-    const r = await roadRoute(point, place.at, { fetcher: o.fetcher }); if (r) { route = r; routedAt = nowIso; routeS = r.durationS; }
+  let routeM: number | null = null;
+  // (A line cut short isn't measured against: then a new route comes every few minutes, or once they've moved, as before.)
+  const fullLine = priv?.geometryCut ? null : priv?.geometry || null; let lineCut = false;
+  if (place && (!live || shouldReroute({ point: priv.point, routedAt: priv.routedAt, geometry: fullLine }, point, now))) {
+    const r = await roadRoute(point, place.at, { fetcher: o.fetcher }); if (r) { route = r; routedAt = nowIso; routeS = r.durationS; routeM = r.distanceM; lineCut = !!r.cut; }
   } else if (place && live && priv.routedAt && Number.isFinite(Number(priv.routeS))) {
     routeS = Number(priv.routeS); routedAt = String(priv.routedAt);
-    route = { durationS: Math.max(0, routeS - Math.round((now - ms(routedAt)) / 1000)), distanceM: Number(priv.distanceM), geometry: String(priv.geometry || ''), trafficS: Number.isFinite(Number(priv.trafficS)) ? Number(priv.trafficS) : null };
+    // (How far is left: the route's own distance, less how far along its line they are now.)
+    routeM = priv.routeM !== null && priv.routeM !== undefined && Number.isFinite(Number(priv.routeM)) ? Number(priv.routeM) : Number(priv.distanceM);
+    const share = alongRouteShare(fullLine, point); lineCut = !!priv.geometryCut;
+    route = { durationS: Math.max(0, routeS - Math.round((now - ms(routedAt)) / 1000)), distanceM: Number.isFinite(routeM) ? Math.round(routeM * (1 - (share ?? 0))) : NaN, geometry: String(priv.geometry || ''), trafficS: Number.isFinite(Number(priv.trafficS)) ? Number(priv.trafficS) : null };
   }
   const eta = route ? now + route.durationS * 1000 : NaN;
   // Which circle the phone is in (lib/zones), and how long it has stayed in the arrival one: only a phone sharing now,
@@ -260,7 +268,7 @@ export async function updateTrip(db: any, tenantId: string, tenant: any, apptId:
     return etaOnly && ans.ok && ans.trip && !ans.ended ? { ...ans, trip: { ...ans.trip, ...(route && Number.isFinite(route.distanceM) ? { distanceM: route.distanceM } : {}), nearAt: arrivedAt } } : ans; };
   return mineToo(await commit({
     session: device ? { share: share!, start: !!input.start && !live } : undefined, closes: device ? null : closes,
-    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), arrivalSince: dwell.since, arrivedAt, home: place?.at || null,
+    priv: { kind: 'trip', appointmentId: apptId, point, source: input.source, share: device ? share : null, at: nowIso, routedAt, routeS, routeM: routeM !== null && Number.isFinite(routeM) ? routeM : null, ...(lineCut ? { geometryCut: true } : {}), distanceM: route && Number.isFinite(route.distanceM) ? route.distanceM : null, geometry: route?.geometry || null, trafficS: route?.trafficS ?? null, ...(etaOnly ? { etaOnly: true } : {}), arrivalSince: dwell.since, arrivedAt, home: place?.at || null,
       ...(takeover ? { takeoverAt: nowIso } : priv?.takeoverAt ? { takeoverAt: priv.takeoverAt } : {}) },
     trip: (prev) => ({ status: device ? 'sharing' : 'told', source: input.source as 'device' | 'pin', at: nowIso, ...(device && input.start && !live ? { startedAt: nowIso, endsAt: tripEndsAt(start, now) } : timesFor(prev)),
       // (Sharing only the arrival time: how far away stays off the visit, which the team can read.)

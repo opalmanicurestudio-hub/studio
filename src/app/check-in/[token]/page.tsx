@@ -369,6 +369,17 @@ export default function CheckInPage() {
         }
     };
 
+    // "I'm parked" and "I need help finding you" (lib/arrival-steps-server): steps of their arrival, never a check-in.
+    const arrivalStep = async (step: 'parked' | 'help'): Promise<any> => {
+        if (!token || !appointmentData || !tenantId) return { ok: false, error: 'That didn’t send. Please try again.' };
+        try {
+            const res = await fetch('/api/checkins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId, token, appointmentId: appointmentData.id || undefined, arrival: step }) });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok || !d?.ok) return { ok: false, error: d?.error || 'That didn’t send. Please try again.' };
+            setViewNonce((n) => n + 1); return d;
+        } catch { return { ok: false, error: 'That didn’t send. Please check your connection.' }; }
+    };
+
     // ── "Is this you?", "Not you?", and a link that's been turned off ──
     const bizName: string | null = (tenant as any)?.name || (tenant as any)?.businessName || (liveView as any)?.businessName || revokedBiz?.name || null;
     const bizPhone: string | null = (tenant as any)?.phone || (tenant as any)?.twilioPhoneNumber || revokedBiz?.phone || null;
@@ -770,6 +781,10 @@ export default function CheckInPage() {
             changeRequestedAt={(appointmentData as any)?.changeRequestedAt || null}
             creditOfferCents={(appointmentData as any)?.isRenterBooking || (assignedStaff as any)?.isRenter === true ? 0 : Math.round((Number((tenant as any)?.bookingPolicies?.providerDelayCredit) || 0) * 100)}
             clientTrip={(appointmentData as any)?.clientTrip || null}
+            arrivalSteps={(appointmentData as any)?.arrivalSteps || null}
+            onParked={() => arrivalStep('parked')}
+            onHelp={() => arrivalStep('help')}
+            formsLeft={formsProps && !isCompletionPending && thingsLeft(visitForms) > 0 ? { n: thingsLeft(visitForms), open: () => setShowForms(true) } : null}
             renterVisit={!!((appointmentData as any)?.isRenterBooking || (assignedStaff as any)?.isRenter === true)}
             providerOffer={(appointmentData as any)?.providerOffer || null}
             disruption={(appointmentData as any)?.disruption || null}

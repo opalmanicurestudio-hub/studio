@@ -15,7 +15,7 @@ import { useStepStatus } from '@/components/planner/StepTimeline';
 import { timeSpan } from '@/components/planner/PlannerRows';
 import { useNow } from '@/components/planner/AgendaView';
 import { companionsOf } from '@/lib/visit-together';
-import { arrivalOf, arrivalCardText, arrivalDetails, onTrip } from '@/lib/arrivals';
+import { arrivalOf, arrivalCardText, arrivalDetails, arrivalShown, onTrip } from '@/lib/arrivals';
 import { isRenterVisit } from '@/lib/visit-economics';
 import { getAuth } from 'firebase/auth';
 
@@ -108,9 +108,9 @@ export function VisitNext({ appointment, client, service, staff, allAppointments
 
   const clock = live ? visitClock(appointment, service, allServices || []) : null;
   const arr = arrivalOf(appointment, now, hm);
-  const tripText = onTrip(arr) && !isRenterVisit(appointment, prov) ? arrivalCardText(arr, hm) : null;   // (a renter's guest's trip is the renter's)
+  const tripText = arrivalShown(arr) && !isRenterVisit(appointment, prov) ? arrivalCardText(arr, hm) : null;   // (a renter's guest's trip is the renter's)
   const tripLines = tripText ? arrivalDetails(arr, start, now, hm) : [];
-  const mapPic = useTripPicture(tripText && (arr.source === 'device' || arr.source === 'pin') ? tenantId : undefined, appointment?.id, arr.lastAt);
+  const mapPic = useTripPicture(tripText && onTrip(arr) && (arr.source === 'device' || arr.source === 'pin') ? tenantId : undefined, appointment?.id, arr.lastAt);
   const status: { Icon: any; title: string; sub: string } = (() => {
     const ci = String(appointment?.checkInStatus || '');
     if (tone === 'live') {

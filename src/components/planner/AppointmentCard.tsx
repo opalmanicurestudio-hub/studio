@@ -17,7 +17,7 @@ import { formsToSign } from '@/lib/visit-requests';
 import { StepRibbon, useStepStatus } from '@/components/planner/StepTimeline';
 import { opsStatus } from '@/lib/appointment-ops';
 import { visitTone, toneStyle, TONE, TONE_WORD, TINTED, initialsOf, type VisitTone } from '@/lib/visit-state';
-import { arrivalOf, arrivalCardText, arrivalDetails, onTrip } from '@/lib/arrivals';
+import { arrivalOf, arrivalCardText, arrivalDetails, arrivalShown } from '@/lib/arrivals';
 import { isRenterVisit } from '@/lib/visit-economics';
 import { timeSpan } from '@/components/planner/PlannerRows';
 import { useNow } from '@/components/planner/AgendaView';
@@ -204,7 +204,7 @@ export function AppointmentCard({
   const hmOf = (v: number) => format(new Date(v), 'h:mm');
   const arr = arrivalOf(appointment, nowMs, hmOf);
   // A renter's guest's trip is the renter's business (the front desk's arrivals leave it out too).
-  const tripShown = onTrip(arr) && !(isRenterVisit(appointment, (staff || []).find((m: any) => m.id === appointment.staffId)) && role !== 'renter');
+  const tripShown = arrivalShown(arr) && !(isRenterVisit(appointment, (staff || []).find((m: any) => m.id === appointment.staffId)) && role !== 'renter');
   const arrText = tripShown ? arrivalCardText(arr, hmOf) : null;
   const arrHint = tripShown ? arrivalDetails(arr, safeDate(appointment.startTime).getTime(), nowMs, hmOf).join('. ') : undefined;
   const estimatedArrival = (() => {

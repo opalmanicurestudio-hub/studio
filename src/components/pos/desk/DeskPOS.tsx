@@ -75,7 +75,7 @@ import { DeskCancel } from './DeskCancel';
 import { DeskPayGate } from './DeskPayGate';
 import { OpsBoard, opsAttentionCount } from '@/components/ops/OpsBoard';
 import { Arrivals } from './Arrivals';
-import { arrivalOf } from '@/lib/arrivals';
+import { ARRIVING, arrivalOf } from '@/lib/arrivals';
 import { isRenterVisit } from '@/lib/visit-economics';
 import { OverrunPanel } from '@/components/ops/OverrunPanel';
 import { placeOf, skipsCheckIn } from '@/lib/service-place';
@@ -713,7 +713,7 @@ export function DeskPOS({ e, tools }: { e: any; tools?: { team?: ReactNode; wait
   // Only for whoever sees every visit (the list itself shows a provider just their own).
   const seesAllVisits = typeof e.can === 'function' ? !!e.can('bookings.all') : true;
   const arrivingN = useMemo(() => !seesAllVisits ? 0 : todaysAppts.filter((a: any) => !isRenterVisit(a, (e.staff || []).find((m: any) => m.id === a.staffId))
-    && ['on_the_way', 'told', 'late', 'early'].includes(arrivalOf(a, now.getTime(), () => '').state)).length, [todaysAppts, now, seesAllVisits, e.staff]);
+    && ARRIVING.includes(arrivalOf(a, now.getTime(), () => '').state)).length, [todaysAppts, now, seesAllVisits, e.staff]);
   const nyPlaced = paneNow !== 'turns' && !(lineOn && mode === 'desk' && books && (deskTab === 'coming' || deskTab === 'arrivals'));
   const progressOf = (g: Guest) => { const s0 = startedAt(g); return s0 ? (now.getTime() - s0.getTime()) / 60000 / Math.max(1, minsOf(g)) : 0; };
   const setTaking = (s: any, v: boolean) => { if (e.firestore && e.tenantId) updateDocumentNonBlocking(doc(e.firestore, 'tenants', e.tenantId, 'staff', s.id), { acceptingWalkIns: v }); };

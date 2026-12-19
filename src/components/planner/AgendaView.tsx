@@ -13,7 +13,7 @@ import * as React from 'react';
 import { format, differenceInMinutes, isToday, startOfDay } from 'date-fns';
 import { weekFor } from '@/lib/time-off';
 import { providersOf } from '@/lib/visit-watch';
-import { arrivalOf, arrivalCardText, onTrip } from '@/lib/arrivals';
+import { arrivalOf, arrivalCardText, arrivalShown } from '@/lib/arrivals';
 import { isRenterVisit } from '@/lib/visit-economics';
 /** "1 minute", "5 minutes". */
 export const mins = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
@@ -37,7 +37,7 @@ export function visitMarks(a: any, client: any, service: any, tenant?: any, form
   if (a.isEscalated) out.push({ label: 'Manager', tone: 'alert' });
   if (a.issue && a.issue.status === 'open') out.push({ label: 'Issue', tone: 'alert' });
   // On the way: their trip (lib/arrivals, the same reading as the front desk's arrivals) says more than the tap did.
-  { const r = arrivalOf(a, Date.now(), (v) => format(new Date(v), 'h:mm')); const w = onTrip(r) && !isRenterVisit(a, staffMember) ? arrivalCardText(r, (v) => format(new Date(v), 'h:mm')) : null;
+  { const r = arrivalOf(a, Date.now(), (v) => format(new Date(v), 'h:mm')); const w = arrivalShown(r) && !isRenterVisit(a, staffMember) ? arrivalCardText(r, (v) => format(new Date(v), 'h:mm')) : null;
     if (w) out.push({ label: w, tone: r.state === 'late' ? 'alert' : 'info' });
     else if (a.checkInStatus === 'running_late') out.push({ label: a.lateTimeMinutes ? `${mins(a.lateTimeMinutes)} late` : 'Running late', tone: 'alert' });
     else if (a.checkInStatus === 'on_my_way') out.push({ label: 'On the way', tone: 'info' }); }

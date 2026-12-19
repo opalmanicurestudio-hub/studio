@@ -11,6 +11,8 @@
 // Their precise location is never kept on the appointment, only how far and how long (lib/trip-server keeps the spot
 // itself apart, server only, and only the latest one, until sharing ends).
 
+import { snap, trackOf } from '@/lib/guide';
+
 export type TripPoint = { lat: number; lng: number };
 export type TripSource = 'device' | 'pin' | 'manual';
 export type Arriving = { kind: 'early' | 'on_time' | 'late'; minutes: number };
@@ -60,13 +62,28 @@ export function metersBetween(a: TripPoint, b: TripPoint): number {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** A new route when there's none yet, every few minutes (traffic changes), or once they've moved a little. */
-export function shouldReroute(prev: { point?: TripPoint | null; routedAt?: string | null } | null, point: TripPoint, now: number): boolean {
+/** How far a phone is from the route it was last given (meters), from that route's line (lib/guide). Null without one. */
+export function offRouteM(line: string | null | undefined, point: TripPoint): number | null {
+  if (!line) return null; const tk = trackOf({ line, steps: [] }); if (tk.pts.length < 2) return null;
+  return snap(tk, point).off;
+}
+/** How far along the route it was last given a phone is (0 to 1), from that route's line. Null without one. */
+export function alongRouteShare(line: string | null | undefined, point: TripPoint): number | null {
+  if (!line) return null; const tk = trackOf({ line, steps: [] }); if (tk.pts.length < 2 || !(tk.total > 0)) return null;
+  return Math.max(0, Math.min(1, snap(tk, point).along / tk.total));
+}
+
+/** A new route when there's none yet, every 3 minutes (traffic changes), or once they've left the last one (more than
+ *  250 meters off its line, which is simplified). Between routes the arrival time counts down on its own. (Without the
+ *  route's line: once they've moved a little, as before.) Each route is a paid request to the map service. */
+export function shouldReroute(prev: { point?: TripPoint | null; routedAt?: string | null; geometry?: string | null } | null, point: TripPoint, now: number): boolean {
   if (!prev?.routedAt || !prev.point) return true;
   const age = now - ms(prev.routedAt);
   if (!(age >= 0)) return true;
   if (age >= 3 * MIN) return true;
-  return age >= 45 * 1000 && metersBetween(prev.point, point) >= 150;
+  if (age < 30 * 1000) return false;
+  const off = offRouteM(prev.geometry, point);
+  return off !== null ? off > 250 : age >= 45 * 1000 && metersBetween(prev.point, point) >= 150;
 }
 
 /** When they'll arrive against their booked time: early (5 minutes or more before), on time, or late (more than 2 minutes after). */

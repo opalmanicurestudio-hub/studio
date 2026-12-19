@@ -34,6 +34,8 @@ export const PUBLIC_VISIT_FIELDS = [
   'isRenterBooking',
   // their trip as they shared it or told us (lib/trip: how far, how long, when; never where they are)
   'clientTrip',
+  // what they told us as they arrived: parked, asked for help finding the way in (lib/arrival-steps; times only)
+  'arrivalSteps',
   // cancelled / moved
   'cancelledAt', 'cancellationReason', 'cancelledBy', 'studioCancelled', 'rescheduledAt',
   // in person / video / phone

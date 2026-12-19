@@ -48,9 +48,9 @@ export async function POST(req: NextRequest) {
     }
     const db = getAdminDb();
 
-    // Light per-tenant rate limit: 120 kiosk writes / 10 min. (A shared trip's readings don't count: they have their own
-    // limit, one every 20 seconds per visit, lib/trip-server.)
-    if (body.trip === undefined && body.guide === undefined) {
+    // Light per-tenant rate limit: 120 kiosk writes / 10 min. (A shared trip's readings, directions and parked or help
+    // don't count: each has its own limit per visit, lib/trip-server, lib/guide-server, lib/arrival-steps-server.)
+    if (body.trip === undefined && body.guide === undefined && body.arrival === undefined) {
       const rlRef = db.doc(`tenants/${tenantId}/private/checkinRate`);
       const rl = ((await rlRef.get()).data() as any) || {};
       const stamps: number[] = (rl.at || []).filter((t: number) => Date.now() - t < 10 * 60 * 1000);
@@ -77,6 +77,16 @@ export async function POST(req: NextRequest) {
     }
     if (!appt || !apptId || appt.checkInToken !== token) return NextResponse.json({ ok: false, error: 'This link doesn’t match that appointment.' }, { status: 403 });
     body.appointmentId = apptId;
+
+    // ── "I'M PARKED" AND "I NEED HELP FINDING YOU" (lib/arrival-steps-server): steps of their arrival, kept with their
+    // times, apart from checking in (parked never checks anyone in).
+    if (body.arrival === 'parked' || body.arrival === 'help') {
+      const { markArrivalStep } = await import('@/lib/arrival-steps-server');
+      const tn: any = (await db.doc(`tenants/${tenantId}`).get()).data() || {};
+      const r = await markArrivalStep(db, tenantId, tn, apptId, body.arrival);
+      if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
+      return NextResponse.json({ ok: true, steps: r.steps, ...(r.already ? { already: true } : {}) });
+    }
 
     // ── DIRECTIONS ON THE VISIT PAGE (lib/guide-server): the route, turn by turn, from where their phone is now.
     // Nothing about where they are is kept, and the business sees nothing from it (it has its own limit).

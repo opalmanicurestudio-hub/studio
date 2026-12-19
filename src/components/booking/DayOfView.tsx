@@ -12,7 +12,9 @@
 import type { ServicePlace } from '@/lib/service-place';
 import { inPerson, type PublicShape } from '@/lib/business-shape';
 import type { VisitNotes } from '@/lib/studio-page';
-import type { GettingHere } from '@/lib/arrival-profile';
+import { whereInside, type GettingHere } from '@/lib/arrival-profile';
+import { stepsOf, HELP_SHOWS_MS } from '@/lib/arrival-steps';
+import { WayInSheet } from '@/components/visit/WayIn';
 import React, { useState } from 'react';
 import { format } from 'date-fns';
 import { wallDate } from '@/lib/tenant-time';
@@ -48,7 +50,10 @@ const wontFit = (why: string | null | undefined, who: string) => why === 'policy
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 type LateAnswer = { kind: 'grace' | 'fits' | 'choices' | 'desk' | 'stands'; sent?: boolean; stands?: string; mins: number; grace: number; graceSet: boolean; etaAt: string | null; lateFee: number; why: string | null; wontFit: boolean };
 
-export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0, clientTrip = null, renterVisit = false }: {
+/** "Don't show this on this phone": the arrival welcome (lib/zones) isn't shown again on this phone; "I'm parked" stays. */
+const PROMPT_OFF_KEY = 'cf_arrival_prompt_off';
+
+export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, place, callNumber, lateChoices, onLateChoice, first, serviceName, startTime, endTime, provider, address, graceMinutes, onArrived, onMyWay, onLate, onReschedule, onCancel, portalHref, onNotifications, trip, reply, status, lateMinutes, etaAt, selfCheckIn = true, providerDelay, onProviderReply, providerOffer, onOfferReply, disruption, hasDeposit, onDisruptionCancel, onMessage, openLate, notice, shape, timeChange, changeRequestedAt, creditOfferCents = 0, clientTrip = null, renterVisit = false , arrivalSteps, onParked, onHelp, formsLeft}: {
     /** The business's header, color and mood. */
     brand: VisitBrand;
     /** Getting here, in the business's own words (Settings › Booking page › Visit us). */
@@ -106,6 +111,12 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     openLate?: boolean;
     /** A short notice under the greeting (e.g. "you're confirmed"). */
     notice?: React.ReactNode;
+    /** What they told us as they arrived (lib/arrival-steps): parked, asked for help finding the way in. */
+    arrivalSteps?: { for?: string | null; parkedAt?: string | null; helpAt?: string | null } | null;
+    /** "I'm parked" and "I need help finding you" (api/checkins arrival): never a check-in. */
+    onParked?: () => Promise<any>; onHelp?: () => Promise<any>;
+    /** Forms still to finish before the visit, and opening them (while they're parked is a good time). */
+    formsLeft?: { n: number; open: () => void } | null;
 }) => {
     // Every time shown is the business's own clock (when it has set its zone).
     const at = (v: any) => wallDate(safeDate(v), brand.zone);
@@ -114,6 +125,8 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     // Their trip (components/visit/ShareTrip): miles by road while it's live, for "you look a way off, check in anyway?".
     const [miles, setMiles] = useState<number | null>(null); const [confirmHere, setConfirmHere] = useState(false); const [tripNudge, setTripNudge] = useState(false);
     const [hereNow, setHereNow] = useState(false); const [nearLater, setNearLater] = useState(false); const [nearMine, setNearMine] = useState<string | null>(null); const [guiding, setGuiding] = useState(false);
+    const [stepsNow, setStepsNow] = useState<{ parkedAt: string | null; helpAt: string | null } | null>(null); const [promptOff, setPromptOff] = useState(false); const [wayOpen, setWayOpen] = useState(false);
+    React.useEffect(() => { try { if (localStorage.getItem(PROMPT_OFF_KEY) === '1') setPromptOff(true); } catch { /* fine */ } }, []);
     React.useEffect(() => { if (openLate) setLateOpen(true); }, [openLate]);
     const askedToMove = reply?.kind === 'move' || disruption?.status === 'pending';
     const isStudio = !place || place.kind === 'studio';
@@ -163,7 +176,27 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     // Their phone has stayed in the arrival circle (lib/zones) and the business welcomes guests: the welcome takes the
     // place of the usual buttons until they check in, or say not yet. (Sharing only their arrival time, only their own
     // phone knows: ShareTrip's onNear.)
-    const welcomeOn = isStudio && !askedToMove && !hereNow && !nearLater && status !== 'arrived' && clientTrip?.status === 'sharing' && !!(clientTrip?.nearAt || nearMine) && clientTrip?.welcome !== false;
+    // What they've told us as they arrive (for this booked time): parked, asked for help. Parked takes the place of the
+    // welcome; neither checks them in.
+    const steps = stepsNow || stepsOf({ arrivalSteps, startTime });
+    const parkedOn = isStudio && !askedToMove && !hereNow && status !== 'arrived' && !!steps.parkedAt;
+    const helpOn = !!steps.helpAt && Date.now() - Date.parse(steps.helpAt) < HELP_SHOWS_MS && !hereNow && status !== 'arrived';
+    const welcomeOn = isStudio && !askedToMove && !hereNow && !nearLater && !parkedOn && !promptOff && status !== 'arrived' && clientTrip?.status === 'sharing' && !!(clientTrip?.nearAt || nearMine) && clientTrip?.welcome !== false;
+    // (The welcome buzzes once where the phone can, a short pattern, once per visit on this phone. Never asks for a tap
+    // while they drive: it only comes once they've stayed put near the business for a while.)
+    React.useEffect(() => { if (!welcomeOn || !trip) return; try { const k = `cf_welcome_${trip.appointmentId}`; if (sessionStorage.getItem(k)) return; sessionStorage.setItem(k, '1'); (navigator as any).vibrate?.([40, 60, 40]); } catch { /* fine */ } }, [welcomeOn]); // eslint-disable-line react-hooks/exhaustive-deps
+    const step = async (fn: (() => Promise<any>) | undefined) => { if (!fn) return; setBusy(true); setActErr(''); const d: any = await fn(); setBusy(false); if (failed(d)) { setActErr(d?.error || DIDNT); return; } if (d?.steps) setStepsNow({ parkedAt: d.steps.parkedAt || null, helpAt: d.steps.helpAt || null }); };
+    const park = () => step(onParked); const askHelp = () => step(onHelp);
+    const stopPrompts = () => { try { localStorage.setItem(PROMPT_OFF_KEY, '1'); } catch { /* fine */ } setPromptOff(true); };
+    // Manual, always: once they're on their way, "I'm parked" is a button (the welcome needs a sure signal; this doesn't).
+    const canPark = isStudio && !!onParked && !askedToMove && !parkedOn && !welcomeOn && (told || toldNow || tripOn);
+    const arr = here?.arrival || null; const inside = arr ? whereInside(arr) : null;
+    const wayRows = arr && (arr.entrance || arr.inside || inside) ? <div className="space-y-2.5">
+        {inside && <PubRule icon="pin" tone="soft" title="Where we are">{inside}</PubRule>}
+        {arr.entrance && <PubRule icon="info" tone="soft" title="The entrance">{arr.entrance}</PubRule>}
+        {arr.inside && <PubRule icon="info" tone="soft" title="Once you’re inside">{arr.inside}</PubRule>}
+    </div> : null;
+    const helpBtn = onHelp && !helpOn ? <button type="button" disabled={busy} onClick={askHelp} className="inline-flex min-h-11 items-center text-[14.5px] font-semibold pub-accent-text">I need help finding you</button> : null;
     const chip = askedToMove ? 'Needs you' : status === 'running_late' ? 'Running late' : status === 'on_my_way' ? 'On the way' : 'Today';
 
     return (
@@ -175,9 +208,32 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
             {welcomeOn && <section className="pub-card space-y-3 p-5" aria-live="polite" aria-label="Welcome" style={accentCard}>
                 <div className="flex items-center gap-3"><PubIcon name="pin" tone="accent" size={40} motion /><p className="text-[19px] font-semibold">Welcome!</p></div>
                 <p className="text-[15px]">It looks like you’re here. {selfCheckIn ? 'Once you’ve parked, let us know you’re here.' : shape?.desk === false ? `Once you’ve parked, please let ${told2} know you’re here.` : 'Once you’re inside, please check in at the front desk.'}</p>
-                {selfCheckIn ? <div className="grid grid-cols-2 gap-2"><VisitButton good disabled={busy} onClick={arrive}>{busy ? 'Checking you in…' : 'I’m here'}</VisitButton><VisitButton quiet onClick={() => setNearLater(true)}>Not yet</VisitButton></div>
-                    : <VisitButton quiet onClick={() => setNearLater(true)}>Not here yet</VisitButton>}
+                {arr && arr.parking.length > 0 && <div className="space-y-2.5">{arr.parking.slice(0, 2).map((x) => <PubRule key={x.key} icon="pin" tone="soft" title={x.label}>{x.text}</PubRule>)}</div>}
+                {selfCheckIn ? <div className="grid grid-cols-2 gap-2"><VisitButton good disabled={busy} onClick={arrive}>{busy ? 'Checking you in…' : 'I’m here'}</VisitButton>{onParked ? <VisitButton quiet disabled={busy} onClick={park}>I’m parked</VisitButton> : <VisitButton quiet onClick={() => setNearLater(true)}>Not yet</VisitButton>}</div>
+                    : onParked ? <VisitButton quiet disabled={busy} onClick={park}>I’m parked</VisitButton> : null}
+                <div className="flex flex-wrap items-center gap-x-5">{helpBtn}
+                    <button type="button" onClick={() => setNearLater(true)} className="inline-flex min-h-11 items-center text-[14px] underline underline-offset-2" style={{ color: 'var(--muted)' }}>Not here yet</button>
+                    <button type="button" onClick={stopPrompts} className="inline-flex min-h-11 items-center text-[14px] underline underline-offset-2" style={{ color: 'var(--muted)' }}>Don’t show this on this phone</button></div>
+                {actErr && <p className="px-1 text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
             </section>}
+            {parkedOn && <section className="pub-card space-y-3.5 p-5" aria-live="polite" aria-label="You’re parked" style={accentCard}>
+                <div className="flex items-center gap-3"><PubIcon name="pin" tone="accent" size={40} motion /><p className="text-[19px] font-semibold">You’re parked</p></div>
+                <p className="text-[15px]">{selfCheckIn ? 'Take your time. When you walk in, tap I’m here.' : shape?.desk === false ? `Take your time. When you walk in, please let ${told2} know you’re here.` : 'Take your time. When you walk in, please check in at the front desk.'}</p>
+                {wayRows}
+                {arr && (arr.videos.length > 0 || arr.photos.length > 0) && <button type="button" onClick={() => setWayOpen(true)} className="inline-flex min-h-11 items-center text-[14.5px] font-semibold pub-accent-text">{arr.videos.length ? 'Watch the way in' : 'See the way in'}</button>}
+                {formsLeft && formsLeft.n > 0 && <div className="space-y-2 rounded-2xl p-3.5" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }}>
+                    <PubRule icon="receipt" tone="soft" title="While you’re parked">{formsLeft.n === 1 ? 'One thing' : `${formsLeft.n} things`} to finish before your visit. Now is a good time.</PubRule>
+                    <VisitButton quiet onClick={formsLeft.open}>Finish {formsLeft.n === 1 ? 'it' : 'them'} now</VisitButton></div>}
+                {selfCheckIn && <VisitButton good disabled={busy} onClick={arrive}>{busy ? 'Checking you in…' : 'I’m here'}</VisitButton>}
+                {helpBtn}
+                {actErr && <p className="px-1 text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
+            </section>}
+            {helpOn && <section className="pub-card space-y-3 p-5" aria-live="polite" aria-label="Help is on the way">
+                <PubRule icon="person" tone="good" title="We’ve let them know">{shape?.desk === false ? `${who || 'Your provider'} will help you find the way in as soon as they can.` : 'Someone will help you find the way in as soon as they can.'}</PubRule>
+                {wayRows && !parkedOn ? wayRows : null}
+                {callNumber && <VisitButton quiet href={`tel:${callNumber.replace(/[^\d+]/g, '')}`}>Call {brand.studioName || 'us'}</VisitButton>}
+            </section>}
+            {wayOpen && arr && <WayInSheet arrival={arr} title={inside} onClose={() => setWayOpen(false)} />}
             <LateOptionsCard lateChoices={lateChoices} onLateChoice={onLateChoice} onReschedule={onReschedule} who={who} startTime={startTime} endTime={endTime} zone={brand.zone} />
             {onDisruptionCancel && <DisruptionCard disruption={disruption} hasDeposit={!!hasDeposit} onReschedule={onReschedule} onCancel={onDisruptionCancel} />}
             {providerOffer && (poOpen || poMsg) && <section className="pub-card space-y-3 p-5" style={accentCard} aria-live="polite">
@@ -200,7 +256,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
             {!askedToMove && status === 'running_late' && !answer && <OnTheWayCard late who={who} lateMinutes={Number(lateMinutes) || null} eta={etaAt && safeDate(etaAt).getTime() > Date.now() ? format(at(etaAt), 'h:mm a') : null} />}
             {!askedToMove && status !== 'running_late' && (status === 'on_my_way' || toldNow) && <OnTheWayCard who={who} hint={isStudio && selfCheckIn ? 'Tap I’m here when you arrive.' : null} />}
 
-            {!askedToMove && !welcomeOn && <section className="space-y-2.5">
+            {!askedToMove && !welcomeOn && !parkedOn && <section className="space-y-2.5">
                 {place?.kind === 'online' ? (place.meetingLink
                     ? <VisitButton href={place.meetingLink} target="_blank">Join your appointment</VisitButton>
                     : <p className="v-note">This is an online appointment. Your link will be here before it starts.</p>)
@@ -217,6 +273,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
                 </> : hereFirst ? <VisitButton good disabled={busy} onClick={checkIn}>{busy ? 'Checking you in…' : 'I’m here'}</VisitButton>
                 : <VisitButton disabled={busy} onClick={sayOnWay}>{busy ? 'Sending…' : 'I’m on my way'}</VisitButton>}
                 {<VisitButton quiet expanded={lateOpen} onClick={() => { setActErr(''); setLateOpen((v) => !v); }}>{status === 'running_late' ? 'Update how late I’ll be' : 'Running a few minutes late'}</VisitButton>}
+                {canPark && <VisitButton quiet disabled={busy} onClick={park}>I’m parked</VisitButton>}
                 {actErr && !lateOpen && <p className="px-1 text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
                 {isStudio && selfCheckIn && !hereFirst && !confirmHere && <button type="button" disabled={busy} onClick={checkIn} className="inline-flex min-h-11 w-full items-center justify-center text-[14.5px] font-semibold pub-accent-text">Already here? Check in</button>}
             </section>}
@@ -274,7 +331,7 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
                 <PubRule icon="bell">{who || 'The team'} can already see you’re on your way, so there’s no need to call.</PubRule>
             </section>}
 
-            {isStudio && !askedToMove && !hereNow && !welcomeOn && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow}
+            {isStudio && !askedToMove && !hereNow && !welcomeOn && !parkedOn && status !== 'arrived' && (status === 'on_my_way' || status === 'running_late' || toldNow || tripOn) && <Directions dest={{ at: here?.to || null, address }} studio={brand.studioName || ''} nudge={toldNow}
                 onGuide={trip && here?.to ? () => { primeVoice(); setGuiding(true); } : undefined} />}
             {guiding && trip && <Guide ids={trip} studio={brand.studioName || ''} zone={brand.zone} arrival={here?.arrival || null} selfCheckIn={!!selfCheckIn}
                 deskWords={shape?.desk === false ? `Please let ${told2} know you’re here.` : 'Please check in at the front desk.'} onHere={selfCheckIn ? arrive : undefined} onClose={() => setGuiding(false)} />}
