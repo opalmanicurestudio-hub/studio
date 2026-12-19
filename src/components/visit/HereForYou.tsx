@@ -10,6 +10,7 @@ import * as React from 'react';
 import { REPLIES, STARTED, nudgeView, replyWords, type ReplyKind } from '@/lib/arrival-nudge';
 import { arrivalCall } from '@/lib/arrival-client';
 import { CounterButton } from '@/components/visit/CounterButton';
+import { PaperForms } from '@/components/visit/PaperForms';
 
 const INK = '#16171a', MUTED = '#6d7075', LINE = '#ececee', GREEN = '#1f7a4d', AMBER = '#b45309';
 const ms = (v: any) => { const t = Date.parse(String(v?.toDate ? v.toDate().toISOString() : v || '')); return Number.isFinite(t) ? t : 0; };
@@ -74,6 +75,7 @@ export function HereForYou({ tenantId, visits, serviceOf }: { tenantId: string; 
             <p className="mt-0.5 text-[14px]" style={{ color: MUTED }}>{[at, svc.toLowerCase()].filter(Boolean).join(' ')}{at || svc ? '. ' : ''}{viaLine(v.arrivalNudge?.via || v.checkedInVia)}</p>
             <div className="mt-3"><HereReply tenantId={tenantId} visit={v} mine label={`Answer for ${v.clientName || 'your guest'}`} /></div>
             <div className="mt-2.5"><CounterButton tenantId={tenantId} visit={v} /></div>
+            <div className="mt-2.5"><PaperForms tenantId={tenantId} visit={v} /></div>
           </div>);
       })}
     </section>);

@@ -12,6 +12,7 @@ import { shapeOf } from '@/lib/business-shape';
 import { useUser } from '@/firebase';
 import { HereReply, isWaitingHere } from '@/components/visit/HereForYou';
 import { CounterButton } from '@/components/visit/CounterButton';
+import { PaperForms } from '@/components/visit/PaperForms';
 
 const safe = (v: any) => (v instanceof Date ? v : new Date(v?.toDate ? v.toDate() : v));
 // format(), but a date that can't be read shows nothing instead of breaking the panel.
@@ -32,6 +33,7 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
   const mine = !!me && !!prov && [prov.id, prov.userId, prov.uid, prov.authUid].includes(me.startsWith('portal:') ? me.split(':')[2] : me);
   // (Its forms to the counter screen: its provider, or a role the owner allows (lib/counter-forms-server mayPutForms).)
   const mayCounter = mine || (!!tenantCtx?.can?.('forms.counter') && !!tenantCtx?.can?.('bookings.all'));
+  const mayPaper = (mine || !!tenantCtx?.can?.('bookings.all')) && !['declined', 'expired', 'released', 'cancelled', 'canceled', 'no_show', 'completed', 'paid', 'checked_out'].includes(String(a.status || ''));
   const st = stateOf(a, service); const muted = { color: 'hsl(var(--muted-foreground))' } as React.CSSProperties;
   const elapsed = a.status === 'servicing' && a.actualStartTime ? differenceInMinutes(new Date(), safe(a.actualStartTime)) : null;
   // Last time: the client's most recent finished visit before this one.
@@ -77,6 +79,7 @@ export function VisitPanel({ appointment, appointments, clients, services, staff
         // Here and waiting: their provider answers the nudge here (lib/arrival-nudge); anyone else sees what they said.
         <div className="space-y-2.5"><HereReply tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} label={`Answer for ${client?.name || a.clientName || 'your guest'}`} mine={mine} />
           {mayCounter && <CounterButton tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} />}</div>)}
+      {mayPaper && (a.tenantId || (tenantNow as any)?.id) && <PaperForms tenantId={String(a.tenantId || (tenantNow as any)?.id)} visit={a} />}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{actions}</div>
       {extra.some(([, f]) => f) && <div><button type="button" aria-expanded={showMore} onClick={() => setShowMore((v) => !v)} className="inline-flex min-h-11 items-center text-[13px] font-semibold underline underline-offset-2" style={muted}>{showMore ? 'Fewer actions' : 'More actions'}</button>
         {showMore && <div className="mt-2 flex flex-wrap gap-2">{extra.filter(([, f]) => f).map(([l, f]) => <button key={l} type="button" onClick={f} className="min-h-11 rounded-full px-3 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>{l}</button>)}</div>}</div>}

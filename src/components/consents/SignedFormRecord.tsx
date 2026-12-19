@@ -7,13 +7,14 @@
 import * as React from 'react';
 import { format } from 'date-fns';
 import { fieldsOf, TYPED, toMs } from '@/lib/forms';
-import { PrivateImg } from '@/components/shared/private-file';
+import { PrivateImg, openPrivateFile } from '@/components/shared/private-file';
 import { wallDate } from '@/lib/tenant-time';
 
 const MUTED = '#6d7075', LINE = '#ececee';
 const where = (r: any) => r?.via === 'visit_link' || r?.source === 'visit_link' || r?.source === 'client_self_service' || r?.source === 'completion_link' ? 'on their visit link'
   : r?.source === 'online_booking' ? 'when they booked online' : r?.source === 'desk_booking' ? 'when the team booked it'
   : r?.source === 'counter' || r?.via === 'counter' ? 'on the counter screen'
+  : r?.source === 'paper' || r?.via === 'paper' ? 'on paper'
   : /kiosk|walk/.test(String(r?.source || '')) ? 'at the check-in screen' : '';
 const human = (k: string) => k.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** An answer in words, whatever shape it was saved in (a list, yes or no, a date, a small set of choices). */
@@ -47,13 +48,21 @@ export function SignedFormRecord({ record, form, compact, zone }: { record: any;
   const questions = [...fromForm, ...extra.map((k) => ({ id: k, type: kindOf(data[k]), label: human(k) }))];
   // Answers moved beside the visit and none here: say where they are, never a list of "No answer".
   const moved = !!record?.answersMoved && !Object.keys(data).some((k) => !/^__/.test(k));
+  // Signed on paper: the photos of its pages are the record (lib/paper-forms-server), not a list of "No answer".
+  const pages: string[] = Array.isArray(record?.paper?.pages) ? record.paper.pages.filter((x: any) => typeof x === 'string' && /^\/api\/files\/view\?/.test(x)).slice(0, 20) : [];
+  const paper = pages.length > 0 && !Object.keys(data).some((k) => !/^__/.test(k));
   const sigs = questions.filter((q: any) => q.type === 'signature'); const rest = questions.filter((q: any) => q.type !== 'signature');
   const at = toMs(record?.signedAt);
   const guardian = record?.guardian?.name ? record.guardian : record?.guardianName ? { name: record.guardianName, relationship: record.guardianRelationship } : null;
   return (
     <div className={compact ? 'space-y-3 text-[13.5px]' : 'space-y-4 text-[14px]'} style={{ color: '#16171a' }}>
       {record?.answersMoved && <p style={{ color: MUTED }}>The answers to this form are kept beside the visit it was signed for.</p>}
-      {rest.length > 0 && !moved && <div className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
+      {paper && <div className="space-y-2">
+        <p style={{ color: MUTED }}>Signed on paper. {pages.length === 1 ? 'The page as it was scanned:' : `The ${pages.length} pages as they were scanned:`}</p>
+        <div className="flex flex-wrap gap-3">{pages.map((x, k) => <button key={k} type="button" onClick={() => openPrivateFile(x)} aria-label={`Open page ${k + 1}`} className="block min-h-[44px] rounded-lg"><PrivateImg src={x} alt={`Page ${k + 1}`} className="h-44 w-auto rounded-lg border border-[#ececee] bg-white object-contain" /></button>)}</div>
+        {record?.paper?.by && <p className="text-[12.5px]" style={{ color: MUTED }}>Scanned by {record.paper.by}</p>}
+      </div>}
+      {rest.length > 0 && !moved && !paper && <div className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
         {rest.map((q: any) => { const v = data[q.id];
           return (<div key={q.id} className="break-inside-avoid"><p className="text-[12.5px] font-medium" style={{ color: MUTED }}>{q.label || 'Question'}</p>
             {q.type === 'image-upload' && (Array.isArray(v) ? v.length > 0 : typeof v === 'string' && !!v)
@@ -61,7 +70,7 @@ export function SignedFormRecord({ record, form, compact, zone }: { record: any;
               : <p className="whitespace-pre-wrap">{said(v) || <span style={{ color: MUTED }}>No answer</span>}</p>}</div>); })}
       </div>}
       {record?.acknowledged && <p>They ticked “I’ve read this”.</p>}
-      {(sigs.length > 0 || record?.signedName || guardian) && <div className="space-y-2 pt-3 break-inside-avoid" style={{ borderTop: `1px solid ${LINE}` }}>
+      {!paper && (sigs.length > 0 || record?.signedName || guardian) && <div className="space-y-2 pt-3 break-inside-avoid" style={{ borderTop: `1px solid ${LINE}` }}>
         {!moved && sigs.map((q: any) => <Signature key={q.id} v={data[q.id]} />)}
         {record?.signedName && <p>Signed as {record.signedName}</p>}
         {guardian && <p>Completed by {guardian.name}{guardian.relationship ? ` (${guardian.relationship})` : ''}, who agreed to it as their parent or legal guardian</p>}

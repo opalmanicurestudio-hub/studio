@@ -18,6 +18,7 @@ import type { ArrivalsAnswer, ArrivalRow } from '@/lib/arrivals-server';
 import { Btn, Empty, Icon, Pill, Seg } from './kit';
 import { useDelayPlan, DelayPlanView } from './DelayPlan';
 import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
+import { PaperForms, ScanSheet } from '@/components/visit/PaperForms';
 
 const VIEW_KEY = 'cf_desk_arrivals_view';
 const TONE: Record<Arrival['tone'], 'ok' | 'warn' | 'accent' | 'soft'> = { good: 'ok', warn: 'warn', info: 'accent', quiet: 'soft' };
@@ -52,7 +53,7 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
   const [pic, setPic] = React.useState<string | null>(null); const [picFailed, setPicFailed] = React.useState(false);
   const [view, setView] = React.useState<'map' | 'list'>('list'); const [filter, setFilter] = React.useState<ArrivalFilter>('all');
   const [who, setWho] = React.useState(''); const [where, setWhere] = React.useState(''); const [open, setOpen] = React.useState<string | null>(null); const [tip, setTip] = React.useState<string | null>(null);
-  const [now, setNow] = React.useState(() => Date.now());
+  const [now, setNow] = React.useState(() => Date.now()); const [stack, setStack] = React.useState(false);
   React.useEffect(() => { try { const v = localStorage.getItem(VIEW_KEY); if (v === 'map' || v === 'list') setView(v); } catch { /* per-device memory is a nicety */ } }, []);
   const pick = (v: 'map' | 'list') => { setView(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } };
   // The view the screen has (sent back so the server keeps it while everyone still fits it; lib/trip keptView).
@@ -137,6 +138,7 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
         {how && <p style={{ color: 'var(--muted)' }}>{how}</p>}
         {r.arrival.state === 'late' && <LateFits tenantId={tenantId} id={r.id} etaMs={r.arrival.etaMs} clock={(v) => clock(v)} onWorkOut={onPlanLate ? () => onPlanLate(r.id) : undefined} />}
         {r.forms.length > 0 && <p><Icon name="list" size={15} className="mr-1 inline" style={{ color: 'var(--warn)' }} />Still to finish: {r.forms.join(', ')}</p>}
+        {r.forms.length > 0 && <PaperForms tenantId={tenantId} visit={{ id: r.id, forms: r.forms.length }} desk onChanged={() => void load()} />}
         {r.counter?.words && <p className="teach-fade"><Icon name="screen" size={15} className="mr-1 inline" style={{ color: 'var(--muted)' }} />{r.counter.words}</p>}
         {screens.length > 0 && r.counter?.may && (r.counter.on || (r.counter.left ?? 0) > 0) && <div className="flex flex-wrap items-center gap-2">
           {r.counter?.on
@@ -189,7 +191,9 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMe
           <option value="">Everyone</option>{data!.providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
         {(data?.locations?.length || 0) > 1 && <select aria-label="Location" value={where} onChange={(e) => setWhere(e.target.value)} className={field} style={{ background: 'var(--soft)' }}>
           <option value="">Every location</option>{data!.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>}
+        {(data?.rows || []).some((r) => r.forms.length > 0) && <button type="button" onClick={() => setStack(true)} className="ml-auto inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}><Icon name="list" size={15} />Scan signed pages</button>}
       </div>
+      {stack && <ScanSheet tenantId={tenantId} onClose={() => { setStack(false); void load(); }} />}
       <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="radiogroup" aria-label="How they’re arriving">
         {FILTERS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)} className="h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-[13px] font-medium"
           style={filter === k ? { background: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--soft)', color: 'var(--ink)' }}>{data ? `${l}, ${counts[k]}` : l}</button>)}
