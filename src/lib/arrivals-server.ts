@@ -18,6 +18,8 @@ import { outstandingRequirements } from '@/lib/appointment-requirements';
 import { referralSettingsOf } from '@/lib/referrals';
 import { studioPage } from '@/lib/studio-page';
 import { isRenterVisit } from '@/lib/visit-economics';
+import { quickBlocked } from '@/lib/quick-message';
+import { resolvePolicy } from '@/lib/booking-policies';
 import type { RequestActor } from '@/lib/request-actor';
 
 const T = (t: string) => `tenants/${t}`;
@@ -32,6 +34,8 @@ export type ArrivalRow = {
   /** Their photo from their client record (a web address), or null: the desk draws it, initials otherwise. */ photo: string | null;
   /** Sharing and a couple of minutes away: shown in the row above the map, not on it (their pin would sit on the door). */ atDoor: boolean;
   /** Server only: api/desk/arrivals leaves it out of what it sends. */ point: TripPoint | null;
+  /** The quick messages that can go to them now (lib/quick-message): "The way in", "Where are you?". The person's own
+   *  role still decides whether they may send (the desk passes it). */ quick: ('way_in' | 'where_are_you')[];
 };
 export type ArrivalsAnswer = {
   ok: true; rows: ArrivalRow[]; locations: { id: string; name: string }[]; providers: { id: string; name: string }[];
@@ -83,14 +87,16 @@ export async function arrivalsFor(db: any, tenantId: string, actor: RequestActor
   // (Their photo, for the desk's map and list: only a web address on the client's own record, never sent to the map service.)
   await Promise.all(visits.filter((a: any) => a.clientId).slice(0, 60).map(async (a: any) => { const c: any = (await db.doc(`${T(tenantId)}/clients/${a.clientId}`).get().catch(() => null))?.data?.(); const ph = String(c?.phone || a.clientPhone || '').trim(); if (ph) phones.set(a.id, ph);
     const pic = String(c?.avatarUrl || c?.photoUrl || '').trim(); if (/^https:\/\/\S+$/.test(pic) && pic.length < 2000) photos.set(a.id, pic); }));
+  const grace = Number(resolvePolicy(tenant).late.graceMinutes.value) || 0;
   const rows: ArrivalRow[] = visits.map((a: any) => {
     const pr = byId.get(String(a.staffId || ''));
+    const quick = (['way_in', 'where_are_you'] as const).filter((k) => !quickBlocked(k, a, now, zone, { graceMinutes: grace }));
     const point = spots.get(a.id) || null;
     return { id: a.id, n: null, atDoor: false, client: String(a.clientName || 'Guest'), service: String(a.serviceName || a.service || ''), startTime: new Date(ms(a.startTime)).toISOString(), endTime: Number.isFinite(ms(a.endTime)) ? new Date(ms(a.endTime)).toISOString() : null,
       provider: pr ? { id: String(pr.id), name: String(pr.name || pr.displayName || 'Provider'), photo: pr.avatarUrl || pr.photoUrl || null } : null,
       locationId: a.locationId || null, location: locs.find((l: { id: string; name: string }) => l.id === a.locationId)?.name || null,
       arrival: arrivalOf(a, now, clock), forms: outstandingRequirements(a.requirements).map((r: any) => String(r.label || r.title || r.name || 'A form')).slice(0, 6),
-      phone: phones.get(a.id) || null, photo: photos.get(a.id) || null, arrivalNote: note, point };
+      phone: phones.get(a.id) || null, photo: photos.get(a.id) || null, arrivalNote: note, point, quick: [...quick] };
   });
   // Numbered by who gets here first (their estimate, else their booked time), so 1 is always the next through the door.
   // At the door: their phone is sharing now (a fresh reading, not a countdown from an old one) and the road from that

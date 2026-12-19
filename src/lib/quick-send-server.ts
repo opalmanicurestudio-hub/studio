@@ -109,11 +109,31 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
   const link = a.checkInToken ? `${linkOrigin(t, x.origin || null)}/check-in/${a.checkInToken}` : '';
   if ((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside' || kind === 'full_visit') && !link) return bad('This visit has no client link yet.', 409);
   const until = new Date((expectedStart(a) || Date.parse(String(a.startTime))) + graceMinutes * 60000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
-  const msg = kind === 'custom' ? null : quickMessageParts(kind, { tenant: t, first, studio, staff: staffName, time, link, until });
+  // The way in: the visit's place as the business shares it (its address policy), its suite, parking and entrance.
+  let way: { where: string; parking: string; entrance: string; parkingShort: string; entranceShort: string } | undefined;
+  if (kind === 'way_in') {
+    if (!link) return bad('This visit has no client link yet.', 409);
+    const { visitPlace, ownAddressFor } = await import('@/lib/visit-place'); const { arrivalFor, whereInside } = await import('@/lib/arrival-profile');
+    const vp = await visitPlace(db, tenantId, t, a).catch(() => null);
+    const address = vp ? vp.address : ownAddressFor(t, a);
+    const arr = arrivalFor(t, vp?.id || a.locationId || null);
+    // (A renter's own client hears from the renter.)
+    const { isRenterVisit } = await import('@/lib/visit-economics');
+    const prov: any = a.staffId ? ((await db.doc(`${T}/staff/${a.staffId}`).get().catch(() => null))?.data?.() || null) : null;
+    if (isRenterVisit(a, prov)) return bad('A renter’s own clients hear from the renter.', 409);
+    const dot = (s: string) => (s && !/[.!?…]$/.test(s) ? `${s}.` : s);
+    // (A text keeps each part to its first sentence, about 140 characters at most: the visit page has the rest.)
+    const brief = (s: string) => { const one = (String(s).replace(/\s+/g, ' ').trim().match(/^.*?[.!?](?=\s|$)/) || [String(s).trim()])[0]; return one.length > 140 ? `${one.slice(0, 137).replace(/\s+\S*$/, '')}…` : one; };
+    const park = arr.parking.slice(0, 2);
+    way = { where: [address, whereInside(arr)].filter(Boolean).join(', ') || (vp?.many ? vp.name : studio),
+      parking: park.map((p) => dot(`${p.label}: ${p.text}`)).join(' '), entrance: arr.entrance ? dot(`The entrance: ${arr.entrance}`) : '',
+      parkingShort: park.slice(0, 1).map((p) => dot(`${p.label}: ${brief(p.text)}`)).join(' '), entranceShort: arr.entrance ? dot(`The entrance: ${brief(arr.entrance)}`) : '' } as any;
+  }
+  const msg = kind === 'custom' ? null : quickMessageParts(kind, { tenant: t, first, studio, staff: staffName, time, link, until, ...(way || {}) });
   const shown = msg ? (email ? msg.lines.join('\n') : msg.text) : '';
   const facts = (words: string) => !msg ? [] : kind === 'at_risk'
     ? [...(words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : []), ...(words.includes(until) ? [{ key: 'until', label: `Held until ${until}`, value: until }] : [])]
-    : kind === 'where_are_you' || kind === 'wait_outside' || kind === 'full_visit'
+    : kind === 'where_are_you' || kind === 'wait_outside' || kind === 'full_visit' || kind === 'way_in'
     ? (words.includes(link) ? [{ key: 'link', label: 'Their link', value: link }] : [])
     : (words.includes(staffName) ? [{ key: 'staff', label: 'Who’s ready', value: staffName }] : []);
 
@@ -158,7 +178,7 @@ export async function quickSend(db: any, x: QuickSendIn): Promise<QuickSendOut> 
   // instead. A message someone wrote waits for the quiet hours to end, and counts as on its way, so no email doubles it.)
   if (use.text && phone && smsConfigured()) { const r: any = await sendNotification(db, { ...common, channel: 'sms', to: phone, text: textOut, ...(kind === 'custom' ? {} : { noHold: true }) }); smsSent = !!r?.ok; smsHeld = !smsSent && r?.held === true; }
   if (email && (use.email || (use.text && !smsSent && !smsHeld))) {
-    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside' || kind === 'full_visit') && link ? { cta: { label: kind === 'full_visit' ? 'Keep my full visit' : 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
+    const html = brandedEmailHtml({ studioName: studio, title: subject, bodyLines: linesOut, ...((kind === 'where_are_you' || kind === 'at_risk' || kind === 'wait_outside' || kind === 'full_visit' || kind === 'way_in') && link ? { cta: { label: kind === 'full_visit' ? 'Keep my full visit' : kind === 'way_in' ? 'See the way in' : 'Open my visit', url: link } } : {}), footerNote: `Sent by ${studio}.` } as any);
     const r = await sendNotification(db, { ...common, channel: 'email', to: email, subject, html }); emailSent = !!r?.ok;
   }
   if (!smsSent && !emailSent && !smsHeld) {

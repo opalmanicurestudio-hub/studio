@@ -29,6 +29,14 @@ async function locationsOf(db: any, tenantId: string, now: number) {
   return docs;
 }
 
+/** The business's own address as this visit's guest may be told it (its address policy), or null. For a business with
+ *  no locations and no pin for directions (visitPlace has nothing then). */
+export function ownAddressFor(tenant: any, a: any, now = Date.now()): string | null {
+  const full = String(tenant?.studioAddress || '').trim().slice(0, 200) || null; if (!full) return null;
+  const start = Date.parse(String(a?.startTime || ''));
+  return resolveAddressForMessage(resolveAddressPolicy(tenant), { fullAddress: full, confirmed: LIVE.includes(String(a?.status || 'confirmed')), eventStartIso: Number.isFinite(start) ? new Date(start).toISOString() : null, now: new Date(now) }).revealed ? full : null;
+}
+
 export async function visitPlace(db: any, tenantId: string, tenant: any, a: any, now = Date.now()): Promise<VisitPlace | null> {
   const docs = (await locationsOf(db, tenantId, now)).filter((x: any) => x.data.isActive !== false || x.id === a?.locationId);
   const mine = docs.find((x: any) => x.id === a?.locationId) || (docs.length === 1 ? docs[0] : null);

@@ -178,7 +178,11 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
     // phone knows: ShareTrip's onNear.)
     // What they've told us as they arrive (for this booked time): parked, asked for help. Parked takes the place of the
     // welcome; neither checks them in.
-    const steps = stepsNow || stepsOf({ arrivalSteps, startTime });
+    // (What this page just sent counts until the visit catches up; the visit has the rest, like who's coming to help.)
+    const sp = stepsOf({ arrivalSteps, startTime });
+    const newer = (x?: string | null, y?: string | null) => (!x ? y || null : !y ? x : Date.parse(x) >= Date.parse(y) ? x : y);
+    const steps = { parkedAt: newer(sp.parkedAt, stepsNow?.parkedAt), helpAt: newer(sp.helpAt, stepsNow?.helpAt),
+        helpBy: sp.helpBy && (!stepsNow?.helpAt || Date.parse(sp.helpBy.at) >= Date.parse(stepsNow.helpAt)) ? sp.helpBy : null };
     const parkedOn = isStudio && !askedToMove && !hereNow && status !== 'arrived' && !!steps.parkedAt;
     const helpOn = !!steps.helpAt && Date.now() - Date.parse(steps.helpAt) < HELP_SHOWS_MS && !hereNow && status !== 'arrived';
     const welcomeOn = isStudio && !askedToMove && !hereNow && !nearLater && !parkedOn && !promptOff && status !== 'arrived' && clientTrip?.status === 'sharing' && !!(clientTrip?.nearAt || nearMine) && clientTrip?.welcome !== false;
@@ -229,7 +233,8 @@ export const DayOfView = ({ brand, visit, here, freeUntil, pass, minutesAway, pl
                 {actErr && <p className="px-1 text-[14px]" role="alert" style={{ color: 'var(--warn)' }}>{actErr}</p>}
             </section>}
             {helpOn && <section className="pub-card space-y-3 p-5" aria-live="polite" aria-label="Help is on the way">
-                <PubRule icon="person" tone="good" title="We’ve let them know">{shape?.desk === false ? `${who || 'Your provider'} will help you find the way in as soon as they can.` : 'Someone will help you find the way in as soon as they can.'}</PubRule>
+                {steps.helpBy ? <PubRule icon="person" tone="good" title={`${steps.helpBy.name} is coming to help you`}>Stay where you are if you can. They’ll find you.</PubRule>
+                    : <PubRule icon="person" tone="good" title="We’ve let them know">{shape?.desk === false ? `${who || 'Your provider'} will help you find the way in as soon as they can.` : 'Someone will help you find the way in as soon as they can.'}</PubRule>}
                 {wayRows && !parkedOn ? wayRows : null}
                 {callNumber && <VisitButton quiet href={`tel:${callNumber.replace(/[^\d+]/g, '')}`}>Call {brand.studioName || 'us'}</VisitButton>}
             </section>}

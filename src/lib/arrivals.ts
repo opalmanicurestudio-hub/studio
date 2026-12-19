@@ -51,7 +51,7 @@ export function arrivalOf(a: any, now: number, clock: (ms: number) => string): A
   // What they told us as they arrived (lib/arrival-steps): asked for help finding the way in (for a while), or parked.
   // Neither is a check-in.
   const steps = stepsOf(a);
-  if (steps.helpAt && now - ms(steps.helpAt) < HELP_SHOWS_MS) return { ...base, state: 'help', lastAt: ms(steps.helpAt), chip: 'Needs help finding you', tone: 'warn' };
+  if (steps.helpAt && now - ms(steps.helpAt) < HELP_SHOWS_MS) return { ...base, state: 'help', lastAt: ms(steps.helpAt), chip: steps.helpBy ? `${steps.helpBy.name} is helping them` : 'Needs help finding you', tone: steps.helpBy ? 'info' : 'warn' };
   if (steps.parkedAt) return { ...base, state: 'parked', lastAt: ms(steps.parkedAt), chip: 'Parked, check-in pending', tone: 'good' };
   const pd = a?.providerDelay;
   if (pd && !pd.reply && Number.isFinite(ms(pd.newStartAt))) return { ...base, state: 'proposed', chip: `New time ${clock(ms(pd.newStartAt))} waiting for their answer`, tone: 'warn' };

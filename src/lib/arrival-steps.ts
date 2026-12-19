@@ -3,7 +3,8 @@
 // of their arrival, each with its own time: a parked guest is still only confirmed (never checked in by it), and a guest
 // who asked for help is still on their way in. Kept for the visit's booked time, so a visit moved to another time starts
 // over. Never a check-in, never a buzz for parking.
-export type ArrivalSteps = { for: string | null; parkedAt: string | null; helpAt: string | null; helpCount: number };
+export type ArrivalSteps = { for: string | null; parkedAt: string | null; helpAt: string | null; helpCount: number;
+  /** Someone on the team said they'd go and help (their first name, and when): the guest's page says so. */ helpBy: { name: string; at: string } | null };
 /** Help can be asked again after this long (the team was told; asking again tells them again): longer each time. */
 export const HELP_GAPS_MS = [2 * 60000, 5 * 60000, 10 * 60000];
 export const HELP_GAP_MS = HELP_GAPS_MS[0];
@@ -21,9 +22,11 @@ const ms = (v: any): number => { if (!v) return NaN; if (typeof v === 'number') 
 /** The visit's arrival steps, for its booked time as it is now (none if they were for another time). */
 export function stepsOf(a: any): ArrivalSteps {
   const s = a?.arrivalSteps; const start = ms(a?.startTime);
-  if (!s || !Number.isFinite(start) || ms(s.for) !== start) return { for: null, parkedAt: null, helpAt: null, helpCount: 0 };
+  if (!s || !Number.isFinite(start) || ms(s.for) !== start) return { for: null, parkedAt: null, helpAt: null, helpCount: 0, helpBy: null };
   const n = Math.round(Number(s.helpCount));
-  return { for: String(s.for), parkedAt: s.parkedAt ? String(s.parkedAt) : null, helpAt: s.helpAt ? String(s.helpAt) : null, helpCount: Number.isFinite(n) && n > 0 ? n : s.helpAt ? 1 : 0 };
+  // (Who's helping counts for the latest request only: asked again after, it's a new request.)
+  const hb = s.helpBy && s.helpBy.at && s.helpAt && ms(s.helpBy.at) >= ms(s.helpAt) ? { name: String(s.helpBy.name || '').slice(0, 40) || 'Someone', at: String(s.helpBy.at) } : null;
+  return { for: String(s.for), parkedAt: s.parkedAt ? String(s.parkedAt) : null, helpAt: s.helpAt ? String(s.helpAt) : null, helpCount: Number.isFinite(n) && n > 0 ? n : s.helpAt ? 1 : 0, helpBy: hb };
 }
 
 const who = (client: string) => client.trim().split(/\s+/)[0] || 'Your guest';

@@ -451,6 +451,18 @@ export const MESSAGE_KINDS: MessageKindDef[] = [
     timing: 'immediate',
   },
   {
+    // From Arrivals (lib/quick-message): how to find the business on the day.
+    id: 'way_in', group: 'Booking', label: 'The way in',
+    when: 'Someone on your team sends a client how to find you on the day of their visit: where to park, the entrance and the suite, with their visit link for the photos and video. From Arrivals.',
+    channels: ['email', 'sms'], canDisable: false,
+    mandatoryNote: 'It goes only when someone on your team sends it.',
+    tokens: ['{{client_first}}', '{{where}}', '{{parking}}', '{{entrance}}', '{{link}}', '{{studio}}'],
+    requiredTokens: ['{{link}}'],
+    defaultSubject: 'How to find {{studio}}',
+    defaultBody: 'Hi {{client_first}}, here’s how to find us: {{where}}. {{parking}} {{entrance}} More on your visit page: {{link}}',
+    timing: 'immediate',
+  },
+  {
     id: 'ready_for_you', group: 'Booking', label: 'Ready for you',
     when: 'A client has checked in and is waiting, nearby or outside, and their provider is ready. Someone on your team sends it from the visit.',
     channels: ['email', 'sms'], canDisable: false,

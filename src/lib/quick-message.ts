@@ -3,17 +3,18 @@
 // as the grace time in the booking policy runs out, "Our waiting area is full" asking a client who's here with a while to
 // go to wait outside (lib/waiting-area), "We can fit your full visit" from a provider who chooses to give up their own
 // cleanup, break or end of day for a late client (only that provider: lib/quick-send-server), and a message someone on
-// the team writes themselves. The first two are the business's own words (Settings, Messages), opened first to change for one client
+// the team writes themselves, and "The way in" (from Arrivals: where to park, the entrance and the suite, with their link
+// to the photos and video). The first two are the business's own words (Settings, Messages), opened first to change for one client
 // where the business wants that (lib/send-first); a written message is the sender's own words, so it has no saved
 // wording. Sent by api/visits/quick-message, by text, email or both.
 import { resolveMessage } from './message-policy';
 import { dayKey } from './tenant-time';
 import { EARLIER_MIN, noticeOf } from './tidy-engine';
 
-export type QuickMessageKind = 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'full_visit' | 'custom';
-export const QUICK_MESSAGE_KINDS: readonly QuickMessageKind[] = ['where_are_you', 'ready_for_you', 'at_risk', 'wait_outside', 'full_visit', 'custom'];
+export type QuickMessageKind = 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'full_visit' | 'way_in' | 'custom';
+export const QUICK_MESSAGE_KINDS: readonly QuickMessageKind[] = ['where_are_you', 'ready_for_you', 'at_risk', 'wait_outside', 'full_visit', 'way_in', 'custom'];
 /** Each one's name in Settings, Messages (a written message has none). */
-export const QUICK_MESSAGE_NAMES: Record<QuickMessageKind, string> = { where_are_you: 'Where are you?', ready_for_you: 'Ready for you', at_risk: 'Your visit is at risk', wait_outside: 'Our waiting area is full', full_visit: 'We can fit your full visit', custom: 'Your message' };
+export const QUICK_MESSAGE_NAMES: Record<QuickMessageKind, string> = { where_are_you: 'Where are you?', ready_for_you: 'Ready for you', at_risk: 'Your visit is at risk', wait_outside: 'Our waiting area is full', full_visit: 'We can fit your full visit', way_in: 'The way in', custom: 'Your message' };
 
 const OVER = ['cancelled', 'canceled', 'declined', 'no_show', 'completed', 'checked_out', 'paid', 'expired'];
 /** They're here (checked in from anywhere, lib/check-in). */
@@ -70,6 +71,12 @@ export function quickBlocked(kind: QuickMessageKind, a: any, now: number = Date.
   }
   // A walk-in is called up from the walk-in line ("Your turn"), which keeps their place and gives them time to answer.
   if (a.isWalkIn === true || !!a.walkInId) return 'For a walk-in, call them up from the walk-in line.';
+  // The way in: any time on the day, until they're here (a renter's own clients hear from the renter).
+  if (kind === 'way_in') {
+    if (a.isRenterBooking === true || !!a.renterProviderId || !!a.renterId) return 'A renter’s own clients hear from the renter.';
+    if (hereNow(a)) return 'They’re already here.';
+    return null;
+  }
   const due = expectedStart(a) || start;   // (told a later start: counted from that)
   if (kind === 'where_are_you') {
     if (hereNow(a)) return 'They’re already here.';
@@ -87,15 +94,22 @@ export function quickBlocked(kind: QuickMessageKind, a: any, now: number = Date.
 }
 
 /** The message as it would go, in each channel's own words: one line for a text, a few lines for an email. */
-export function quickMessageParts(kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'full_visit', o: { tenant: any; first: string; studio: string; staff: string; time: string; link: string; until?: string }) {
-  const tokens: Record<string, string> = kind === 'where_are_you'
+export function quickMessageParts(kind: 'where_are_you' | 'ready_for_you' | 'at_risk' | 'wait_outside' | 'full_visit' | 'way_in', o: { tenant: any; first: string; studio: string; staff: string; time: string; link: string; until?: string;
+  /** The way in: where (the address, as the business shares it, and the suite), parking and the entrance, as lines; a
+   *  text gets the short versions (the email the whole words). */ where?: string; parking?: string; entrance?: string; parkingShort?: string; entranceShort?: string }) {
+  const tokens: Record<string, string> = kind === 'way_in'
+    ? { client_first: o.first, studio: o.studio, where: o.where || o.studio, parking: o.parking || '', entrance: o.entrance || '', link: o.link }
+    : kind === 'where_are_you'
     ? { client_first: o.first, time: o.time, studio: o.studio, link: o.link }
     : kind === 'at_risk' ? { client_first: o.first, time: o.time, until: o.until || '', studio: o.studio, link: o.link }
     : kind === 'wait_outside' ? { client_first: o.first, studio: o.studio, link: o.link }
     : kind === 'full_visit' ? { client_first: o.first, staff: o.staff, studio: o.studio, link: o.link }
     : { client_first: o.first, staff: o.staff, studio: o.studio };
-  const t = resolveMessage(o.tenant || {}, kind, tokens, 'sms'); const e = resolveMessage(o.tenant || {}, kind, tokens, 'email');
-  return { kind, tokens, text: t.body.replace(/\s*\n+\s*/g, ' ').trim(), lines: e.body.split(/\n+/).map((l) => l.trim()).filter(Boolean), subject: e.subject };
+  const smsTokens = kind === 'way_in' ? { ...tokens, parking: o.parkingShort ?? tokens.parking, entrance: o.entranceShort ?? tokens.entrance } : tokens;
+  const t = resolveMessage(o.tenant || {}, kind, smsTokens, 'sms'); const e = resolveMessage(o.tenant || {}, kind, tokens, 'email');
+  // (The way in: a part the business hasn't set, parking say, leaves no gap behind.)
+  const sq = (v: string) => (kind === 'way_in' ? v.replace(/[ \t]{2,}/g, ' ') : v);
+  return { kind, tokens, text: sq(t.body.replace(/\s*\n+\s*/g, ' ').trim()), lines: e.body.split(/\n+/).map((l) => sq(l.trim())).filter(Boolean), subject: e.subject };
 }
 
 /** Could this visit be offered an earlier time today (Come earlier, api/visits/come-earlier)? Today's, booked, not here

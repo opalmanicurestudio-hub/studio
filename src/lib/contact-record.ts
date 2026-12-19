@@ -25,7 +25,7 @@ const KIND_WORDS: Record<string, string> = {
   visit_request: 'request for items before the visit', visit_prepare: 'getting ready for the visit', visit_aftercare: 'aftercare', visit_review: 'how was your visit',
   visit_rebook: 'book your next visit', visit_visit_link: 'visit link', visit_link: 'visit link', cancel_fee_link: 'fee notice with a link', reminder: 'reminder', appointment_reminder: 'reminder',
   booking_confirmation: 'booking confirmation', confirmation: 'confirmation', cancellation: 'cancellation',
-  where_are_you: '“Where are you?”', ready_for_you: '“Ready for you”', at_risk: '“Your visit is at risk”', wait_outside: '“Our waiting area is full”', full_visit: '“We can fit your full visit”', staff_message: 'message from the team',
+  where_are_you: '“Where are you?”', ready_for_you: '“Ready for you”', at_risk: '“Your visit is at risk”', wait_outside: '“Our waiting area is full”', full_visit: '“We can fit your full visit”', way_in: '“The way in”', staff_message: 'message from the team',
   tidy_ask: '“Come in earlier?”', tidy_ask_day: '“Move to another time?”', tidy_done: 'new time confirmed', tidy_nochange: '“No change needed”',
   text_way: 'reply: on their way', text_kept: 'reply: their time is kept',
 };

@@ -7,6 +7,9 @@
 // arriving. Their photo is drawn here, over the map picture: it's never sent to the map service.
 // An estimate stays an estimate: "arriving about 9:52" sits beside the booked time and never moves the visit.
 // What the person asking may see is decided by the server (their own visits, or everyone's for the desk).
+// Quick actions on a guest: send them the way in (parking, the entrance and the suite, with their link) or ask when
+// they'll arrive (lib/quick-message, opened first where the business wants that), and "I'll go help them" when they
+// asked for help finding the way in (their page says who's coming).
 import * as React from 'react';
 import { getAuth } from 'firebase/auth';
 import { payPost } from '@/components/pay/pay-client';
@@ -14,6 +17,7 @@ import { ARRIVING, arrivalMatches, awayWords, sourceWords, versusWords, type Arr
 import type { ArrivalsAnswer, ArrivalRow } from '@/lib/arrivals-server';
 import { Btn, Empty, Icon, Pill, Seg } from './kit';
 import { useDelayPlan, DelayPlanView } from './DelayPlan';
+import { QuickMessageFirst } from '@/components/visit/QuickMessageFirst';
 
 const VIEW_KEY = 'cf_desk_arrivals_view';
 const TONE: Record<Arrival['tone'], 'ok' | 'warn' | 'accent' | 'soft'> = { good: 'ok', warn: 'warn', info: 'accent', quiet: 'soft' };
@@ -35,8 +39,13 @@ function LateFits({ tenantId, id, etaMs, clock, onWorkOut }: { tenantId: string;
   return plan && plan.options.length > 0 ? <DelayPlanView plan={plan} clock={clock} compact onWorkOut={onWorkOut} /> : null;
 }
 
-export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { tenantId: string; tz: string; onOpenVisit: (id: string) => void;
-  /** Open the running-late panel for this visit. */ onPlanLate?: (id: string) => void; onCount?: (n: number) => void }) {
+export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount, mayMessage = false, opens = true, onSaid }: { tenantId: string; tz: string; onOpenVisit: (id: string) => void;
+  /** Open the running-late panel for this visit. */ onPlanLate?: (id: string) => void; onCount?: (n: number) => void;
+  /** This person's role may send the business's own messages (lib/permissions messages.timing). */ mayMessage?: boolean;
+  /** Messages open first for this person (lib/send-first). */ opens?: boolean;
+  /** What happened when a message went (or didn't), for the desk's own note. */ onSaid?: (said: string) => void }) {
+  const [quick, setQuick] = React.useState<{ id: string; client: string; kind: 'way_in' | 'where_are_you' } | null>(null);
+  const [helpBusy, setHelpBusy] = React.useState<string | null>(null); const [helpErr, setHelpErr] = React.useState<Record<string, string>>({});
   const [data, setData] = React.useState<ArrivalsAnswer | null>(null); const [err, setErr] = React.useState<string | null>(null);
   const [pic, setPic] = React.useState<string | null>(null); const [picFailed, setPicFailed] = React.useState(false);
   const [view, setView] = React.useState<'map' | 'list'>('list'); const [filter, setFilter] = React.useState<ArrivalFilter>('all');
@@ -105,6 +114,9 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
   const sel = (data?.rows || []).find((r) => r.id === open) || null;
   const field = 'h-11 rounded-full px-4 text-[13.5px]';
 
+  // "I'll go help them": once; the list reloads to show who's helping.
+  const goHelp = async (r: ArrivalRow) => { setHelpBusy(r.id); const out: any = await payPost('/api/desk/arrivals', { tenantId, action: 'help', id: r.id }).catch(() => null); setHelpBusy(null);
+    setHelpErr((m) => ({ ...m, [r.id]: out?.ok ? '' : String(out?.error || 'That didn’t save. Please try again.') })); if (out?.ok) void load(); };
   const detail = (r: ArrivalRow) => {
     const start = Date.parse(r.startTime); const vs = versusWords(r.arrival, start, (v) => clock(v)); const how = sourceWords(r.arrival, now);
     return (
@@ -116,8 +128,14 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
         {r.arrival.state === 'late' && <LateFits tenantId={tenantId} id={r.id} etaMs={r.arrival.etaMs} clock={(v) => clock(v)} onWorkOut={onPlanLate ? () => onPlanLate(r.id) : undefined} />}
         {r.forms.length > 0 && <p><Icon name="list" size={15} className="mr-1 inline" style={{ color: 'var(--warn)' }} />Still to finish: {r.forms.join(', ')}</p>}
         {r.arrivalNote && <p style={{ color: 'var(--muted)' }}><Icon name="home" size={15} className="mr-1 inline" />{r.arrivalNote}</p>}
+        {r.arrival.state === 'help' && r.arrival.tone === 'warn' && <div className="flex flex-wrap items-center gap-2">
+          <Btn className="!h-11 !px-4" disabled={helpBusy === r.id} onClick={() => void goHelp(r)}>{helpBusy === r.id ? 'Saving…' : 'I’ll go help them'}</Btn>
+          <span style={{ color: 'var(--muted)' }}>Their page will say who’s coming.</span></div>}
+        {helpErr[r.id] && <p role="alert" style={{ color: 'var(--warn)' }}>{helpErr[r.id]}</p>}
         <div className="flex flex-wrap gap-2 pt-1">
           <Btn className="!h-11 !px-4" onClick={() => onOpenVisit(r.id)}>Open visit</Btn>
+          {mayMessage && r.quick?.includes('way_in') && <button type="button" onClick={() => setQuick({ id: r.id, client: r.client, kind: 'way_in' })} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Send the way in</button>}
+          {mayMessage && r.quick?.includes('where_are_you') && <button type="button" onClick={() => setQuick({ id: r.id, client: r.client, kind: 'where_are_you' })} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Ask when they’ll arrive</button>}
           {r.phone && <a href={`tel:${r.phone}`} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Call</a>}
           {r.phone && <a href={`sms:${r.phone}`} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-semibold" style={{ background: 'var(--soft)' }}>Text from this phone</a>}
         </div>
@@ -198,5 +216,7 @@ export function Arrivals({ tenantId, tz, onOpenVisit, onPlanLate, onCount }: { t
       {view === 'map' && sel && canMap && <ul className="space-y-2">{row(sel)}</ul>}
       {(view === 'list' || !canMap) && (data ? rows.length ? <ul className="space-y-2">{rows.map(row)}</ul> : <Empty>{filter === 'all' && !who && !where ? 'No more visits today.' : 'No one matches this right now.'}</Empty> : <Empty>Loading…</Empty>)}
       {data && !data.map && view === 'map' && <Empty>{!sharingAny ? 'No one is sharing their trip right now.' : sharingAway ? 'The map needs your business’s address to draw where guests are.' : 'Everyone sharing their trip is at the door.'}</Empty>}
+      {quick && <QuickMessageFirst tenantId={tenantId} appointmentId={quick.id} clientName={quick.client} kind={quick.kind} opens={opens}
+        onClose={() => setQuick(null)} onSaid={(_ok, said) => { onSaid?.(said); void load(); }} />}
     </section>);
 }

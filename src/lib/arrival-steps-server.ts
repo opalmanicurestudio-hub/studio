@@ -9,7 +9,7 @@
 // A renter's guest: only the renter is told (the business's desk isn't). Their notes are marked read at check-in
 // (lib/arrival-alerts-server clearApproachNotes). Only for a visit on its day, and not once it's over.
 import { teamFor } from '@/lib/arrival-alerts-server';
-import { HELP_BUZZES, HELP_FROM_MS, helpGapAfter, helpWords, parkedWords, stepsOf } from '@/lib/arrival-steps';
+import { HELP_BUZZES, HELP_FROM_MS, HELP_SHOWS_MS, helpGapAfter, helpWords, parkedWords, stepsOf } from '@/lib/arrival-steps';
 import { guideOpen } from '@/lib/guide-server';
 import { isRenterVisit } from '@/lib/visit-economics';
 import { onTeam } from '@/lib/team-member';
@@ -79,4 +79,38 @@ export async function markArrivalStep(db: any, tenantId: string, tenant: any, ap
   }));
   if (loud && to.some((id) => !busy.has(id))) { try { const { pushNow } = await import('@/lib/push'); await pushNow(db, tenantId); } catch { /* the 1-minute job sends it */ } }
   return { ok: true, told: to, steps };
+}
+
+/** Someone on the team will go and help (Arrivals): their first name on the visit, so the guest's page says who's coming,
+ *  and the other help notes are marked read (it's in hand). Only for a request still showing, by someone who sees the
+ *  visit; once a request. */
+export async function ackHelp(db: any, tenantId: string, actor: { staffId?: string | null; name?: string | null; isOwner?: boolean; caps?: any }, apptId: string, o: { now?: number; seesAll?: boolean } = {}): Promise<{ ok: true; by: string; already?: boolean } | { ok: false; error: string; status: number }> {
+  const now = o.now ?? Date.now(); const nowIso = new Date(now).toISOString();
+  const aRef = db.doc(`${T(tenantId)}/appointments/${apptId}`);
+  const name = String(actor.name || '').trim().split(/\s+/)[0] || 'Someone';
+  const a0: any = (await aRef.get()).data() || null;
+  const prov: any = a0?.staffId ? ((await db.doc(`${T(tenantId)}/staff/${a0.staffId}`).get().catch(() => null))?.data?.() || null) : null;
+  const renterGuest = !!a0 && isRenterVisit(a0, prov);
+  const out = await db.runTransaction(async (tx: any) => {
+    const a: any = (await tx.get(aRef))?.data?.() || null;
+    if (!a) return { error: 'That visit couldn’t be found.', status: 404 };
+    const own = String(a.staffId || '') === String(actor.staffId || '');
+    if (!o.seesAll && !own) return { error: 'Only someone who sees this visit can do that.', status: 403 };
+    // (A renter's own guest is the renter's to help: the business's desk isn't told about them.)
+    if (!own && (renterGuest || a.isRenterBooking || a.renterId || a.renterProviderId)) return { error: 'A renter’s own guests are theirs to help.', status: 403 };
+    const st = stepsOf(a);
+    if (!st.helpAt || now - ms(st.helpAt) >= HELP_SHOWS_MS || ['arrived', 'checked_in'].includes(String(a.checkInStatus || ''))) return { error: 'They aren’t asking for help now.', status: 409 };
+    if (st.helpBy) return { already: true, by: st.helpBy.name, a };
+    tx.set(aRef, { arrivalSteps: { helpBy: { name, at: nowIso, staffId: actor.staffId || null } } }, { merge: true });
+    return { by: name, a };
+  });
+  if (out.error) return { ok: false, error: out.error, status: out.status };
+  if (out.already) return { ok: true, by: out.by, already: true };
+  // Their link says who's coming (first name and when only).
+  if (out.a.checkInToken) { const copy = publicVisitCopy({ arrivalSteps: { helpBy: { name, at: nowIso } } });
+    await Promise.all([db.doc(`appointmentCheckIns/${out.a.checkInToken}`).set(copy, { merge: true }).catch(() => null), db.doc(`${T(tenantId)}/appointmentCheckIns/${out.a.checkInToken}`).set(copy, { merge: true }).catch(() => null)]); }
+  const snap = await db.collection(`${T(tenantId)}/notifications`).where('appointmentId', '==', apptId).get().catch(() => null);
+  await Promise.all((snap?.docs || []).filter((d: any) => { const n = d.data() || {}; return ['guest_help', 'guest_help_quiet'].includes(String(n.type)) && n.read !== true; })
+    .map((d: any) => d.ref.update({ read: true, readAt: nowIso, readBy: `${name} is helping` }).catch(() => null)));
+  return { ok: true, by: name };
 }

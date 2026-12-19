@@ -4,10 +4,13 @@
 //                                      keep: the view the screen already has ({ center, zoom }), kept while it still suits
 //   POST { tenantId, picture: true } → the map picture itself (drawn by the map service from the server)
 //   POST { tenantId, picture: true, id } → just that guest and the business (the visit's own page)
+//   POST { tenantId, action: 'help', id } → "I'll go help them": a guest asked for help finding the way in
+//                                      (lib/arrival-steps-server ackHelp; their page says who's coming)
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requestActor } from '@/lib/request-actor';
 import { arrivalsFor, arrivalsPictureUrl } from '@/lib/arrivals-server';
+import { actorMay } from '@/lib/permissions';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +23,13 @@ export async function POST(req: NextRequest) {
   const k = b.keep; const keep = k && typeof k === 'object' && typeof k.zoom === 'number' && typeof k.center?.lat === 'number' && typeof k.center?.lng === 'number'
     ? { center: { lat: k.center.lat, lng: k.center.lng }, zoom: k.zoom } : null;
   try {
+    if (b.action === 'help') {
+      const id = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : '';
+      if (!id) return NextResponse.json({ ok: false, error: 'Missing details.' }, { status: 400 });
+      const { ackHelp } = await import('@/lib/arrival-steps-server');
+      const r = await ackHelp(db, tenantId, w.actor as any, id, { seesAll: w.actor.isOwner || actorMay(w.actor, 'bookings.all') });
+      return NextResponse.json(r.ok ? r : { ok: false, error: r.error }, { status: r.ok ? 200 : r.status });
+    }
     if (b.picture === true) {
       const only = typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id) ? b.id : undefined;
       // (At the moment the list was worked out, up to two minutes ago, and with the same view kept, so the picture's view
